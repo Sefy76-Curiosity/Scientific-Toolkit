@@ -1,0 +1,99 @@
+{
+  "scheme_name": "Slag Basicity Index (V-Ratio)",
+  "version": "1.1",
+  "author": "Sefy Levy",
+  "date_created": "2025-02-08",
+  "description": "Evaluate slag fluidity and desulfurization potential using the V-ratio",
+  "category": "software",
+  "icon": "🌋",
+  "reference": "Ternary Phase Diagrams in Metallurgy; Mills, 2011",
+  "field": "Metallurgy & Smelting",
+
+  "requires_fields": [
+    "CaO_pct",
+    "MgO_pct",
+    "SiO2_pct",
+    "Al2O3_pct"
+  ],
+
+  "classifications": [
+    {
+      "name": "HIGHLY BASIC (V > 1.2)",
+      "color": "#2196F3",
+      "description": "High desulfurization capacity; low viscosity at process temperature",
+      "priority": 1,
+      "rules": [
+        {
+          "field": "V_Ratio",
+          "operator": ">",
+          "value": 1.2
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.95
+    },
+    {
+      "name": "NEUTRAL / FLUXED (V 1.0 - 1.2)",
+      "color": "#4CAF50",
+      "description": "Optimal balance for furnace refractory protection",
+      "priority": 2,
+      "rules": [
+        {
+          "field": "V_Ratio",
+          "operator": "between",
+          "min": 1.0,
+          "max": 1.2
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.90
+    },
+    {
+      "name": "ACIDIC SLAG (V 0.5 - 1.0)",
+      "color": "#FFC107",
+      "description": "Viscous slag; likely requires additional fluxing agents",
+      "priority": 3,
+      "rules": [
+        {
+          "field": "V_Ratio",
+          "operator": "between",
+          "min": 0.5,
+          "max": 1.0
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.85
+    },
+    {
+      "name": "HIGHLY SILICEOUS / GLASSY (V < 0.5)",
+      "color": "#F44336",
+      "description": "Extremely viscous; potential for furnace tapping issues",
+      "priority": 4,
+      "rules": [
+        {
+          "field": "V_Ratio",
+          "operator": "<",
+          "value": 0.5
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.80
+    },
+    {
+      "name": "DATA INCOMPLETE",
+      "color": "#9E9E9E",
+      "description": "Missing major oxide components for basicity calculation",
+      "priority": 999,
+      "rules": [],
+      "logic": "DEFAULT",
+      "confidence_score": 0.0
+    }
+  ],
+
+  "output_column_name": "Slag_Basicity_Class",
+  "add_confidence_column": true,
+  "confidence_column_name": "Auto_Confidence",
+  "flag_uncertain": true,
+  "uncertain_threshold": 0.75,
+  "flag_column_name": "Flag_For_Review"
+}

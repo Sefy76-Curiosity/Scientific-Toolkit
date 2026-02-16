@@ -1,0 +1,82 @@
+{
+  "scheme_name": "Silica‑Based Eruption Style Proxy",
+  "version": "1.1",
+  "author": "Sefy Levy",
+  "date_created": "2025-02-08",
+  "description": "First-order viscosity and eruption style estimate based on silica content",
+  "category": "software",
+  "icon": "🌋",
+  "reference": "Mysen, 1988 (NBO/T); general volcanology thresholds",
+  "field": "Volcanology",
+
+  "requires_fields": [
+    "SiO2_wt"
+  ],
+
+  "classifications": [
+    {
+      "name": "BASALTIC (SiO₂ < 52%) - EFFUSIVE",
+      "color": "green",
+      "rules": [
+        {
+          "field": "SiO2_wt",
+          "operator": "<",
+          "value": 52.0
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "INTERMEDIATE (52-63%) - MIXED STYLE",
+      "color": "goldenrod",
+      "rules": [
+        {
+          "field": "SiO2_wt",
+          "operator": "between",
+          "min": 52.0,
+          "max": 63.0
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "DACITIC (63-69%) - EXPLOSIVE TENDENCY",
+      "color": "orange",
+      "rules": [
+        {
+          "field": "SiO2_wt",
+          "operator": "between",
+          "min": 63.0,
+          "max": 69.0
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "RHYOLITIC (SiO₂ > 69%) - HIGHLY EXPLOSIVE",
+      "color": "red",
+      "rules": [
+        {
+          "field": "SiO2_wt",
+          "operator": ">",
+          "value": 69.0
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "INSUFFICIENT DATA",
+      "color": "gray",
+      "rules": [],
+      "logic": "DEFAULT",
+      "confidence_score": 0.0
+    }
+  ],
+
+  "output_column_name": "Eruption_Style",
+  "add_confidence_column": true
+}
