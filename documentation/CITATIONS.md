@@ -1,20 +1,47 @@
-# References and Citations
+# 📚 Citations & References
 
-This document provides academic citations for the classification systems, methods, and standards implemented in Scientific Toolkit v2.0.
+Scientific Toolkit implements published scientific methods. This document provides complete citations for all implemented classification schemes, normalization values, and analytical methods.
 
-**If you use any of these classification systems in your research, please cite both this toolkit AND the original papers listed below.**
+**If you use Scientific Toolkit in your research**, please cite both this software and the relevant original publications listed below.
 
 ---
 
-## Table of Contents
+## ⚠️ User Responsibility
 
-1. [Geochemistry & Petrology](#geochemistry--petrology)
-2. [Archaeology & Bioarchaeology](#archaeology--bioarchaeology)
-3. [Material Science](#material-science)
-4. [Environmental Science](#environmental-science)
-5. [Meteorites & Planetary Science](#meteorites--planetary-science)
-6. [Statistical Methods](#statistical-methods)
-7. [Software & Libraries](#software--libraries)
+**IMPORTANT: This software is provided "AS IS" without warranty.**
+
+While we implement published methods as accurately as possible:
+- **YOU are responsible for validating results** for your specific samples
+- **YOU must verify** the methods are appropriate for your data
+- **YOU should cross-check** critical results with other tools or methods
+- **YOU must understand** the limitations of each classification scheme
+
+Read the original publications before using any classification engine. Understand what the method does, its assumptions, and its limitations.
+
+**Report bugs and unexpected results:** https://gitlab.com/sefy76/scientific-toolkit/-/issues
+
+---
+
+## How to Cite This Software
+
+```
+Levy, S. (2026). Scientific Toolkit v2.0 [Computer software].
+Based on Basalt Provenance Triage Toolkit v10.2.
+GitLab: https://gitlab.com/sefy76/scientific-toolkit
+License: CC BY-NC-SA 4.0
+```
+
+**BibTeX:**
+```bibtex
+@software{levy2026scientific,
+  author = {Levy, Sefy},
+  title = {Scientific Toolkit v2.0},
+  year = {2026},
+  note = {Based on Basalt Provenance Triage Toolkit v10.2},
+  url = {https://gitlab.com/sefy76/scientific-toolkit},
+  license = {CC BY-NC-SA 4.0}
+}
+```
 
 ---
 
@@ -31,7 +58,7 @@ DOI: [10.1093/petrology/27.3.745](https://doi.org/10.1093/petrology/27.3.745)
 *A classification of igneous rocks and glossary of terms.*  
 Blackwell Scientific Publications, Oxford.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/tas_full_volcanic_classification.json`
 - `engines/more_classifications/total_alkali_vs_silica_(tas_polygons).json`
 
@@ -44,7 +71,7 @@ Blackwell Scientific Publications, Oxford.
 Canadian Journal of Earth Sciences, 8(5), 523-548.  
 DOI: [10.1139/e71-055](https://doi.org/10.1139/e71-055)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/afm_irvine–baragar_series.json`
 
 ---
@@ -56,7 +83,7 @@ DOI: [10.1139/e71-055](https://doi.org/10.1139/e71-055)
 Contributions to Mineralogy and Petrology, 58(1), 63-81.  
 DOI: [10.1007/BF00384745](https://doi.org/10.1007/BF00384745)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/K₂O–SiO₂_volcanic_series.json`
 
 ---
@@ -78,30 +105,30 @@ DOI: [10.1016/0012-821X(73)90129-5](https://doi.org/10.1016/0012-821X(73)90129-5
 Journal of Petrology, 25(4), 956-983.  
 DOI: [10.1093/petrology/25.4.956](https://doi.org/10.1093/petrology/25.4.956)
 
-**Used in:**
+**Implemented in:**
 - `engines/classification/pearce_mantle_array.json`
 
 ---
 
-### Rare Earth Element (REE) Patterns
-
-**McDonough, W. F., & Sun, S. S. (1995).**  
-*The composition of the Earth.*  
-Chemical Geology, 120(3-4), 223-253.  
-DOI: [10.1016/0009-2541(94)00140-4](https://doi.org/10.1016/0009-2541(94)00140-4)  
-*(Chondrite normalization values)*
-
-**Boynton, W. V. (1984).**  
-*Cosmochemistry of the rare earth elements: meteorite studies.*  
-In: Henderson, P. (Ed.), Rare Earth Element Geochemistry. Elsevier, pp. 63-114.
+### Rare Earth Element (REE) Normalization
 
 **Sun, S. S., & McDonough, W. F. (1989).**  
 *Chemical and isotopic systematics of oceanic basalts: implications for mantle composition and processes.*  
 Geological Society, London, Special Publications, 42(1), 313-345.  
 DOI: [10.1144/GSL.SP.1989.042.01.19](https://doi.org/10.1144/GSL.SP.1989.042.01.19)
 
-**Used in:**
+**McDonough, W. F., & Sun, S. S. (1995).**  
+*The composition of the Earth.*  
+Chemical Geology, 120(3-4), 223-253.  
+DOI: [10.1016/0009-2541(94)00140-4](https://doi.org/10.1016/0009-2541(94)00140-4)
+
+**Boynton, W. V. (1984).**  
+*Cosmochemistry of the rare earth elements: meteorite studies.*  
+In: Henderson, P. (Ed.), Rare Earth Element Geochemistry. Elsevier, pp. 63-114.
+
+**Implemented in:**
 - `engines/more_classifications/rare_earth_element.json`
+- REE normalization templates with chondrite values
 
 ---
 
@@ -112,7 +139,7 @@ DOI: [10.1144/GSL.SP.1989.042.01.19](https://doi.org/10.1144/GSL.SP.1989.042.01.
 Nature, 299(5885), 715-717.  
 DOI: [10.1038/299715a0](https://doi.org/10.1038/299715a0)
 
-**Used in:**
+**Implemented in:**
 - `engines/classification/chemical_index_alteration.json`
 
 ---
@@ -123,8 +150,9 @@ DOI: [10.1038/299715a0](https://doi.org/10.1038/299715a0)
 *A quantitative chemico-mineralogical classification and nomenclature of igneous rocks.*  
 Journal of Geology, 10(6), 555-690.
 
-**Used in:**
+**Implemented in:**
 - `engines/classification/normative_molar_proportions.json`
+- `plugins/software/advanced_normative_calculations.py`
 
 ---
 
@@ -147,7 +175,7 @@ DOI: [10.1006/jasc.1999.0537](https://doi.org/10.1006/jasc.1999.0537)
 Journal of Archaeological Science, 17(2), 187-196.  
 DOI: [10.1016/0305-4403(90)90058-D](https://doi.org/10.1016/0305-4403(90)90058-D)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/bone_diagenesis_apatite.json`
 - `engines/more_classifications/bone_collagen_qc.json`
 
@@ -174,7 +202,7 @@ DOI: [10.1016/0016-7037(84)90091-7](https://doi.org/10.1016/0016-7037(84)90091-7
 *Experimental evidence for the relationship of the carbon isotope ratios of whole diet and dietary protein to those of bone collagen and carbonate.*  
 In: Lambert, J. B., & Grupe, G. (Eds.), Prehistoric Human Bone. Springer, pp. 1-37.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/stable_isotope_diet.json`
 - `engines/more_classifications/bone_trophic_diet.json`
 
@@ -192,7 +220,7 @@ DOI: [10.1016/0305-4403(90)90058-D](https://doi.org/10.1016/0305-4403(90)90058-D
 Journal of Archaeological Science, 28(6), 633-642.  
 DOI: [10.1006/jasc.2000.0633](https://doi.org/10.1006/jasc.2000.0633)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/ftir_crystallinity_index.json`
 
 ---
@@ -210,7 +238,7 @@ In: Olin, J. S., & Franklin, A. D. (Eds.), Archaeological Ceramics. Smithsonian 
 Archaeometry, 50(2), 216-231.  
 DOI: [10.1111/j.1475-4754.2008.00391.x](https://doi.org/10.1111/j.1475-4754.2008.00391.x)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/ceramic_firing_temperature_proxies.json`
 
 ---
@@ -226,7 +254,7 @@ DOI: [10.1111/j.1468-0092.1985.tb00248.x](https://doi.org/10.1111/j.1468-0092.19
 *Byzantine and Early Islamic glassmaking in the Eastern Mediterranean: production and distribution of primary glass.*  
 In: Kordas, G. (Ed.), Hyalos-Vitrum-Glass. AIHV, Athens, pp. 167-174.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/glass_compositional_families.json`
 
 ---
@@ -237,7 +265,7 @@ In: Kordas, G. (Ed.), Hyalos-Vitrum-Glass. AIHV, Athens, pp. 167-174.
 *Physicochemical properties of molten slags and glasses.*  
 The Metals Society, London.
 
-**Used in:**
+**Implemented in:**
 - `engines/classification/slag_basicity_index.json`
 
 ---
@@ -258,7 +286,7 @@ USDA Handbook No. 18. U.S. Department of Agriculture, Washington, DC.
 *Soil Survey Manual.*  
 USDA Handbook No. 18. Government Printing Office, Washington, DC.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/usda_soil_texture_classification.json`
 - `engines/more_classifications/usda_soil_texture_triangle_(full).json`
 
@@ -274,7 +302,7 @@ GeoJournal, 2(3), 108-118.
 *Die Schwermetallbelastung der sedimente des Neckars und seiner Nebenflüsse: eine Bestandsaufnahme.*  
 Chemiker Zeitung, 105, 157-164.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/geoaccumulation_index_igeo.json`
 
 ---
@@ -285,7 +313,7 @@ Chemiker Zeitung, 105, 157-164.
 *Diagnosis and improvement of saline and alkali soils.*  
 USDA Agriculture Handbook No. 60. U.S. Department of Agriculture, Washington, DC.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/soil_salinity_classification_(ec).json`
 - `engines/more_classifications/soil_sodicity_(sar).json`
 
@@ -301,7 +329,7 @@ WHO Press, Geneva, Switzerland.
 *Chemistry for sanitary engineers* (2nd ed.).  
 McGraw-Hill, New York.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/water_hardness.json`
 
 ---
@@ -317,7 +345,7 @@ DOI: [10.1086/622910](https://doi.org/10.1086/622910)
 *Stratigraphy and sedimentation* (2nd ed.).  
 W. H. Freeman, San Francisco.
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/sediment_grain_Size.json`
 
 ---
@@ -335,7 +363,7 @@ In: Lauretta, D. S., & McSween, H. Y. (Eds.), Meteorites and the Early Solar Sys
 In: Davis, A. M. (Ed.), Treatise on Geochemistry (2nd ed.), Vol. 1. Elsevier, pp. 1-63.  
 DOI: [10.1016/B978-0-08-095975-7.00102-9](https://doi.org/10.1016/B978-0-08-095975-7.00102-9)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/chondrite_meteorite.json`
 
 ---
@@ -347,7 +375,7 @@ DOI: [10.1016/B978-0-08-095975-7.00102-9](https://doi.org/10.1016/B978-0-08-0959
 Geochimica et Cosmochimica Acta, 55(12), 3845-3867.  
 DOI: [10.1016/0016-7037(91)90078-J](https://doi.org/10.1016/0016-7037(91)90078-J)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/meteorite_shock_stage.json`
 
 ---
@@ -363,8 +391,21 @@ Meteoritics, 28(3), 460.
 Geochimica et Cosmochimica Acta, 71(9), 2361-2382.  
 DOI: [10.1016/j.gca.2007.02.008](https://doi.org/10.1016/j.gca.2007.02.008)
 
-**Used in:**
+**Implemented in:**
 - `engines/more_classifications/meteorite_weathering_grade.json`
+
+---
+
+## Carbonate Classification
+
+### Dunham Classification
+
+**Dunham, R. J. (1962).**  
+*Classification of carbonate rocks according to depositional texture.*  
+In: Ham, W. E. (Ed.), Classification of Carbonate Rocks—A Symposium. American Association of Petroleum Geologists Memoir 1, pp. 108-121.
+
+**Implemented in:**
+- `engines/more_classifications/dunham_carbonate.json`
 
 ---
 
@@ -377,7 +418,7 @@ DOI: [10.1016/j.gca.2007.02.008](https://doi.org/10.1016/j.gca.2007.02.008)
 Science, 183(4121), 198-200.  
 DOI: [10.1126/science.183.4121.198](https://doi.org/10.1126/science.183.4121.198)
 
-**Used in:**
+**Implemented in:**
 - `engines/classification/enrichment_factor_screening.json`
 
 ---
@@ -399,8 +440,8 @@ DOI: [10.1037/h0071325](https://doi.org/10.1037/h0071325)
 Springer Series in Statistics. Springer, New York.  
 DOI: [10.1007/b98835](https://doi.org/10.1007/b98835)
 
-**Used in:**
-- `plugins/software/pca_explorer.py`
+**Implemented in:**
+- `plugins/software/pca_lda_explorer.py`
 
 ---
 
@@ -456,74 +497,43 @@ DOI: [10.5281/zenodo.3946761](https://doi.org/10.5281/zenodo.3946761)
 
 ---
 
-## Carbonate Classification
+## Additional Acknowledgments
 
-### Dunham Classification
+Scientific Toolkit builds on decades of scientific method development by researchers worldwide. While we've listed the primary citations for implemented methods above, many classification schemes integrate insights from hundreds of additional publications.
 
-**Dunham, R. J. (1962).**  
-*Classification of carbonate rocks according to depositional texture.*  
-In: Ham, W. E. (Ed.), Classification of Carbonate Rocks—A Symposium. American Association of Petroleum Geologists Memoir 1, pp. 108-121.
+### Open Source Community
 
-**Used in:**
-- `engines/more_classifications/dunham_carbonate.json`
+This software depends on the Python scientific computing ecosystem, including NumPy, Pandas, Matplotlib, SciPy, Scikit-learn, and many other libraries maintained by volunteer developers worldwide.
 
----
+### Data Contributors
 
-## How to Cite This Toolkit
-
-When using Scientific Toolkit in your research, please cite:
-
-**Levy, S. (2026).**  
-*Scientific Toolkit v2.0* [Computer software].  
-Based on Basalt Provenance Triage Toolkit v10.2.  
-https://doi.org/10.5281/zenodo.18499129
-
-**BibTeX:**
-```bibtex
-@software{levy2026scientific,
-  author = {Levy, Sefy},
-  title = {Scientific Toolkit v2.0},
-  year = {2026},
-  note = {Based on Basalt Provenance Triage Toolkit v10.2},
-  url = {https://github.com/sefy-levy/scientific-toolkit},
-  doi = {10.5281/zenodo.18499129}
-}
-```
+Sample datasets and test cases have been contributed by researchers who generously shared their data to help validate these implementations.
 
 ---
 
-## Contributing Additional References
+## Reporting Citation Errors
 
-If you notice missing citations or can provide additional references for any classification system, please:
+If you notice:
+- Missing citations for implemented methods
+- Incorrect attributions
+- Updated references that should be included
 
-1. Open an issue on GitHub
-2. Provide full citation with DOI (if available)
-3. Specify which classification(s) it relates to
-
-We welcome contributions to improve the accuracy and completeness of this reference list!
-
----
-
-## Notes
-
-- **All references checked**: February 2026
-- **DOIs verified**: Where available
-- **Standards**: USDA, WHO, EPA standards referenced where applicable
-- **Open Access**: Many recent papers are open access
+Please open an issue on GitLab: https://gitlab.com/sefy76/scientific-toolkit/-/issues
 
 ---
 
-## Disclaimer
+## License Note
 
-While we have made every effort to cite original sources accurately, some classification systems have evolved through common usage in the scientific community. If you use a specific classification in a publication, we recommend:
+While Scientific Toolkit is licensed under CC BY-NC-SA 4.0, the scientific methods implemented are from published literature as cited above. Users must cite the original publications when using specific classification schemes in research, not just this software.
 
-1. Citing this toolkit for the implementation
-2. Citing the original paper(s) listed above for the method
-3. Verifying the reference is appropriate for your specific application
+**Example citation in a paper:**
+
+> "Samples were classified using the TAS diagram (Le Bas et al., 1986) as implemented in Scientific Toolkit v2.0 (Levy, 2026)."
+
+This properly credits both the original method developers and the software implementation.
 
 ---
 
-**Last Updated**: February 2026  
-**Maintainer**: Sefy Levy (sefy76@gmail.com)  
-
-**Contributions welcome!** If you have corrections or additions, please submit an issue or pull request on GitHub.
+<p align="center">
+<i>Standing on the shoulders of giants</i>
+</p>
