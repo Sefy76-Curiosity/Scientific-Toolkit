@@ -2,7 +2,7 @@
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/sefy-levy/scientific-toolkit)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://gitlab.com/sefy76/scientific-toolkit.git)
 
 > **The only free, integrated platform combining geochemistry, archaeology, statistics, GIS, hardware, and AI in one tool.**
 
@@ -174,7 +174,7 @@ Perfect for:
 
 1. **Clone the repository**
 ```bash
-git clone https://github.com/sefy-levy/scientific-toolkit.git
+git clone https://gitlab.com/sefy76/scientific-toolkit.git.git
 cd scientific-toolkit
 ```
 
@@ -592,7 +592,7 @@ If you use Scientific Toolkit in your research, please cite:
   title = {Scientific Toolkit v2.0},
   year = {2026},
   note = {Based on Basalt Provenance Triage Toolkit v10.2},
-  url = {https://github.com/sefy-levy/scientific-toolkit},
+  url = {https://gitlab.com/sefy76/scientific-toolkit.git},
   doi = {10.5281/zenodo.18499129}
 }
 ```
@@ -653,8 +653,8 @@ Gemini • Copilot • ChatGPT • Claude • DeepSeek • Mistral • Grok
 ### Get Help
 - 📚 Read the [User Guide](docs/USER_GUIDE.md)
 - ❓ Check [Troubleshooting](docs/TROUBLESHOOTING.md)
-- 🐛 Report bugs via [GitHub Issues](https://github.com/sefy-levy/scientific-toolkit/issues)
-- 💬 Join discussions on [GitHub Discussions](https://github.com/sefy-levy/scientific-toolkit/discussions)
+- 🐛 Report bugs via [GitHub Issues](https://gitlab.com/sefy76/scientific-toolkit.git/issues)
+- 💬 Join discussions on [GitHub Discussions](https://gitlab.com/sefy76/scientific-toolkit.git/discussions)
 
 ### Contact
 - **Email**: sefy76@gmail.com
