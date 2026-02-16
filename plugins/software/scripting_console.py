@@ -16,7 +16,7 @@ FEATURES:
 PLUGIN_INFO = {
     "category": "software",
     "id": "scripting_console",
-    "name": "🐍 Python Console",
+    "name": "Python Console",
     "description": "Interactive Python console, script editor, batch processing",
     "icon": "🐍",
     "version": "1.0.0",

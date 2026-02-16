@@ -43,6 +43,7 @@
   "uncertainty_propagation": true,
   "virtual_microscopy_pro": true,
   "zooarchaeology_analytics_suite": true,
+  "scripting_console": true,
   "elemental_geochemistry_unified_suite": true,
   "mineralogy_unified_suite": true,
   "physical_properties_unified_suite": true,
