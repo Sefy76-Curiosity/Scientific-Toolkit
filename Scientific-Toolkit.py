@@ -507,13 +507,14 @@ class ScientificToolkit:
 
     def _rebuild_advanced_menu(self):
         """Rebuild the Advanced menu with categorized submenus"""
-        # Clear existing items
+        # Clear existing items completely
         self.advanced_menu.delete(0, tk.END)
 
         if not self._loaded_plugin_info:
             self.advanced_menu.add_command(label="No plugins loaded", state=tk.DISABLED)
             return
 
+        # Group plugins by category
         plugins_by_category = defaultdict(list)
 
         for plugin_id, plugin_info in self._loaded_plugin_info.items():
@@ -525,18 +526,20 @@ class ScientificToolkit:
                 'id': plugin_id
             })
 
+        # Sort categories
         sorted_categories = sorted(
             plugins_by_category.keys(),
             key=lambda x: x.split(' ', 1)[-1] if ' ' in x else x
         )
 
+        # Add each category as a submenu
         for category in sorted_categories:
             if not plugins_by_category[category]:
                 continue
 
             submenu = tk.Menu(self.advanced_menu, tearoff=0)
-            self.advanced_menu.add_cascade(label=category, menu=submenu)
 
+            # Sort plugins within category by name
             sorted_plugins = sorted(
                 plugins_by_category[category],
                 key=lambda x: x['name'].lower()
@@ -552,42 +555,15 @@ class ScientificToolkit:
                     command=plugin['command']
                 )
 
-        if sorted_categories:
-            self.advanced_menu.add_separator()
-            self.advanced_menu.add_command(
-                label="🔄 Refresh Categories",
-                command=self._rebuild_advanced_menu
-            )
-
-        for category in sorted_categories:
-            if not plugins_by_category[category]:
-                continue
-
-            submenu = tk.Menu(self.advanced_menu, tearoff=0)
             self.advanced_menu.add_cascade(label=category, menu=submenu)
 
-            sorted_plugins = sorted(
-                plugins_by_category[category],
-                key=lambda x: x['name'].lower()
-            )
-
-            for plugin in sorted_plugins:
-                label = plugin['name']
-                if plugin['icon']:
-                    label = f"{plugin['icon']} {label}"
-
-                submenu.add_command(
-                    label=label,
-                    command=plugin['command']
-                )
-
+        # Add separator and refresh option if we have categories
         if sorted_categories:
             self.advanced_menu.add_separator()
             self.advanced_menu.add_command(
                 label="🔄 Refresh Categories",
                 command=self._rebuild_advanced_menu
             )
-
     def _load_initial_engines(self):
         engines = self.engine_manager.get_available_engines()
         if 'classification' in engines:
@@ -1208,17 +1184,22 @@ class ScientificToolkit:
         self.sel_label.config(text=f"Selected: {count}")
 
     def _refresh_engine_menu(self):
+        """Refresh the engine menu without duplicating items"""
+        # Clear existing items
         self.engine_menu.delete(0, tk.END)
+
         engines = self.engine_manager.get_available_engines()
         if not engines:
             self.engine_menu.add_command(label="No engines found", state="disabled")
             return
+
         for engine_name in sorted(engines):
             is_current = (engine_name == self.current_engine_name)
             self.engine_menu.add_command(
                 label=f"{'✓ ' if is_current else '  '}{engine_name.capitalize()} Engine",
                 command=lambda e=engine_name: self._switch_engine(e)
             )
+
         self.engine_menu.add_separator()
         self.engine_menu.add_command(label="⟲ Refresh", command=self._refresh_engine_menu)
 
@@ -1346,25 +1327,35 @@ class ScientificToolkit:
         if self.plot_plugin_types:
             self.center.update_plot_types(self.plot_plugin_types)
 
-        if software_loaded and self._loaded_plugin_info:
+        # ============ FIXED MENU ADDITION LOGIC ============
+        # Check if Advanced menu already exists in menu bar
+        advanced_exists = False
+        help_exists = False
+
+        try:
+            # Get all menu labels
+            for i in range(self.menu_bar.index("end") + 1):
+                try:
+                    label = self.menu_bar.entrycget(i, "label")
+                    if label == "Advanced":
+                        advanced_exists = True
+                    elif label == "Help":
+                        help_exists = True
+                except:
+                    pass
+        except:
+            pass
+
+        # Add Advanced menu if there are plugins and it doesn't exist yet
+        if software_loaded and self._loaded_plugin_info and not advanced_exists:
             # Clear any existing items and rebuild
             self.advanced_menu.delete(0, tk.END)
             self._rebuild_advanced_menu()
-            # Add to menu bar if not already there
-            try:
-                # Check if already added
-                menu_names = [self.menu_bar.entrycget(i, "label") for i in range(self.menu_bar.index("end")+1)]
-                if "Advanced" not in menu_names:
-                    self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
-            except:
-                self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
+            # Add to menu bar
+            self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
 
-        # Add Help menu if not already there
-        try:
-            menu_names = [self.menu_bar.entrycget(i, "label") for i in range(self.menu_bar.index("end")+1)]
-            if "Help" not in menu_names:
-                self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
-        except:
+        # Add Help menu if it doesn't exist yet
+        if not help_exists:
             self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
 
     def _add_to_advanced_menu(self, info, plugin_instance):

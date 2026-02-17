@@ -393,6 +393,26 @@ class CenterPanel:
             "SiO2_wt", "TiO2_wt", "Al2O3_wt", "Fe2O3_T_wt",  # Major oxides
         ]
 
+        # ============ ALL CLASSIFICATION COLUMNS ============
+        # These need to be visible in the table!
+        classification_columns = [
+            # Primary classification columns
+            "Auto_Classification", "TAS_Classification", "Weathering_State",
+            "Enrichment_Status", "Planetary_Analog", "Provenance_Fingerprint",
+            "CIPW_Category", "Anomaly_Status", "Eruption_Style",
+            "Slag_Basicity_Class", "Magmatic_Series", "Collagen_Status",
+            "Apatite_Classification", "Trophic_Level", "Estimated_Firing_Temp",
+            "Chondrite_Class", "Carbonate_Type", "Bone_Preservation_Status",
+            "Pollution_Grade_Igeo", "Glass_Family_Type", "Shock_Stage",
+            "Weathering_Grade", "Exploration_Priority", "REE_Pattern_Type",
+            "Wentworth_Class", "Salinity_Class", "Sodicity_Class",
+            "USDA_Texture_Class", "Full_USDA_Class", "Hardness_Level",
+            "Dietary_Group", "IUGS_Volcanic_Class", "TAS_Magmatic_Series",
+
+            # Metadata columns
+            "Auto_Confidence", "Flag_For_Review", "Display_Color"
+        ]
+
         # Build final column order
         final_cols = ["☐"]  # Checkbox first
 
@@ -403,6 +423,11 @@ class CenterPanel:
 
         # Add early metadata that exist and aren't already added
         for col in early_metadata:
+            if col in all_columns and col not in final_cols:
+                final_cols.append(col)
+
+        # Add classification columns that exist (these are important!)
+        for col in classification_columns:
             if col in all_columns and col not in final_cols:
                 final_cols.append(col)
 
@@ -431,6 +456,12 @@ class CenterPanel:
                         self.tree.column(col, width=150, anchor=tk.W, minwidth=100)
                     elif col in priority_order[2:]:  # Other priority
                         self.tree.column(col, width=120, anchor=tk.W, minwidth=80)
+                    elif col in classification_columns:  # Classification columns
+                        self.tree.column(col, width=130, anchor=tk.W, minwidth=100)
+                    elif col in ["Auto_Confidence"]:  # Confidence column
+                        self.tree.column(col, width=70, anchor=tk.CENTER, minwidth=50)
+                    elif col in ["Flag_For_Review"]:  # Flag column
+                        self.tree.column(col, width=50, anchor=tk.CENTER, minwidth=40)
                     else:
                         self.tree.column(col, width=100, anchor=tk.CENTER, minwidth=60)
 
@@ -458,12 +489,22 @@ class CenterPanel:
                         else:
                             values.append(f"{val:.2f}")
                     else:
-                        values.append(str(val))
+                        # For classification names, don't truncate
+                        if col in classification_columns and len(str(val)) > 30:
+                            values.append(str(val)[:27] + "...")
+                        else:
+                            values.append(str(val))
 
             item_id = self.tree.insert("", tk.END, values=tuple(values))
 
             # Apply color tag if classification exists
-            tag = sample.get('Auto_Classification', 'UNCLASSIFIED')
+            # Try to get the most relevant classification for coloring
+            tag = "UNCLASSIFIED"
+            for class_col in ["Auto_Classification", "TAS_Classification", "Weathering_State"]:
+                if class_col in sample and sample[class_col] and sample[class_col] != "UNCLASSIFIED":
+                    tag = sample[class_col]
+                    break
+
             self.tree.item(item_id, tags=(tag,))
 
         # Auto-size columns
@@ -801,6 +842,9 @@ class CenterPanel:
         sample = self.app.data_hub.get_all()[sample_idx]
 
         menu = tk.Menu(self.tree, tearoff=0)
+        # ADD THIS LINE 👇
+        menu.add_command(label="🔍 Classify This Sample",
+                        command=lambda: self._classify_selected_sample(sample_idx))
         menu.add_command(label="Edit Cell",
                         command=lambda: self._edit_selected_cell(event, item, sample_idx))
         menu.add_separator()
@@ -813,6 +857,142 @@ class CenterPanel:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
+
+    def _classify_selected_sample(self, sample_idx):
+        """Classify a single selected sample"""
+        print(f"\n🔍 CLASSIFY SELECTED SAMPLE - Index: {sample_idx}")
+
+        samples = self.app.data_hub.get_all()
+        if sample_idx >= len(samples):
+            print(f"❌ Sample index {sample_idx} out of range (max: {len(samples)-1})")
+            return
+
+        sample = samples[sample_idx]
+        print(f"📋 Sample ID: {sample.get('Sample_ID', 'Unknown')}")
+
+        # Get current classification scheme from right panel
+        if hasattr(self.app, 'right') and hasattr(self.app.right, 'scheme_var'):
+            display_name = self.app.right.scheme_var.get()
+            print(f"🎯 Selected scheme display name: '{display_name}'")
+
+            if not display_name:
+                messagebox.showinfo("No Scheme", "Please select a classification scheme first")
+                return
+
+            # Find scheme ID
+            scheme_id = None
+            if hasattr(self.app.right, 'schemes'):
+                print("🔍 Checking right panel schemes:")
+                for sid, info in self.app.right.schemes.items():
+                    print(f"   {sid} -> {info.get('name', '')}")
+                    if info.get('name') == display_name or info.get('scheme_name') == display_name:
+                        scheme_id = sid
+                        print(f"✓ Found in right panel: {scheme_id}")
+                        break
+
+            if not scheme_id and self.app.classification_engine:
+                print("🔍 Checking engine schemes directly:")
+                for sid, scheme in self.app.classification_engine.schemes.items():
+                    print(f"   {sid} -> {scheme.get('scheme_name', '')}")
+                    if scheme.get('scheme_name') == display_name:
+                        scheme_id = sid
+                        print(f"✓ Found in engine: {scheme_id}")
+                        break
+
+            if not scheme_id:
+                import re
+                clean_name = re.sub(r'[✅🔬🏛🌍🪐🏺💎⚒🌋🎯]', '', display_name).strip()
+                print(f"🔍 Trying clean name: '{clean_name}'")
+
+                if self.app.classification_engine:
+                    for sid, scheme in self.app.classification_engine.schemes.items():
+                        scheme_clean = re.sub(r'[✅🔬🏛🌍🪐🏺💎⚒🌋🎯]', '', scheme.get('scheme_name', '')).strip()
+                        if scheme_clean == clean_name:
+                            scheme_id = sid
+                            print(f"✓ Found via clean name: {scheme_id}")
+                            break
+
+            if not scheme_id:
+                print(f"❌ Could not find scheme ID for '{display_name}'")
+                messagebox.showerror("Error", f"Could not find scheme ID for '{display_name}'")
+                return
+
+            if self.app.classification_engine:
+                try:
+                    print(f"🚀 Running classification with scheme: {scheme_id}")
+
+                    # Run classification
+                    result, confidence, color = self.app.classification_engine.classify_sample(sample, scheme_id)
+                    print(f"✅ Classification result: {result}")
+                    print(f"   Confidence: {confidence}")
+                    print(f"   Color: {color}")
+
+                    # ============ FIX: SAVE THE RESULT ============
+                    # Get scheme info to know which column to update
+                    scheme_info = self.app.classification_engine.get_scheme_info(scheme_id)
+                    output_column = scheme_info.get('output_column', 'Auto_Classification')
+                    confidence_column = scheme_info.get('confidence_column_name', 'Auto_Confidence')
+                    flag_column = scheme_info.get('flag_column_name', 'Flag_For_Review')
+
+                    print(f"📌 Output column: {output_column}")
+                    print(f"📌 Confidence column: {confidence_column}")
+
+                    # Create updates dictionary
+                    updates = {
+                        output_column: result,
+                        confidence_column: confidence,
+                        'Display_Color': color
+                    }
+
+                    print(f"📝 Updates to apply: {updates}")
+
+                    # Add flag if scheme uses it
+                    if scheme_info.get('flag_uncertain', False):
+                        uncertain_threshold = scheme_info.get('uncertain_threshold', 0.7)
+                        updates[flag_column] = (confidence < uncertain_threshold)
+                        print(f"🚩 Flag set to: {updates[flag_column]}")
+
+                    # Also add any computed ratios that might be useful
+                    ratio_keys = ['Zr_Nb_Ratio', 'Cr_Ni_Ratio', 'Ba_Rb_Ratio',
+                                'Ti_V_Ratio', 'Nb_Yb_Ratio', 'Th_Yb_Ratio',
+                                'Fe_Mn_Ratio', 'CIA_Value', 'V_Ratio',
+                                'Total_Alkali', 'Mg_Number', 'ACNK']
+
+                    for key in ratio_keys:
+                        if key in sample and sample[key] is not None:
+                            updates[key] = sample[key]
+                            print(f"📊 Adding computed ratio: {key} = {sample[key]}")
+
+                    # Update the sample in DataHub
+                    print(f"💾 Updating DataHub row {sample_idx}")
+                    self.app.data_hub.update_row(sample_idx, updates)
+
+                    # Force a refresh of the table to show the new classification
+                    print(f"🔄 Refreshing table...")
+                    self._refresh()
+
+                    # Also update the HUD in right panel
+                    if hasattr(self.app, 'right') and hasattr(self.app.right, '_update_hud'):
+                        print(f"🔄 Updating HUD...")
+                        self.app.right._update_hud()
+
+                    # Show result popup
+                    print(f"📊 Showing result popup...")
+                    self._show_classification_result(result, confidence, color, sample)
+
+                    # Show success in status bar
+                    self.set_status(f"✅ Classified as: {result}", "success")
+
+                    print(f"✅ Classification complete!")
+
+                except Exception as e:
+                    print(f"❌ Classification error: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    messagebox.showerror("Error", f"Classification failed: {e}")
+            else:
+                print(f"❌ Classification engine not available")
+                messagebox.showerror("Error", "Classification engine not available")
 
     def _edit_selected_cell(self, event, item, sample_idx):
         column = self.tree.identify_column(event.x)
@@ -827,6 +1007,67 @@ class CenterPanel:
         if col_idx < len(values):
             current = values[col_idx]
             self._create_edit_popup(event, item, col_name, current, sample_idx)
+
+    def _show_classification_result(self, result, confidence, color, sample):
+        """Show classification result in a popup"""
+        win = tk.Toplevel(self.app.root)
+        win.title("Classification Result")
+        win.geometry("500x400")
+        win.transient(self.app.root)
+
+        main = ttk.Frame(win, padding=15)
+        main.pack(fill=tk.BOTH, expand=True)
+
+        # Sample ID
+        sample_id = sample.get('Sample_ID', 'Unknown')
+        ttk.Label(main, text=f"Sample: {sample_id}",
+                font=("Arial", 12, "bold")).pack(pady=(0, 10))
+
+        # Result with color
+        result_frame = tk.Frame(main, bg=color, height=40, relief=tk.RAISED, bd=1)
+        result_frame.pack(fill=tk.X, pady=10)
+        result_frame.pack_propagate(False)
+
+        tk.Label(result_frame, text=result, bg=color,
+                font=("Arial", 14, "bold")).pack(expand=True)
+
+        # Confidence
+        conf_text = f"{confidence:.1%}" if isinstance(confidence, (int, float)) else str(confidence)
+        ttk.Label(main, text=f"Confidence: {conf_text}").pack(pady=5)
+
+        # Sample values
+        values_frame = ttk.LabelFrame(main, text="Sample Values", padding=10)
+        values_frame.pack(fill=tk.BOTH, expand=True, pady=10)
+
+        # Create text widget with scrollbar
+        text_frame = ttk.Frame(values_frame)
+        text_frame.pack(fill=tk.BOTH, expand=True)
+
+        text_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Courier", 9), height=10)
+        scrollbar = ttk.Scrollbar(text_frame, command=text_widget.yview)
+        text_widget.configure(yscrollcommand=scrollbar.set)
+
+        text_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Add values
+        for key, value in sample.items():
+            if key not in ['Sample_ID', 'Notes'] and value not in [None, '', 'None']:
+                if isinstance(value, float):
+                    text_widget.insert(tk.END, f"{key}: {value:.2f}\n")
+                else:
+                    text_widget.insert(tk.END, f"{key}: {value}\n")
+
+        text_widget.config(state=tk.DISABLED)
+
+        # Close button
+        ttk.Button(main, text="Close", command=win.destroy).pack(pady=10)
+
+        # Center window
+        win.update_idletasks()
+        x = (win.winfo_screenwidth() // 2) - (win.winfo_width() // 2)
+        y = (win.winfo_screenheight() // 2) - (win.winfo_height() // 2)
+        win.geometry(f"+{x}+{y}")
 
     def _create_edit_popup(self, event, item, col_name, current_value, sample_idx):
         x, y, width, height = self.tree.bbox(item, column=col_name)

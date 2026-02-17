@@ -118,26 +118,36 @@ def register_plugin(main_app):
     """
     plugin = DemoDataGeneratorPlugin(main_app)
 
-    # Add to Tools menu if it exists
-    if hasattr(main_app, 'tools_menu') and main_app.tools_menu:
-        main_app.tools_menu.add_command(
-            label=f"{PLUGIN_INFO['icon']} Generate Demo Data",
-            command=plugin.show
-        )
-    # Alternative: if the menu is accessed via menubar
-    elif hasattr(main_app, 'menubar'):
-        # Check if Tools menu exists, create if it doesn't
-        tools_menu = None
-        for i, menu in enumerate(main_app.menubar.winfo_children()):
-            if isinstance(menu, tk.Menu) and hasattr(menu, 'entrycget'):
-                # Try to find existing Tools menu
-                pass
+    # Use the main app's _added_plugins set to track menu items
+    menu_item_id = f"{PLUGIN_INFO['id']}_menu_item"
 
-        # Or simply add to an existing menu (like File or Edit)
-        if hasattr(main_app, 'file_menu'):
-            main_app.file_menu.add_command(
+    if menu_item_id not in main_app._added_plugins:
+        # Add to Tools menu if it exists
+        if hasattr(main_app, 'tools_menu') and main_app.tools_menu:
+            main_app.tools_menu.add_command(
                 label=f"{PLUGIN_INFO['icon']} Generate Demo Data",
                 command=plugin.show
             )
+            main_app._added_plugins.add(menu_item_id)
+            print(f"✅ Added {PLUGIN_INFO['name']} to Tools menu")
+        # Alternative: if the menu is accessed via menubar
+        elif hasattr(main_app, 'menubar'):
+            # Check if Tools menu exists, create if it doesn't
+            tools_menu = None
+            for i, menu in enumerate(main_app.menubar.winfo_children()):
+                if isinstance(menu, tk.Menu) and hasattr(menu, 'entrycget'):
+                    # Try to find existing Tools menu
+                    pass
+
+            # Or simply add to an existing menu (like File or Edit)
+            if hasattr(main_app, 'file_menu'):
+                main_app.file_menu.add_command(
+                    label=f"{PLUGIN_INFO['icon']} Generate Demo Data",
+                    command=plugin.show
+                )
+                main_app._added_plugins.add(menu_item_id)
+                print(f"✅ Added {PLUGIN_INFO['name']} to File menu")
+    else:
+        print(f"ℹ️ {PLUGIN_INFO['name']} already added to menu, skipping")
 
     return plugin

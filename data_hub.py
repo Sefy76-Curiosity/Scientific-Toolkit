@@ -61,15 +61,26 @@ class DataHub:
         self._notify('samples_updated')
 
     def update_row(self, index, updates):
-        if 0 <= index < len(self.samples):
-            current = self.samples[index]
-            for key, value in updates.items():
-                if key in current:
-                    current[key] = value
-                else:
-                    print(f"⚠️ Ignoring new column '{key}'")
+        """Update a row with new values, adding new columns if needed"""
+        if 0 <= index < len(self.samples):  # ← FIX: use self.samples, not self.data
+            # Add any new columns to the master column list
+            for key in updates.keys():
+                if key not in self.columns:
+                    self.columns.add(key)  # ← FIX: columns is a set, use .add() not .append()
+                    print(f"📝 Added new column: {key}")
+
+            # Update the row
+            self.samples[index].update(updates)  # ← FIX: use self.samples, not self.data
+
+            # Mark as unsaved
             self.mark_unsaved()
-            self._notify('row_updated', index)
+
+            # Notify observers
+            self._notify('update', index)  # ← FIX: use _notify, not notify_observers
+
+            print(f"✅ Updated row {index} with: {list(updates.keys())}")
+        else:
+            print(f"❌ Index {index} out of range (max: {len(self.samples)-1})")
 
     def delete_rows(self, indices):
         for idx in sorted(indices, reverse=True):
