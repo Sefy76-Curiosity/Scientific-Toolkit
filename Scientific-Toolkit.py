@@ -1235,6 +1235,7 @@ class ScientificToolkit:
         else:
             self.enabled_plugins = {}
 
+        # Hardware plugins (unchanged)
         hw_dir = Path("plugins/hardware")
         if hw_dir.exists():
             for py_file in hw_dir.glob("*.py"):
@@ -1269,6 +1270,7 @@ class ScientificToolkit:
                 except Exception as e:
                     print(f"❌ Failed to load {py_file.name}: {e}")
 
+        # Software / add‑ons (unchanged)
         software_dirs = [Path("plugins/software"), Path("plugins/add-ons")]
         software_loaded = False
 
@@ -1311,9 +1313,9 @@ class ScientificToolkit:
                             plugin_id_lower = plugin_id.lower()
                             plugin_desc = info.get('description', '').lower()
                             ai_keywords = ['ai', 'assistant', 'chat', 'gemini', 'claude',
-                                         'grok', 'deepseek', 'ollama', 'copilot', 'chatgpt']
+                                        'grok', 'deepseek', 'ollama', 'copilot', 'chatgpt']
                             is_ai = any(kw in plugin_name or kw in plugin_id_lower or kw in plugin_desc
-                                      for kw in ai_keywords)
+                                    for kw in ai_keywords)
                             if is_ai and hasattr(plugin_instance, 'query'):
                                 if hasattr(self.center, 'add_ai_plugin'):
                                     self.center.add_ai_plugin(
@@ -1327,32 +1329,46 @@ class ScientificToolkit:
         if self.plot_plugin_types:
             self.center.update_plot_types(self.plot_plugin_types)
 
-        # ============ FIXED MENU ADDITION LOGIC ============
-        # Check if Advanced menu already exists in menu bar
+        # ============ FIXED MENU ORDER ============
+        # Determine indices of existing menus
+        tools_index = None
+        help_index = None
         advanced_exists = False
         help_exists = False
 
         try:
-            # Get all menu labels
             for i in range(self.menu_bar.index("end") + 1):
                 try:
                     label = self.menu_bar.entrycget(i, "label")
-                    if label == "Advanced":
-                        advanced_exists = True
+                    if label == "Tools":
+                        tools_index = i
                     elif label == "Help":
                         help_exists = True
+                        help_index = i
+                    elif label == "Advanced":
+                        advanced_exists = True
                 except:
                     pass
         except:
             pass
 
-        # Add Advanced menu if there are plugins and it doesn't exist yet
-        if software_loaded and self._loaded_plugin_info and not advanced_exists:
-            # Clear any existing items and rebuild
+        # Rebuild Advanced menu if there are plugins
+        if software_loaded and self._loaded_plugin_info:
             self.advanced_menu.delete(0, tk.END)
             self._rebuild_advanced_menu()
-            # Add to menu bar
-            self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
+
+            if not advanced_exists:
+                # Insert after Tools (preferred) or before Help, or append
+                if tools_index is not None:
+                    self.menu_bar.insert_cascade(tools_index + 1, label="Advanced", menu=self.advanced_menu)
+                elif help_exists:
+                    self.menu_bar.insert_cascade(help_index, label="Advanced", menu=self.advanced_menu)
+                else:
+                    self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
+        else:
+            # No plugins – optionally keep Advanced (if it exists) or do nothing
+            # We keep it to preserve position (commented deletion)
+            pass
 
         # Add Help menu if it doesn't exist yet
         if not help_exists:
