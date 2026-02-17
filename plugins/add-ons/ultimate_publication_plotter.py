@@ -9,9 +9,10 @@ Version: 4.1 (February 16, 2026) - PRODUCTION GRADE
 
 PLUGIN_INFO = {
     'id': 'ultimate_publication_plotter',
-    'name': 'Ultimate Publication Plotter v4.1',
+    'name': 'Ultimate Publication Plotter',
     'category': 'add-ons',
     'icon': '🏆🪨📊',
+    'version': '4.1',
     'requires': ['matplotlib', 'scipy', 'pillow', 'pandas', 'openpyxl', 'pyrolite'],
     'optional': ['mplcursors', 'sklearn', 'compositional'],
     'description': 'IUGS-IMA + Pyrolite + CIPW + 3D Ternary + CoDA + Live Preview'

@@ -25,6 +25,7 @@ PLUGIN_INFO = {
     'name': 'Seaborn Statistical Plotter',
     'category': 'add-on',
     'icon': '📈',
+    'version': '2.0',
     'requires': ['seaborn', 'matplotlib'],
     'description': 'Beautiful statistical plots with seaborn',
     'exclusive_group': 'plotter'

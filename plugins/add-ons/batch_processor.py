@@ -16,6 +16,7 @@ PLUGIN_INFO = {
     'name': 'Batch Processor',
     'category': 'add-on',
     'icon': '📁',
+    'version': '2.0',
     'requires': [],
     'description': 'Process multiple CSV files in a directory at once'
 }

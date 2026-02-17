@@ -28,6 +28,7 @@ PLUGIN_INFO = {
     'name': 'Missing Data Visualizer',
     'category': 'add-on',
     'icon': '🔍',
+    'version': '2.0',
     'requires': ['missingno', 'matplotlib', 'pandas', 'numpy'],
     'description': 'Visualize missing data patterns and data quality',
     'exclusive_group': 'plotter'
