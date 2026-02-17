@@ -10,6 +10,7 @@ PLUGIN_INFO = {
     'name': 'Museum Database Pro',
     'category': 'software',
     'icon': '🏛️',
+    "version": "2.0.0",
     'requires': ['requests', 'bs4'],
     'description': 'Import artifacts from 15+ museums - Europeana default, pagination support'
 }
