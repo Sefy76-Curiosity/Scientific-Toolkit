@@ -4,7 +4,7 @@ Scientific Toolkit v2.0 - WITH WORKING SPLASH SCREEN AND FIXED DELETE METHOD
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import importlib.util
 import sys
 import json
@@ -12,11 +12,85 @@ import webbrowser
 import csv
 from pathlib import Path
 from collections import defaultdict
+from datetime import datetime
 
 from data_hub import DataHub
 from ui.left_panel import LeftPanel
 from ui.center_panel import CenterPanel
 from ui.right_panel import RightPanel
+
+# Enhanced features (organized in features/ folder)
+from features.tooltip_manager import ToolTipManager
+from features.recent_files_manager import RecentFilesManager
+from features.macro_recorder import MacroRecorder, MacroManagerDialog
+from features.project_manager import ProjectManager
+from features.script_exporter import ScriptExporter
+from features.auto_save import AutoSaveManager
+from features.settings_manager import SettingsManager, SettingsDialog
+
+
+# ============ FIX POPUP WINDOWS ============
+# We'll store the root reference later
+_messagebox_root = None
+
+def set_messagebox_parent(root_window):
+    """Call this after creating the root window"""
+    global _messagebox_root
+    _messagebox_root = root_window
+
+# Store original functions
+original_showinfo = messagebox.showinfo
+original_showwarning = messagebox.showwarning
+original_showerror = messagebox.showerror
+original_askyesno = messagebox.askyesno
+original_askokcancel = messagebox.askokcancel
+original_askretrycancel = messagebox.askretrycancel
+original_askyesnocancel = messagebox.askyesnocancel
+
+def patched_showinfo(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_showinfo(title, message, **kwargs)
+
+def patched_showwarning(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_showwarning(title, message, **kwargs)
+
+def patched_showerror(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_showerror(title, message, **kwargs)
+
+def patched_askyesno(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_askyesno(title, message, **kwargs)
+
+def patched_askokcancel(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_askokcancel(title, message, **kwargs)
+
+def patched_askretrycancel(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_askretrycancel(title, message, **kwargs)
+
+def patched_askyesnocancel(title, message, **kwargs):
+    if 'parent' not in kwargs and _messagebox_root:
+        kwargs['parent'] = _messagebox_root
+    return original_askyesnocancel(title, message, **kwargs)
+
+# Apply patches
+messagebox.showinfo = patched_showinfo
+messagebox.showwarning = patched_showwarning
+messagebox.showerror = patched_showerror
+messagebox.askyesno = patched_askyesno
+messagebox.askokcancel = patched_askokcancel
+messagebox.askretrycancel = patched_askretrycancel
+messagebox.askyesnocancel = patched_askyesnocancel
+# ===========================================
 
 
 # ============ SPLASH SCREEN ============
@@ -189,9 +263,41 @@ class ScientificToolkit:
         self.data_hub = DataHub()
         self.samples = self.data_hub.get_all()
         self.menu_bar = None
-        self.advanced_menu = None
+        self.advanced_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.current_engine_name = 'classification'
         self.current_engine = None
+
+        # ============ SETTINGS MANAGER (MUST LOAD FIRST) ============
+        self.settings = SettingsManager(self)
+
+        # ============ ENHANCED FEATURES (RESPECT SETTINGS) ============
+        self.tooltip_manager = ToolTipManager()
+
+        # Recent Files - with settings
+        max_recent = self.settings.get('recent_files', 'max_files')
+        self.recent_files = RecentFilesManager(max_recent=max_recent)
+
+        # Macro Recorder - with settings
+        if self.settings.get('macro_recorder', 'enabled'):
+            self.macro_recorder = MacroRecorder(self)
+        else:
+            self.macro_recorder = None
+
+        # Project Manager - always enabled but with settings
+        self.project_manager = ProjectManager(self)
+
+        # Script Exporter - with settings
+        if self.settings.get('script_exporter', 'enabled'):
+            self.script_exporter = ScriptExporter(self)
+        else:
+            self.script_exporter = None
+
+        # Auto-Save - with settings
+        if self.settings.get('auto_save', 'enabled'):
+            interval = self.settings.get('auto_save', 'interval')
+            self.auto_save = AutoSaveManager(self, auto_save_interval=interval)
+        else:
+            self.auto_save = None
 
         # ============ PLUGIN TRACKING ============
         self.enabled_plugins = self._load_enabled_plugins()
@@ -203,7 +309,7 @@ class ScientificToolkit:
         # ============ BUILD UI ============
         self._create_menu_structure()
         self._create_panels()
-        self._build_bottom_controls()  # Now this will work because _delete_selected is defined above
+        self._build_bottom_controls()
         self._load_plugins()
         self._refresh_engine_menu()
 
@@ -211,6 +317,109 @@ class ScientificToolkit:
         self.data_hub.register_observer(self.center)
         self.data_hub.register_observer(self.right)
         self._update_status("Ready")
+
+        # ============ ADD TOOLTIPS ============
+        if self.settings.get('tooltips', 'enabled'):
+            self.root.after(500, self._add_tooltips_to_panels)
+
+        # ============ APPLY OTHER SETTINGS ============
+        self._apply_ui_settings()
+
+        # ============ SETUP CLOSE HANDLER ============
+        self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
+
+    def _apply_ui_settings(self):
+        """Apply UI settings after panels are created"""
+        # Update unsaved indicator based on settings
+        if hasattr(self, 'unsaved_indicator'):
+            show_indicator = self.settings.get('ui', 'show_unsaved_indicator')
+            if not show_indicator:
+                self.unsaved_indicator.config(text="")
+
+        # Apply tooltip delay
+        if self.settings.get('tooltips', 'enabled') and hasattr(self, 'tooltip_manager'):
+            delay = self.settings.get('tooltips', 'delay')
+            # ToolTipManager would need to be updated to support delay changes
+            # For now, just store the setting
+
+    def _on_closing(self):
+        """Handle window closing - do a final auto-save if needed"""
+        # Update last session info
+        if hasattr(self, 'settings'):
+            self.settings.update_last_session(
+                window_geometry=self.root.geometry(),
+                last_project=self.project_manager.current_project_file
+            )
+
+        # Check for unsaved changes
+        if self.data_hub.has_unsaved_changes():
+            response = messagebox.askyesnocancel(
+                "Unsaved Changes",
+                "You have unsaved changes. Would you like to save before exiting?\n\n"
+                "Yes: Save now\n"
+                "No: Exit without saving\n"
+                "Cancel: Stay in application"
+            )
+
+            if response is None:  # Cancel
+                return
+            elif response:  # Yes
+                if not self.project_manager.save_project():
+                    # User cancelled save
+                    return
+
+        # Stop auto-save thread
+        if hasattr(self, 'auto_save') and self.auto_save:
+            self.auto_save.stop()
+
+        self.root.destroy()
+
+    def _open_settings(self):
+        """Open the settings dialog"""
+        SettingsDialog(self.root, self.settings)
+
+        # Re-apply settings after dialog closes
+        self._reapply_settings()
+
+    def _reapply_settings(self):
+        """Reapply settings after changes"""
+        # Update recent files max
+        if hasattr(self, 'recent_files'):
+            max_files = self.settings.get('recent_files', 'max_files')
+            self.recent_files.max_recent = max_files
+
+        # Update tooltips
+        if hasattr(self, 'tooltip_manager'):
+            if self.settings.get('tooltips', 'enabled'):
+                self.root.after(500, self._add_tooltips_to_panels)
+            else:
+                self.tooltip_manager.clear_all()
+
+        # Update unsaved indicator
+        if hasattr(self, 'unsaved_indicator'):
+            show_indicator = self.settings.get('ui', 'show_unsaved_indicator')
+            if show_indicator:
+                self.unsaved_indicator.config(text="●" if self.data_hub.has_unsaved_changes() else "○")
+            else:
+                self.unsaved_indicator.config(text="")
+
+        # Update macro menu states
+        self._update_macro_menu_state()
+
+    def _update_macro_menu_state(self):
+        """Enable/disable macro menu based on settings"""
+        if not hasattr(self, 'workflow_menu'):
+            return
+
+        macro_enabled = self.settings.get('macro_recorder', 'enabled')
+        state = tk.NORMAL if macro_enabled else tk.DISABLED
+
+        try:
+            self.workflow_menu.entryconfig(0, state=state)  # Start Recording
+            self.workflow_menu.entryconfig(1, state=state)  # Stop Recording
+            self.workflow_menu.entryconfig(3, state=state)  # Manage Macros
+        except:
+            pass
 
     def _get_plugin_category(self, plugin_info):
         """Determine plugin category based on keywords and name"""
@@ -298,7 +507,12 @@ class ScientificToolkit:
 
     def _rebuild_advanced_menu(self):
         """Rebuild the Advanced menu with categorized submenus"""
+        # Clear existing items
         self.advanced_menu.delete(0, tk.END)
+
+        if not self._loaded_plugin_info:
+            self.advanced_menu.add_command(label="No plugins loaded", state=tk.DISABLED)
+            return
 
         plugins_by_category = defaultdict(list)
 
@@ -315,6 +529,35 @@ class ScientificToolkit:
             plugins_by_category.keys(),
             key=lambda x: x.split(' ', 1)[-1] if ' ' in x else x
         )
+
+        for category in sorted_categories:
+            if not plugins_by_category[category]:
+                continue
+
+            submenu = tk.Menu(self.advanced_menu, tearoff=0)
+            self.advanced_menu.add_cascade(label=category, menu=submenu)
+
+            sorted_plugins = sorted(
+                plugins_by_category[category],
+                key=lambda x: x['name'].lower()
+            )
+
+            for plugin in sorted_plugins:
+                label = plugin['name']
+                if plugin['icon']:
+                    label = f"{plugin['icon']} {label}"
+
+                submenu.add_command(
+                    label=label,
+                    command=plugin['command']
+                )
+
+        if sorted_categories:
+            self.advanced_menu.add_separator()
+            self.advanced_menu.add_command(
+                label="🔄 Refresh Categories",
+                command=self._rebuild_advanced_menu
+            )
 
         for category in sorted_categories:
             if not plugins_by_category[category]:
@@ -503,46 +746,149 @@ class ScientificToolkit:
         self.menu_bar = tk.Menu(self.root)
         self.root.config(menu=self.menu_bar)
 
+        # ============ FILE MENU ============
         self.file_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="File", menu=self.file_menu)
-        self.file_menu.add_command(label="Import CSV...", command=lambda: self.left.import_csv())
-        self.file_menu.add_command(label="Import Excel...", command=lambda: self.left.import_csv())
-        self.file_menu.add_separator()
-        self.file_menu.add_command(label="Export CSV...", command=self._export_csv)
-        self.file_menu.add_command(label="Exit", command=self.root.quit)
 
+        # Project operations
+        self.file_menu.add_command(label="🆕 New Project (Ctrl+N)",
+                                   command=self.project_manager.new_project,
+                                   accelerator="Ctrl+N")
+        self.file_menu.add_command(label="💾 Save Project (Ctrl+S)",
+                                   command=self.project_manager.save_project,
+                                   accelerator="Ctrl+S")
+        self.file_menu.add_command(label="📂 Open Project (Ctrl+O)",
+                                   command=self.project_manager.load_project,
+                                   accelerator="Ctrl+O")
+        self.file_menu.add_separator()
+
+        # Import/Export data
+        self.file_menu.add_command(label="Import CSV... (Ctrl+I)",
+                                   command=lambda: self._import_with_macro(),
+                                   accelerator="Ctrl+I")
+        self.file_menu.add_command(label="Import Excel...",
+                                   command=lambda: self._import_with_macro())
+        self.file_menu.add_separator()
+        self.file_menu.add_command(label="Export CSV... (Ctrl+E)",
+                                   command=self._export_csv,
+                                   accelerator="Ctrl+E")
+        self.file_menu.add_command(label="🐍 Export to Python/R Script",
+                                   command=self.script_exporter.export_current_workflow if self.script_exporter else lambda: messagebox.showinfo("Feature Disabled", "Script Exporter is disabled"))
+        self.file_menu.add_separator()
+
+        # Recent files submenu
+        self.recent_menu = tk.Menu(self.file_menu, tearoff=0)
+        self.file_menu.add_cascade(label="📜 Recent Files", menu=self.recent_menu)
+        self._update_recent_files_menu()
+
+        self.file_menu.add_separator()
+        self.file_menu.add_command(label="Exit (Ctrl+Q)",
+                                   command=self._on_closing,
+                                   accelerator="Ctrl+Q")
+
+        # ============ EDIT MENU ============
+        self.edit_menu = tk.Menu(self.menu_bar, tearoff=0)
+        self.menu_bar.add_cascade(label="Edit", menu=self.edit_menu)
+        self.edit_menu.add_command(label="Delete Selected (Del)",
+                                   command=self._delete_selected,
+                                   accelerator="Del")
+        self.edit_menu.add_command(label="Select All (Ctrl+A)",
+                                   command=self._select_all,
+                                   accelerator="Ctrl+A")
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Find... (Ctrl+F)",
+                                   command=self._focus_search,
+                                   accelerator="Ctrl+F")
+
+        # ============ WORKFLOW MENU ============
+        self.workflow_menu = tk.Menu(self.menu_bar, tearoff=0)
+        self.menu_bar.add_cascade(label="Workflow", menu=self.workflow_menu)
+
+        macro_enabled = self.settings.get('macro_recorder', 'enabled')
+        macro_state = tk.NORMAL if macro_enabled else tk.DISABLED
+
+        self.workflow_menu.add_command(label="🔴 Start Recording (Ctrl+R)",
+                                      command=self._start_macro_recording,
+                                      accelerator="Ctrl+R",
+                                      state=macro_state)
+        self.workflow_menu.add_command(label="⏸️ Stop Recording (Ctrl+T)",
+                                      command=self._stop_macro_recording,
+                                      accelerator="Ctrl+T",
+                                      state=macro_state)
+        self.workflow_menu.add_separator()
+        self.workflow_menu.add_command(label="📋 Manage Macros (Ctrl+M)",
+                                      command=self._open_macro_manager,
+                                      accelerator="Ctrl+M",
+                                      state=macro_state)
+
+        # ============ TOOLS MENU ============
         self.tools_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="Tools", menu=self.tools_menu)
         self.tools_menu.add_command(label="Plugin Manager", command=self._open_plugin_manager)
-
+        self.tools_menu.add_separator()
         self.engine_menu = tk.Menu(self.tools_menu, tearoff=0)
         self.tools_menu.add_cascade(label="🔧 Switch Engine", menu=self.engine_menu)
+        self.tools_menu.add_separator()
+        self.tools_menu.add_command(label="⚙️ Settings", command=self._open_settings)
 
-        self.advanced_menu = tk.Menu(self.menu_bar, tearoff=0)
-
+        # ============ HELP MENU ============
         self.help_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.help_menu.add_command(label="Allowed Columns", command=self.show_allowed_columns)
+        self.help_menu.add_command(label="⌨️ Keyboard Shortcuts", command=self._show_keyboard_shortcuts)
         self.help_menu.add_separator()
         self.help_menu.add_command(label="⚠️ Disclaimer", command=self.show_disclaimer)
         self.help_menu.add_command(label="About", command=self.show_about)
         self.help_menu.add_command(label="❤️ Support the Project", command=self.show_support)
 
+        # Advanced menu will be added later if plugins exist
+        # Don't add it to menu bar yet
+
+        # Setup keyboard shortcuts
+        self._setup_keyboard_shortcuts()
+
     def _export_csv(self):
+        """Export data to CSV"""
         samples = self.data_hub.get_all()
         if not samples:
+            if hasattr(self.center, 'show_warning'):
+                self.center.show_warning('export', "No data to export")
             messagebox.showwarning("No Data", "No data to export")
             return
-        from tkinter import filedialog
-        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")])
-        if path:
-            try:
-                with open(path, 'w', newline='') as f:
-                    writer = csv.DictWriter(f, fieldnames=self.data_hub.get_column_names())
-                    writer.writeheader()
-                    writer.writerows(samples)
-                messagebox.showinfo("Success", f"Exported {len(samples)} rows")
-            except Exception as e:
-                messagebox.showerror("Error", str(e))
+
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+
+        if not path:
+            return
+
+        try:
+            total_samples = len(samples)
+            if hasattr(self.center, 'show_progress'):
+                self.center.show_progress('export', 0, total_samples, "Preparing export...")
+
+            # Record macro action
+            if self.macro_recorder:
+                self.macro_recorder.record_action('export_csv', filepath=path)
+
+            if hasattr(self.center, 'show_progress'):
+                self.center.show_progress('export', 1, total_samples, "Writing file...")
+
+            with open(path, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.DictWriter(f, fieldnames=self.data_hub.get_column_names())
+                writer.writeheader()
+                writer.writerows(samples)
+
+            self.data_hub.mark_saved()
+            if hasattr(self.center, 'show_operation_complete'):
+                self.center.show_operation_complete('export', f"{total_samples} rows exported")
+            messagebox.showinfo("Success", f"Exported {total_samples} rows to {path}")
+
+        except Exception as e:
+            if hasattr(self.center, 'show_error'):
+                self.center.show_error('export', str(e))
+            messagebox.showerror("Export Error", str(e))
 
     def _open_plugin_manager(self):
         try:
@@ -571,7 +917,7 @@ class ScientificToolkit:
         self.right = RightPanel(self.main_pane, self)
         self.main_pane.add(self.right.frame, weight=1)
 
-    # ============ DELETE SELECTED METHOD - MOVED HERE ============
+    # ============ DELETE SELECTED METHOD ============
     def _delete_selected(self):
         """Delete selected rows"""
         selected = self.center.get_selected_indices()
@@ -579,7 +925,7 @@ class ScientificToolkit:
             self.data_hub.delete_rows(selected)
             self.samples = self.data_hub.get_all()
 
-    def auto_size_columns(self, tree, samples, force=False):  # Add force parameter with default value
+    def auto_size_columns(self, tree, samples, force=False):
         """Auto-size columns based on content"""
         if not samples or not tree.get_children():
             return
@@ -638,14 +984,40 @@ class ScientificToolkit:
         sel = ttk.Frame(bottom)
         sel.pack(side=tk.RIGHT, padx=5, pady=2)
 
+        # Add unsaved changes indicator
+        self.unsaved_indicator = tk.Label(sel, text="", font=("Arial", 10),
+                                        fg="orange", width=2)
+        self.unsaved_indicator.pack(side=tk.LEFT, padx=2)
+
         ttk.Button(sel, text="Select All", command=self.center.select_all, width=8).pack(side=tk.LEFT, padx=2)
         ttk.Button(sel, text="Deselect", command=self.center.deselect_all, width=8).pack(side=tk.LEFT, padx=2)
         ttk.Button(sel, text="🗑️ Delete", command=self._delete_selected, width=8).pack(side=tk.LEFT, padx=2)
         self.sel_label = tk.Label(sel, text="Selected: 0", font=("Arial", 9, "bold"))
         self.sel_label.pack(side=tk.LEFT, padx=10)
 
+        # Start a periodic check for unsaved changes
+        self._check_unsaved_changes()
+
+    def _check_unsaved_changes(self):
+        """Periodically check for unsaved changes and update indicator"""
+        if hasattr(self, 'data_hub') and hasattr(self, 'unsaved_indicator'):
+            if self.data_hub.has_unsaved_changes():
+                self.unsaved_indicator.config(text="●", fg="orange")
+                # Also update tooltip
+                if hasattr(self, 'tooltip_manager'):
+                    self.tooltip_manager.add(self.unsaved_indicator,
+                                            "Unsaved changes - save your work!")
+            else:
+                self.unsaved_indicator.config(text="○", fg="gray")
+
+        # Check again in 2 seconds
+        self.root.after(2000, self._check_unsaved_changes)
+
     def _show_status_details(self):
-        """Show detailed status information in a popup window"""
+        """Show detailed status information in a dynamically sized popup window"""
+        if not hasattr(self.center, 'status_var'):
+            return
+
         current_status = self.center.status_var.get()
 
         # Don't show if it's just "Ready" or empty
@@ -654,120 +1026,173 @@ class ScientificToolkit:
 
         # Create popup window
         win = tk.Toplevel(self.root)
-        win.title("Classification Details")
+        win.title("Operation Details")
         win.transient(self.root)
 
-        # Don't set grab immediately - wait for window to be ready
         def set_grab():
             try:
                 win.grab_set()
                 win.focus_force()
             except:
-                pass  # Ignore grab errors if they happen
+                pass
 
         main = ttk.Frame(win, padding=15)
         main.pack(fill=tk.BOTH, expand=True)
 
-        # Header
-        ttk.Label(main, text="📊 Classification Results",
-                font=("TkDefaultFont", 14, "bold")).pack(pady=(0, 10))
+        # Calculate required height based on content
+        content_height = 100  # Base height for status and padding
+
+        # Header based on operation type
+        if hasattr(self.center, 'last_operation'):
+            op_type = self.center.last_operation.get('type', 'Operation').title()
+            icon = self.center.last_operation.get('icon', 'ℹ️')
+            header = ttk.Label(main, text=f"{icon} {op_type} Details",
+                            font=("TkDefaultFont", 14, "bold"))
+            header.pack(pady=(0, 10))
+            content_height += 40
+        else:
+            header = ttk.Label(main, text="📊 Operation Details",
+                            font=("TkDefaultFont", 14, "bold"))
+            header.pack(pady=(0, 10))
+            content_height += 40
 
         # Current status summary
-        summary_frame = ttk.LabelFrame(main, text="Summary", padding=10)
+        summary_frame = ttk.LabelFrame(main, text="Current Status", padding=10)
         summary_frame.pack(fill=tk.X, pady=(0, 10))
+        content_height += 70
 
-        ttk.Label(summary_frame, text=current_status,
-                font=("TkDefaultFont", 10)).pack()
+        status_label = ttk.Label(summary_frame, text=current_status,
+                                font=("TkDefaultFont", 10), wraplength=500)
+        status_label.pack()
 
-        # Create a notebook for tabs (Breakdown and Log)
-        notebook = ttk.Notebook(main)
-        notebook.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        # Show detailed info based on last operation
+        if hasattr(self.center, 'last_operation'):
+            last_op = self.center.last_operation
 
-        # Tab 1: Breakdown
-        if hasattr(self.center, 'last_classification_details'):
-            details = self.center.last_classification_details
+            # Progress info - compact view
+            if 'current' in last_op and 'total' in last_op and last_op['total']:
+                progress_frame = ttk.LabelFrame(main, text="Progress", padding=10)
+                progress_frame.pack(fill=tk.X, pady=(0, 10))
+                content_height += 80
 
-            if details and details.get('breakdown'):
-                breakdown_tab = ttk.Frame(notebook)
-                notebook.add(breakdown_tab, text="📊 Breakdown")
+                current = last_op['current']
+                total = last_op['total']
+                percentage = (current / total) * 100 if total > 0 else 0
 
-                # Create treeview for breakdown
-                columns = ("Classification", "Count", "Percentage")
-                tree = ttk.Treeview(breakdown_tab, columns=columns, show="headings", height=8)
+                # Compact progress display
+                progress_text = ttk.Label(progress_frame,
+                                        text=f"Completed: {current} of {total} ({percentage:.1f}%)",
+                                        font=("TkDefaultFont", 10))
+                progress_text.pack(anchor=tk.W)
 
-                tree.heading("Classification", text="Classification")
-                tree.heading("Count", text="Count")
-                tree.heading("Percentage", text="%")
+                # Add a compact progress bar
+                progress_bar = ttk.Progressbar(progress_frame,
+                                            mode='determinate',
+                                            length=300,
+                                            value=percentage)
+                progress_bar.pack(pady=5, fill=tk.X)
 
-                tree.column("Classification", width=300)
-                tree.column("Count", width=80, anchor="center")
-                tree.column("Percentage", width=80, anchor="center")
+            # Error/Warning info - compact but scrollable if needed
+            elif 'error' in last_op:
+                error_frame = ttk.LabelFrame(main, text="Error Details", padding=10)
+                error_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
-                # Add scrollbar
-                vsb = ttk.Scrollbar(breakdown_tab, orient="vertical", command=tree.yview)
-                hsb = ttk.Scrollbar(breakdown_tab, orient="horizontal", command=tree.xview)
-                tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+                # Determine height based on error length
+                error_text = last_op['error']
+                line_count = error_text.count('\n') + 1
+                text_height = min(max(5, line_count), 15)  # Between 5 and 15 lines
 
-                tree.grid(row=0, column=0, sticky="nsew")
-                vsb.grid(row=0, column=1, sticky="ns")
-                hsb.grid(row=1, column=0, sticky="ew")
+                text_widget = tk.Text(error_frame, wrap=tk.WORD,
+                                    font=("Courier", 9),
+                                    height=text_height,
+                                    width=60,
+                                    bg='#ffeeee')
+                text_widget.pack(fill=tk.BOTH, expand=True)
+                text_widget.insert("1.0", error_text)
+                text_widget.config(state=tk.DISABLED)
 
-                breakdown_tab.grid_rowconfigure(0, weight=1)
-                breakdown_tab.grid_columnconfigure(0, weight=1)
+                content_height += (text_height * 20) + 50  # Rough estimate
 
-                # Populate data
-                total = details.get('total', 1)
-                if total > 0:
+            elif 'warning' in last_op:
+                warning_frame = ttk.LabelFrame(main, text="Warning Details", padding=10)
+                warning_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+                warning_text = last_op['warning']
+                line_count = warning_text.count('\n') + 1
+                text_height = min(max(3, line_count), 10)
+
+                text_widget = tk.Text(warning_frame, wrap=tk.WORD,
+                                    font=("Courier", 9),
+                                    height=text_height,
+                                    width=60,
+                                    bg='#fff3cd')
+                text_widget.pack(fill=tk.BOTH, expand=True)
+                text_widget.insert("1.0", warning_text)
+                text_widget.config(state=tk.DISABLED)
+
+                content_height += (text_height * 20) + 50
+
+            # Classification details - compact table view
+            elif last_op.get('type') == 'classification' and hasattr(self.center, 'last_classification_details'):
+                details = self.center.last_classification_details
+                if details and details.get('breakdown'):
+                    breakdown_frame = ttk.LabelFrame(main, text="Classification Breakdown", padding=10)
+                    breakdown_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+                    # Create tree for breakdown with limited height
+                    columns = ("Classification", "Count", "Percentage")
+                    tree = ttk.Treeview(breakdown_frame, columns=columns, show="headings",
+                                    height=min(8, len(details['breakdown'])))
+
+                    tree.heading("Classification", text="Classification")
+                    tree.heading("Count", text="Count")
+                    tree.heading("Percentage", text="%")
+
+                    tree.column("Classification", width=250)
+                    tree.column("Count", width=70, anchor="center")
+                    tree.column("Percentage", width=70, anchor="center")
+
+                    # Add scrollbar only if needed
+                    if len(details['breakdown']) > 8:
+                        vsb = ttk.Scrollbar(breakdown_frame, orient="vertical", command=tree.yview)
+                        tree.configure(yscrollcommand=vsb.set)
+                        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+                        content_height += 250
+                    else:
+                        tree.pack(fill=tk.BOTH, expand=True)
+                        content_height += (len(details['breakdown']) * 25) + 80
+
+                    total = details.get('total', 1)
                     for class_name, count in sorted(details['breakdown'].items(),
                                                 key=lambda x: x[1], reverse=True):
                         percentage = (count / total) * 100
                         tree.insert("", tk.END, values=(class_name, count, f"{percentage:.1f}"))
 
-        # Tab 2: Detailed Log
-        if hasattr(self.center, 'last_console_output'):
-            log_tab = ttk.Frame(notebook)
-            notebook.add(log_tab, text="📋 Detailed Log")
-
-            # Create frame with scrollbars
-            text_frame = ttk.Frame(log_tab)
-            text_frame.pack(fill=tk.BOTH, expand=True)
-
-            text_widget = tk.Text(text_frame, wrap=tk.WORD, font=("Courier", 9),
-                                bg='#f8f8f8')
-            vsb = ttk.Scrollbar(text_frame, orient="vertical", command=text_widget.yview)
-            hsb = ttk.Scrollbar(text_frame, orient="horizontal", command=text_widget.xview)
-            text_widget.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-
-            text_widget.grid(row=0, column=0, sticky="nsew")
-            vsb.grid(row=0, column=1, sticky="ns")
-            hsb.grid(row=1, column=0, sticky="ew")
-
-            text_frame.grid_rowconfigure(0, weight=1)
-            text_frame.grid_columnconfigure(0, weight=1)
-
-            text_widget.insert("1.0", self.center.last_console_output)
-            text_widget.config(state=tk.DISABLED)
-
-        # Close button frame
+        # Close button
         button_frame = ttk.Frame(main)
-        button_frame.pack(fill=tk.X, pady=(5, 0))
+        button_frame.pack(fill=tk.X, pady=(10, 0))
+        content_height += 40
 
         close_btn = ttk.Button(button_frame, text="Close", command=win.destroy, width=15)
         close_btn.pack()
 
-        # Calculate and set window size
+        # Calculate and set dynamic window size
         win.update_idletasks()
 
-        # Set a reasonable default size
-        win.geometry("700x550")
+        # Set width based on content (minimum 400, maximum 700)
+        width = min(700, max(400, content_height))
+
+        # Height is content-based but constrained
+        height = min(600, max(200, content_height))
+
+        win.geometry(f"{width}x{height}")
 
         # Center on screen
-        win.update_idletasks()
-        x = (win.winfo_screenwidth() // 2) - (700 // 2)
-        y = (win.winfo_screenheight() // 2) - (550 // 2)
+        x = (win.winfo_screenwidth() // 2) - (width // 2)
+        y = (win.winfo_screenheight() // 2) - (height // 2)
         win.geometry(f"+{x}+{y}")
 
-        # Schedule grab after window is fully mapped
         win.after(100, set_grab)
 
     def update_pagination(self, current_page, total_pages, total_rows):
@@ -781,26 +1206,6 @@ class ScientificToolkit:
 
     def update_selection(self, count):
         self.sel_label.config(text=f"Selected: {count}")
-
-    def auto_size_columns(self, tree, samples, force=False):
-        """Auto-size columns based on content"""
-        if not samples or not tree.get_children():
-            return
-        columns = tree["columns"]
-        for col in columns:
-            if col == "☐":
-                tree.column(col, width=30)
-                continue
-            max_width = len(str(col)) * 8
-            for item in tree.get_children()[:50]:
-                values = tree.item(item, "values")
-                col_idx = columns.index(col)
-                if col_idx < len(values):
-                    text = str(values[col_idx])
-                    width = len(text) * 7
-                    if width > max_width:
-                        max_width = width
-            tree.column(col, width=min(max(80, max_width), 300))
 
     def _refresh_engine_menu(self):
         self.engine_menu.delete(0, tk.END)
@@ -929,11 +1334,12 @@ class ScientificToolkit:
                             is_ai = any(kw in plugin_name or kw in plugin_id_lower or kw in plugin_desc
                                       for kw in ai_keywords)
                             if is_ai and hasattr(plugin_instance, 'query'):
-                                self.center.add_ai_plugin(
-                                    plugin_name=info.get('name', plugin_id),
-                                    plugin_icon=info.get('icon', '🤖'),
-                                    plugin_instance=plugin_instance
-                                )
+                                if hasattr(self.center, 'add_ai_plugin'):
+                                    self.center.add_ai_plugin(
+                                        plugin_name=info.get('name', plugin_id),
+                                        plugin_icon=info.get('icon', '🤖'),
+                                        plugin_instance=plugin_instance
+                                    )
                 except Exception as e:
                     print(f"❌ Failed to load {py_file.name}: {e}")
 
@@ -941,9 +1347,25 @@ class ScientificToolkit:
             self.center.update_plot_types(self.plot_plugin_types)
 
         if software_loaded and self._loaded_plugin_info:
+            # Clear any existing items and rebuild
+            self.advanced_menu.delete(0, tk.END)
             self._rebuild_advanced_menu()
-            self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
-        self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
+            # Add to menu bar if not already there
+            try:
+                # Check if already added
+                menu_names = [self.menu_bar.entrycget(i, "label") for i in range(self.menu_bar.index("end")+1)]
+                if "Advanced" not in menu_names:
+                    self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
+            except:
+                self.menu_bar.add_cascade(label="Advanced", menu=self.advanced_menu)
+
+        # Add Help menu if not already there
+        try:
+            menu_names = [self.menu_bar.entrycget(i, "label") for i in range(self.menu_bar.index("end")+1)]
+            if "Help" not in menu_names:
+                self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
+        except:
+            self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
 
     def _add_to_advanced_menu(self, info, plugin_instance):
         plugin_id = info.get('id', '')
@@ -972,6 +1394,258 @@ class ScientificToolkit:
 
             print(f"📦 Loaded plugin: {name} (ID: {plugin_id})")
             print(f"   Description: {info.get('description', '')[:50]}...")
+
+    # ============ ENHANCED FEATURES METHODS ============
+
+    def _setup_keyboard_shortcuts(self):
+        """Setup all keyboard shortcuts"""
+        # File operations
+        self.root.bind('<Control-n>', lambda e: self.project_manager.new_project())
+        self.root.bind('<Control-o>', lambda e: self.project_manager.load_project())
+        self.root.bind('<Control-s>', lambda e: self.project_manager.save_project())
+        self.root.bind('<Control-i>', lambda e: self._import_with_macro())
+        self.root.bind('<Control-e>', lambda e: self._export_csv())
+        self.root.bind('<Control-q>', lambda e: self._on_closing())
+
+        # Edit operations
+        self.root.bind('<Delete>', lambda e: self._delete_selected())
+        self.root.bind('<Control-a>', lambda e: self._select_all())
+        self.root.bind('<Control-f>', lambda e: self._focus_search())
+
+        # Workflow/Macro operations
+        if self.macro_recorder:
+            self.root.bind('<Control-r>', lambda e: self._start_macro_recording())
+            self.root.bind('<Control-t>', lambda e: self._stop_macro_recording())
+            self.root.bind('<Control-m>', lambda e: self._open_macro_manager())
+
+        # Function keys
+        self.root.bind('<F1>', lambda e: self._show_keyboard_shortcuts())
+        self.root.bind('<F5>', lambda e: self._refresh_all())
+
+    def _import_with_macro(self):
+        """Import file and record to macro if recording"""
+        filepath = filedialog.askopenfilename(
+            filetypes=[
+                ("All supported files", "*.csv *.xlsx *.xls"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx *.xls"),
+                ("All files", "*.*")
+            ]
+        )
+
+        if filepath:
+            # Record action
+            if self.macro_recorder:
+                self.macro_recorder.record_action('import_file', filepath=filepath)
+
+            # Add to recent files
+            self.recent_files.add(filepath)
+            self._update_recent_files_menu()
+
+            # Perform import
+            self.left.import_csv(filepath)
+
+    def _update_recent_files_menu(self):
+        """Update the recent files menu"""
+        self.recent_menu.delete(0, tk.END)
+
+        items = self.recent_files.get_menu_items()
+
+        if items:
+            for item in items:
+                self.recent_menu.add_command(
+                    label=item['label'],
+                    command=lambda p=item['path']: self._open_recent_file(p)
+                )
+
+            self.recent_menu.add_separator()
+            self.recent_menu.add_command(
+                label="Clear Recent Files",
+                command=self._clear_recent_files
+            )
+        else:
+            self.recent_menu.add_command(label="(No recent files)", state=tk.DISABLED)
+
+    def _open_recent_file(self, filepath):
+        """Open a recent file"""
+        if self.macro_recorder:
+            self.macro_recorder.record_action('import_file', filepath=filepath)
+        self.left.import_csv(filepath)
+
+    def _clear_recent_files(self):
+        """Clear recent files list"""
+        if messagebox.askyesno("Clear Recent Files", "Clear all recent files?"):
+            self.recent_files.clear()
+            self._update_recent_files_menu()
+
+    def _select_all(self):
+        """Select all rows in the table"""
+        if hasattr(self, 'center') and hasattr(self.center, 'tree'):
+            for item in self.center.tree.get_children():
+                self.center.tree.selection_add(item)
+
+    def _focus_search(self):
+        """Focus the search box"""
+        if hasattr(self, 'center'):
+            # Find the search entry widget
+            for widget in self.center.table_tab.winfo_children():
+                if isinstance(widget, ttk.Frame):
+                    for child in widget.winfo_children():
+                        if isinstance(child, ttk.Entry):
+                            child.focus_set()
+                            child.select_range(0, tk.END)
+                            return
+
+    def _refresh_all(self):
+        """Refresh all UI components"""
+        self.data_hub.notify_observers()
+        messagebox.showinfo("Refresh", "All panels refreshed")
+
+    def _start_macro_recording(self):
+        """Start recording a macro"""
+        if not self.settings.get('macro_recorder', 'enabled') or not self.macro_recorder:
+            messagebox.showinfo("Feature Disabled",
+                            "Macro Recorder is disabled. Enable it in Tools → Settings")
+            return
+        self.macro_recorder.start_recording()
+        self.workflow_menu.entryconfig(0, label="🔴 Recording... (Ctrl+T to stop)")
+        messagebox.showinfo("Recording", "Macro recording started!\n\nPerform your workflow, then press Ctrl+T to stop.")
+
+    def _stop_macro_recording(self):
+        """Stop recording and save macro"""
+        if not self.macro_recorder or not self.macro_recorder.is_recording:
+            messagebox.showwarning("Not Recording", "No macro is currently being recorded")
+            return
+
+        macro = self.macro_recorder.stop_recording()
+        self.workflow_menu.entryconfig(0, label="🔴 Start Recording (Ctrl+R)")
+
+        if not macro:
+            messagebox.showinfo("Empty Macro", "No actions were recorded")
+            return
+
+        # Ask for macro name
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Save Macro")
+        dialog.geometry("400x150")
+        dialog.transient(self.root)
+
+        ttk.Label(dialog, text="Macro Name:", font=("TkDefaultFont", 10)).pack(pady=(20, 5))
+
+        name_var = tk.StringVar(value=f"Workflow_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        entry = ttk.Entry(dialog, textvariable=name_var, width=40)
+        entry.pack(pady=5)
+        entry.focus_set()
+        entry.select_range(0, tk.END)
+
+        def save():
+            name = name_var.get().strip()
+            if name:
+                self.macro_recorder.save_macro(name, macro)
+                dialog.destroy()
+
+        ttk.Button(dialog, text="Save", command=save).pack(pady=10)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).pack()
+
+        dialog.bind('<Return>', lambda e: save())
+
+    def _open_macro_manager(self):
+        """Open the macro manager dialog"""
+        if not self.settings.get('macro_recorder', 'enabled') or not self.macro_recorder:
+            messagebox.showinfo("Feature Disabled",
+                            "Macro Recorder is disabled. Enable it in Tools → Settings")
+            return
+        MacroManagerDialog(self.root, self.macro_recorder)
+
+    def _show_keyboard_shortcuts(self):
+        """Show keyboard shortcuts help"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("⌨️ Keyboard Shortcuts")
+        dialog.geometry("500x600")
+        dialog.transient(self.root)
+
+        main = ttk.Frame(dialog, padding=20)
+        main.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(main, text="Keyboard Shortcuts",
+                 font=("TkDefaultFont", 14, "bold")).pack(pady=(0, 20))
+
+        # Create scrolled text
+        from tkinter import scrolledtext
+        text = scrolledtext.ScrolledText(main, wrap=tk.WORD, font=("Courier", 10))
+        text.pack(fill=tk.BOTH, expand=True)
+
+        shortcuts = """
+FILE OPERATIONS
+═══════════════════════════════════════════════════
+Ctrl+N          New Project
+Ctrl+O          Open Project
+Ctrl+S          Save Project
+Ctrl+I          Import Data
+Ctrl+E          Export CSV
+Ctrl+Q          Quit
+
+EDIT OPERATIONS
+═══════════════════════════════════════════════════
+Delete          Delete Selected Rows
+Ctrl+A          Select All
+Ctrl+F          Find/Search
+
+WORKFLOW/MACROS
+═══════════════════════════════════════════════════
+Ctrl+R          Start Recording Macro
+Ctrl+T          Stop Recording Macro
+Ctrl+M          Manage Macros
+
+OTHER
+═══════════════════════════════════════════════════
+F1              Show This Help
+F5              Refresh All Panels
+
+MOUSE
+═══════════════════════════════════════════════════
+Double-Click    Show Sample Details
+Right-Click     Context Menu (Edit, Copy, Delete)
+        """
+
+        text.insert(tk.END, shortcuts.strip())
+        text.config(state=tk.DISABLED)
+
+        ttk.Button(main, text="Close", command=dialog.destroy).pack(pady=(10, 0))
+
+    def _add_tooltips_to_panels(self):
+        """Add tooltips to all UI elements"""
+        if not hasattr(self, 'tooltip_manager'):
+            return
+
+        # Left panel tooltips
+        if hasattr(self, 'left'):
+            if hasattr(self.left, 'import_btn'):
+                self.tooltip_manager.add(
+                    self.left.import_btn,
+                    "Import data from CSV or Excel files\nSupports automatic column mapping"
+                )
+            if hasattr(self.left, 'add_btn'):
+                self.tooltip_manager.add(
+                    self.left.add_btn,
+                    "Add a new sample manually\nPress Enter in Notes field to add quickly"
+                )
+
+        # Center panel tooltips
+        if hasattr(self, 'center'):
+            if hasattr(self.center, 'plot_btn'):
+                self.tooltip_manager.add(
+                    self.center.plot_btn,
+                    "Generate visualization using selected plot type"
+                )
+
+        # Right panel tooltips
+        if hasattr(self, 'right'):
+            if hasattr(self.right, 'apply_btn'):
+                self.tooltip_manager.add(
+                    self.right.apply_btn,
+                    "Apply selected classification scheme\nResults will appear in Classification column"
+                )
 
     def show_allowed_columns(self):
         from tkinter import scrolledtext
@@ -1199,6 +1873,9 @@ def main():
     # Create the main root window but keep it hidden
     root = tk.Tk()
     root.withdraw()
+
+    # Set the messagebox parent
+    set_messagebox_parent(root)
 
     # Create splash as a Toplevel of the main root
     splash = tk.Toplevel(root)

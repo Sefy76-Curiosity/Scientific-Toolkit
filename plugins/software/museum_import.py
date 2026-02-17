@@ -10,7 +10,7 @@ PLUGIN_INFO = {
     'name': 'Museum Database Pro',
     'category': 'software',
     'icon': '🏛️',
-    'requires': ['requests', 'beautifulsoup4'],
+    'requires': ['requests', 'bs4'],
     'description': 'Import artifacts from 15+ museums - Europeana default, pagination support'
 }
 
@@ -28,24 +28,21 @@ import webbrowser
 from pathlib import Path
 
 # ============================================================================
-# DEPENDENCY MANAGEMENT
+# DEPENDENCY CHECK - SIMPLE VERSION
 # ============================================================================
-HAS_REQUESTS = False
-HAS_BS4 = False
 try:
     import requests
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
     HAS_REQUESTS = True
 except ImportError:
-    pass
+    HAS_REQUESTS = False
 
 try:
     from bs4 import BeautifulSoup
     HAS_BS4 = True
 except ImportError:
-    pass
-
+    HAS_BS4 = False
 # ============================================================================
 # SAFE REQUEST HANDLER
 # ============================================================================

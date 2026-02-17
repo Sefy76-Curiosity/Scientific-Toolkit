@@ -400,11 +400,13 @@ class RightPanel:
         """Run selected classification scheme"""
         # Validate classification engine
         if not hasattr(self.app, 'classification_engine') or self.app.classification_engine is None:
+            self.app.center.show_error('classification', "Classification engine not available")
             messagebox.showerror("Error", "Classification engine not available")
             return
 
         # Validate scheme selection
         if not self.scheme_list or not self.scheme_var.get():
+            self.app.center.show_warning('classification', "No scheme selected")
             messagebox.showwarning("No Scheme", "Please select a classification scheme")
             return
 
@@ -427,12 +429,15 @@ class RightPanel:
             samples = [self.app.data_hub.get_all()[i] for i in indices if i < len(self.app.data_hub.get_all())]
 
         if not samples:
+            self.app.center.show_warning('classification', "No samples to classify")
             messagebox.showinfo("Info", "No samples to classify")
             return
 
         try:
             # Show processing status in center panel
-            self.app.center.set_status(f"Processing {len(samples)} samples using {selected_display}...", "processing")
+            total_samples = len(samples)
+            self.app.center.show_progress('classification', 0, total_samples,
+                                        f"Starting classification with {selected_display}...")
 
             # Store original classifications to track changes
             original_classifications = [s.get('Auto_Classification', 'UNCLASSIFIED') for s in samples]
@@ -444,7 +449,14 @@ class RightPanel:
             newly_classified = 0
             classification_counts = {}
 
+            # Process each sample with progress updates
             for i, sample in enumerate(classified):
+                # Update progress every 10 samples or so
+                if i % 10 == 0 or i == total_samples - 1:
+                    sample_id = sample.get('Sample_ID', 'Unknown')
+                    self.app.center.show_progress('classification', i+1, total_samples,
+                                                f"Processing {sample_id[:20]}...")
+
                 new_class = sample.get('Auto_Classification', 'UNCLASSIFIED')
                 if new_class != 'UNCLASSIFIED':
                     if new_class != original_classifications[i]:
@@ -452,6 +464,9 @@ class RightPanel:
                     classification_counts[new_class] = classification_counts.get(new_class, 0) + 1
 
             # Update data hub
+            self.app.center.show_progress('classification', total_samples, total_samples,
+                                        "Updating data...")
+
             if self.run_target.get() == "all":
                 for i, classified_sample in enumerate(classified):
                     if i < len(self.app.data_hub.get_all()):
@@ -492,6 +507,10 @@ class RightPanel:
                 classification_counts=classification_counts
             )
 
+            # Show completion message
+            self.app.center.show_operation_complete('classification',
+                                                f"{newly_classified}/{total_samples} classified")
+
             # Also print detailed info to console for debugging
             print(f"\n📊 Classification Results for '{selected_display}':")
             print(f"   Total samples: {len(samples)}")
@@ -503,7 +522,7 @@ class RightPanel:
                     print(f"     • {class_name}: {count}")
 
         except Exception as e:
-            self.app.center.set_status(f"Classification failed: {str(e)[:50]}", "error")
+            self.app.center.show_error('classification', str(e)[:50])
             print(f"❌ Classification error: {e}")
             import traceback
             traceback.print_exc()

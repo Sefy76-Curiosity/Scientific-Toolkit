@@ -111,6 +111,117 @@ class CenterPanel:
 
         self._configure_row_colors()
 
+    def show_progress(self, operation, current=None, total=None, message=""):
+        """
+        Show progress for any operation
+        operation: str - type of operation (import, export, classification, etc.)
+        current: int - current progress count
+        total: int - total items to process
+        message: str - custom message
+        """
+        icons = {
+            "import": "📥",
+            "export": "📤",
+            "classification": "🔬",
+            "save": "💾",
+            "load": "📂",
+            "delete": "🗑️",
+            "filter": "🔍",
+            "plot": "📈",
+            "macro": "🎬",
+            "plugin": "🔌",
+            "processing": "🔄",
+            "complete": "✅",
+            "error": "❌",
+            "warning": "⚠️"
+        }
+
+        icon = icons.get(operation, "🔄")
+
+        if current is not None and total is not None and total > 0:
+            # Show progress bar style
+            percentage = (current / total) * 100
+            bar_length = 20
+            filled = int(bar_length * current // total)
+            bar = "█" * filled + "░" * (bar_length - filled)
+
+            status = f"{icon} {operation.title()}: [{bar}] {current}/{total} ({percentage:.1f}%)"
+            if message:
+                status += f" - {message}"
+        else:
+            # Show simple status
+            if message:
+                status = f"{icon} {message}"
+            else:
+                status = f"{icon} {operation.title()} in progress..."
+
+        self.status_var.set(status)
+        self.last_operation = {
+            'type': operation,
+            'current': current,
+            'total': total,
+            'message': message,
+            'icon': icon
+        }
+        self.app.root.update_idletasks()
+
+    def show_operation_complete(self, operation, details=""):
+        """Show completion message for an operation"""
+        icons = {
+            "import": "📥",
+            "export": "📤",
+            "classification": "🔬",
+            "save": "💾",
+            "load": "📂",
+            "delete": "🗑️",
+            "filter": "🔍",
+            "plot": "📈",
+            "macro": "🎬",
+            "plugin": "🔌"
+        }
+
+        icon = icons.get(operation, "✅")
+
+        if details:
+            status = f"{icon} {operation.title()} complete: {details}"
+        else:
+            status = f"{icon} {operation.title()} complete"
+
+        self.status_var.set(status)
+        self.last_operation = {
+            'type': operation,
+            'complete': True,
+            'details': details
+        }
+        self.app.root.update_idletasks()
+
+        # Auto-clear after 5 seconds
+        self.app.root.after(5000, self._clear_if_complete)
+
+    def _clear_if_complete(self):
+        """Clear status if it's still showing a completion message"""
+        current = self.status_var.get()
+        if "complete" in current.lower() or "✅" in current:
+            self.clear_status()
+
+    def show_error(self, operation, error_message):
+        """Show error message"""
+        self.status_var.set(f"❌ {operation} failed: {error_message[:50]}...")
+        self.last_operation = {
+            'type': operation,
+            'error': error_message
+        }
+        self.app.root.update_idletasks()
+
+    def show_warning(self, operation, warning_message):
+        """Show warning message"""
+        self.status_var.set(f"⚠️ {operation}: {warning_message[:50]}...")
+        self.last_operation = {
+            'type': operation,
+            'warning': warning_message
+        }
+        self.app.root.update_idletasks()
+
     def _configure_row_colors(self):
         """Configure row colors from color manager"""
         configured_tags = set()
@@ -262,41 +373,46 @@ class CenterPanel:
         # Get ALL columns from DataHub (already normalized)
         all_columns = self.app.data_hub.get_column_names()
 
-        # ============ FIXED COLUMNS (ALWAYS FIRST IN THIS ORDER) ============
-        fixed_columns = ["Sample_ID", "Notes", "Museum_Code", "Date", "Latitude", "Longitude"]
+        print(f"🔄 Refreshing table with columns: {all_columns}")
 
-        # Also include any other "wordy" metadata columns that should appear early
-        metadata_keywords = ["Context", "Location", "Site", "Area", "Square", "Locus",
-                            "Basket", "Bag", "Field", "Description", "Comment"]
+        # ============ PRIORITY COLUMN ORDER ============
+        # These must be the first columns in EXACT order
+        priority_order = [
+            "Sample_ID",      # MUST be first
+            "Notes",          # MUST be second
+            "Museum_Code",    # Third
+            "Date",           # Fourth
+            "Latitude",       # Fifth
+            "Longitude",      # Sixth
+        ]
 
-        # Separate fixed columns from chemical data
-        priority = []
-        chemical = []
+        # Additional metadata that should appear early
+        early_metadata = [
+            "Depth_cm", "C14_age_BP", "C14_error",  # Chronology data
+            "Zr_ppm", "Nb_ppm", "Ba_ppm", "Rb_ppm", "Cr_ppm", "Ni_ppm",  # Key trace elements
+            "SiO2_wt", "TiO2_wt", "Al2O3_wt", "Fe2O3_T_wt",  # Major oxides
+        ]
 
-        for col in all_columns:
-            if col in fixed_columns:
-                priority.append(col)
-            elif any(keyword.lower() in col.lower() for keyword in metadata_keywords):
-                priority.append(col)
-            elif col not in ["☐", "Display_Color", "Auto_Classification_Color"]:
-                chemical.append(col)
+        # Build final column order
+        final_cols = ["☐"]  # Checkbox first
 
-        # Remove duplicates while preserving order
-        seen = set()
-        priority_deduped = []
-        for col in priority:
-            if col not in seen:
-                seen.add(col)
-                priority_deduped.append(col)
+        # Add priority columns that exist
+        for col in priority_order:
+            if col in all_columns and col not in final_cols:
+                final_cols.append(col)
 
-        chemical_deduped = []
-        for col in chemical:
-            if col not in seen:
-                seen.add(col)
-                chemical_deduped.append(col)
+        # Add early metadata that exist and aren't already added
+        for col in early_metadata:
+            if col in all_columns and col not in final_cols:
+                final_cols.append(col)
 
-        # Final column order: Checkbox + priority + chemical
-        final_cols = ["☐"] + priority_deduped + chemical_deduped
+        # Add all remaining columns in alphabetical order
+        remaining = sorted([col for col in all_columns
+                        if col not in final_cols
+                        and col not in ["☐", "Display_Color", "Auto_Classification_Color"]])
+        final_cols.extend(remaining)
+
+        print(f"📊 Final column order: {final_cols}")
 
         # Update column configuration if changed
         if list(self.tree["columns"]) != final_cols:
@@ -307,19 +423,13 @@ class CenterPanel:
                     self.tree.column(col, width=30, anchor=tk.CENTER, stretch=False)
                 else:
                     # Create display name
-                    display_name = col.replace("_", " ")
-                    if col == "Sample_ID":
-                        display_name = "ID"
-                    elif col == "Museum_Code":
-                        display_name = "Museum"
-                    elif col.endswith("_ppm"):
-                        display_name = col.replace("_ppm", " (ppm)")
-                    elif col.endswith("_pct") or col.endswith("_wt"):
-                        display_name = col.replace("_pct", "%").replace("_wt", "%")
-
+                    display_name = self._get_display_name(col)
                     self.tree.heading(col, text=display_name, anchor=tk.CENTER)
-                    # Set reasonable default width
-                    if col in priority_deduped:
+
+                    # Set column width based on type
+                    if col in priority_order[:2]:  # Sample_ID and Notes
+                        self.tree.column(col, width=150, anchor=tk.W, minwidth=100)
+                    elif col in priority_order[2:]:  # Other priority
                         self.tree.column(col, width=120, anchor=tk.W, minwidth=80)
                     else:
                         self.tree.column(col, width=100, anchor=tk.CENTER, minwidth=60)
@@ -333,48 +443,73 @@ class CenterPanel:
 
             values = [checkbox]
 
-            # Add priority columns
-            for col in priority_deduped:
+            # Add values in the same order as columns
+            for col in final_cols[1:]:  # Skip checkbox
                 val = sample.get(col, "")
-                if val is None:
-                    val = ""
-                values.append(str(val))
-
-            # Add chemical columns
-            for col in chemical_deduped:
-                val = sample.get(col, "")
-                if val is None:
-                    val = ""
-                # Format numbers nicely
-                if isinstance(val, (int, float)):
-                    if abs(val) < 0.01 or abs(val) > 1000:
-                        values.append(f"{val:.2e}")
-                    elif val == int(val):
-                        values.append(str(int(val)))
-                    else:
-                        values.append(f"{val:.2f}")
+                if val is None or val == "":
+                    values.append("")
                 else:
-                    values.append(str(val))
+                    # Format numbers nicely
+                    if isinstance(val, (int, float)):
+                        if abs(val) < 0.01 or abs(val) > 1000:
+                            values.append(f"{val:.2e}")
+                        elif val == int(val):
+                            values.append(str(int(val)))
+                        else:
+                            values.append(f"{val:.2f}")
+                    else:
+                        values.append(str(val))
 
             item_id = self.tree.insert("", tk.END, values=tuple(values))
 
             # Apply color tag if classification exists
-            if 'Auto_Classification' in sample:
-                tag = sample['Auto_Classification']
-                self.tree.item(item_id, tags=(tag,))
-            else:
-                self.tree.item(item_id, tags=("UNCLASSIFIED",))
+            tag = sample.get('Auto_Classification', 'UNCLASSIFIED')
+            self.tree.item(item_id, tags=(tag,))
 
-        # Auto-size columns (only on first refresh, unless forced)
+        # Auto-size columns
         if self._first_refresh:
             self.app.auto_size_columns(self.tree, samples, force=False)
             self._first_refresh = False
-        # After first refresh, columns retain their size (user can manually adjust)
 
         # Update pagination
         pages = (total + self.page_size - 1) // self.page_size if total > 0 else 1
         self.app.update_pagination(self.current_page, pages, total)
         self.sel_label.config(text=f"Selected: {len(self.selected_rows)}")
+
+    def auto_size_columns(self, tree, samples, force=False):
+        """Auto-size columns based on content"""
+        if not samples or not tree.get_children():
+            return
+
+        columns = tree["columns"]
+        for col in columns:
+            if col == "☐":
+                tree.column(col, width=30, minwidth=30)
+                continue
+
+            # Get header width from display name
+            header_text = self._get_display_name(col)
+            max_width = len(header_text) * 8
+
+            # Check content
+            for item in tree.get_children()[:50]:  # Check first 50 rows
+                values = tree.item(item, "values")
+                col_idx = columns.index(col)
+                if col_idx < len(values):
+                    text = str(values[col_idx])
+                    width = len(text) * 7
+                    if width > max_width:
+                        max_width = width
+
+            # Set width with reasonable limits
+            if col in ["Sample_ID", "Notes"]:
+                new_width = min(max(100, max_width), 300)
+            elif col in ["Weathering_Features", "Support_Type", "Expected_Classification"]:
+                new_width = min(max(120, max_width), 250)
+            else:
+                new_width = min(max(80, max_width), 200)
+
+            tree.column(col, width=new_width)
 
     # ============ SELECTION ============
     def _on_click(self, event):
@@ -442,6 +577,27 @@ class CenterPanel:
             self.current_page += 1
             self._refresh()
 
+    def _get_display_name(self, column_name):
+        """Get display name from chemical_elements.json"""
+        # First, try to find in chemical_elements
+        if hasattr(self.app, 'chemical_elements'):
+            for elem_key, elem_info in self.app.chemical_elements.items():
+                if elem_info.get('standard') == column_name:
+                    return elem_info.get('display_name', column_name.replace('_', ' '))
+
+        # If not found, fall back to a clean version
+        # Remove common suffixes
+        name = column_name
+        if name.endswith('_ppm'):
+            name = name[:-4] + ' (ppm)'
+        elif name.endswith('_pct'):
+            name = name[:-4] + '%'
+        elif name.endswith('_wt'):
+            name = name[:-3] + '%'
+        else:
+            name = name.replace('_', ' ')
+
+        return name
     # ============ FILTER ============
     def _apply_filter(self):
         self._refresh()
