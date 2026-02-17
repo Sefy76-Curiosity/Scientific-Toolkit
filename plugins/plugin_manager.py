@@ -154,6 +154,7 @@ class PluginManager(tk.Toplevel):
 
         # Local plugins
         self.local_plugins_by_category: Dict[str, List[Dict]] = self._discover_all()
+        self._ensure_local_index()
         self.enabled_plugins: Dict[str, bool] = self._load_enabled()
         self.plugin_vars: Dict[str, tk.BooleanVar] = {}      # only for local plugins
         self.plugin_rows: Dict[str, tk.Frame] = {}
@@ -707,6 +708,56 @@ class PluginManager(tk.Toplevel):
                 return r_parts > l_parts
             except:
                 return remote_version > local_version
+
+    def _ensure_local_index(self):
+        """Generate plugins.json from local plugins if it doesn't exist or is incomplete."""
+        index_path = Path("plugins/plugins.json")
+
+        # Get current local plugins
+        current_plugins = []
+        folder_map = {
+            "add-on": Path("plugins/add-ons"),
+            "software": Path("plugins/software"),
+            "hardware": Path("plugins/hardware")
+        }
+
+        for category, folder in folder_map.items():
+            if not folder.exists():
+                continue
+            for py_file in folder.glob("*.py"):
+                if py_file.stem in ["__init__", "plugin_manager"]:
+                    continue
+                info = self._extract_info(py_file, category)
+                if info:
+                    download_url = f"https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/{category}/{py_file.name}?ref_type=heads"
+                    current_plugins.append({
+                        'id': info['id'],
+                        'name': info.get('name', info['id']),
+                        'version': info.get('version', '0.0.1'),
+                        'description': info.get('description', ''),
+                        'author': info.get('author', 'Unknown'),
+                        'category': category,
+                        'icon': info.get('icon', '📦'),
+                        'requires': info.get('requires', []),
+                        'download_url': download_url
+                    })
+
+        # Check if index needs updating
+        needs_update = True
+        if index_path.exists():
+            try:
+                with open(index_path, 'r') as f:
+                    existing = json.load(f)
+                # Simple check: if counts differ, update
+                if len(existing) == len(current_plugins):
+                    needs_update = False
+            except:
+                pass
+
+        if needs_update:
+            with open(index_path, 'w', encoding='utf-8') as f:
+                json.dump(current_plugins, f, indent=2)
+            logger.info(f"📝 Generated/updated plugins.json with {len(current_plugins)} plugins")
 
     # ────────────────────────────────────────────────────────────
     # INSTALL / UPDATE / UNINSTALL
