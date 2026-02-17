@@ -50,11 +50,5 @@
   "thermobarometry_suite": true,
   "uncertainty_propagation": true,
   "virtual_microscopy_pro": true,
-  "zooarchaeology_analytics_suite": true,
-  "elemental_geochemistry_unified_suite": true,
-  "mineralogy_unified_suite": true,
-  "physical_properties_unified_suite": true,
-  "solution_chemistry_unified_suite": true,
-  "spectroscopy_unified": true,
-  "zooarchaeology_unified_suite": true
+  "zooarchaeology_analytics_suite": true
 }
