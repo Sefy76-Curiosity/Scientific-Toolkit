@@ -35,6 +35,7 @@ import urllib.error
 import hashlib
 import logging
 import tempfile
+import random
 import os
 from typing import Optional, Dict, List, Any, Tuple
 
@@ -134,7 +135,7 @@ class PluginManager(tk.Toplevel):
         "openai": "openai",
     }
 
-    STORE_INDEX_URL = "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/plugins.json?ref_type=heads"
+    STORE_INDEX_URL = "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/plugins.json?ref_type=heads&nocache=" + str(random.random())
 
     def __init__(self, parent_app):
         super().__init__(parent_app.root)
@@ -160,7 +161,7 @@ class PluginManager(tk.Toplevel):
         self.plugin_rows: Dict[str, tk.Frame] = {}
 
         # Remote plugins (will be fetched)
-        self.remote_plugins_by_category: Dict[str, List[Dict]] = {"add-on": [], "software": [], "hardware": []}
+        self.remote_plugins_by_category: Dict[str, List[Dict]] = {"add-ons": [], "software": [], "hardware": []}
         self.remote_fetched = False
         self.remote_fetch_failed = False
         self._fetch_lock = threading.Lock()
@@ -185,11 +186,9 @@ class PluginManager(tk.Toplevel):
     # DISCOVERY · READ ONLY · NO MENU CREATION
     # ────────────────────────────────────────────────────────────
     def _discover_all(self) -> Dict[str, List[Dict]]:
-        """Scan folders, extract PLUGIN_INFO, sort by category.
-           Always include every .py file (with fallback metadata)."""
-        categories = {"add-on": [], "software": [], "hardware": []}
+        categories = {"add-ons": [], "software": [], "hardware": []}
         folder_map = {
-            "add-on": Path("plugins/add-ons"),
+            "add-ons": Path("plugins/add-ons"),
             "software": Path("plugins/software"),
             "hardware": Path("plugins/hardware")
         }
@@ -197,14 +196,18 @@ class PluginManager(tk.Toplevel):
             if not folder.exists():
                 folder.mkdir(parents=True, exist_ok=True)
                 continue
+            print(f"\n🔍 Scanning {folder}...")
             for py_file in folder.glob("*.py"):
                 if py_file.stem in ["__init__", "plugin_manager"]:
                     continue
+                print(f"  📄 Found: {py_file.name}")
                 info = self._extract_info(py_file, category)
                 if info:
                     categories[category].append(info)
+                    print(f"    ✅ Extracted: {info.get('name')}")
                 else:
-                    # Add a minimal entry so the file is still visible and manageable
+                    print(f"    ❌ EXTRACTION FAILED for {py_file.name}")
+                    # Add fallback entry
                     categories[category].append({
                         'id': py_file.stem,
                         'name': py_file.stem.replace('_', ' ').title(),
@@ -217,12 +220,6 @@ class PluginManager(tk.Toplevel):
                         'module': py_file.stem,
                         'broken': True
                     })
-                    logger.warning(f"Added fallback entry for {py_file.name}")
-
-        # Sort each category by name
-        for cat in categories:
-            categories[cat].sort(key=lambda x: x.get('name', x['id']))
-
         return categories
 
     def _extract_info(self, py_file: Path, default_category: str) -> Optional[Dict]:
@@ -401,13 +398,13 @@ class PluginManager(tk.Toplevel):
         tab_frame.columnconfigure(1, weight=1)
         tab_frame.columnconfigure(2, weight=1)
 
-        self.category_var = tk.StringVar(value="add-on")
+        self.category_var = tk.StringVar(value="add-ons")
 
         self.btn_addons = tk.Button(tab_frame, text="🎨 ADD-ONS",
                                    font=self.FONTS["tab"],
                                    bg=self.COLORS["header_bg"], fg=self.COLORS["tab_fg_active"],
                                    relief=tk.FLAT,
-                                   command=lambda: self._switch_category("add-on"))
+                                   command=lambda: self._switch_category("add-ons"))
         self.btn_addons.grid(row=0, column=0, sticky="nsew", padx=1, pady=2)
 
         self.btn_software = tk.Button(tab_frame, text="📦 SOFTWARE",
@@ -430,13 +427,13 @@ class PluginManager(tk.Toplevel):
 
         # Frames for each category
         self.frames = {
-            "add-on": tk.Frame(self.content_frame, bg=self.COLORS["content_bg"]),
+            "add-ons": tk.Frame(self.content_frame, bg=self.COLORS["content_bg"]),
             "software": tk.Frame(self.content_frame, bg=self.COLORS["content_bg"]),
             "hardware": tk.Frame(self.content_frame, bg=self.COLORS["content_bg"])
         }
 
         # Show default category
-        self._switch_category("add-on")
+        self._switch_category("add-ons")
 
         # Footer
         footer = tk.Frame(self, bg=self.COLORS["footer_bg"], height=55)
@@ -457,8 +454,8 @@ class PluginManager(tk.Toplevel):
         """Switch between categories - repopulates the view with merged local+remote."""
         self.category_var.set(category)
         # Update button colors
-        self.btn_addons.config(bg=self.COLORS["header_bg"] if category == "add-on" else self.COLORS["tab_bg"],
-                              fg=self.COLORS["tab_fg_active"] if category == "add-on" else self.COLORS["tab_fg_inactive"])
+        self.btn_addons.config(bg=self.COLORS["header_bg"] if category == "add-ons" else self.COLORS["tab_bg"],
+                              fg=self.COLORS["tab_fg_active"] if category == "add-ons" else self.COLORS["tab_fg_inactive"])
         self.btn_software.config(bg=self.COLORS["header_bg"] if category == "software" else self.COLORS["tab_bg"],
                                 fg=self.COLORS["tab_fg_active"] if category == "software" else self.COLORS["tab_fg_inactive"])
         self.btn_hardware.config(bg=self.COLORS["header_bg"] if category == "hardware" else self.COLORS["tab_bg"],
@@ -480,12 +477,33 @@ class PluginManager(tk.Toplevel):
         self._switch_category(category)
 
     def _get_merged_plugins(self, category: str) -> List[Dict]:
-        """Combine local and remote plugins for a category, producing a list of merged entries."""
+        """Combine local and remote plugins for a category."""
         local_dict = {p['id']: p for p in self.local_plugins_by_category.get(category, [])}
         remote_dict = {p['id']: p for p in self.remote_plugins_by_category.get(category, [])}
 
+        print(f"\n=== DEBUG {category} ===")
+        print(f"Local plugins ({len(local_dict)}): {sorted(local_dict.keys())}")
+        print(f"Remote plugins ({len(remote_dict)}): {sorted(remote_dict.keys())}")
+
+        # Check a specific problematic plugin
+        test_plugins = ['geoplot_pro', 'ague_hg_mobility', 'quartz_gis_pro']
+        for pid in test_plugins:
+            in_local = pid in local_dict
+            in_remote = pid in remote_dict
+            print(f"\n🔍 Checking {pid}:")
+            print(f"  - In local: {in_local}")
+            print(f"  - In remote: {in_remote}")
+
+            if in_local:
+                local_info = local_dict[pid]
+                print(f"  - Local version: {local_info.get('version')}")
+                print(f"  - Local category: {local_info.get('category')}")
+            if in_remote:
+                remote_info = remote_dict[pid]
+                print(f"  - Remote version: {remote_info.get('version')}")
+                print(f"  - Remote category: {remote_info.get('category')}")
+
         merged = []
-        # First add all local plugins
         for pid, info in local_dict.items():
             merged.append({
                 'id': pid,
@@ -493,7 +511,7 @@ class PluginManager(tk.Toplevel):
                 'remote': remote_dict.get(pid),
                 'type': 'local'
             })
-        # Then add remote-only plugins
+
         for pid, info in remote_dict.items():
             if pid not in local_dict:
                 merged.append({
@@ -502,11 +520,7 @@ class PluginManager(tk.Toplevel):
                     'remote': info,
                     'type': 'remote'
                 })
-        # Sort: local first, then remote, both by name.
-        merged.sort(key=lambda x: (
-            x['local'] is None,
-            (x.get('local') or x.get('remote') or {}).get('name', x['id'])
-        ))
+
         return merged
 
     def _populate_merged_category(self, parent, category: str):
@@ -716,7 +730,7 @@ class PluginManager(tk.Toplevel):
         # Get current local plugins
         current_plugins = []
         folder_map = {
-            "add-on": Path("plugins/add-ons"),
+            "add-ons": Path("plugins/add-ons"),
             "software": Path("plugins/software"),
             "hardware": Path("plugins/hardware")
         }

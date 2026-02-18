@@ -26,7 +26,7 @@ except ImportError:
 PLUGIN_INFO = {
     'id': 'missingno_plotter',
     'name': 'Missing Data Visualizer',
-    'category': 'add-on',
+    'category': 'add-ons',
     'icon': '🔍',
     'version': '2.0',
     'requires': ['missingno', 'matplotlib', 'pandas', 'numpy'],

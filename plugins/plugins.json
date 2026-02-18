@@ -2,33 +2,33 @@
   {
     "id": "ascii_plotter",
     "name": "ASCII Plotter (CLI)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Text-based plots (no graphics libraries needed)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "📟",
+    "category": "add-ons",
+    "icon": "\ud83d\udcdf",
     "requires": [],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/ascii_plotter.py?ref_type=heads"
   },
   {
     "id": "batch_processor",
     "name": "Batch Processor",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Process multiple CSV files in a directory at once",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "📁",
+    "category": "add-ons",
+    "icon": "\ud83d\udcc1",
     "requires": [],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/batch_processor.py?ref_type=heads"
   },
   {
     "id": "chatgpt_ai",
     "name": "ChatGPT",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "ChatGPT AI assistant (requires OpenAI API key)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🤖",
+    "category": "add-ons",
+    "icon": "\ud83e\udd16",
     "requires": [
       "openai"
     ],
@@ -37,11 +37,11 @@
   {
     "id": "claude_ai",
     "name": "Claude (Anthropic)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Claude AI assistant by Anthropic (requires API key)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🤖",
+    "category": "add-ons",
+    "icon": "\ud83e\udd16",
     "requires": [
       "anthropic"
     ],
@@ -50,11 +50,11 @@
   {
     "id": "copilot_ai",
     "name": "Microsoft Copilot",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Copilot AI assistant (requires API key)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🅲",
+    "category": "add-ons",
+    "icon": "\ud83c\udd72",
     "requires": [
       "requests"
     ],
@@ -63,11 +63,11 @@
   {
     "id": "deepseek_ai",
     "name": "DeepSeek AI Assistant",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "AI chat assistant powered by DeepSeek",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🧠",
+    "category": "add-ons",
+    "icon": "\ud83e\udde0",
     "requires": [
       "requests"
     ],
@@ -79,19 +79,19 @@
     "version": "2.0",
     "description": "Robust Geochemical Data Generator for Tel Hazor",
     "author": "Sefy Levy",
-    "category": "add-on",
-    "icon": "🧪",
+    "category": "add-ons",
+    "icon": "\ud83e\uddea",
     "requires": [],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/demo_data_generator.py?ref_type=heads"
   },
   {
     "id": "gemini_ai",
     "name": "Google Gemini",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Google Gemini AI assistant (requires API key)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🔮",
+    "category": "add-ons",
+    "icon": "\ud83d\udd2e",
     "requires": [
       "google-generativeai"
     ],
@@ -100,11 +100,11 @@
   {
     "id": "geopandas_plotter",
     "name": "Geopandas Archaeological Mapper",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Map archaeological sites with basemaps",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🗺️",
+    "category": "add-ons",
+    "icon": "\ud83d\uddfa\ufe0f",
     "requires": [
       "geopandas",
       "matplotlib",
@@ -114,13 +114,33 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/geopandas_plotter.py?ref_type=heads"
   },
   {
+    "id": "geoplot_pro",
+    "name": "GeoPlot Pro",
+    "version": "2.0",
+    "description": "GeoPlot Pro: Specialized Geochemical Graphics - IUGS diagrams, mineral classification, AFC modeling, thermobarometry plots, and machine learning visualization",
+    "author": "Unknown",
+    "category": "add-ons",
+    "icon": "\ud83e\udea8",
+    "requires": [
+      "matplotlib",
+      "scipy",
+      "pillow",
+      "pandas",
+      "openpyxl",
+      "mplcursors",
+      "scikit-learn",
+      "compositional"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/geoplot_pro.py?ref_type=heads"
+  },
+  {
     "id": "grok_ai",
     "name": "Grok (xAI)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "xAI Grok AI assistant (requires API key from console.x.ai)",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🚀",
+    "category": "add-ons",
+    "icon": "\ud83d\ude80",
     "requires": [
       "requests"
     ],
@@ -129,11 +149,11 @@
   {
     "id": "matplotlib_plotter",
     "name": "Matplotlib Plotter (High Quality)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "High-quality scientific plots with matplotlib",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "📊",
+    "category": "add-ons",
+    "icon": "\ud83d\udcca",
     "requires": [
       "matplotlib"
     ],
@@ -142,11 +162,11 @@
   {
     "id": "missingno_plotter",
     "name": "Missing Data Visualizer",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Visualize missing data patterns and data quality",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🔍",
+    "category": "add-ons",
+    "icon": "\ud83d\udd0d",
     "requires": [
       "missingno",
       "matplotlib",
@@ -158,11 +178,11 @@
   {
     "id": "ollama_ai",
     "name": "Ollama AI (Free Local)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Free AI assistant running locally on your computer",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🦙",
+    "category": "add-ons",
+    "icon": "\ud83e\udd99",
     "requires": [
       "requests"
     ],
@@ -171,11 +191,11 @@
   {
     "id": "pillow_plotter",
     "name": "Pillow Plotter (Basic)",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Basic plots with PIL/Pillow",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "📈",
+    "category": "add-ons",
+    "icon": "\ud83d\udcc8",
     "requires": [
       "pillow"
     ],
@@ -184,11 +204,11 @@
   {
     "id": "seaborn_plotter",
     "name": "Seaborn Statistical Plotter",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Beautiful statistical plots with seaborn",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "📈",
+    "category": "add-ons",
+    "icon": "\ud83d\udcc8",
     "requires": [
       "seaborn",
       "matplotlib"
@@ -198,11 +218,11 @@
   {
     "id": "ternary_plotter",
     "name": "Ternary Diagram Plotter",
-    "version": "0.0.1",
+    "version": "2.0",
     "description": "Ternary diagrams for geochemical classification",
     "author": "Unknown",
-    "category": "add-on",
-    "icon": "🔺",
+    "category": "add-ons",
+    "icon": "\ud83d\udd3a",
     "requires": [
       "matplotlib",
       "numpy"
@@ -210,40 +230,21 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/ternary_plotter.py?ref_type=heads"
   },
   {
-    "id": "ultimate_publication_plotter",
-    "name": "Ultimate Publication Plotter v4.1",
-    "version": "0.0.1",
-    "description": "IUGS-IMA + Pyrolite + CIPW + 3D Ternary + CoDA + Live Preview",
-    "author": "Unknown",
-    "category": "add-on",
-    "icon": "🏆🪨📊",
-    "requires": [
-      "matplotlib",
-      "scipy",
-      "pillow",
-      "pandas",
-      "openpyxl",
-      "pyrolite"
-    ],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/ultimate_publication_plotter.py?ref_type=heads"
-  },
-  {
-    "id": "lithic_morphometrics",
-    "name": "Lithic Morphometrics",
-    "version": "1.0.2",
-    "description": "Extract artifact outlines, quantify edge damage, Fourier shape analysis",
+    "id": "laicpms_pro",
+    "name": "LA-ICP-MS Pro",
+    "version": "1.0",
+    "description": "Signal processing, U-Pb dating, elemental analysis, and data reduction",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "🪨",
+    "icon": "\u269b\ufe0f",
     "requires": [
-      "cv2",
-      "skimage",
       "numpy",
       "scipy",
       "matplotlib",
-      "PIL"
+      "pandas",
+      "openpyxl"
     ],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/lithic_morphometrics.py?ref_type=heads"
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/laicpms_pro.py?ref_type=heads"
   },
   {
     "id": "advanced_export",
@@ -252,7 +253,7 @@
     "description": "High-resolution PDF/EPS/SVG export for publications",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "💾",
+    "icon": "\ud83d\udcbe",
     "requires": [
       "matplotlib"
     ],
@@ -265,7 +266,7 @@
     "description": "Lucas-Tooth & Compton normalization for pXRF/ICP with comparison tables",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "⚖️",
+    "icon": "\u2696\ufe0f",
     "requires": [
       "numpy",
       "pandas",
@@ -280,7 +281,7 @@
     "description": "Calculate CIPW norms from major oxides",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "⚖️",
+    "icon": "\u2696\ufe0f",
     "requires": [
       "pandas",
       "numpy"
@@ -291,10 +292,10 @@
     "id": "advanced_petrogenetic_models",
     "name": "Advanced Petrogenetic Models",
     "version": "1.0.0",
-    "description": "AFC · Zone Refining · In-Situ Crystallization — Complete magma evolution models",
+    "description": "AFC \u00b7 Zone Refining \u00b7 In-Situ Crystallization \u2014 Complete magma evolution models",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌋⚗️",
+    "icon": "\ud83c\udf0b\u2697\ufe0f",
     "requires": [
       "numpy",
       "scipy",
@@ -309,7 +310,7 @@
     "description": "FULL BCR/GBT 25282-2010 sequential extraction, FULL mobility indices, RAC, MF, PRODUCTION GRADE",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "☿",
+    "icon": "\u263f",
     "requires": [
       "numpy",
       "pandas",
@@ -322,10 +323,10 @@
     "id": "compositional_stats_pro",
     "name": "Compositional Data Analysis PRO",
     "version": "3.4.0",
-    "description": "ULTIMATE: Pyrolite • Drillhole • Norms • Bootstrap • Tooltips • 10+ Diagrams",
+    "description": "ULTIMATE: Pyrolite \u2022 Drillhole \u2022 Norms \u2022 Bootstrap \u2022 Tooltips \u2022 10+ Diagrams",
     "author": "Community Enhanced",
     "category": "software",
-    "icon": "📊",
+    "icon": "\ud83d\udcca",
     "requires": [
       "numpy",
       "scipy",
@@ -341,7 +342,7 @@
     "description": "IoGAS-style validation + advanced filtering in one tool",
     "author": "Merged from Sefy Levy",
     "category": "software",
-    "icon": "✓",
+    "icon": "\u2713",
     "requires": [
       "numpy",
       "matplotlib"
@@ -355,7 +356,7 @@
     "description": "Bayesian age-depth with MCMC, parallel processing, user-supplied curves",
     "author": "Enhanced from Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "⏳🔬",
+    "icon": "\u23f3\ud83d\udd2c",
     "requires": [
       "numpy",
       "scipy",
@@ -371,10 +372,10 @@
     "id": "geochemical_explorer",
     "name": "Geochemical Explorer",
     "version": "1.0.0",
-    "description": "PCA · LDA · Clustering · Statistical Tests — Complete multivariate toolkit",
+    "description": "PCA \u00b7 LDA \u00b7 Clustering \u00b7 Statistical Tests \u2014 Complete multivariate toolkit",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "📊",
+    "icon": "\ud83d\udcca",
     "requires": [
       "numpy",
       "scipy",
@@ -391,7 +392,7 @@
     "description": "Fetch geochemical data from online databases with dynamic import",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌐",
+    "icon": "\ud83c\udf10",
     "requires": [
       "pandas",
       "numpy"
@@ -402,10 +403,10 @@
     "id": "geochronology_suite",
     "name": "Geochronology Suite",
     "version": "1.0.0",
-    "description": "U-Pb · Ar-Ar · Detrital · Isochrons — Complete geochronology toolkit",
+    "description": "U-Pb \u00b7 Ar-Ar \u00b7 Detrital \u00b7 Isochrons \u2014 Complete geochronology toolkit",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "⏳",
+    "icon": "\u23f3",
     "requires": [
       "numpy",
       "scipy",
@@ -422,7 +423,7 @@
     "description": "LIVE preview: 2D maps, 3D scenes, SRTM terrain IN-PANEL",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌍",
+    "icon": "\ud83c\udf0d",
     "requires": [
       "matplotlib",
       "numpy"
@@ -436,7 +437,7 @@
     "description": "Advanced 3D visualization - geochemical extrusion, time animation, photo integration, Quartz sync",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌏",
+    "icon": "\ud83c\udf0f",
     "requires": [
       "simplekml",
       "numpy",
@@ -452,7 +453,7 @@
     "description": "Interactive contouring and density estimation for scatter plots",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🗺️",
+    "icon": "\ud83d\uddfa\ufe0f",
     "requires": [
       "numpy",
       "scipy",
@@ -467,7 +468,7 @@
     "description": "Binary/ternary mixing, end-member estimation, Monte Carlo provenance with main app integration",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "🧪",
+    "icon": "\ud83e\uddea",
     "requires": [
       "numpy",
       "scipy",
@@ -477,34 +478,35 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/isotope_mixing_models.py?ref_type=heads"
   },
   {
-    "id": "laicpms_pro",
-    "name": "LA-ICP-MS Pro",
-    "version": "1.0",
-    "description": "Signal processing, U-Pb dating, elemental analysis, and data reduction",
-    "author": "Sefy Levy",
-    "category": "software",
-    "icon": "⚛️",
-    "requires": [
-      "numpy",
-      "scipy",
-      "matplotlib",
-      "pandas",
-      "openpyxl"
-    ],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/laicpms_pro.py?ref_type=heads"
-  },
-  {
     "id": "literature_comparison",
     "name": "Literature Comparison",
     "version": "2.2",
     "description": "Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "📚",
+    "icon": "\ud83d\udcda",
     "requires": [
       "numpy"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/literature_comparison.py?ref_type=heads"
+  },
+  {
+    "id": "lithic_morphometrics",
+    "name": "Lithic Morphometrics",
+    "version": "1.0.2",
+    "description": "Extract artifact outlines, quantify edge damage, Fourier shape analysis",
+    "author": "Sefy Levy",
+    "category": "software",
+    "icon": "\ud83e\udea8",
+    "requires": [
+      "cv2",
+      "skimage",
+      "numpy",
+      "scipy",
+      "matplotlib",
+      "PIL"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/lithic_morphometrics.py?ref_type=heads"
   },
   {
     "id": "magma_modeling",
@@ -513,7 +515,7 @@
     "description": "Complete magma evolution modeling with working implementations",
     "author": "Your Name",
     "category": "software",
-    "icon": "🌋",
+    "icon": "\ud83c\udf0b",
     "requires": [
       "numpy",
       "matplotlib",
@@ -524,11 +526,11 @@
   {
     "id": "museum_import",
     "name": "Museum Database Pro",
-    "version": "0.0.1",
+    "version": "2.0.0",
     "description": "Import artifacts from 15+ museums - Europeana default, pagination support",
     "author": "Unknown",
     "category": "software",
-    "icon": "🏛️",
+    "icon": "\ud83c\udfdb\ufe0f",
     "requires": [
       "requests",
       "bs4"
@@ -542,7 +544,7 @@
     "description": "Complete statistical suite - PCA, LDA, PLS-DA, RF, SVM, t-SNE, Clustering, Correlation, Regression, Statistical Tests",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "📊",
+    "icon": "\ud83d\udcca",
     "requires": [
       "scikit-learn",
       "matplotlib",
@@ -557,10 +559,10 @@
     "id": "petrogenetic_suite",
     "name": "Petrogenetic Suite",
     "version": "1.0.0",
-    "description": "AFC · Fractional · Zone Refining · Mixing — Complete magma evolution models",
+    "description": "AFC \u00b7 Fractional \u00b7 Zone Refining \u00b7 Mixing \u2014 Complete magma evolution models",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌋",
+    "icon": "\ud83c\udf0b",
     "requires": [
       "numpy",
       "scipy",
@@ -576,7 +578,7 @@
     "description": "Link sample photos, organize field photography, and open photo folders directly",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "📷",
+    "icon": "\ud83d\udcf7",
     "requires": [],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/photo_manager.py?ref_type=heads"
   },
@@ -587,7 +589,7 @@
     "description": "Professional multi-panel figure designer with main app integration",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "📐",
+    "icon": "\ud83d\udcd0",
     "requires": [
       "matplotlib",
       "numpy",
@@ -603,7 +605,7 @@
     "description": "Ultimate GIS for archaeologists - Measure, viewshed, attribute table, QGIS export!",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌍",
+    "icon": "\ud83c\udf0d",
     "requires": [
       "geopandas",
       "shapely",
@@ -626,7 +628,7 @@
     "description": "Auto-generate excavation season reports, IAA submissions, and provenance summaries",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "📄",
+    "icon": "\ud83d\udcc4",
     "requires": [
       "python-docx"
     ],
@@ -639,7 +641,7 @@
     "description": "Interactive Python console, script editor, batch processing",
     "author": "Scientific Toolkit",
     "category": "software",
-    "icon": "🐍",
+    "icon": "\ud83d\udc0d",
     "requires": [
       "tkinter"
     ],
@@ -652,7 +654,7 @@
     "description": "Industry-standard spatial interpolation with variogram analysis + KDE contouring",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🗺️",
+    "icon": "\ud83d\uddfa\ufe0f",
     "requires": [
       "numpy",
       "scipy",
@@ -667,7 +669,7 @@
     "description": "MATLAB-like spectral analysis: peak detection, baseline correction, smoothing, derivatives, peak fitting",
     "author": "Sefy Levy / AI Enhanced",
     "category": "software",
-    "icon": "📉",
+    "icon": "\ud83d\udcc9",
     "requires": [
       "numpy",
       "scipy",
@@ -681,10 +683,10 @@
     "id": "structural_geology",
     "name": "Structural Geology Suite",
     "version": "1.0.0",
-    "description": "Stereonets · Schmidt nets · Wulff nets · Rose diagrams · Structural analysis",
+    "description": "Stereonets \u00b7 Schmidt nets \u00b7 Wulff nets \u00b7 Rose diagrams \u00b7 Structural analysis",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🧭",
+    "icon": "\ud83e\udded",
     "requires": [
       "numpy",
       "matplotlib",
@@ -696,10 +698,10 @@
     "id": "structural_suite",
     "name": "Structural Suite",
     "version": "1.0.0",
-    "description": "Stereonets · Rose Diagrams · Contouring — Complete structural toolkit",
+    "description": "Stereonets \u00b7 Rose Diagrams \u00b7 Contouring \u2014 Complete structural toolkit",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🧭",
+    "icon": "\ud83e\udded",
     "requires": [
       "numpy",
       "scipy",
@@ -712,10 +714,10 @@
     "id": "thermobarometry_suite",
     "name": "Thermobarometry Suite",
     "version": "1.0.0",
-    "description": "Pyroxene · Feldspar · Amphibole · Olivine · Garnet — Complete P-T toolkit",
+    "description": "Pyroxene \u00b7 Feldspar \u00b7 Amphibole \u00b7 Olivine \u00b7 Garnet \u2014 Complete P-T toolkit",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🌡️",
+    "icon": "\ud83c\udf21\ufe0f",
     "requires": [
       "numpy",
       "scipy",
@@ -731,7 +733,7 @@
     "description": "Monte Carlo classification, confidence ellipses, error propagation - NOW with Fast Mode & Safe Fallback!",
     "author": "Sefy Levy",
     "category": "software",
-    "icon": "🎲",
+    "icon": "\ud83c\udfb2",
     "requires": [
       "numpy",
       "scipy",
@@ -746,7 +748,7 @@
     "description": "Petrographic analysis + 3D archaeological mesh analysis",
     "author": "Sefy Levy & DeepSeek",
     "category": "software",
-    "icon": "🔬",
+    "icon": "\ud83d\udd2c",
     "requires": [
       "numpy",
       "matplotlib",
@@ -761,10 +763,10 @@
     "id": "zooarchaeology_analytics_suite",
     "name": "Zooarchaeology Analytics Suite",
     "version": "1.0.0",
-    "description": "NISP · MNI · Taphonomy · Butchery · Aging · FTIR · Behrensmeyer · von den Driesch",
+    "description": "NISP \u00b7 MNI \u00b7 Taphonomy \u00b7 Butchery \u00b7 Aging \u00b7 FTIR \u00b7 Behrensmeyer \u00b7 von den Driesch",
     "author": "Zooarch Team",
     "category": "software",
-    "icon": "📊",
+    "icon": "\ud83d\udcca",
     "requires": [
       "numpy",
       "pandas",
@@ -777,10 +779,10 @@
     "id": "elemental_geochemistry_unified_suite",
     "name": "Elemental Geochemistry Unified Suite",
     "version": "4.5.1",
-    "description": "pXRF · LIBS · Benchtop XRF · ICP — SciAps · Olympus · Bruker · Thermo · 1 DRIVER",
+    "description": "pXRF \u00b7 LIBS \u00b7 Benchtop XRF \u00b7 ICP \u2014 SciAps \u00b7 Olympus \u00b7 Bruker \u00b7 Thermo \u00b7 1 DRIVER",
     "author": "Sefy Levy",
     "category": "hardware",
-    "icon": "🔬",
+    "icon": "\ud83d\udd2c",
     "requires": [
       "numpy"
     ],
@@ -790,10 +792,10 @@
     "id": "mineralogy_unified_suite",
     "name": "Mineralogy Unified Suite",
     "version": "2.2.0",
-    "description": "5,185 STABLE RRUFF minerals · 3-tier download · Smart button",
+    "description": "5,185 STABLE RRUFF minerals \u00b7 3-tier download \u00b7 Smart button",
     "author": "Mineralogy Unified Team",
     "category": "hardware",
-    "icon": "💎",
+    "icon": "\ud83d\udc8e",
     "requires": [
       "numpy"
     ],
@@ -803,10 +805,10 @@
     "id": "physical_properties_unified_suite",
     "name": "Physical Properties Unified Suite",
     "version": "3.1.0",
-    "description": "MagSus · Granulometer · Caliper — PRODUCTION READY · Thread-safe · Real SPC",
+    "description": "MagSus \u00b7 Granulometer \u00b7 Caliper \u2014 PRODUCTION READY \u00b7 Thread-safe \u00b7 Real SPC",
     "author": "Sefy Levy",
     "category": "hardware",
-    "icon": "🧲",
+    "icon": "\ud83e\uddf2",
     "requires": [
       "numpy",
       "pandas",
@@ -819,10 +821,10 @@
     "id": "solution_chemistry_unified_suite",
     "name": "Solution Chemistry Unified Suite",
     "version": "3.0.0",
-    "description": "45+ REAL drivers · NIST/USGS · PDF · API · Debye-Hückel",
+    "description": "45+ REAL drivers \u00b7 NIST/USGS \u00b7 PDF \u00b7 API \u00b7 Debye-H\u00fcckel",
     "author": "Sefy Levy",
     "category": "hardware",
-    "icon": "🌊",
+    "icon": "\ud83c\udf0a",
     "requires": [
       "numpy",
       "pandas",
@@ -836,10 +838,10 @@
     "id": "spectroscopy_unified",
     "name": "Spectroscopy Unified Suite",
     "version": "4.0.0",
-    "description": "FTIR · RAMAN · UV-VIS-NIR — Thermo · Bruker · PerkinElmer · B&W Tek · Ocean · Agilent · Avantes · 50+ MODELS",
+    "description": "FTIR \u00b7 RAMAN \u00b7 UV-VIS-NIR \u2014 Thermo \u00b7 Bruker \u00b7 PerkinElmer \u00b7 B&W Tek \u00b7 Ocean \u00b7 Agilent \u00b7 Avantes \u00b7 50+ MODELS",
     "author": "Sefy Levy",
     "category": "hardware",
-    "icon": "🧪",
+    "icon": "\ud83e\uddea",
     "requires": [
       "numpy"
     ],
@@ -849,10 +851,10 @@
     "id": "zooarchaeology_unified_suite",
     "name": "Zooarchaeology Unified Suite",
     "version": "1.0.0",
-    "description": "Digital calipers · 3D scanners · pXRF · Microscopes · Balances · GNSS — 40+ REAL drivers",
+    "description": "Digital calipers \u00b7 3D scanners \u00b7 pXRF \u00b7 Microscopes \u00b7 Balances \u00b7 GNSS \u2014 40+ REAL drivers",
     "author": "Zooarchaeology Unified Team",
     "category": "hardware",
-    "icon": "🦴",
+    "icon": "\ud83e\uddb4",
     "requires": [
       "numpy",
       "pandas",
