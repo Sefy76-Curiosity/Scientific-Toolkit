@@ -204,6 +204,21 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/missingno_plotter.py?ref_type=heads"
   },
   {
+    "id": "mobile_sync_tab",
+    "name": "Mobile Sync (Tab)",
+    "version": "2.0",
+    "description": "Full-featured mobile synchronization tab with QR code, file manager, and live updates",
+    "author": "Sefy Levy",
+    "category": "add-ons",
+    "icon": "\ud83d\udcf1",
+    "requires": [
+      "flask",
+      "qrcode",
+      "pillow"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/mobile_sync_tab.py?ref_type=heads"
+  },
+  {
     "id": "ollama_ai",
     "name": "Ollama AI (Free Local)",
     "version": "2.0",

@@ -197,9 +197,10 @@ class LeftPanel:
     def _import_file_dialog(self):
         """Open file dialog directly (no submenu)"""
         filetypes = [
-            ("All supported files", "*.csv *.xlsx *.xls"),
+            ("All supported files", "*.csv *.xlsx *.xls *.ods"),
             ("CSV files", "*.csv"),
             ("Excel files", "*.xlsx *.xls"),
+            ("LibreOffice Calc", "*.ods"),
             ("All files", "*.*")
         ]
 
@@ -211,31 +212,35 @@ class LeftPanel:
         if not path:
             return
 
-        # Just call import_csv - it handles both CSV and Excel
+        # Just call import_csv - it now handles CSV, Excel, and ODS
         self.import_csv(path)
 
     def import_csv(self, path=None):
-        """Import CSV or Excel file with column name normalization using JSON mappings"""
+        """Import CSV, Excel, or LibreOffice ODS file with column name normalization using JSON mappings"""
         if path is None:
+            filetypes = [
+                ("All supported files", "*.csv *.xlsx *.xls *.ods"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx *.xls"),
+                ("LibreOffice Calc", "*.ods"),
+                ("All files", "*.*")
+            ]
             path = filedialog.askopenfilename(
-                filetypes=[
-                    ("All supported files", "*.csv *.xlsx *.xls"),
-                    ("CSV files", "*.csv"),
-                    ("Excel files", "*.xlsx *.xls"),
-                    ("All files", "*.*")
-                ]
+                title="Import Data File",
+                filetypes=filetypes
             )
             if not path:
                 return
 
         try:
             rows = []
+            file_ext = path.lower()
 
             # Show initial progress
             self.app.center.show_progress('import', 0, 1, "Reading file...")
 
             # Handle CSV files
-            if path.lower().endswith('.csv'):
+            if file_ext.endswith('.csv'):
                 import csv
                 with open(path, 'r', encoding='utf-8-sig') as f:
                     # Read all lines and filter out comments
@@ -254,111 +259,31 @@ class LeftPanel:
                         total_rows = len(all_rows)
 
                         self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
+                        data_rows = all_rows
 
-                        for i, row in enumerate(all_rows):
-                            # Update progress every 10 rows or so to avoid too many updates
-                            if i % 10 == 0 or i == total_rows - 1:
-                                self.app.center.show_progress('import', i+1, total_rows,
-                                                            f"Processing row {i+1}: {row.get('Sample_ID', 'Unknown')[:20]}")
-
-                            clean_row = {}
-                            notes_parts = []
-                            seen_standards = set()
-
-                            # First, look for Sample_ID explicitly
-                            sample_id_found = False
-                            for k, v in row.items():
-                                if not k or not k.strip():
-                                    continue
-
-                                # Get the raw column name and value
-                                raw_key = k.strip()
-                                clean_val = v.strip() if v else ''
-
-                                # Skip empty values
-                                if not clean_val:
-                                    continue
-
-                                # Normalize the column name
-                                normalized_key = self.normalize_column_name(raw_key, self.column_mappings)
-
-                                # Handle Sample_ID - this is critical
-                                if normalized_key == 'Sample_ID':
-                                    if normalized_key not in seen_standards:
-                                        clean_row[normalized_key] = clean_val
-                                        seen_standards.add(normalized_key)
-                                        sample_id_found = True
-
-                                # Handle mapped columns (chemical elements, etc.)
-                                elif normalized_key in self.column_mappings.values():
-                                    if normalized_key not in seen_standards:
-                                        try:
-                                            # Try to convert to float for numeric columns
-                                            if clean_val and clean_val.strip():
-                                                # Handle commas in numbers
-                                                clean_val = clean_val.replace(',', '')
-                                                num_val = float(clean_val)
-                                                clean_row[normalized_key] = num_val
-                                            else:
-                                                clean_row[normalized_key] = None
-                                        except ValueError:
-                                            clean_row[normalized_key] = clean_val
-                                        seen_standards.add(normalized_key)
-
-                                # For all other columns (including Depth_cm, C14_age_BP, etc.)
-                                # Keep them with their original names if they're not in mappings
-                                else:
-                                    # Check if this is likely a data column we want to keep
-                                    if raw_key not in seen_standards:
-                                        # Try to convert to number if possible
-                                        try:
-                                            if clean_val and clean_val.strip():
-                                                # Handle commas in numbers
-                                                clean_val = clean_val.replace(',', '')
-                                                num_val = float(clean_val)
-                                                clean_row[raw_key] = num_val
-                                            else:
-                                                clean_row[raw_key] = None
-                                        except ValueError:
-                                            clean_row[raw_key] = clean_val
-                                        seen_standards.add(raw_key)
-
-                            # If no Sample_ID found, create one
-                            if not sample_id_found:
-                                clean_row['Sample_ID'] = f"IMP_{len(rows)+1:04d}"
-
-                            # Only add Notes if there's actually something to note
-                            if notes_parts:
-                                clean_row['Notes'] = ' | '.join(notes_parts)
-
-                            if clean_row:
-                                rows.append(clean_row)
-
-            # Handle Excel files
-            else:  # .xlsx or .xls
+            # Handle Excel and LibreOffice ODS files
+            elif file_ext.endswith(('.xlsx', '.xls', '.ods')):
                 try:
                     import pandas as pd
-                    # Read Excel file
-                    df = pd.read_excel(path)
 
-                    print(f"\n📥 Original Excel columns: {list(df.columns)}")
+                    # Determine engine based on file extension
+                    if file_ext.endswith('.ods'):
+                        engine = 'odf'
+                        print(f"\n📥 Original LibreOffice ODS columns: ", end="")
+                    else:
+                        engine = None  # pandas auto-detects for Excel files
+                        print(f"\n📥 Original Excel columns: ", end="")
+
+                    # Read the file
+                    df = pd.read_excel(path, engine=engine)
+                    print(list(df.columns))
 
                     total_rows = len(df)
                     self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
 
-                    # Process each row
-                    for i, (_, row) in enumerate(df.iterrows()):
-                        # Update progress every 10 rows
-                        if i % 10 == 0 or i == total_rows - 1:
-                            self.app.center.show_progress('import', i+1, total_rows,
-                                                        f"Processing row {i+1}")
-
-                        clean_row = {}
-                        notes_parts = []
-                        seen_standards = set()
-                        sample_id_found = False
-
-                        # Convert row to dictionary, handling NaN values
+                    # Convert DataFrame to list of dicts, handling NaN values
+                    data_rows = []
+                    for _, row in df.iterrows():
                         row_dict = {}
                         for col in df.columns:
                             val = row[col]
@@ -366,74 +291,103 @@ class LeftPanel:
                                 row_dict[col] = ''
                             else:
                                 row_dict[col] = str(val).strip()
-
-                        for raw_key, clean_val in row_dict.items():
-                            if not raw_key or not raw_key.strip():
-                                continue
-
-                            if not clean_val:
-                                continue
-
-                            # Normalize the column name
-                            normalized_key = self.normalize_column_name(raw_key, self.column_mappings)
-
-                            # Handle Sample_ID
-                            if normalized_key == 'Sample_ID':
-                                if normalized_key not in seen_standards:
-                                    clean_row[normalized_key] = clean_val
-                                    seen_standards.add(normalized_key)
-                                    sample_id_found = True
-
-                            # Handle mapped columns
-                            elif normalized_key in self.column_mappings.values():
-                                if normalized_key not in seen_standards:
-                                    try:
-                                        if clean_val and clean_val.strip():
-                                            clean_val = clean_val.replace(',', '')
-                                            num_val = float(clean_val)
-                                            clean_row[normalized_key] = num_val
-                                        else:
-                                            clean_row[normalized_key] = None
-                                    except ValueError:
-                                        clean_row[normalized_key] = clean_val
-                                    seen_standards.add(normalized_key)
-
-                            # Keep all other columns with their original names
-                            else:
-                                if raw_key not in seen_standards:
-                                    try:
-                                        if clean_val and clean_val.strip():
-                                            clean_val = clean_val.replace(',', '')
-                                            num_val = float(clean_val)
-                                            clean_row[raw_key] = num_val
-                                        else:
-                                            clean_row[raw_key] = None
-                                    except ValueError:
-                                        clean_row[raw_key] = clean_val
-                                    seen_standards.add(raw_key)
-
-                        # If no Sample_ID found, create one
-                        if not sample_id_found:
-                            clean_row['Sample_ID'] = f"IMP_{len(rows)+1:04d}"
-
-                        # Only add Notes if there's actually something to note
-                        if notes_parts:
-                            clean_row['Notes'] = ' | '.join(notes_parts)
-
-                        if clean_row:
-                            rows.append(clean_row)
+                        data_rows.append(row_dict)
 
                 except ImportError:
                     self.app.center.show_error('import', "pandas not installed")
                     messagebox.showerror(
                         "Error",
-                        "Excel import requires pandas. Install with: pip install pandas openpyxl"
+                        "Excel/ODS import requires pandas. Install with:\n"
+                        "pip install pandas openpyxl odfpy"
                     )
                     return
                 except Exception as e:
                     self.app.center.show_error('import', str(e))
-                    messagebox.showerror("Error", f"Failed to read Excel file: {e}")
+                    messagebox.showerror("Error", f"Failed to read file: {e}")
                     return
+            else:
+                messagebox.showerror("Error", f"Unsupported file format: {path}")
+                return
+
+            # Process all rows (common logic for all formats)
+            for i, row in enumerate(data_rows):
+                # Update progress every 10 rows or so to avoid too many updates
+                if i % 10 == 0 or i == len(data_rows) - 1:
+                    self.app.center.show_progress('import', i+1, len(data_rows),
+                                                f"Processing row {i+1}: {row.get('Sample_ID', 'Unknown')[:20]}")
+
+                clean_row = {}
+                notes_parts = []
+                seen_standards = set()
+
+                # First, look for Sample_ID explicitly
+                sample_id_found = False
+                for k, v in row.items():
+                    if not k or not k.strip():
+                        continue
+
+                    # Get the raw column name and value
+                    raw_key = k.strip()
+                    clean_val = v.strip() if v else ''
+
+                    # Skip empty values
+                    if not clean_val:
+                        continue
+
+                    # Normalize the column name
+                    normalized_key = self.normalize_column_name(raw_key, self.column_mappings)
+
+                    # Handle Sample_ID - this is critical
+                    if normalized_key == 'Sample_ID':
+                        if normalized_key not in seen_standards:
+                            clean_row[normalized_key] = clean_val
+                            seen_standards.add(normalized_key)
+                            sample_id_found = True
+
+                    # Handle mapped columns (chemical elements, etc.)
+                    elif normalized_key in self.column_mappings.values():
+                        if normalized_key not in seen_standards:
+                            try:
+                                # Try to convert to float for numeric columns
+                                if clean_val and clean_val.strip():
+                                    # Handle commas in numbers
+                                    clean_val = clean_val.replace(',', '')
+                                    num_val = float(clean_val)
+                                    clean_row[normalized_key] = num_val
+                                else:
+                                    clean_row[normalized_key] = None
+                            except ValueError:
+                                clean_row[normalized_key] = clean_val
+                            seen_standards.add(normalized_key)
+
+                    # For all other columns (including Depth_cm, C14_age_BP, etc.)
+                    # Keep them with their original names if they're not in mappings
+                    else:
+                        # Check if this is likely a data column we want to keep
+                        if raw_key not in seen_standards:
+                            # Try to convert to number if possible
+                            try:
+                                if clean_val and clean_val.strip():
+                                    # Handle commas in numbers
+                                    clean_val = clean_val.replace(',', '')
+                                    num_val = float(clean_val)
+                                    clean_row[raw_key] = num_val
+                                else:
+                                    clean_row[raw_key] = None
+                            except ValueError:
+                                clean_row[raw_key] = clean_val
+                            seen_standards.add(raw_key)
+
+                # If no Sample_ID found, create one
+                if not sample_id_found:
+                    clean_row['Sample_ID'] = f"IMP_{len(rows)+1:04d}"
+
+                # Only add Notes if there's actually something to note
+                if notes_parts:
+                    clean_row['Notes'] = ' | '.join(notes_parts)
+
+                if clean_row:
+                    rows.append(clean_row)
 
             # Handle the imported rows
             if rows:
