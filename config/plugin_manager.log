@@ -35,3 +35,20 @@
 2026-02-18 09:15:31,126 - PluginManager - INFO - Fetched 58 remote plugins
 2026-02-18 09:30:06,469 - PluginManager - INFO - Fetching remote plugin index...
 2026-02-18 09:30:06,913 - PluginManager - INFO - Fetched 58 remote plugins
+2026-02-18 09:48:35,383 - PluginManager - INFO - 📝 Generated/updated plugins.json with 58 plugins
+2026-02-18 09:48:35,540 - PluginManager - INFO - Fetching remote plugin index...
+2026-02-18 09:48:36,103 - PluginManager - INFO - Fetched 58 remote plugins
+2026-02-18 10:56:52,435 - PluginManager - WARNING - ❌ GitHub failed: HTTP Error 404: Not Found
+2026-02-18 10:56:52,488 - PluginManager - INFO - ✅ GitLab responded in 0.35s
+2026-02-18 10:56:52,489 - PluginManager - INFO - 🏆 Selected GitLab as best source
+2026-02-18 11:03:02,568 - PluginManager - WARNING - ❌ GitHub failed: HTTP Error 404: Not Found
+2026-02-18 11:03:02,856 - PluginManager - INFO - ✅ GitLab responded in 0.60s
+2026-02-18 11:05:12,978 - PluginManager - WARNING - ❌ GitHub failed: HTTP Error 404: Not Found
+2026-02-18 11:05:13,041 - PluginManager - INFO - ✅ GitLab responded in 0.36s
+2026-02-18 11:05:13,042 - PluginManager - INFO - 🏆 Selected GitLab as best source
+2026-02-18 11:09:43,990 - PluginManager - WARNING - ❌ GitHub failed: HTTP Error 404: Not Found
+2026-02-18 11:09:44,177 - PluginManager - INFO - ✅ GitLab responded in 0.48s
+2026-02-18 11:09:44,177 - PluginManager - INFO - 🏆 Selected GitLab as best source
+2026-02-18 11:13:18,977 - PluginManager - WARNING - ❌ GitHub failed: HTTP Error 404: Not Found
+2026-02-18 11:13:19,060 - PluginManager - INFO - ✅ GitLab responded in 0.39s
+2026-02-18 11:13:19,061 - PluginManager - INFO - 🏆 Selected GitLab as best source

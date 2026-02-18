@@ -2,7 +2,16 @@
 """
 Scientific Toolkit v2.0 - WITH WORKING SPLASH SCREEN AND FIXED DELETE METHOD
 """
-
+APP_INFO = {
+    "id": "scientific_toolkit",
+    "name": "Scientific Toolkit",
+    "version": "2.0.0",  # Current version
+    "author": "Sefy Levy",
+    "description": "Scientific data analysis platform",
+    "min_plugins_version": "2.0",  # Optional: plugin manager compatibility
+}
+import engines
+import engines.classification_engine
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import importlib.util
@@ -129,6 +138,43 @@ class SplashScreen:
                 bg='#2c3e50', fg='#7f8c8d').pack(side=tk.BOTTOM, pady=(20, 0))
 
         self.root.update()
+        self._setup_update_checker()
+
+        self._setup_update_checker()
+
+    def _setup_update_checker(self):
+        """Initialize update checker"""
+        from features.update_checker import UpdateChecker
+        self.update_checker = UpdateChecker(self)
+
+        # Check if an update was already downloaded
+        self.update_checker.check_for_ready_update()
+
+        # Check for new updates on startup (silent)
+        self.after(3000, lambda: self.update_checker.check_for_updates(silent=True))
+
+    # Update _show_status_details:
+    def _show_status_details(self):
+        """Show detailed status information"""
+        if not hasattr(self.center, 'status_var'):
+            return
+
+        current_status = self.center.status_var.get()
+
+        if current_status == "Ready" or not current_status:
+            return
+
+        # Handle update notifications
+        if hasattr(self.center, 'last_operation'):
+            op_type = self.center.last_operation.get('type')
+            if op_type == 'update':
+                if hasattr(self, 'update_checker'):
+                    self.update_checker._show_update_window()
+                return
+            elif op_type == 'update_ready':
+                if hasattr(self, 'update_checker'):
+                    self.update_checker._show_install_dialog()
+                return
 
     def set_message(self, message):
         """Update the message"""
@@ -814,6 +860,10 @@ class ScientificToolkit:
         self.help_menu.add_separator()
         self.help_menu.add_command(label="⚠️ Disclaimer", command=self.show_disclaimer)
         self.help_menu.add_command(label="About", command=self.show_about)
+        # In _create_menu_structure(), add to help_menu:
+        self.help_menu.add_command(label="🔄 Check for Updates",
+                                command=self._check_for_updates)
+        self.help_menu.add_separator()
         self.help_menu.add_command(label="❤️ Support the Project", command=self.show_support)
 
         # Advanced menu will be added later if plugins exist
@@ -821,6 +871,16 @@ class ScientificToolkit:
 
         # Setup keyboard shortcuts
         self._setup_keyboard_shortcuts()
+
+    def _check_for_updates(self):
+        """Check for application updates"""
+        # Lazy import to avoid circular dependency
+        from features.update_checker import UpdateChecker
+
+        if not hasattr(self, 'update_checker'):
+            self.update_checker = UpdateChecker(self)
+
+        self.update_checker.check_for_updates(silent=False)
 
     def _export_csv(self):
         """Export data to CSV"""
