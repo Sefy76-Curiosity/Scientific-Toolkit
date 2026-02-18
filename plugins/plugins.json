@@ -74,17 +74,6 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/deepseek_ai.py?ref_type=heads"
   },
   {
-    "id": "demo_data_generator",
-    "name": "Demo Data Generator",
-    "version": "2.0",
-    "description": "Robust Geochemical Data Generator for Tel Hazor",
-    "author": "Sefy Levy",
-    "category": "add-ons",
-    "icon": "\ud83e\uddea",
-    "requires": [],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/demo_data_generator.py?ref_type=heads"
-  },
-  {
     "id": "gemini_ai",
     "name": "Google Gemini",
     "version": "2.0",
@@ -367,6 +356,17 @@
       "joblib"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/dating_integration.py?ref_type=heads"
+  },
+  {
+    "id": "demo_data_generator",
+    "name": "Demo Data Generator",
+    "version": "2.0",
+    "description": "Robust Geochemical Data Generator for Tel Hazor",
+    "author": "Sefy Levy",
+    "category": "software",
+    "icon": "\ud83e\uddea",
+    "requires": [],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/demo_data_generator.py?ref_type=heads"
   },
   {
     "id": "geochemical_explorer",
