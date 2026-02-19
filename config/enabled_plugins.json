@@ -22,12 +22,17 @@
   "seaborn_plotter": true,
   "sql_console": true,
   "ternary_plotter": true,
+  "elemental_geochemistry_unified_suite": true,
+  "mineralogy_unified_suite": true,
+  "physical_properties_unified_suite": true,
+  "solution_chemistry_unified_suite": true,
+  "spectroscopy_unified": true,
+  "zooarchaeology_unified_suite": true,
   "lithic_morphometrics": true,
   "advanced_export": true,
   "advanced_normalization": true,
   "advanced_normative_calculations": true,
   "advanced_petrogenetic_models": true,
-  "ague_hg_mobility": true,
   "compositional_stats_pro": true,
   "data_validation_filter": true,
   "dating_integration": true,
@@ -57,5 +62,7 @@
   "thermobarometry_suite": true,
   "uncertainty_propagation": true,
   "virtual_microscopy_pro": true,
-  "zooarchaeology_analytics_suite": true
+  "zooarchaeology_analytics_suite": true,
+  "ague_hg_mobility": false,
+  "barcode_scanner_unified_suite": true
 }

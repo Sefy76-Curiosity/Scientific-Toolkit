@@ -15,7 +15,12 @@ import engines.classification_engine
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import importlib.util
-import sys
+import sys, traceback
+def excepthook(exc_type, exc_value, exc_traceback):
+    with open('error.log', 'a') as f:
+        traceback.print_exception(exc_type, exc_value, exc_traceback, file=f)
+    sys.__excepthook__(exc_type, exc_value, exc_traceback)  # also show it normally
+sys.excepthook = excepthook
 import json
 import webbrowser
 import csv
@@ -1316,6 +1321,17 @@ class ScientificToolkit:
 
         # Hardware plugins (unchanged)
         hw_dir = Path("plugins/hardware")
+
+        # Clear previously loaded hardware plugins from sidebar and registry
+        if hasattr(self, 'left') and hasattr(self.left, 'remove_hardware_button'):
+            for pid, entry in list(self.hardware_plugins.items()):
+                info = entry.get('info', {})
+                self.left.remove_hardware_button(
+                    name=info.get('name', pid),
+                    icon=info.get('icon', '🔌')
+                )
+        self.hardware_plugins = {}
+
         if hw_dir.exists():
             for py_file in hw_dir.glob("*.py"):
                 if py_file.stem in ["__init__", "plugin_manager"]:
