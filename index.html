@@ -1031,27 +1031,26 @@
         setStatus('<div class="spinner"></div><p>Gathering ICE candidates...</p>');
         if (pc.iceGatheringState !== 'complete') {
           await new Promise((resolve) => {
-            const checkDone = () => {
+            pc.onicegatheringstatechange = () => {
               if (pc.iceGatheringState === 'complete') resolve();
             };
-            pc.onicegatheringstatechange = checkDone;
-            // Fallback timeout — use partial candidates if gathering takes too long
-            setTimeout(resolve, 10000);
+            setTimeout(resolve, 10000); // fallback
           });
         }
-        console.log("✅ ICE gathering complete, sending answer to desktop");
+        console.log("✅ ICE gathering complete");
 
-        // POST answer back to desktop signaling server
-        const signalingBase = `http://${desktopIP}:9000`;
-        setStatus('<div class="spinner"></div><p>Sending answer to desktop...</p>');
-        const resp = await fetch(`${signalingBase}/answer/${peerId}`, {
-          method: 'POST', mode: 'cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
-        });
-        if (!resp.ok) throw new Error(`Answer rejected: ${resp.status}`);
+        // Encode answer as base64
+        const answerData = { type: pc.localDescription.type, sdp: pc.localDescription.sdp };
+        const answerB64 = btoa(JSON.stringify(answerData));
 
-        setStatus('<p style="color:var(--accent)">✓ Answer sent, establishing connection...</p>');
+        // Send answer to desktop via a new tab navigation (top-level, not a fetch).
+        // HTTPS → HTTP navigation is allowed by browsers — only subresource fetches are blocked.
+        // The current page (and RTCPeerConnection) stays alive while the tab handles the handshake.
+        const answerUrl = `http://${desktopIP}:9000/answer/${peerId}?sdp=${answerB64}`;
+        setStatus('<div class="spinner"></div><p>Tap the new tab to allow the connection, then return here...</p>');
+        window.open(answerUrl, '_blank');
+
+        setStatus('<p style="color:var(--accent)">✓ Answer sent — waiting for data channel to open...</p>');
 
       } catch (e) {
         console.error("❌ Connection failed:", e);

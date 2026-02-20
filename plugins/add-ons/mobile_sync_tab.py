@@ -184,6 +184,33 @@ class SignalingHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
 
+        if self.path.startswith('/answer/'):
+            # Mobile opens this URL in a new tab to deliver the answer SDP
+            # GET /answer/peerId?sdp=base64encodedAnswer
+            from urllib.parse import urlparse, parse_qs
+            parsed = urlparse(self.path)
+            peer_id = parsed.path.split('/')[-1]
+            params = parse_qs(parsed.query)
+            sdp_b64 = params.get('sdp', [''])[0]
+            if sdp_b64 and self.plugin:
+                try:
+                    answer_data = json.loads(base64.b64decode(sdp_b64).decode())
+                    self.plugin.handle_signaling_answer(peer_id, answer_data)
+                    self.plugin._log(f"✅ Answer received via navigation for {peer_id}", "ok")
+                    body = b"<html><body style='background:#0a0c10;color:#e6edf3;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'><div><div style='font-size:48px'>&#x2705;</div><h2>Connected!</h2><p style='color:#8b949e'>You can close this tab and return to the app.</p><script>setTimeout(()=>window.close(),1500)</script></div></body></html>"
+                except Exception as e:
+                    self.plugin._log(f"Answer parse error: {e}", "err")
+                    body = b"<html><body>Error parsing answer</body></html>"
+            else:
+                body = b"<html><body>Missing answer data</body></html>"
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if self.path.startswith('/candidates/'):
             peer_id = self.path.split('/')[-1]
             candidates = []
@@ -921,9 +948,12 @@ class MobileSyncTabPlugin:
         if not self.peer_id:
             return
         if self.local_server_var.get() and self.local_url:
-            base = self.local_url
-            url = f"{base}#{self.peer_id}"
+            # Local mode: simple hash with just peerId, page served over HTTP
+            url = f"{self.local_url}#{self.peer_id}"
         else:
+            # Remote mode: embed offer + local IP so mobile can:
+            # 1. decode offer from hash (no HTTP needed)
+            # 2. navigate to local signaling server with answer in query string
             base = self.public_url_var.get().rstrip('/')
             local_ip = self._get_local_ip()
             if self.offer_data:
