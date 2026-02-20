@@ -960,23 +960,25 @@
       } catch(e) { console.error('RPC parse error:', e); }
     }
 
-    // ========== CONNECTION HANDLING ==========
-    const hashData = window.location.hash.substring(1);
-    const [peerId, offerB64] = hashData.split('|');
+    // Hash format: #peerId  (local mode)
+    //              #peerId|offerB64|desktopIP  (remote/GitLab mode)
+    const _hashRaw = window.location.hash.substring(1);
+    const _hashParts = _hashRaw.split('|');
+    const [peerId, offerB64, desktopIP] = _hashParts;
 
     if (!peerId) {
       document.getElementById('connection-status').innerHTML =
         '<p style="color:var(--danger)">No peer ID — scan the QR code from the desktop app.</p>';
     } else if (offerB64) {
       console.log("📱 Found embedded offer, connecting directly...");
-      connectWithEmbeddedOffer(peerId, offerB64);
+      connectWithEmbeddedOffer(peerId, offerB64, desktopIP);
     } else {
       console.log("Using local signaling server");
       connectToPeer(peerId);
     }
 
-    // ========== EMBEDDED OFFER CONNECTION (for remote/GitLab) ==========
-    async function connectWithEmbeddedOffer(peerId, offerB64) {
+    // ========== EMBEDDED OFFER CONNECTION (for remote/GitLab mode) ==========
+    async function connectWithEmbeddedOffer(peerId, offerB64, desktopIP) {
       const statusDiv = document.getElementById('connection-status');
       const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
 
@@ -999,7 +1001,6 @@
         pc.ondatachannel = (event) => {
           const dc = event.channel;
           window.dataChannel = dc;
-
           dc.onopen = () => {
             document.getElementById('connect-screen').style.display = 'none';
             document.getElementById('app').classList.remove('hidden');
@@ -1007,7 +1008,6 @@
             showView('samples');
             toast('Connected to desktop!', 'success');
           };
-
           dc.onclose = () => toast('Disconnected', 'warning');
           dc.onerror = () => toast('Connection error', 'error');
           dc.onmessage = e => _handleRPCResponse(e.data);
@@ -1015,18 +1015,8 @@
 
         pc.oniceconnectionstatechange = () => {
           console.log("🔄 ICE connection state:", pc.iceConnectionState);
-          if (pc.iceConnectionState === 'connected') {
-            console.log("🎉 ICE connected!");
-          } else if (pc.iceConnectionState === 'failed') {
+          if (pc.iceConnectionState === 'failed') {
             setStatus('<p style="color:var(--danger)">ICE failed — check network</p>');
-          }
-        };
-
-        pc.onicecandidate = (event) => {
-          if (event.candidate) {
-            console.log("🧊 Local ICE candidate generated");
-          } else {
-            console.log("✅ Local ICE gathering complete");
           }
         };
 
@@ -1037,39 +1027,31 @@
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
-        // Start polling for remote ICE candidates
-        const protocol = window.location.protocol;
-        const baseUrl = `${protocol}//${window.location.hostname}:9000`;
+        // Vanilla ICE: wait for all candidates to be gathered before sending answer
+        setStatus('<div class="spinner"></div><p>Gathering ICE candidates...</p>');
+        if (pc.iceGatheringState !== 'complete') {
+          await new Promise((resolve) => {
+            const checkDone = () => {
+              if (pc.iceGatheringState === 'complete') resolve();
+            };
+            pc.onicegatheringstatechange = checkDone;
+            // Fallback timeout — use partial candidates if gathering takes too long
+            setTimeout(resolve, 10000);
+          });
+        }
+        console.log("✅ ICE gathering complete, sending answer to desktop");
 
-        setStatus('<div class="spinner"></div><p>Waiting for ICE candidates...</p>');
+        // POST answer back to desktop signaling server
+        const signalingBase = `http://${desktopIP}:9000`;
+        setStatus('<div class="spinner"></div><p>Sending answer to desktop...</p>');
+        const resp = await fetch(`${signalingBase}/answer/${peerId}`, {
+          method: 'POST', mode: 'cors',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
+        });
+        if (!resp.ok) throw new Error(`Answer rejected: ${resp.status}`);
 
-        // Poll for candidates every 500ms
-        const pollInterval = setInterval(async () => {
-          try {
-            const resp = await fetch(`${baseUrl}/candidates/${peerId}`);
-            if (resp.ok) {
-              const candidates = await resp.json();
-              for (let c of candidates) {
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(c));
-                  console.log("✅ Added remote ICE candidate");
-                } catch (e) {
-                  console.error("Failed to add candidate:", e);
-                }
-              }
-            }
-          } catch (e) {
-            console.error("Polling error:", e);
-          }
-        }, 500);
-
-        // Stop polling after 30 seconds
-        setTimeout(() => {
-          clearInterval(pollInterval);
-          console.log("⏹️ Stopped polling for candidates");
-        }, 30000);
-
-        setStatus('<p style="color:var(--accent)">✓ Connection established, waiting for data channel...</p>');
+        setStatus('<p style="color:var(--accent)">✓ Answer sent, establishing connection...</p>');
 
       } catch (e) {
         console.error("❌ Connection failed:", e);
@@ -1117,9 +1099,9 @@
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
-        // Use the current protocol (http or https)
-        const protocol = window.location.protocol;
-        const resp = await fetch(`${protocol}//${window.location.hostname}:9000/offer/${peerId}`, {
+        // In local mode the page is served from the desktop HTTP server,
+        // so window.location.hostname IS the desktop IP. Correct.
+        const resp = await fetch(`http://${window.location.hostname}:9000/offer/${peerId}`, {
           method: 'POST', mode: 'cors',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),

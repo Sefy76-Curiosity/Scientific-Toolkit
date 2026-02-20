@@ -1,22 +1,24 @@
 """
-Mobile Sync Tab Plugin – v8.0 (aiortc + MQTT)
-Full redesign matching Scientific Toolkit Mobile HTML interface
+Mobile Sync Tab Plugin – v8.9_fixed (WebRTC + Embedded Offer)
+- Works locally (signaling server) and remotely (embedded offer)
+- Fixed public URL for GitLab Pages
+- Improved QR code size
 """
 
 PLUGIN_INFO = {
     "category": "software",
     "id": "mobile_sync_tab",
-    "name": "Mobile Sync (Panel UI)",
-    "description": "Direct WebRTC connection with dual-panel management interface",
+    "name": "Mobile Sync (WebRTC + Embedded Offer)",
+    "description": "Direct WebRTC connection with embedded offer for remote access",
     "icon": "📡",
-    "version": "8.0",
-    "date": "2026-02-19",
-    "requires": ["qrcode", "pillow", "aiortc", "paho-mqtt"],
+    "version": "8.9",
+    "date": "2026-02-20",
+    "requires": ["qrcode", "pillow", "aiortc"],
     "author": "Sefy Levy"
 }
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 import threading
 import json
 import time
@@ -29,9 +31,9 @@ import asyncio
 import socket
 import base64
 import tempfile
-import webbrowser
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+import http.server
 import socketserver
+from http.server import SimpleHTTPRequestHandler
 from datetime import datetime
 from pathlib import Path
 from queue import Queue, Empty
@@ -48,16 +50,11 @@ except ImportError:
 
 try:
     from aiortc import RTCPeerConnection, RTCSessionDescription, RTCDataChannel
-    from aiortc.contrib.media import MediaRelay
+    from aiortc import RTCConfiguration, RTCIceServer
+    from aiortc.sdp import candidate_from_sdp
     HAS_AIORTC = True
 except ImportError:
     HAS_AIORTC = False
-
-try:
-    import paho.mqtt.client as mqtt
-    HAS_MQTT = True
-except ImportError:
-    HAS_MQTT = False
 
 try:
     from watchdog.observers import Observer
@@ -66,7 +63,6 @@ try:
 except ImportError:
     HAS_WATCHDOG = False
 
-# Color palette matching HTML design
 C = {
     "bg": "#0a0c10",
     "surface": "#161b22",
@@ -79,960 +75,35 @@ C = {
     "danger": "#da3633",
     "warning": "#e3b341",
     "info": "#1f6feb",
-    "radius": "12px",
-    "spacing": "12px",
     "log_bg": "#0a0c10",
     "log_fg": "#8b949e",
     "code_bg": "#1f2633",
 }
 
 # ============================================================================
-# EMBEDDED HTML - Your complete index.html file
+# HTML LOADER
 # ============================================================================
-EMBEDDED_HTML = """<!DOCTYPE html>
-<html lang="">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="manifest" href="manifest.json">
-  <title>Scientific Toolkit Mobile · Hardware Suite</title>
-  <style>
-    /* ----- RESET & VARIABLES ----- */
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    :root {
-      --bg: #0a0c10;
-      --surface: #161b22;
-      --surface-light: #1f2633;
-      --border: #2d333b;
-      --text: #e6edf3;
-      --text-muted: #8b949e;
-      --accent: #238636;
-      --accent-hover: #2ea043;
-      --danger: #da3633;
-      --warning: #e3b341;
-      --info: #1f6feb;
-      --radius: 12px;
-      --spacing: 12px;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-      height: 100vh;
-      overflow: hidden;
-    }
-
-    /* ----- UTILITY CLASSES ----- */
-    .hidden { display: none !important; }
-    .flex { display: flex; }
-    .flex-col { flex-direction: column; }
-    .items-center { align-items: center; }
-    .justify-between { justify-content: space-between; }
-    .gap-2 { gap: 8px; }
-    .gap-4 { gap: 16px; }
-    .p-4 { padding: 16px; }
-    .m-4 { margin: 16px; }
-    .w-full { width: 100%; }
-    .text-center { text-align: center; }
-    .text-muted { color: var(--text-muted); }
-    .text-accent { color: var(--accent); }
-    .text-danger { color: var(--danger); }
-    .bg-surface { background: var(--surface); }
-    .rounded { border-radius: var(--radius); }
-    .border { border: 1px solid var(--border); }
-
-    /* ----- BUTTONS ----- */
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 12px 20px;
-      border-radius: var(--radius);
-      border: none;
-      font-size: 16px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.2s;
-      background: var(--surface-light);
-      color: var(--text);
-      -webkit-user-select: none;
-      user-select: none;
-      touch-action: manipulation;
-    }
-
-    .btn:active { transform: scale(0.97); opacity: 0.9; }
-    .btn-primary { background: var(--accent); color: white; }
-    .btn-danger { background: var(--danger); color: white; }
-    .btn-outline { background: transparent; border: 1px solid var(--border); }
-    .btn-sm { padding: 8px 12px; font-size: 14px; }
-    .btn-lg { padding: 16px 24px; font-size: 18px; }
-    .btn-full { width: 100%; }
-
-    /* ----- CARDS & CONTAINERS ----- */
-    .card {
-      background: var(--surface);
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      padding: 16px;
-    }
-
-    /* ----- FORM ELEMENTS ----- */
-    input, select, textarea {
-      background: var(--surface-light);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      color: var(--text);
-      font-size: 16px;
-      width: 100%;
-      outline: none;
-      transition: border-color 0.2s;
-    }
-
-    input:focus, select:focus, textarea:focus {
-      border-color: var(--accent);
-    }
-
-    label {
-      font-size: 14px;
-      font-weight: 500;
-      margin-bottom: 4px;
-      display: block;
-      color: var(--text-muted);
-    }
-
-    /* ----- BOTTOM NAVIGATION (phone) ----- */
-    .bottom-nav {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      background: var(--surface);
-      border-top: 1px solid var(--border);
-      display: flex;
-      justify-content: space-around;
-      padding: 8px 4px;
-      z-index: 100;
-    }
-
-    .nav-item {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      font-size: 12px;
-      color: var(--text-muted);
-      transition: color 0.2s;
-      flex: 1;
-      padding: 4px 0;
-      border: none;
-      background: transparent;
-      cursor: pointer;
-    }
-
-    .nav-item.active {
-      color: var(--accent);
-    }
-
-    .nav-icon {
-      font-size: 24px;
-    }
-
-    /* ----- MAIN CONTENT AREA (phone) ----- */
-    .main-content {
-      height: 100vh;
-      overflow-y: auto;
-      padding: 16px;
-      padding-bottom: 80px;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    /* ----- TABLET LAYOUT (≥768px) ----- */
-    @media (min-width: 768px) {
-      .bottom-nav {
-        display: none;
-      }
-
-      .tablet-nav {
-        display: flex;
-        background: var(--surface);
-        border-bottom: 1px solid var(--border);
-        padding: 8px 16px;
-        gap: 20px;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-
-      .tablet-nav-item {
-        background: transparent;
-        border: none;
-        color: var(--text-muted);
-        font-size: 16px;
-        padding: 8px 12px;
-        cursor: pointer;
-        white-space: nowrap;
-      }
-
-      .tablet-nav-item.active {
-        color: var(--accent);
-        border-bottom: 2px solid var(--accent);
-      }
-
-      .main-content {
-        padding: 20px;
-        padding-bottom: 20px;
-        height: calc(100vh - 60px);
-      }
-
-      /* Three‑panel layout for samples view */
-      .samples-panels {
-        display: grid;
-        grid-template-columns: 300px 1fr 280px;
-        gap: 16px;
-        height: 100%;
-      }
-
-      .panel {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 12px;
-        overflow-y: auto;
-      }
-
-      .panel-left {
-        /* left panel – import, manual entry, hardware */
-      }
-
-      .panel-center {
-        /* center panel – table */
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-
-      .panel-right {
-        /* right panel – classification HUD */
-      }
-
-      /* Scrollable table container */
-      .table-container {
-        overflow-x: auto;
-        overflow-y: auto;
-        flex: 1;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-      }
-
-      .sample-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
-        min-width: 100%;
-      }
-
-      .sample-table th {
-        text-align: left;
-        padding: 8px;
-        background: var(--surface-light);
-        color: var(--text-muted);
-        font-weight: 500;
-        position: sticky;
-        top: 0;
-        z-index: 10;
-        white-space: nowrap;
-      }
-
-      .sample-table td {
-        padding: 6px 8px;
-        border-bottom: 1px solid var(--border);
-        white-space: nowrap;
-      }
-
-      .sample-table tr:active {
-        background: var(--surface-light);
-      }
-
-      .hud-tree {
-        list-style: none;
-        margin-top: 8px;
-      }
-
-      .hud-item {
-        display: flex;
-        justify-content: space-between;
-        padding: 8px;
-        border-bottom: 1px solid var(--border);
-        font-size: 12px;
-        cursor: pointer;
-        transition: background 0.2s;
-        border-radius: 4px;
-      }
-
-      .hud-item:hover {
-        background: var(--surface-light);
-      }
-
-      .hud-item:active {
-        background: var(--surface-light);
-        transform: scale(0.98);
-      }
-
-      .hud-class {
-        color: var(--accent);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 120px;
-        font-weight: 500;
-      }
-
-      .hud-id {
-        color: var(--text-muted);
-        margin: 0 4px;
-      }
-
-      .hud-conf {
-        color: var(--text-muted);
-        min-width: 35px;
-        text-align: right;
-      }
-    }
-
-    /* ----- SAMPLES LIST (phone) ----- */
-    .sample-item {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 12px;
-      margin-bottom: 8px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-
-    .sample-item:active {
-      background: var(--surface-light);
-    }
-
-    .sample-id {
-      font-weight: 600;
-      color: var(--accent);
-    }
-
-    .sample-class {
-      font-size: 12px;
-      padding: 2px 8px;
-      border-radius: 12px;
-      background: rgba(35, 134, 54, 0.2);
-      color: var(--accent);
-    }
-
-    /* ----- SPINNER ----- */
-    .spinner {
-      width: 40px;
-      height: 40px;
-      border: 4px solid var(--border);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      margin: 20px auto;
-    }
-
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    /* ----- TOAST ----- */
-    #toast-container {
-      position: fixed;
-      bottom: 90px;
-      left: 16px;
-      right: 16px;
-      z-index: 1000;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      pointer-events: none;
-    }
-
-    .toast {
-      background: var(--surface);
-      border-left: 4px solid var(--accent);
-      border-radius: 8px;
-      padding: 12px 16px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      animation: slideUp 0.3s ease;
-      pointer-events: auto;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .toast.error { border-left-color: var(--danger); }
-    .toast.warning { border-left-color: var(--warning); }
-
-    @keyframes slideUp {
-      from { transform: translateY(20px); opacity: 0; }
-      to { transform: translateY(0); opacity: 1; }
-    }
-
-    /* ----- CAMERA ZONE ----- */
-    .camera-zone {
-      border: 2px dashed var(--border);
-      border-radius: var(--radius);
-      padding: 40px 20px;
-      text-align: center;
-      background: var(--surface-light);
-      cursor: pointer;
-      position: relative;
-    }
-
-    .camera-zone input[type=file] {
-      position: absolute;
-      inset: 0;
-      opacity: 0;
-      cursor: pointer;
-    }
-
-    .image-preview {
-      max-width: 100%;
-      max-height: 200px;
-      border-radius: var(--radius);
-      margin-top: 12px;
-    }
-
-    /* Import progress bar */
-    .import-progress {
-      width: 100%;
-      height: 4px;
-      background: var(--border);
-      border-radius: 2px;
-      margin-top: 8px;
-      overflow: hidden;
-    }
-
-    .import-progress-fill {
-      height: 100%;
-      background: var(--accent);
-      transition: width 0.3s ease;
-    }
-  </style>
-</head>
-<body>
-  <!-- SPLASH SCREEN -->
-  <div id="splash" class="flex items-center justify-center" style="position:fixed; inset:0; background:var(--bg); z-index:2000;">
-    <div class="text-center">
-      <div style="font-size:64px; margin-bottom:16px;">🔬</div>
-      <h1 style="font-size:28px; font-weight:600; color:var(--accent);">Scientific Toolkit</h1>
-      <p style="color:var(--text-muted);">Mobile Interface · Hardware Suite</p>
-    </div>
-  </div>
-
-  <!-- CONNECT SCREEN - Will be replaced with WebRTC connection -->
-  <div id="connect-screen" class="main-content">
-    <div class="card" style="max-width:400px; margin:20px auto;">
-      <div style="font-size:48px; text-align:center; margin-bottom:16px;">📡</div>
-      <h2 style="text-align:center; margin-bottom:8px;">Connect to Desktop</h2>
-      <p class="text-muted text-center" style="margin-bottom:24px;">Scan QR code from Mobile Sync plugin</p>
-      <div id="connection-status" class="text-center" style="margin-top:16px;">
-        <div class="spinner"></div>
-        <p>Waiting for WebRTC connection...</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- MAIN APP (will be shown after connection) -->
-  <div id="app" class="hidden">
-    <!-- Phone bottom navigation -->
-    <nav class="bottom-nav">
-      <button class="nav-item active" data-view="samples">📋<span>Samples</span></button>
-      <button class="nav-item" data-view="add">➕<span>Add</span></button>
-      <button class="nav-item" data-view="classify">🔬<span>Classify</span></button>
-      <button class="nav-item" data-view="camera">📷<span>Camera</span></button>
-      <button class="nav-item" data-view="settings">⚙️<span>Settings</span></button>
-    </nav>
-
-    <!-- Tablet top navigation (hidden on phone) -->
-    <nav class="tablet-nav hidden">
-      <button class="tablet-nav-item active" data-view="samples">📋 Samples</button>
-      <button class="tablet-nav-item" data-view="add">➕ Add</button>
-      <button class="tablet-nav-item" data-view="classify">🔬 Classify</button>
-      <button class="tablet-nav-item" data-view="camera">📷 Camera</button>
-      <button class="tablet-nav-item" data-view="settings">⚙️ Settings</button>
-    </nav>
-
-    <!-- Views -->
-    <!-- SAMPLES VIEW – with three-panel layout on tablet -->
-    <div class="main-content" id="samples-view">
-      <!-- On phone, we still show the list view; on tablet we show panels -->
-      <div class="phone-samples-list">
-        <div style="margin-bottom:12px;">
-          <input type="search" id="sample-search" placeholder="Search samples..." style="width:100%;">
-        </div>
-        <div class="flex items-center justify-between" style="margin-bottom:12px;">
-          <h2>Samples</h2>
-          <span id="sample-count" class="text-muted">0</span>
-        </div>
-        <div id="sample-list" style="margin-bottom:12px;">
-          <div class="spinner"></div>
-        </div>
-        <div class="flex items-center justify-between">
-          <button class="btn btn-outline btn-sm" id="prev-page">← Prev</button>
-          <span id="page-info" class="text-muted">Page 1</span>
-          <button class="btn btn-outline btn-sm" id="next-page">Next →</button>
-        </div>
-      </div>
-
-      <!-- Tablet three-panel layout (initially hidden on phone) -->
-      <div class="samples-panels hidden">
-        <!-- LEFT PANEL: Import, Manual Entry, Hardware -->
-        <div class="panel panel-left">
-          <!-- IMPORT SECTION -->
-          <div style="margin-bottom:16px;">
-            <label class="text-accent" style="font-weight:bold;">📂 Import Data</label>
-            <div class="camera-zone" style="padding:20px;" id="import-zone">
-              <input type="file" id="import-file-input" accept=".csv,.xlsx,.xls,.txt,.mca,.spec" multiple>
-              <div style="font-size:32px;">📁</div>
-              <div>Tap to select files</div>
-              <div class="text-muted" style="font-size:11px;">CSV, Excel, TXT, MCA, SPEC</div>
-            </div>
-            <div id="import-progress-container" style="display:none; margin-top:8px;">
-              <div class="import-progress">
-                <div class="import-progress-fill" id="import-progress-fill" style="width:0%"></div>
-              </div>
-              <div class="flex justify-between" style="margin-top:4px;">
-                <span class="text-muted" id="import-status">Processing...</span>
-                <span class="text-muted" id="import-percent">0%</span>
-              </div>
-            </div>
-          </div>
-
-          <h4 style="margin:12px 0 8px;">Manual Entry</h4>
-          <div style="margin-bottom:8px;">
-            <label>Sample ID</label>
-            <input type="text" id="tablet-sample-id" placeholder="e.g. SAMPLE001">
-          </div>
-          <div style="margin-bottom:12px;">
-            <label>Notes</label>
-            <textarea id="tablet-notes" rows="2" placeholder="Field notes..."></textarea>
-          </div>
-          <button class="btn btn-primary btn-full" id="tablet-add-row">➕ Add Row</button>
-
-          <!-- HARDWARE INPUT SECTION -->
-          <h4 style="margin:20px 0 8px;">🔌 Hardware Input</h4>
-          <div style="margin-bottom:8px;">
-            <label>Device</label>
-            <select id="hardware-device-select" class="form-select">
-              <option value="">-- Select device --</option>
-              <option value="gps">🌍 GPS (built‑in)</option>
-              <option value="camera-barcode">📷 Barcode Scanner (Camera)</option>
-              <option value="ble-caliper">📏 Bluetooth Caliper (Sylvac etc.)</option>
-              <option value="serial-balance">⚖️ Balance (USB‑Serial)</option>
-              <option value="mineralogy">💎 Mineralogy ID (RRUFF)</option>
-            </select>
-          </div>
-
-          <div class="flex gap-2" style="margin-bottom:8px;">
-            <button class="btn btn-outline flex-1" id="hardware-connect-btn">Connect</button>
-            <button class="btn btn-primary flex-1" id="hardware-read-btn">Read</button>
-          </div>
-
-          <div class="card" style="padding:8px; font-size:13px; min-height:50px;" id="hardware-status">
-            Ready
-          </div>
-        </div>
-
-        <!-- CENTER PANEL: Search, Dynamic Table, Pagination -->
-        <div class="panel panel-center">
-          <div style="margin-bottom:12px;">
-            <input type="search" id="tablet-search" placeholder="Search samples..." style="width:100%;">
-          </div>
-          <div class="table-container" id="table-container">
-            <table class="sample-table" id="dynamic-sample-table">
-              <thead id="table-header">
-                <tr id="header-row"></tr>
-              </thead>
-              <tbody id="table-body"></tbody>
-            </table>
-          </div>
-          <div class="flex items-center justify-between" style="margin-top:12px;">
-            <button class="btn btn-outline btn-sm" id="tablet-prev-page">← Prev</button>
-            <span id="tablet-page-info" class="text-muted">Page 1</span>
-            <button class="btn btn-outline btn-sm" id="tablet-next-page">Next →</button>
-          </div>
-        </div>
-
-        <!-- RIGHT PANEL: Classification & HUD -->
-        <div class="panel panel-right">
-          <h4>Classification</h4>
-          <select id="tablet-scheme-select" style="margin-bottom:12px;"></select>
-          <div class="flex gap-2" style="margin-bottom:16px;">
-            <button class="btn btn-outline flex-1" id="tablet-classify-selected">Selected</button>
-            <button class="btn btn-primary flex-1" id="tablet-classify-all">All</button>
-          </div>
-          <h4>HUD</h4>
-          <ul class="hud-tree" id="hud-list"></ul>
-        </div>
-      </div>
-    </div>
-
-    <!-- ADD VIEW (phone) -->
-    <div class="main-content hidden" id="add-view">
-      <h2 style="margin-bottom:16px;">Add Sample</h2>
-      <div class="card" style="margin-bottom:16px;">
-        <div style="margin-bottom:12px;">
-          <label>Sample ID *</label>
-          <input type="text" id="add-sample-id" placeholder="e.g., SAMPLE001">
-        </div>
-        <div style="margin-bottom:12px;">
-          <label>Notes</label>
-          <textarea id="add-notes" rows="3" placeholder="Field notes..."></textarea>
-        </div>
-        <button class="btn btn-primary btn-full" id="submit-sample">Submit</button>
-      </div>
-      <div class="camera-zone" id="gps-button">
-        <div style="font-size:32px;">🛰️</div>
-        <div>Tap to get GPS location</div>
-        <div id="gps-status" class="text-muted" style="font-size:12px; margin-top:8px;">Not acquired</div>
-      </div>
-    </div>
-
-    <!-- CLASSIFY VIEW (phone) -->
-    <div class="main-content hidden" id="classify-view">
-      <h2 style="margin-bottom:16px;">Classification</h2>
-      <div class="card" style="margin-bottom:16px;">
-        <label>Scheme</label>
-        <select id="scheme-select" style="margin-bottom:12px;"></select>
-        <div class="flex gap-2">
-          <button class="btn btn-outline flex-1" id="classify-selected">Selected</button>
-          <button class="btn btn-primary flex-1" id="classify-all">All</button>
-        </div>
-      </div>
-      <div id="classification-result" class="card hidden"></div>
-    </div>
-
-    <!-- CAMERA VIEW -->
-    <div class="main-content hidden" id="camera-view">
-      <h2 style="margin-bottom:16px;">Camera Upload</h2>
-      <div class="camera-zone" id="camera-zone">
-        <input type="file" id="camera-input" accept="image/*" capture="environment">
-        <div style="font-size:48px;">📷</div>
-        <div>Tap to take photo</div>
-      </div>
-      <div id="image-preview-container" class="hidden" style="margin-top:16px;">
-        <img id="image-preview" class="image-preview" alt="Preview">
-        <div style="margin-top:12px;">
-          <label>Sample ID (optional)</label>
-          <input type="text" id="photo-sample-id" placeholder="Link to sample">
-        </div>
-        <button class="btn btn-primary btn-full" id="upload-photo">Upload</button>
-        <button class="btn btn-outline btn-full" id="cancel-photo">Cancel</button>
-      </div>
-      <div id="recent-uploads" style="margin-top:24px;"></div>
-    </div>
-
-    <!-- SETTINGS VIEW -->
-    <div class="main-content hidden" id="settings-view">
-      <h2 style="margin-bottom:16px;">Settings</h2>
-      <div class="card" style="margin-bottom:16px;">
-        <div style="margin-bottom:8px;"><span class="text-muted">Peer ID:</span> <span id="settings-peer"></span></div>
-        <button class="btn btn-outline btn-full" id="disconnect">Disconnect</button>
-      </div>
-
-      <!-- HARDWARE SETTINGS -->
-      <h3 style="margin:20px 0 8px;">🔧 Hardware</h3>
-      <div class="card" style="margin-bottom:16px;">
-        <div style="margin-bottom:12px;">
-          <label><input type="checkbox" id="hw-gps" checked> GPS (built‑in)</label>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label><input type="checkbox" id="hw-camera-barcode" checked> Camera Barcode Scanner</label>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label><input type="checkbox" id="hw-ble-caliper" checked> Bluetooth Caliper</label>
-          <button class="btn btn-sm btn-outline" style="margin-left:8px;" id="pair-ble-caliper">Pair New</button>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label><input type="checkbox" id="hw-serial-balance"> Balance (USB‑Serial) – Android only</label>
-          <button class="btn btn-sm btn-outline" style="margin-left:8px;" id="select-serial-port">Select Port</button>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label><input type="checkbox" id="hw-mineralogy" checked> Mineralogy ID (RRUFF)</label>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Sample detail sheet (modal) -->
-  <div id="sample-sheet" class="hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:2000; display:flex; align-items:flex-end;" onclick="if(event.target===this) closeSheet()">
-    <div class="card" style="width:100%; max-height:80vh; overflow-y:auto; border-radius:16px 16px 0 0;" onclick="event.stopPropagation()">
-      <div class="flex items-center justify-between" style="padding:16px; border-bottom:1px solid var(--border);">
-        <h3 id="sheet-sample-id">Sample</h3>
-        <button class="btn btn-sm btn-outline" onclick="closeSheet()">✕</button>
-      </div>
-      <div id="sheet-content" style="padding:16px;"></div>
-      <div class="flex gap-2" style="padding:16px; border-top:1px solid var(--border);">
-        <button class="btn btn-danger flex-1" id="sheet-delete">Delete</button>
-        <button class="btn btn-outline flex-1" id="sheet-classify">Classify</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="toast-container"></div>
-
-  <!-- WebRTC and MQTT Libraries -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
-
-  <script>
-    // ========== WebRTC + MQTT Connection ==========
-    const peerId = window.location.hash.substring(1); // Get peer ID from URL fragment
-    if (!peerId) {
-      alert('No peer ID in URL. Please scan QR code from desktop app.');
-    } else {
-      connectToPeer(peerId);
-    }
-
-    async function connectToPeer(peerId) {
-      const statusDiv = document.getElementById('connection-status');
-
-      // Create RTCPeerConnection
-      const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-      });
-
-      // Set up data channel
-      pc.ondatachannel = (event) => {
-        const dc = event.channel;
-        window.dataChannel = dc;
-
-        dc.onopen = () => {
-          console.log('Data channel open');
-          document.getElementById('connect-screen').classList.add('hidden');
-          document.getElementById('app').classList.remove('hidden');
-          toast('Connected to desktop!', 'success');
-          loadSchemes();
-          loadSamples();
-        };
-
-        dc.onclose = () => {
-          toast('Disconnected from desktop', 'warning');
-        };
-
-        dc.onmessage = (e) => {
-          handleRPCResponse(e.data);
-        };
-      };
-
-      // Connect to MQTT broker for signaling
-      const mqttClient = new Paho.MQTT.Client('test.mosquitto.org', 8080, 'mobile_' + Math.random().toString(36).substr(2, 8));
-
-      mqttClient.onConnectionLost = (resp) => {
-        console.log('MQTT connection lost');
-      };
-
-      mqttClient.onMessageArrived = async (message) => {
-        if (message.destinationName === `webrtc/${peerId}/offer`) {
-          const offer = JSON.parse(message.payloadString);
-          await pc.setRemoteDescription(new RTCSessionDescription(offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-
-          // Send answer back
-          const answerMsg = new Paho.MQTT.Message(JSON.stringify({
-            type: answer.type,
-            sdp: answer.sdp
-          }));
-          answerMsg.destinationName = `webrtc/${peerId}/answer`;
-          mqttClient.send(answerMsg);
-        }
-      };
-
-      mqttClient.connect({
-        onSuccess: () => {
-          console.log('MQTT connected');
-          mqttClient.subscribe(`webrtc/${peerId}/offer`);
-        },
-        onFailure: (err) => {
-          console.error('MQTT connection failed:', err);
-          statusDiv.innerHTML = '✗ MQTT connection failed';
-        }
-      });
-    }
-
-    // ========== RPC System ==========
-    const pending = new Map();
-    let nextId = 1;
-
-    function rpc(method, params) {
-      return new Promise((resolve, reject) => {
-        if (!window.dataChannel || window.dataChannel.readyState !== 'open') {
-          reject(new Error('Not connected'));
-          return;
-        }
-        const id = nextId++;
-        pending.set(id, { resolve, reject });
-        const msg = { jsonrpc: '2.0', id, method, params };
-        window.dataChannel.send(JSON.stringify(msg));
-
-        setTimeout(() => {
-          if (pending.has(id)) {
-            pending.delete(id);
-            reject(new Error('RPC timeout'));
-          }
-        }, 10000);
-      });
-    }
-
-    function handleRPCResponse(data) {
-      try {
-        const msg = JSON.parse(data);
-        if (msg.id && pending.has(msg.id)) {
-          const { resolve, reject } = pending.get(msg.id);
-          pending.delete(msg.id);
-          if (msg.error) reject(new Error(msg.error));
-          else resolve(msg.result);
-        }
-      } catch (e) {
-        console.error('Failed to parse RPC response:', e);
-      }
-    }
-
-    // ========== API Wrappers (using RPC instead of fetch) ==========
-    const api = {
-      async get(path) {
-        // Convert REST path to RPC method
-        const method = path.replace('/api/', '').replace(/\//g, '_');
-        return rpc(method, { path });
-      },
-      async post(path, body) {
-        const method = path.replace('/api/', '').replace(/\//g, '_') + '_post';
-        return rpc(method, { path, body });
-      },
-      async put(path, body) {
-        const method = path.replace('/api/', '').replace(/\//g, '_') + '_put';
-        return rpc(method, { path, body });
-      },
-      async delete(path) {
-        const method = path.replace('/api/', '').replace(/\//g, '_') + '_delete';
-        return rpc(method, { path });
-      },
-      async uploadImage(file, sampleId) {
-        // Convert file to base64 for RPC
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = async () => {
-            const base64 = reader.result.split(',')[1];
-            try {
-              const result = await rpc('upload_image', {
-                filename: file.name,
-                data: base64,
-                sample_id: sampleId
-              });
-              resolve(result);
-            } catch (e) {
-              reject(e);
-            }
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-      }
-    };
-
-    // ========== Copy all your existing JavaScript functions from index.html ==========
-    // (All the functions like loadSamples, loadSchemes, classifyAll, etc. go here)
-    // For brevity, I'm including the key functions - you'll need to copy the rest
-
-    async function loadSchemes() {
-      try {
-        const schemes = await rpc('list_schemes', {});
-        const selects = ['scheme-select', 'tablet-scheme-select'];
-        selects.forEach(id => {
-          const sel = document.getElementById(id);
-          if (sel) {
-            sel.innerHTML = schemes.map(s =>
-              `<option value="${s.id}">${s.icon || '📊'} ${s.name}</option>`
-            ).join('');
-          }
-        });
-      } catch (e) {
-        console.error('Failed to load schemes:', e);
-      }
-    }
-
-    async function loadSamples() {
-      try {
-        const data = await rpc('list_samples', {
-          page: STATE.currentPage,
-          size: STATE.pageSize,
-          search: STATE.searchQuery
-        });
-        renderSamples(data.samples);
-      } catch (e) {
-        toast('Failed to load samples: ' + e.message, 'error');
-      }
-    }
-
-    // ========== Toast ==========
-    function toast(msg, type = 'info') {
-      const icons = { info: 'ℹ️', success: '✅', error: '❌', warning: '⚠️' };
-      const el = document.createElement('div');
-      el.className = `toast ${type}`;
-      el.innerHTML = `<span>${icons[type]}</span><span>${msg}</span>`;
-      document.getElementById('toast-container').prepend(el);
-      setTimeout(() => el.remove(), 3000);
-    }
-
-    // ========== State ==========
-    const STATE = {
-      currentPage: 0,
-      pageSize: 25,
-      searchQuery: '',
-      gps: { lat: null, lon: null }
-    };
-
-    // ========== Initialize ==========
-    window.addEventListener('load', () => {
-      setTimeout(() => {
-        document.getElementById('splash').classList.add('hidden');
-      }, 1200);
-    });
-
-    // Helper functions
-    function esc(str) {
-      if (!str) return '';
-      return String(str).replace(/[&<>"]/g, function(m) {
-        if (m === '&') return '&amp;';
-        if (m === '<') return '&lt;';
-        if (m === '>') return '&gt;';
-        if (m === '"') return '&quot;';
-        return m;
-      });
-    }
-
-    function closeSheet() {
-      document.getElementById('sample-sheet').classList.add('hidden');
-    }
-  </script>
-</body>
-</html>"""
-# ============================================================================
-# END OF EMBEDDED HTML
-# ============================================================================
+def _load_html(app) -> str:
+    import sys
+    main_mod = sys.modules.get("__main__")
+    main_file = getattr(main_mod, "__file__", None)
+    if main_file:
+        html_path = Path(main_file).parent / "index.html"
+    else:
+        html_path = Path.cwd() / "index.html"
+    if html_path.exists():
+        return html_path.read_text(encoding="utf-8")
+    return (
+        "<!DOCTYPE html><html><body style='background:#0a0c10;color:#e6edf3;"
+        "font-family:sans-serif;display:flex;align-items:center;justify-content:center;"
+        "height:100vh;margin:0'>"
+        "<div style='text-align:center'>"
+        "<div style='font-size:48px'>⚠️</div>"
+        "<h2>index.html not found</h2>"
+        "<p style='color:#8b949e'>Place index.html next to the plugin file:<br>"
+        f"<code>{html_path}</code></p>"
+        "</div></body></html>"
+    )
 
 class SyncFileHandler(FileSystemEventHandler):
     def __init__(self, callback):
@@ -1041,10 +112,107 @@ class SyncFileHandler(FileSystemEventHandler):
         if not event.is_directory:
             self.callback(event.src_path)
 
+class SignalingHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, plugin=None, **kwargs):
+        self.plugin = plugin
+        super().__init__(*args, **kwargs)
+
+    def _send_cors_headers(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Max-Age', '3600')
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._send_cors_headers()
+        self.end_headers()
+
+    def do_POST(self):
+        content_length = int(self.headers.get('Content-Length', 0))
+        post_data = self.rfile.read(content_length)
+
+        if self.path.startswith('/offer/'):
+            peer_id = self.path.split('/')[-1]
+            try:
+                offer = json.loads(post_data)
+                if self.plugin:
+                    answer = self.plugin.handle_signaling_offer(peer_id, offer)
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header('Content-Type', 'application/json')
+                    self.end_headers()
+                    self.wfile.write(json.dumps(answer).encode())
+                else:
+                    self._json_error(500, "No plugin")
+            except Exception as e:
+                print(f"Signaling /offer error: {e}")
+                self._json_error(500, str(e))
+
+        elif self.path.startswith('/answer/'):
+            peer_id = self.path.split('/')[-1]
+            try:
+                answer = json.loads(post_data)
+                if self.plugin:
+                    self.plugin.handle_signaling_answer(peer_id, answer)
+                self.send_response(204)
+                self._send_cors_headers()
+                self.end_headers()
+            except Exception as e:
+                print(f"Signaling /answer error: {e}")
+                self._json_error(500, str(e))
+
+        elif self.path.startswith('/candidate/'):
+            peer_id = self.path.split('/')[-1]
+            try:
+                candidate = json.loads(post_data)
+                if self.plugin:
+                    self.plugin.handle_remote_candidate(peer_id, candidate)
+                self.send_response(204)
+                self._send_cors_headers()
+                self.end_headers()
+            except Exception as e:
+                print(f"Signaling /candidate error: {e}")
+                self._json_error(500, str(e))
+        else:
+            self._json_error(404, "Not found")
+
+    def do_GET(self):
+        if self.path == '/favicon.ico':
+            self.send_response(204)
+            self._send_cors_headers()
+            self.end_headers()
+            return
+
+        if self.path.startswith('/candidates/'):
+            peer_id = self.path.split('/')[-1]
+            candidates = []
+            if self.plugin:
+                candidates = self.plugin.pop_pending_candidates(peer_id)
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(candidates).encode())
+            return
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header('Content-Type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(b'Signaling server running')
+
+    def _json_error(self, code, msg):
+        self.send_response(code)
+        self._send_cors_headers()
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(json.dumps({"error": msg}).encode())
+
+    def log_message(self, format, *args):
+        pass
+
 class MobileSyncTabPlugin:
-    """
-    Redesigned plugin with dual-panel UI matching the HTML design
-    """
 
     def __init__(self, main_app):
         self.app = main_app
@@ -1054,14 +222,18 @@ class MobileSyncTabPlugin:
         self.thread = None
         self.running = False
         self.peer_id = None
-        self.mqtt_client = None
+        self.offer_data = None  # for embedded offer
+        self.signaling_server = None
+        self.signaling_thread = None
         self.http_server = None
         self.http_thread = None
         self.http_port = 8000
+        self.signaling_port = 9000
         self.local_url = None
         self.temp_html_file = None
+        self._pending_candidates = {}
+        self._candidates_lock = threading.Lock()
 
-        # Sync directories
         self.sync_dir = Path.home() / "ScientificToolkit" / "mobile_sync"
         self.json_dir = self.sync_dir / "json"
         self.image_dir = self.sync_dir / "images"
@@ -1069,28 +241,24 @@ class MobileSyncTabPlugin:
             d.mkdir(parents=True, exist_ok=True)
 
         self.update_queue = Queue()
-        self.tasks = {}
-        self.tasks_lock = threading.Lock()
         self._active = True
         self.current_preview_image = None
         self.current_preview_text = None
 
-        # UI Variables
         self.local_server_var = tk.BooleanVar(value=True)
-        self.public_url_var = tk.StringVar(value="https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/field-terminal?ref_type=heads")
+        # FIXED: correct GitLab Pages URL
+        self.public_url_var = tk.StringVar(value="https://scientific-toolkit-1d0e0d.gitlab.io/")
         self.local_port_var = tk.IntVar(value=8000)
         self.auto_import_var = tk.BooleanVar(value=True)
         self.file_filter_var = tk.StringVar(value="all")
 
-        # UI References
         self.parent = None
         self.conn_dot = None
         self.peer_id_lbl = None
         self.qr_label = None
         self.qr_image = None
         self.log_text = None
-        self.start_btn = None
-        self.stop_btn = None
+        self.start_stop_btn = None
         self.file_listbox = None
         self.preview_notebook = None
         self.preview_text = None
@@ -1105,7 +273,6 @@ class MobileSyncTabPlugin:
         missing = []
         if not HAS_QR: missing.append("qrcode + pillow")
         if not HAS_AIORTC: missing.append("aiortc")
-        if not HAS_MQTT: missing.append("paho-mqtt")
         self.dependencies_met = len(missing) == 0
         self.missing_deps = missing
 
@@ -1113,6 +280,7 @@ class MobileSyncTabPlugin:
         self._active = False
         self._stop_webrtc()
         self._stop_http_server()
+        self._stop_signaling_server()
         if self.observer:
             try:
                 self.observer.stop()
@@ -1149,48 +317,34 @@ class MobileSyncTabPlugin:
         return sorted(dh.columns) if dh else []
 
     # ============================================================================
-    # UI Creation - Left Panel (Server Control, QR, Status)
+    # UI Creation
     # ============================================================================
     def create_tab(self, parent):
         self.parent = parent
         root = tk.Frame(parent, bg=C["bg"])
         root.pack(fill=tk.BOTH, expand=True)
-
-        # Main container with two panels
         main_panel = tk.Frame(root, bg=C["bg"])
         main_panel.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
-
-        # LEFT PANEL (40% width) - Server Control, QR, Status
         left_panel = tk.Frame(main_panel, bg=C["surface"],
                               highlightbackground=C["border"], highlightthickness=1)
         left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=False, padx=(0, 3))
         left_panel.config(width=400)
         left_panel.pack_propagate(False)
-
-        # RIGHT PANEL (60% width) - Split into top/bottom
         right_panel = tk.Frame(main_panel, bg=C["surface"],
                                highlightbackground=C["border"], highlightthickness=1)
         right_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(3, 0))
-
-        # Build left panel content
         self._build_left_panel(left_panel)
-
-        # Build right panel (split into top and bottom)
         self._build_right_panel(right_panel)
-
         if HAS_WATCHDOG:
             self._start_watchdog()
         self._process_queue()
         self._refresh_toolkit_status()
 
     def _build_left_panel(self, parent):
-        # Header
         header = tk.Frame(parent, bg=C["surface"], height=40)
         header.pack(fill=tk.X, padx=10, pady=(10, 5))
-        tk.Label(header, text="📡 MOBILE SYNC SERVER",
+        tk.Label(header, text="📡 MOBILE SYNC",
                 font=("Segoe UI", 12, "bold"), fg=C["accent"], bg=C["surface"]).pack(side=tk.LEFT)
-
-        # Connection status dot
         status_frame = tk.Frame(header, bg=C["surface"])
         status_frame.pack(side=tk.RIGHT)
         self.conn_dot = tk.Canvas(status_frame, width=12, height=12, bg=C["surface"], highlightthickness=0)
@@ -1198,74 +352,88 @@ class MobileSyncTabPlugin:
         self.conn_dot.pack(side=tk.LEFT, padx=(0, 5))
         tk.Label(status_frame, text="Disconnected", font=("Segoe UI", 8),
                 fg=C["text_muted"], bg=C["surface"]).pack(side=tk.LEFT)
+        # ========== LEFT PANEL ==========
+        # ========== TOP SECTION (two columns with separator) ==========
+        top_section = tk.Frame(parent, bg=C["surface"])
+        top_section.pack(fill=tk.X, padx=10, pady=5)
 
-        # Server Control Section
-        self._create_section(parent, "⚙️ SERVER CONTROL")
-        control_frame = tk.Frame(parent, bg=C["surface"])
-        control_frame.pack(fill=tk.X, padx=10, pady=5)
+        # Left column - Server Control
+        left_col = tk.Frame(top_section, bg=C["surface"])
+        left_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        # HTML Source selection
-        source_frame = tk.Frame(control_frame, bg=C["surface"])
-        source_frame.pack(fill=tk.X, pady=5)
+        tk.Label(left_col, text="⚙️ SERVER CONTROL", font=("Segoe UI", 8, "bold"),
+                fg=C["accent"], bg=C["surface"]).pack(anchor=tk.W)
 
-        tk.Label(source_frame, text="HTML Source:", font=("Segoe UI", 9, "bold"),
-                fg=C["text_muted"], bg=C["surface"]).pack(anchor=tk.W)
-
-        radio_frame = tk.Frame(source_frame, bg=C["surface"])
-        radio_frame.pack(fill=tk.X, pady=2)
-        tk.Radiobutton(radio_frame, text="Serve locally (LAN)", variable=self.local_server_var,
+        # LAN/Public radio (Auto-import moved to right column)
+        radio_frame = tk.Frame(left_col, bg=C["surface"])
+        radio_frame.pack(anchor=tk.W, pady=2)
+        tk.Radiobutton(radio_frame, text="LAN", variable=self.local_server_var,
                       value=True, command=self._update_qr,
                       bg=C["surface"], fg=C["text"], selectcolor=C["surface_light"],
-                      activebackground=C["surface"]).pack(anchor=tk.W)
-        tk.Radiobutton(radio_frame, text="Use public URL", variable=self.local_server_var,
+                      activebackground=C["surface"]).pack(side=tk.LEFT, padx=(0, 10))
+        tk.Radiobutton(radio_frame, text="Public", variable=self.local_server_var,
                       value=False, command=self._update_qr,
                       bg=C["surface"], fg=C["text"], selectcolor=C["surface_light"],
-                      activebackground=C["surface"]).pack(anchor=tk.W)
+                      activebackground=C["surface"]).pack(side=tk.LEFT)
 
-        # Port setting (for local)
-        port_frame = tk.Frame(source_frame, bg=C["surface"])
-        port_frame.pack(fill=tk.X, pady=2)
+        # Port
+        port_frame = tk.Frame(left_col, bg=C["surface"])
+        port_frame.pack(anchor=tk.W, pady=2, fill=tk.X)
         tk.Label(port_frame, text="Port:", font=("Segoe UI", 8),
-                fg=C["text_muted"], bg=C["surface"], width=6).pack(side=tk.LEFT)
+                fg=C["text_muted"], bg=C["surface"], width=4).pack(side=tk.LEFT)
         tk.Spinbox(port_frame, from_=1024, to=65535, textvariable=self.local_port_var,
                   width=8, bg=C["surface_light"], fg=C["text"],
                   buttonbackground=C["border"], relief=tk.FLAT).pack(side=tk.LEFT)
 
-        # Public URL entry
-        url_frame = tk.Frame(source_frame, bg=C["surface"])
-        url_frame.pack(fill=tk.X, pady=2)
+        # Public URL
+        url_frame = tk.Frame(left_col, bg=C["surface"])
+        url_frame.pack(anchor=tk.W, pady=2, fill=tk.X)
         tk.Label(url_frame, text="URL:", font=("Segoe UI", 8),
-                fg=C["text_muted"], bg=C["surface"], width=6).pack(side=tk.LEFT)
+                fg=C["text_muted"], bg=C["surface"], width=4).pack(side=tk.LEFT)
         tk.Entry(url_frame, textvariable=self.public_url_var,
                 bg=C["surface_light"], fg=C["text"],
                 insertbackground=C["text"], relief=tk.FLAT).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        # Auto-import checkbox
-        tk.Checkbutton(control_frame, text="Auto-import received samples",
-                      variable=self.auto_import_var,
+        # START/STOP button
+        self.start_stop_btn = tk.Button(left_col, text="▶ START", command=self._toggle_webrtc,
+                                       bg=C["accent"], fg="white", font=("Segoe UI", 9, "bold"),
+                                       relief=tk.FLAT, padx=15, pady=4, cursor="hand2")
+        self.start_stop_btn.pack(fill=tk.X, pady=5)
+
+        # Vertical separator
+        separator = tk.Frame(top_section, bg=C["border"], width=1)
+        separator.pack(side=tk.LEFT, fill=tk.Y, padx=10)
+
+        # Right column - Toolkit Status (with Auto Import)
+        right_col = tk.Frame(top_section, bg=C["surface"], width=140)
+        right_col.pack(side=tk.RIGHT, fill=tk.BOTH, padx=(0, 0))
+        right_col.pack_propagate(False)
+
+        tk.Label(right_col, text="📊 TOOLKIT STATUS", font=("Segoe UI", 8, "bold"),
+                fg=C["accent"], bg=C["surface"]).pack(anchor=tk.W)
+
+        # Auto Import moved here
+        tk.Checkbutton(right_col, text="Auto-import", variable=self.auto_import_var,
                       bg=C["surface"], fg=C["text"], selectcolor=C["surface_light"],
-                      activebackground=C["surface"]).pack(anchor=tk.W, pady=5)
+                      activebackground=C["surface"]).pack(anchor=tk.W, pady=2)
 
-        # Start/Stop buttons
-        btn_frame = tk.Frame(control_frame, bg=C["surface"])
-        btn_frame.pack(fill=tk.X, pady=10)
-        self.start_btn = tk.Button(btn_frame, text="▶ START SERVER", command=self._start_webrtc,
-                                   bg=C["accent"], fg="white", font=("Segoe UI", 9, "bold"),
-                                   relief=tk.FLAT, padx=15, pady=8, cursor="hand2")
-        self.start_btn.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
-        self.stop_btn = tk.Button(btn_frame, text="■ STOP", command=self._stop_webrtc,
-                                  bg=C["danger"], fg="white", font=("Segoe UI", 9, "bold"),
-                                  relief=tk.FLAT, padx=15, pady=8, cursor="hand2", state=tk.DISABLED)
-        self.stop_btn.pack(side=tk.LEFT, padx=(5, 0), fill=tk.X, expand=True)
+        self.toolkit_status_lbl = tk.Label(right_col, text="Loading...",
+                                          font=("Segoe UI", 8), fg=C["text"],
+                                          bg=C["surface"], justify=tk.LEFT)
+        self.toolkit_status_lbl.pack(anchor=tk.W, pady=2)
 
-        # QR Code Section
+        tk.Button(right_col, text="🔄 REFRESH", command=self._refresh_toolkit_status,
+                 bg=C["surface_light"], fg=C["text"], font=("Segoe UI", 8),
+                 relief=tk.FLAT, padx=8, pady=2, cursor="hand2").pack(anchor=tk.W, pady=5)
+
+        # ========== MIDDLE SECTION (QR code - prominent and square) ==========
         self._create_section(parent, "📲 QR CODE")
-        qr_frame = tk.Frame(parent, bg=C["surface"])
-        qr_frame.pack(fill=tk.X, padx=10, pady=5)
+        qr_section = tk.Frame(parent, bg=C["surface"])
+        qr_section.pack(fill=tk.X, padx=10, pady=5)
 
-        # Peer ID display
-        id_frame = tk.Frame(qr_frame, bg=C["surface"])
-        id_frame.pack(fill=tk.X, pady=5)
+        # Peer ID line
+        id_frame = tk.Frame(qr_section, bg=C["surface"])
+        id_frame.pack(fill=tk.X, pady=2)
         tk.Label(id_frame, text="Peer ID:", font=("Segoe UI", 8, "bold"),
                 fg=C["text_muted"], bg=C["surface"]).pack(side=tk.LEFT)
         self.peer_id_lbl = tk.Label(id_frame, text="—", font=("Segoe UI", 8, "bold"),
@@ -1273,80 +441,55 @@ class MobileSyncTabPlugin:
         self.peer_id_lbl.pack(side=tk.LEFT, padx=(5, 0))
         self.peer_id_lbl.bind("<Button-1>", lambda e: self._copy_text(self.peer_id))
 
-        # QR Code display
-        qr_container = tk.Frame(qr_frame, bg=C["surface_light"],
+        # QR code - LARGER and SQUARE
+        qr_container = tk.Frame(qr_section, bg=C["surface_light"],
                                 highlightbackground=C["border"], highlightthickness=1)
         qr_container.pack(pady=10)
         self.qr_label = tk.Label(qr_container, text="Start server\nto generate QR code",
-                                 font=("Segoe UI", 8), fg=C["text_muted"],
-                                 bg=C["surface_light"], width=25, height=8)
+                                 font=("Segoe UI", 9), fg=C["text_muted"],
+                                 bg=C["surface_light"], width=30, height=8)  # Larger!
         self.qr_label.pack(padx=10, pady=10)
 
         # Copy URL button
-        tk.Button(qr_frame, text="📋 COPY URL", command=self._copy_current_url,
+        tk.Button(qr_section, text="📋 COPY URL", command=self._copy_current_url,
                  bg=C["surface_light"], fg=C["text"], font=("Segoe UI", 8),
-                 relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(pady=5)
+                 relief=tk.FLAT, padx=10, pady=3, cursor="hand2").pack(pady=5)
 
-        # Status Section
-        self._create_section(parent, "📊 TOOLKIT STATUS")
-        status_frame = tk.Frame(parent, bg=C["surface"])
-        status_frame.pack(fill=tk.X, padx=10, pady=5)
-
-        self.toolkit_status_lbl = tk.Label(status_frame, text="Loading...",
-                                          font=("Segoe UI", 8), fg=C["text"],
-                                          bg=C["surface"], justify=tk.LEFT)
-        self.toolkit_status_lbl.pack(anchor=tk.W)
-
-        tk.Button(status_frame, text="🔄 REFRESH", command=self._refresh_toolkit_status,
-                 bg=C["surface_light"], fg=C["text"], font=("Segoe UI", 8),
-                 relief=tk.FLAT, padx=10, pady=3, cursor="hand2").pack(anchor=tk.W, pady=5)
-
-        # Activity Log
+        # ========== BOTTOM SECTION (Activity log - smaller) ==========
         self._create_section(parent, "📋 ACTIVITY LOG")
-        log_frame = tk.Frame(parent, bg=C["surface"])
-        log_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        log_section = tk.Frame(parent, bg=C["surface"])
+        log_section.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
 
-        self.log_text = tk.Text(log_frame, height=8, font=("Consolas", 8),
+        self.log_text = tk.Text(log_section, font=("Consolas", 8),
                                 bg=C["log_bg"], fg=C["log_fg"],
                                 insertbackground=C["log_fg"], wrap=tk.WORD,
-                                relief=tk.FLAT, bd=0)
-        scrollbar = tk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.log_text.yview)
+                                relief=tk.FLAT, bd=0, height=4)  # Much smaller
+        scrollbar = tk.Scrollbar(log_section, orient=tk.VERTICAL, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=scrollbar.set)
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Configure log tags
         for tag, color in [("ok", "#238636"), ("err", "#da3633"),
                           ("info", "#1f6feb"), ("warn", "#e3b341")]:
             self.log_text.tag_config(tag, foreground=color)
 
+        # ========== RIGHT PANEL ==========
+
     def _build_right_panel(self, parent):
-        # Split into top and bottom halves
         top_frame = tk.Frame(parent, bg=C["surface"])
         top_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 3))
-
         bottom_frame = tk.Frame(parent, bg=C["surface"])
         bottom_frame.pack(fill=tk.BOTH, expand=True, pady=(3, 0))
 
-        # TOP HALF - Notebook with Received Files and API Reference
         top_notebook = ttk.Notebook(top_frame)
         top_notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-
-        # Received Files tab
         files_frame = tk.Frame(top_notebook, bg=C["surface"])
         top_notebook.add(files_frame, text="📁 Received Files")
         self._build_files_tab(files_frame)
 
-        # API Reference tab
-        api_frame = tk.Frame(top_notebook, bg=C["surface"])
-        top_notebook.add(api_frame, text="📖 API Reference")
-        self._build_api_reference(api_frame)
-
-        # BOTTOM HALF - Preview notebook (Text/JSON and Image)
         bottom_notebook = ttk.Notebook(bottom_frame)
         bottom_notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        # Text/JSON preview
         text_frame = tk.Frame(bottom_notebook, bg=C["code_bg"])
         bottom_notebook.add(text_frame, text="📄 Text/JSON")
         self.preview_text = tk.Text(text_frame, font=("Consolas", 9),
@@ -1358,11 +501,8 @@ class MobileSyncTabPlugin:
         self.preview_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         text_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Image preview
         image_frame = tk.Frame(bottom_notebook, bg=C["surface"])
         bottom_notebook.add(image_frame, text="🖼️ Image")
-
-        # Canvas with scrollbars for image
         h_scroll = tk.Scrollbar(image_frame, orient=tk.HORIZONTAL)
         v_scroll = tk.Scrollbar(image_frame, orient=tk.VERTICAL)
         self.preview_canvas = tk.Canvas(image_frame, bg=C["surface"],
@@ -1371,34 +511,27 @@ class MobileSyncTabPlugin:
                                         highlightthickness=0)
         h_scroll.config(command=self.preview_canvas.xview)
         v_scroll.config(command=self.preview_canvas.yview)
-
         self.preview_canvas.grid(row=0, column=0, sticky="nsew")
         h_scroll.grid(row=1, column=0, sticky="ew")
         v_scroll.grid(row=0, column=1, sticky="ns")
         image_frame.grid_rowconfigure(0, weight=1)
         image_frame.grid_columnconfigure(0, weight=1)
-
         self.preview_image_label = tk.Label(self.preview_canvas, bg=C["surface"])
         self.preview_canvas.create_window(0, 0, window=self.preview_image_label, anchor="nw")
 
     def _build_files_tab(self, parent):
-        # Filter radio buttons
         filter_frame = tk.Frame(parent, bg=C["surface"])
         filter_frame.pack(fill=tk.X, padx=5, pady=5)
-
         tk.Label(filter_frame, text="Show:", font=("Segoe UI", 8),
                 fg=C["text_muted"], bg=C["surface"]).pack(side=tk.LEFT, padx=(0, 5))
-
         for text, value in [("All", "all"), ("JSON", "json"), ("Images", "images")]:
             tk.Radiobutton(filter_frame, text=text, variable=self.file_filter_var,
                           value=value, command=self._refresh_file_list,
                           bg=C["surface"], fg=C["text"], selectcolor=C["surface_light"],
                           activebackground=C["surface"]).pack(side=tk.LEFT, padx=5)
 
-        # File listbox
         list_frame = tk.Frame(parent, bg=C["surface"])
         list_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-
         self.file_listbox = tk.Listbox(list_frame, font=("Consolas", 9),
                                        bg=C["surface_light"], fg=C["text"],
                                        selectbackground=C["accent"], selectforeground="white",
@@ -1409,258 +542,197 @@ class MobileSyncTabPlugin:
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.file_listbox.bind("<<ListboxSelect>>", self._on_file_select)
 
-        # Action buttons
         btn_frame = tk.Frame(parent, bg=C["surface"])
         btn_frame.pack(fill=tk.X, padx=5, pady=5)
-
-        buttons = [
+        for text, cmd, color in [
             ("⬇ Import", self._import_selected, C["accent"]),
             ("⬇ All", self._import_all, C["accent"]),
             ("🗑 Delete", self._delete_selected, C["danger"]),
             ("📂 Folder", self._open_folder, C["surface_light"]),
             ("🔄 Refresh", self._refresh_file_list, C["surface_light"])
-        ]
-
-        for text, cmd, color in buttons:
-            btn = tk.Button(btn_frame, text=text, command=cmd,
-                           bg=color, fg="white" if color != C["surface_light"] else C["text"],
-                           font=("Segoe UI", 8), relief=tk.FLAT,
-                           padx=8, pady=4, cursor="hand2")
-            btn.pack(side=tk.LEFT, padx=2)
-
-    def _build_api_reference(self, parent):
-        text = tk.Text(parent, font=("Consolas", 9), bg=C["code_bg"], fg=C["text"],
-                       wrap=tk.NONE, relief=tk.FLAT, bd=0)
-        scroll_y = tk.Scrollbar(parent, orient=tk.VERTICAL, command=text.yview)
-        scroll_x = tk.Scrollbar(parent, orient=tk.HORIZONTAL, command=text.xview)
-        text.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
-
-        text.grid(row=0, column=0, sticky="nsew")
-        scroll_y.grid(row=0, column=1, sticky="ns")
-        scroll_x.grid(row=1, column=0, sticky="ew")
-        parent.grid_rowconfigure(0, weight=1)
-        parent.grid_columnconfigure(0, weight=1)
-
-        # API documentation
-        api_doc = """
-╔══════════════════════════════════════════════════════════╗
-║                    API REFERENCE                         ║
-╚══════════════════════════════════════════════════════════╝
-
-📌 SYSTEM ENDPOINTS
-────────────────────────────────────────────────────────────
-GET    /ping                    → Health check
-GET    /api/status              → Toolkit status
-
-📌 SAMPLES
-────────────────────────────────────────────────────────────
-GET    /api/samples             → List samples (paginated)
-GET    /api/samples/<id>        → Get single sample
-POST   /api/samples             → Add sample(s)
-PUT    /api/samples/<id>        → Update sample
-DELETE /api/samples/<id>        → Delete sample
-GET    /api/samples/export/csv  → Download all as CSV
-GET    /api/columns             → List all columns
-
-📌 CLASSIFICATION
-────────────────────────────────────────────────────────────
-GET    /api/classify/schemes    → List schemes
-GET    /api/classify/schemes/<id> → Scheme details
-POST   /api/classify/sample      → Classify one sample
-POST   /api/classify/apply/<id>  → Apply scheme to all
-
-📌 IMAGES
-────────────────────────────────────────────────────────────
-POST   /api/image                → Upload image
-GET    /api/image/<filename>     → Download image
-
-📌 AUTHENTICATION
-────────────────────────────────────────────────────────────
-Header: X-Auth-Token: <token>
-Query:  ?token=<token>
-
-💡 All communication is over WebRTC (encrypted)
-        """
-        text.insert("1.0", api_doc)
-        text.config(state=tk.DISABLED)
+        ]:
+            tk.Button(btn_frame, text=text, command=cmd,
+                     bg=color, fg="white" if color != C["surface_light"] else C["text"],
+                     font=("Segoe UI", 8), relief=tk.FLAT,
+                     padx=8, pady=4, cursor="hand2").pack(side=tk.LEFT, padx=2)
 
     def _create_section(self, parent, title):
         frame = tk.Frame(parent, bg=C["surface"])
         frame.pack(fill=tk.X, padx=10, pady=(10, 2))
         tk.Label(frame, text=title, font=("Segoe UI", 8, "bold"),
                 fg=C["accent"], bg=C["surface"]).pack(anchor=tk.W)
-        separator = tk.Frame(parent, bg=C["border"], height=1)
-        separator.pack(fill=tk.X, padx=10)
+        tk.Frame(parent, bg=C["border"], height=1).pack(fill=tk.X, padx=10)
+
+    def _toggle_webrtc(self):
+        if self.running:
+            self._stop_webrtc()
+            self.start_stop_btn.config(text="▶ START", bg=C["accent"])
+        else:
+            self._start_webrtc()
+            self.start_stop_btn.config(text="■ STOP", bg=C["danger"])
 
     # ============================================================================
-    # WebRTC + MQTT Implementation
+    # Signaling Server
     # ============================================================================
-    async def _webrtc_task(self):
-        """Asyncio task that creates WebRTC peer connection and handles MQTT signaling"""
-        self.peer_id = str(uuid.uuid4())[:8]
-        self.app.root.after(0, self._on_peer_created)
+    def _start_signaling_server(self):
+        try:
+            handler = lambda *args, **kwargs: SignalingHandler(*args, plugin=self, **kwargs)
+            self.signaling_server = socketserver.TCPServer(("", self.signaling_port), handler)
+            self.signaling_server.allow_reuse_address = True
+            self.signaling_thread = threading.Thread(
+                target=self.signaling_server.serve_forever, daemon=True)
+            self.signaling_thread.start()
+            self._log(f"Signaling server started on port {self.signaling_port}", "ok")
+        except Exception as e:
+            self._log(f"Failed to start signaling server: {e}", "err")
 
-        # Create RTCPeerConnection
-        self.pc = RTCPeerConnection()
-        self.data_channel = None
+    def _stop_signaling_server(self):
+        if self.signaling_server:
+            self.signaling_server.shutdown()
+            self.signaling_server.server_close()
+            self.signaling_server = None
 
-        # Create data channel (we initiate as the offerer)
-        dc = self.pc.createDataChannel("toolkit")
-        self.data_channel = dc
+    def handle_signaling_offer(self, peer_id, offer):
+        """Handle incoming WebRTC offer from mobile and return answer."""
+        config = RTCConfiguration(iceServers=[
+            RTCIceServer(urls=[
+                "stun:stun.l.google.com:19302",
+            ]),
+            RTCIceServer(
+                urls=[
+                    "turn:openrelay.metered.ca:80",
+                    "turn:openrelay.metered.ca:443?transport=tcp",
+                ],
+                username="openrelayproject",
+                credential="openrelayproject",
+            ),
+        ])
+        self.pc = RTCPeerConnection(configuration=config)
 
-        @dc.on("open")
-        def on_open():
+        # IMPORTANT: No icecandidate handler! Let _create_answer handle gathering
+
+        @self.pc.on("datachannel")
+        def on_datachannel(channel):
+            self.data_channel = channel
+            self._log("📥 Data channel received from mobile", "ok")
+            @channel.on("message")
+            def on_message(message):
+                asyncio.run_coroutine_threadsafe(
+                    self._handle_rpc(message), self.loop
+                )
             self.app.root.after(0, self._on_connection)
 
-        @dc.on("message")
-        def on_message(message):
-            asyncio.create_task(self._handle_rpc(message))
+        rd = RTCSessionDescription(sdp=offer["sdp"], type=offer["type"])
+        future = asyncio.run_coroutine_threadsafe(
+            self._create_answer(rd), self.loop
+        )
+        answer = future.result(timeout=15)
+        return {"type": answer.type, "sdp": answer.sdp}
 
-        # Create and set local description
-        offer = await self.pc.createOffer()
-        await self.pc.setLocalDescription(offer)
-
-        # Connect to MQTT broker
-        self.mqtt_client = mqtt.Client()
-        self.mqtt_client.on_connect = self._on_mqtt_connect
-        self.mqtt_client.on_message = self._on_mqtt_message
-        self.mqtt_client.connect("test.mosquitto.org", 1883, 60)
-        self.mqtt_client.loop_start()
-
-        # Wait for connection
-        while self.running and self.pc.iceConnectionState not in ["completed", "failed", "disconnected", "closed"]:
-            await asyncio.sleep(1)
-
-    def _on_mqtt_connect(self, client, userdata, flags, rc):
-        """MQTT connected – subscribe to answer topic and publish offer"""
-        topic_ans = f"webrtc/{self.peer_id}/answer"
-        client.subscribe(topic_ans)
-
-        offer = {
-            "type": self.pc.localDescription.type,
-            "sdp": self.pc.localDescription.sdp
-        }
-        topic_off = f"webrtc/{self.peer_id}/offer"
-        client.publish(topic_off, json.dumps(offer))
-        self._log(f"MQTT: offer published on {topic_off}", "info")
-
-    def _on_mqtt_message(self, client, userdata, msg):
-        """Handle incoming MQTT messages – we expect the answer"""
-        topic = msg.topic
-        if topic.endswith("/answer"):
-            try:
-                answer = json.loads(msg.payload.decode())
-                rd = RTCSessionDescription(sdp=answer["sdp"], type=answer["type"])
-                asyncio.run_coroutine_threadsafe(self._set_answer(rd), self.loop)
-            except Exception as e:
-                self._log(f"Failed to parse answer: {e}", "err")
-
-    async def _set_answer(self, answer):
-        await self.pc.setRemoteDescription(answer)
-        self._log("WebRTC connection established", "ok")
-
-    def _start_webrtc(self):
-        if not self.dependencies_met:
-            messagebox.showerror("Missing", f"Install: {', '.join(self.missing_deps)}")
+    def handle_signaling_answer(self, peer_id, answer):
+        """Apply the WebRTC answer from mobile (used in embedded-offer/remote mode)."""
+        if not self.pc or not self.loop:
+            self._log("⚠️ Got answer but no peer connection exists", "warn")
             return
+        rd = RTCSessionDescription(sdp=answer["sdp"], type=answer["type"])
+        future = asyncio.run_coroutine_threadsafe(
+            self.pc.setRemoteDescription(rd), self.loop
+        )
+        try:
+            future.result(timeout=10)
+            self._log("✅ Remote description (answer) applied — ICE connecting", "ok")
+        except Exception as e:
+            self._log(f"❌ Failed to apply answer: {e}", "err")
 
-        # Start HTTP server for local HTML serving
-        self._start_http_server()
+    def handle_remote_candidate(self, peer_id, candidate_dict):
+        if not self.pc or not self.loop:
+            return
+        try:
+            sdp_str = candidate_dict.get("candidate", "")
+            if sdp_str.startswith("candidate:"):
+                sdp_str = sdp_str[len("candidate:"):]
+            if not sdp_str:
+                return
+            candidate = candidate_from_sdp(sdp_str)
+            candidate.sdpMid = candidate_dict.get("sdpMid")
+            candidate.sdpMLineIndex = candidate_dict.get("sdpMLineIndex")
+            asyncio.run_coroutine_threadsafe(self.pc.addIceCandidate(candidate), self.loop)
+        except Exception as e:
+            self._log(f"Remote candidate error: {e}", "warn")
 
-        self.running = True
-        self.start_btn.config(state=tk.DISABLED)
-        self.stop_btn.config(state=tk.NORMAL)
+    def pop_pending_candidates(self, peer_id):
+        with self._candidates_lock:
+            return self._pending_candidates.pop(peer_id, [])
 
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self._run_async, daemon=True)
-        self.thread.start()
-        self._log("Starting WebRTC + MQTT…", "info")
+    async def _create_answer(self, offer):
+        """Create answer and wait for full ICE gathering so all candidates are
+        embedded in the SDP (vanilla ICE). More reliable than trickle with aiortc."""
+        await self.pc.setRemoteDescription(offer)
+        answer = await self.pc.createAnswer()
+        await self.pc.setLocalDescription(answer)
 
-    def _run_async(self):
-        asyncio.set_event_loop(self.loop)
-        self.loop.run_until_complete(self._webrtc_task())
+        # Wait until ICE gathering is complete (all candidates embedded in SDP)
+        if self.pc.iceGatheringState != "complete":
+            gather_done = asyncio.Event()
 
-    def _on_peer_created(self):
-        self.peer_id_lbl.config(text=self.peer_id, fg=C["accent"])
-        self._update_qr()
-        self._set_connection_status("waiting")
-        self._log(f"Peer ID: {self.peer_id}", "ok")
+            @self.pc.on("icegatheringstatechange")
+            def on_gathering_state_change():
+                if self.pc.iceGatheringState == "complete":
+                    gather_done.set()
 
-    def _on_connection(self):
-        self._set_connection_status("connected")
-        self._log("Mobile connected!", "ok")
+            # In case it completed before we attached the handler
+            if self.pc.iceGatheringState == "complete":
+                gather_done.set()
 
-    def _stop_webrtc(self):
-        if self.pc:
-            asyncio.run_coroutine_threadsafe(self.pc.close(), self.loop)
-        if self.mqtt_client:
-            self.mqtt_client.loop_stop()
-            self.mqtt_client.disconnect()
+            try:
+                await asyncio.wait_for(gather_done.wait(), timeout=10.0)
+            except asyncio.TimeoutError:
+                self._log("ICE gathering timed out — sending partial SDP", "warn")
 
-        self.running = False
-        self.pc = None
-        self.data_channel = None
-        self.peer_id = None
-        self._stop_http_server()
-
-        self.start_btn.config(state=tk.NORMAL)
-        self.stop_btn.config(state=tk.DISABLED)
-        self.peer_id_lbl.config(text="—", fg=C["text_muted"])
-        self.qr_label.config(image="", text="Start server\nto generate QR code")
-        self._set_connection_status("disconnected")
-        self._log("Server stopped.", "warn")
-
-    def _set_connection_status(self, status):
-        colors = {
-            "disconnected": C["danger"],
-            "waiting": C["warning"],
-            "connected": C["accent"]
-        }
-        texts = {
-            "disconnected": "Disconnected",
-            "waiting": "Waiting for connection",
-            "connected": "Connected"
-        }
-        if self.conn_dot:
-            self.conn_dot.delete("all")
-            self.conn_dot.create_oval(2, 2, 10, 10, fill=colors.get(status, C["danger"]), outline="")
-        # Update the label if it exists
-        for widget in self.conn_dot.master.winfo_children():
-            if isinstance(widget, tk.Label):
-                widget.config(text=texts.get(status, "Disconnected"))
+        # localDescription now has all gathered candidates embedded
+        return self.pc.localDescription
 
     # ============================================================================
-    # HTTP Server (serves embedded HTML)
+    # HTTP Server (serves HTML)
     # ============================================================================
     def _start_http_server(self):
         if not self.local_server_var.get():
             return
-
         port = self.local_port_var.get()
         try:
-            # Create temporary HTML file
-            self.temp_html_file = tempfile.NamedTemporaryFile(mode='w', suffix='.html', delete=False)
-            self.temp_html_file.write(EMBEDDED_HTML)
+            self.temp_html_file = tempfile.NamedTemporaryFile(
+                mode='w', suffix='.html', delete=False, encoding='utf-8')
+            self.temp_html_file.write(_load_html(self.app))
             self.temp_html_file.close()
-            html_path = self.temp_html_file.name
+            html_path = Path(self.temp_html_file.name)
+            html_dir = str(html_path.parent)
+            html_filename = html_path.name
 
-            # Change to the directory containing the HTML file
-            os.chdir(os.path.dirname(html_path))
-
-            # Custom handler to serve the file
             class Handler(SimpleHTTPRequestHandler):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, directory=html_dir, **kwargs)
                 def do_GET(self):
-                    if self.path == '/' or self.path.endswith('.html'):
-                        self.path = '/' + os.path.basename(html_path)
-                    return super().do_GET()
+                    if self.path == '/favicon.ico':
+                        self.send_response(204)
+                        self.end_headers()
+                        return
+                    if self.path in ('/', ''):
+                        self.send_response(302)
+                        self.send_header('Location', f'/{html_filename}')
+                        self.end_headers()
+                        return
+                    super().do_GET()
+                def log_message(self, format, *args):
+                    pass
 
             self.http_server = socketserver.TCPServer(("", port), Handler)
+            self.http_server.allow_reuse_address = True
             self.http_thread = threading.Thread(target=self.http_server.serve_forever, daemon=True)
             self.http_thread.start()
-
             ip = self._get_local_ip()
-            self.local_url = f"http://{ip}:{port}/{os.path.basename(html_path)}"
+            self.local_url = f"http://{ip}:{port}"
             self._log(f"HTML server running at {self.local_url}", "ok")
+            self._update_qr()
         except Exception as e:
             self._log(f"Failed to start HTTP server: {e}", "err")
             self.local_url = None
@@ -1673,42 +745,217 @@ Query:  ?token=<token>
         if self.temp_html_file:
             try:
                 os.unlink(self.temp_html_file.name)
-            except:
+            except Exception:
                 pass
+
+    # ============================================================================
+    # WebRTC Core
+    # ============================================================================
+    async def _webrtc_task(self):
+        """Local mode: just wait for incoming offers."""
+        self.peer_id = str(uuid.uuid4())[:8]
+        self.app.root.after(0, self._on_peer_created)
+        while self.running:
+            await asyncio.sleep(1)
+
+    async def _webrtc_task_with_offer(self):
+        """Remote mode: create an offer and wait for incoming connection."""
+        self.peer_id = str(uuid.uuid4())[:8]
+        self._log(f"🔵 Remote mode started with peer ID: {self.peer_id}", "info")
+
+        config = RTCConfiguration(iceServers=[
+            RTCIceServer(urls=["stun:stun.l.google.com:19302"]),
+            RTCIceServer(
+                urls=["turn:openrelay.metered.ca:80", "turn:openrelay.metered.ca:443?transport=tcp"],
+                username="openrelayproject",
+                credential="openrelayproject",
+            ),
+        ])
+
+        self._log("🔄 Creating RTCPeerConnection with STUN/TURN servers", "info")
+        self.pc = RTCPeerConnection(configuration=config)
+
+        # Log ICE candidate generation
+        @self.pc.on("icecandidate")
+        def on_ice_candidate(candidate):
+            if candidate:
+                self._log(f"🧊 Desktop ICE candidate generated: {candidate.candidate.split(' ')[7] if ' ' in candidate.candidate else 'local'}", "info")
+            else:
+                self._log("✅ Desktop ICE gathering complete", "ok")
+
+        # Log connection state changes
+        @self.pc.on("iceconnectionstatechange")
+        def on_ice_connection_state_change():
+            self._log(f"🔄 Desktop ICE connection state: {self.pc.iceConnectionState}", "info")
+            if self.pc.iceConnectionState == "connected":
+                self._log("🎉 Desktop ICE connected successfully!", "ok")
+            elif self.pc.iceConnectionState == "failed":
+                self._log("❌ Desktop ICE failed - no connection possible", "err")
+
+        @self.pc.on("connectionstatechange")
+        def on_connection_state_change():
+            self._log(f"🔄 Desktop connection state: {self.pc.connectionState}", "info")
+
+        # Create data channel
+        self._log("📊 Creating data channel 'rpc'", "info")
+        self.data_channel = self.pc.createDataChannel("rpc")
+
+        @self.data_channel.on("open")
+        def on_open():
+            self._log("✅✅✅ Data channel opened - mobile connected!", "ok")
+            self.app.root.after(0, self._on_connection)
+
+        @self.data_channel.on("close")
+        def on_close():
+            self._log("🔒 Data channel closed", "warn")
+
+        @self.data_channel.on("error")
+        def on_error(err):
+            self._log(f"💥 Data channel error: {err}", "err")
+
+        @self.data_channel.on("message")
+        def on_message(message):
+            self._log(f"📨 Received RPC message ({len(message)} bytes)", "info")
+            asyncio.run_coroutine_threadsafe(self._handle_rpc(message), self.loop)
+
+        # Create offer
+        self._log("📤 Creating WebRTC offer", "info")
+        offer = await self.pc.createOffer()
+        await self.pc.setLocalDescription(offer)
+        self._log(f"📤 Offer created, waiting for ICE gathering...", "info")
+
+        # Wait for ICE gathering
+        if self.pc.iceGatheringState != "complete":
+            self._log(f"⏳ ICE gathering in progress... current state: {self.pc.iceGatheringState}", "info")
+            gather_done = asyncio.Event()
+
+            @self.pc.on("icegatheringstatechange")
+            def on_gathering_state_change():
+                self._log(f"🧊 ICE gathering state changed to: {self.pc.iceGatheringState}", "info")
+                if self.pc.iceGatheringState == "complete":
+                    gather_done.set()
+
+            if self.pc.iceGatheringState == "complete":
+                gather_done.set()
+
+            try:
+                await asyncio.wait_for(gather_done.wait(), timeout=5.0)
+                self._log("✅ ICE gathering complete", "ok")
+            except asyncio.TimeoutError:
+                self._log("⚠️ ICE gathering timeout - using partial candidates", "warn")
+
+        # Encode offer
+        offer_data = {"sdp": self.pc.localDescription.sdp, "type": self.pc.localDescription.type}
+        self.offer_data = base64.b64encode(json.dumps(offer_data).encode()).decode()
+        self._log(f"📦 Offer encoded ({len(self.offer_data)} chars)", "ok")
+
+        # Update QR
+        self.app.root.after(0, self._update_qr)
+        self._log("📲 QR code updated with embedded offer", "ok")
+        self._log(f"🔵 Remote mode ready, waiting for mobile connection...", "info")
+
+        while self.running:
+            await asyncio.sleep(1)
+
+    def _start_webrtc(self):
+        if not self.dependencies_met:
+            messagebox.showerror("Missing", f"Install: {', '.join(self.missing_deps)}")
+            return
+        self._start_http_server()
+        if self.local_server_var.get():
+            self._start_signaling_server()
+            task = self._webrtc_task
+        else:
+            # public mode: no signaling server needed
+            task = self._webrtc_task_with_offer
+        self.running = True
+        if hasattr(self, 'start_stop_btn'):
+            self.start_stop_btn.config(text="■ STOP", bg=C["danger"])
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self._run_async, args=(task,), daemon=True)
+        self.thread.start()
+        self._log("Starting WebRTC server…", "info")
+
+    def _run_async(self, coro_func):
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_until_complete(coro_func())
+
+    def _on_peer_created(self):
+        self.peer_id_lbl.config(text=self.peer_id, fg=C["accent"])
+        self._update_qr()
+        self._set_connection_status("waiting")
+        self._log(f"Peer ID: {self.peer_id} — Ready for connection", "ok")
+
+    def _on_connection(self):
+        self._set_connection_status("connected")
+        self._log("✅ Mobile connected!", "ok")
+
+    def _stop_webrtc(self):
+        if self.pc and self.loop:
+            asyncio.run_coroutine_threadsafe(self.pc.close(), self.loop)
+        self.running = False
+        self.pc = None
+        self.data_channel = None
+        self.peer_id = None
+        self.offer_data = None
+        self._stop_http_server()
+        self._stop_signaling_server()
+        self.peer_id_lbl.config(text="—", fg=C["text_muted"])
+        self.qr_label.config(image="", text="Start server\nto generate QR code", width=30, height=8)
+        self._set_connection_status("disconnected")
+        self._log("Server stopped.", "warn")
+        if hasattr(self, 'start_stop_btn'):
+            self.start_stop_btn.config(text="▶ START", bg=C["accent"])
+
+    def _set_connection_status(self, status):
+        colors = {"disconnected": C["danger"], "waiting": C["warning"], "connected": C["accent"]}
+        texts = {"disconnected": "Disconnected", "waiting": "Waiting for connection", "connected": "Connected"}
+        if self.conn_dot:
+            self.conn_dot.delete("all")
+            self.conn_dot.create_oval(2, 2, 10, 10, fill=colors.get(status, C["danger"]), outline="")
+        for widget in self.conn_dot.master.winfo_children():
+            if isinstance(widget, tk.Label):
+                widget.config(text=texts.get(status, "Disconnected"))
 
     def _update_qr(self):
         if not self.peer_id:
             return
-
         if self.local_server_var.get() and self.local_url:
             base = self.local_url
+            url = f"{base}#{self.peer_id}"
         else:
             base = self.public_url_var.get().rstrip('/')
-
-        url = f"{base}#{self.peer_id}"
+            local_ip = self._get_local_ip()
+            if self.offer_data:
+                url = f"{base}#{self.peer_id}|{self.offer_data}|{local_ip}"
+            else:
+                url = f"{base}#{self.peer_id}"
         self._generate_qr(url)
 
+    # FIXED QR code generation (from your working plugin)
     def _generate_qr(self, url):
         if not HAS_QR:
             self.qr_label.config(text="QR module not installed\npip install qrcode[pil] pillow")
             return
-
+        print(f"Generating QR for URL: {url}")
         try:
-            qr = qrcode.QRCode(box_size=4, border=2)
+            import PIL.Image
+            qr = qrcode.QRCode(box_size=8, border=4)
             qr.add_data(url)
             qr.make(fit=True)
             img = qr.make_image(fill_color=C["accent"], back_color=C["surface_light"])
-            img = img.resize((200, 200), Image.Resampling.LANCZOS)
+            img = img.resize((125, 125), Image.Resampling.LANCZOS)
             self.qr_image = ImageTk.PhotoImage(img)
-            self.qr_label.config(image=self.qr_image, text="")
+            self.qr_label.config(image=self.qr_image, text="", width=125, height=125)
+            print("QR displayed successfully")
         except Exception as e:
-            self.qr_label.config(text=f"QR failed: {str(e)[:30]}")
+            print(f"QR generation error: {e}")
+            self.qr_label.config(text=f"QR failed: {str(e)[:40]}")
 
     # ============================================================================
     # RPC Handlers
     # ============================================================================
     async def _handle_rpc(self, data):
-        """Process incoming RPC messages"""
         try:
             req = json.loads(data)
             method = req.get("method")
@@ -1717,112 +964,86 @@ Query:  ?token=<token>
         except Exception as e:
             self._log(f"Invalid RPC: {e}", "err")
             return
-
-        # Execute in thread pool
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, self._dispatch_rpc, method, params)
-
         if req_id is not None and self.data_channel and self.data_channel.readyState == "open":
-            response = {"jsonrpc": "2.0", "id": req_id, "result": result}
-            self.data_channel.send(json.dumps(response))
+            self.data_channel.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}))
 
     def _dispatch_rpc(self, method, params):
-        """Dispatch RPC methods to handlers"""
         try:
-            # Handle path-based methods from the HTML
-            if method.endswith('_post'):
-                # Convert back to path
-                path = params.get('path', '')
-                body = params.get('body', {})
-                return self._handle_rest_post(path, body)
-            elif method.endswith('_put'):
-                path = params.get('path', '')
-                body = params.get('body', {})
-                return self._handle_rest_put(path, body)
-            elif method.endswith('_delete'):
-                path = params.get('path', '')
-                return self._handle_rest_delete(path)
-            elif method == 'list_samples':
-                return self._rpc_list_samples(
-                    params.get('page', 0),
-                    params.get('size', 50),
-                    params.get('search', '')
-                )
+            if method == 'list_samples':
+                return self._rpc_list_samples(params.get('page', 0), params.get('size', 50), params.get('search', ''))
+            elif method == 'get_sample':
+                return self._rpc_get_sample(params.get('sample_id', ''))
+            elif method == 'add_samples':
+                return self._rpc_add_samples(params.get('samples', []))
+            elif method == 'delete_sample':
+                return self._rpc_delete_sample(params.get('sample_id', ''))
+            elif method == 'apply_scheme_all':
+                return self._rpc_apply_scheme_all(params.get('scheme_id', ''))
             elif method == 'list_schemes':
                 return self._rpc_list_schemes()
             elif method == 'upload_image':
                 return self._rpc_upload_image(params)
             elif method == 'get_status':
                 return self._rpc_get_status()
+            elif method.endswith('_post'):
+                return self._handle_rest_post(params.get('path', ''), params.get('body', {}))
+            elif method.endswith('_put'):
+                return self._handle_rest_put(params.get('path', ''), params.get('body', {}))
+            elif method.endswith('_delete'):
+                return self._handle_rest_delete(params.get('path', ''))
             else:
-                # Try to handle as REST path
                 path = params.get('path', '')
                 if path:
                     return self._handle_rest_get(path)
                 return {"error": f"Unknown method: {method}"}
         except Exception as e:
-            self._log(f"RPC error {method}: {e}", "err")
+            self._log(f"RPC error [{method}]: {e}", "err")
             return {"error": str(e)}
 
     def _handle_rest_get(self, path):
-        """Handle GET requests from REST-style calls"""
         if path == '/ping':
-            return {"status": "ok", "server": "ScientificToolkit MobileSync v8.0"}
+            return {"status": "ok", "server": "ScientificToolkit MobileSync v8.9"}
         elif path == '/api/status':
             return self._rpc_get_status()
         elif path.startswith('/api/samples/export/csv'):
             return self._rpc_export_csv()
         elif path.startswith('/api/samples/'):
-            sample_id = path.split('/')[-1]
-            return self._rpc_get_sample(sample_id)
+            return self._rpc_get_sample(path.split('/')[-1])
         elif path == '/api/samples':
-            # Parse query params from path? This is simplified
             return self._rpc_list_samples(0, 50, '')
         elif path == '/api/columns':
             return self._rpc_get_columns()
         elif path == '/api/classify/schemes':
             return self._rpc_list_schemes()
         elif path.startswith('/api/classify/schemes/'):
-            scheme_id = path.split('/')[-1]
-            return self._rpc_scheme_info(scheme_id)
-        elif path.startswith('/api/image/'):
-            filename = path.split('/')[-1]
-            return {"filename": filename, "note": "Image download not implemented in RPC"}
+            return self._rpc_scheme_info(path.split('/')[-1])
         else:
             return {"error": f"Unknown path: {path}"}
 
     def _handle_rest_post(self, path, body):
-        """Handle POST requests"""
         if path == '/api/samples':
-            samples = body if isinstance(body, list) else [body]
-            return self._rpc_add_samples(samples)
+            return self._rpc_add_samples(body if isinstance(body, list) else [body])
         elif path == '/api/classify/sample':
             scheme_id = body.pop('scheme_id', None)
             return self._rpc_classify_sample(body, scheme_id)
         elif path.startswith('/api/classify/apply/'):
-            scheme_id = path.split('/')[-1]
-            return self._rpc_apply_scheme_all(scheme_id)
-        elif path == '/api/image':
-            # For multipart uploads, this is handled separately
-            return {"error": "Use upload_image RPC for images"}
+            return self._rpc_apply_scheme_all(path.split('/')[-1])
         else:
             return {"error": f"Unknown POST path: {path}"}
 
     def _handle_rest_put(self, path, body):
-        """Handle PUT requests"""
         if path.startswith('/api/samples/'):
-            sample_id = path.split('/')[-1]
-            return self._rpc_update_sample(sample_id, body)
+            return self._rpc_update_sample(path.split('/')[-1], body)
         return {"error": f"Unknown PUT path: {path}"}
 
     def _handle_rest_delete(self, path):
-        """Handle DELETE requests"""
         if path.startswith('/api/samples/'):
-            sample_id = path.split('/')[-1]
-            return self._rpc_delete_sample(sample_id)
+            return self._rpc_delete_sample(path.split('/')[-1])
         return {"error": f"Unknown DELETE path: {path}"}
 
-    # RPC Implementation methods (copied from your original plugin)
+    # RPC implementations
     def _rpc_get_status(self):
         dh = self._data_hub
         ce = self._cls_engine
@@ -1830,48 +1051,38 @@ Query:  ?token=<token>
             "rows": len(dh.get_all()) if dh else 0,
             "columns": self._columns(),
             "engine": getattr(self.app, "current_engine_name", None),
-            "classification_schemes": (
-                [s["id"] for s in ce.get_available_schemes()] if ce else []),
+            "classification_schemes": ([s["id"] for s in ce.get_available_schemes()] if ce else []),
             "timestamp": datetime.now().isoformat()
         }
 
     def _rpc_list_samples(self, page, size, search):
         samples = self._get_samples()
         if search:
-            search = search.lower()
-            samples = [s for s in samples if any(search in str(v).lower() for v in s.values())]
+            sl = search.lower()
+            samples = [s for s in samples if any(sl in str(v).lower() for v in s.values())]
         total = len(samples)
         start = page * size
-        chunk = samples[start:start + size]
         return {
-            "total": total,
-            "page": page,
-            "size": size,
-            "pages": (total + size - 1) // size,
-            "samples": chunk
+            "total": total, "page": page, "size": size,
+            "pages": max(1, (total + size - 1) // size),
+            "samples": samples[start:start + size]
         }
 
     def _rpc_get_sample(self, sample_id):
-        idx, s = self._get_sample_by_id(sample_id)
-        if s is None:
-            return {"error": "Not found"}
-        return s
+        _, s = self._get_sample_by_id(sample_id)
+        return s if s is not None else {"error": "Not found"}
 
     def _rpc_add_samples(self, samples):
         if not samples:
-            return {"error": "No samples"}
+            return {"error": "No samples provided"}
         rows = samples if isinstance(samples, list) else [samples]
         ts = datetime.now().isoformat()
         for r in rows:
             r.setdefault("_source", "mobile_p2p")
             r.setdefault("_synced", ts)
-
-        # Save to disk
         fn = self.json_dir / f"p2p_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         with open(fn, "w") as f:
             json.dump(rows, f, indent=2)
-
-        # Import into toolkit
         self.app.root.after(0, lambda: self._add_samples(rows))
         self.update_queue.put({"type": "new_file"})
         return {"status": "accepted", "count": len(rows), "ids": [r.get("Sample_ID") for r in rows]}
@@ -1908,35 +1119,32 @@ Query:  ?token=<token>
         return {"csv": output.getvalue(), "filename": f"samples_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"}
 
     def _rpc_get_columns(self):
-        return {"columns": self._columns(), "count": len(self._columns())}
+        cols = self._columns()
+        return {"columns": cols, "count": len(cols)}
 
     def _rpc_list_schemes(self):
         ce = self._cls_engine
         if not ce:
-            return {"error": "Engine not loaded"}
-        return ce.get_available_schemes()
+            return []
+        try:
+            return ce.get_available_schemes() or []
+        except Exception:
+            return []
 
     def _rpc_scheme_info(self, scheme_id):
         ce = self._cls_engine
         if not ce:
             return {"error": "Engine not loaded"}
         info = ce.get_scheme_info(scheme_id)
-        if not info:
-            return {"error": "Scheme not found"}
-        return info
+        return info if info else {"error": "Scheme not found"}
 
     def _rpc_classify_sample(self, sample, scheme_id):
         ce = self._cls_engine
         if not ce:
             return {"error": "Engine not loaded"}
         classification, confidence, color = ce.classify_sample(sample, scheme_id)
-        return {
-            "Sample_ID": sample.get("Sample_ID"),
-            "scheme_id": scheme_id,
-            "classification": classification,
-            "confidence": confidence,
-            "color": color
-        }
+        return {"Sample_ID": sample.get("Sample_ID"), "scheme_id": scheme_id,
+                "classification": classification, "confidence": confidence, "color": color}
 
     def _rpc_apply_scheme_all(self, scheme_id):
         ce = self._cls_engine
@@ -1964,11 +1172,9 @@ Query:  ?token=<token>
             return {"error": "No image data"}
         try:
             img_data = base64.b64decode(data_b64)
-            safe = "".join(c for c in sample_id if c.isalnum() or c in ("-", "_")).rstrip()
+            safe = "".join(c for c in sample_id if c.isalnum() or c in ("-", "_")).rstrip() or "unknown"
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            ext = Path(filename).suffix
-            if not ext:
-                ext = ".jpg"
+            ext = Path(filename).suffix or ".jpg"
             new_filename = f"{safe}_{ts}{ext}"
             filepath = self.image_dir / new_filename
             with open(filepath, "wb") as f:
@@ -1990,30 +1196,18 @@ Query:  ?token=<token>
             return
         self.file_listbox.delete(0, tk.END)
         self.file_listbox.file_paths = []
-
         ft = self.file_filter_var.get()
         files = []
-
         if ft in ("all", "json"):
-            files += sorted(self.json_dir.glob("*.json"),
-                           key=lambda p: p.stat().st_mtime, reverse=True)
+            files += sorted(self.json_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
         if ft in ("all", "images"):
             for ext in ["*.jpg", "*.jpeg", "*.png", "*.gif", "*.bmp"]:
-                files += sorted(self.image_dir.glob(ext),
-                               key=lambda p: p.stat().st_mtime, reverse=True)
-
+                files += sorted(self.image_dir.glob(ext), key=lambda p: p.stat().st_mtime, reverse=True)
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-
         for f in files:
             icon = "🖼️" if f.suffix.lower() in [".jpg", ".jpeg", ".png", ".gif", ".bmp"] else "📄"
             size = f.stat().st_size
-            if size < 1024:
-                size_str = f"{size}B"
-            elif size < 1024*1024:
-                size_str = f"{size/1024:.1f}KB"
-            else:
-                size_str = f"{size/1024/1024:.1f}MB"
-
+            size_str = (f"{size}B" if size < 1024 else f"{size/1024:.1f}KB" if size < 1024*1024 else f"{size/1024/1024:.1f}MB")
             mtime = datetime.fromtimestamp(f.stat().st_mtime).strftime("%H:%M")
             self.file_listbox.insert(tk.END, f" {icon} {f.name:<40} {size_str:>8} {mtime}")
             self.file_listbox.file_paths.append(f)
@@ -2026,8 +1220,6 @@ Query:  ?token=<token>
     def _on_file_select(self, event):
         sel = self._get_selected_paths()
         if not sel:
-            self.preview_text.delete(1.0, tk.END)
-            self.preview_image_label.config(image="")
             return
         fp = sel[0]
         if fp.suffix.lower() in [".jpg", ".jpeg", ".png", ".gif", ".bmp"]:
@@ -2036,14 +1228,9 @@ Query:  ?token=<token>
             self._preview_text(fp)
 
     def _preview_text(self, fp):
-        self.preview_notebook.select(0)
         try:
             with open(fp, 'r', encoding='utf-8') as f:
-                if fp.suffix == '.json':
-                    data = json.load(f)
-                    content = json.dumps(data, indent=2)
-                else:
-                    content = f.read()
+                content = json.dumps(json.load(f), indent=2) if fp.suffix == '.json' else f.read()
             self.preview_text.delete(1.0, tk.END)
             self.preview_text.insert(1.0, content)
         except Exception as e:
@@ -2051,7 +1238,6 @@ Query:  ?token=<token>
             self.preview_text.insert(1.0, f"Error loading preview: {e}")
 
     def _preview_image(self, fp):
-        self.preview_notebook.select(1)
         try:
             img = Image.open(fp)
             img.thumbnail((400, 400), Image.Resampling.LANCZOS)
@@ -2080,11 +1266,7 @@ Query:  ?token=<token>
                 self._add_samples(rows)
                 self._log(f"Imported {fp.name} ({len(rows)} rows)", "ok")
             elif fp.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif', '.bmp']:
-                self._add_samples([{
-                    "Sample_ID": fp.stem,
-                    "Image_File": str(fp),
-                    "Image_Size": fp.stat().st_size,
-                }])
+                self._add_samples([{"Sample_ID": fp.stem, "Image_File": str(fp), "Image_Size": fp.stat().st_size}])
                 self._log(f"Imported image ref: {fp.name}", "ok")
         except Exception as e:
             self._log(f"Import failed: {fp.name} - {e}", "err")
@@ -2107,11 +1289,9 @@ Query:  ?token=<token>
         if sys.platform == "win32":
             os.startfile(path)
         elif sys.platform == "darwin":
-            import subprocess
-            subprocess.run(["open", path])
+            import subprocess; subprocess.run(["open", path])
         else:
-            import subprocess
-            subprocess.run(["xdg-open", path])
+            import subprocess; subprocess.run(["xdg-open", path])
 
     def _start_watchdog(self):
         handler = SyncFileHandler(self._on_file_created)
@@ -2146,8 +1326,8 @@ Query:  ?token=<token>
         if not self.log_text:
             return
         icons = {"ok": "✅", "err": "❌", "info": "ℹ️", "warn": "⚠️"}
-        timestamp = datetime.now().strftime("%H:%M:%S")
-        self.log_text.insert(tk.END, f"[{timestamp}] {icons.get(level, '•')} {message}\n", level)
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.log_text.insert(tk.END, f"[{ts}] {icons.get(level, '•')} {message}\n", level)
         self.log_text.see(tk.END)
 
     def _copy_text(self, text):
@@ -2163,7 +1343,11 @@ Query:  ?token=<token>
             base = self.local_url
         else:
             base = self.public_url_var.get().rstrip('/')
-        url = f"{base}#{self.peer_id}"
+        if not self.local_server_var.get() and hasattr(self, 'offer_data') and self.offer_data:
+            local_ip = self._get_local_ip()
+            url = f"{base}#{self.peer_id}|{self.offer_data}|{local_ip}"
+        else:
+            url = f"{base}#{self.peer_id}"
         self._copy_text(url)
 
     def _get_local_ip(self):
@@ -2171,7 +1355,7 @@ Query:  ?token=<token>
         try:
             s.connect(("10.255.255.255", 1))
             return s.getsockname()[0]
-        except:
+        except Exception:
             return "127.0.0.1"
         finally:
             s.close()
@@ -2186,10 +1370,7 @@ Query:  ?token=<token>
         engine = getattr(self.app, "current_engine_name", "—")
         schemes = len(ce.schemes) if ce else 0
         self.toolkit_status_lbl.config(
-            text=f"📊 Samples: {rows}\n"
-                 f"📋 Columns: {cols}\n"
-                 f"🔬 Engine: {engine}\n"
-                 f"📐 Schemes: {schemes}"
+            text=f"📊 Samples: {rows}\n📋 Columns: {cols}\n🔬 Engine: {engine}\n📐 Schemes: {schemes}"
         )
 
 # ============================================================================
@@ -2205,17 +1386,16 @@ def register_plugin(main_app):
         except Exception as e:
             print(f"⚠️ Mobile Sync tab refresh failed: {e}")
         return None
-
     plugin = MobileSyncTabPlugin(main_app)
     if hasattr(main_app.center, "add_tab_plugin"):
         main_app.center.add_tab_plugin(
             plugin_id="mobile_sync_tab",
-            plugin_name="Mobile Sync (Panel UI)",
+            plugin_name="Mobile Sync (WebRTC)",
             plugin_icon="📡",
             plugin_instance=plugin
         )
         setattr(main_app, _ATTR, plugin)
-        print("✅ Mobile Sync Panel UI v8.0 registered")
+        print("✅ Mobile Sync Direct WebRTC v8.9 (embedded offer) registered")
     else:
         print("⚠️ CenterPanel does not have add_tab_plugin")
     return None
