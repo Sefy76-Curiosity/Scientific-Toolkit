@@ -965,7 +965,15 @@
       document.getElementById('connection-status').innerHTML =
         '<p style="color:var(--danger)">No peer ID — scan the QR code from the desktop app.</p>';
     } else {
-      connectToPeer(peerId);
+    const hashData = window.location.hash.substring(1);
+      const [extractedPeerId, offerB64] = hashData.split('|');
+
+      if (offerB64 && extractedPeerId === peerId) {
+        console.log("📱 Found embedded offer, connecting directly...");
+        connectWithEmbeddedOffer(peerId, offerB64);
+      } else {
+        connectToPeer(peerId);
+      }
     }
 
     async function connectToPeer(peerId) {
@@ -1005,8 +1013,7 @@
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        const protocol = window.location.protocol;
-        const resp = await fetch(`${protocol}//${window.location.hostname}:9000/offer/${peerId}`, {
+        const resp = await fetch(`http://${window.location.hostname}:9000/offer/${peerId}`, {
           method: 'POST', mode: 'cors',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
