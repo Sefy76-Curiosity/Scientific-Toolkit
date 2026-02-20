@@ -1026,20 +1026,7 @@
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
-        setStatus('<div class="spinner"></div><p>Waiting for ICE candidates...</p>');
-
-        await new Promise((resolve) => {
-          if (pc.iceGatheringState === 'complete') {
-            resolve();
-          } else {
-            pc.addEventListener('icegatheringstatechange', () => {
-              if (pc.iceGatheringState === 'complete') resolve();
-            });
-          }
-        });
-
         setStatus('<p style="color:var(--accent)">✓ Connection established, waiting for data channel...</p>');
-        console.log("✅ Connection ready, waiting for data channel");
 
       } catch (e) {
         console.error("❌ Connection failed:", e);
