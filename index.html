@@ -960,22 +960,95 @@
       } catch(e) { console.error('RPC parse error:', e); }
     }
 
-    const peerId = window.location.hash.substring(1);
+    // ========== CONNECTION HANDLING ==========
+    const hashData = window.location.hash.substring(1);
+    const [peerId, offerB64] = hashData.split('|');
+
     if (!peerId) {
       document.getElementById('connection-status').innerHTML =
         '<p style="color:var(--danger)">No peer ID — scan the QR code from the desktop app.</p>';
+    } else if (offerB64) {
+      console.log("📱 Found embedded offer, connecting directly...");
+      connectWithEmbeddedOffer(peerId, offerB64);
     } else {
-    const hashData = window.location.hash.substring(1);
-      const [extractedPeerId, offerB64] = hashData.split('|');
+      console.log("Using local signaling server");
+      connectToPeer(peerId);
+    }
 
-      if (offerB64 && extractedPeerId === peerId) {
-        console.log("📱 Found embedded offer, connecting directly...");
-        connectWithEmbeddedOffer(peerId, offerB64);
-      } else {
-        connectToPeer(peerId);
+    // ========== EMBEDDED OFFER CONNECTION (for remote/GitLab) ==========
+    async function connectWithEmbeddedOffer(peerId, offerB64) {
+      const statusDiv = document.getElementById('connection-status');
+      const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
+
+      setStatus('<div class="spinner"></div><p>Decoding offer...</p>');
+
+      try {
+        const offerData = JSON.parse(atob(offerB64));
+        console.log("✅ Offer decoded");
+
+        setStatus('<div class="spinner"></div><p>Creating peer connection...</p>');
+
+        const pc = new RTCPeerConnection({
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+              username: 'openrelayproject', credential: 'openrelayproject' },
+          ]
+        });
+
+        pc.ondatachannel = (event) => {
+          const dc = event.channel;
+          window.dataChannel = dc;
+
+          dc.onopen = () => {
+            document.getElementById('connect-screen').style.display = 'none';
+            document.getElementById('app').classList.remove('hidden');
+            loadSchemes();
+            showView('samples');
+            toast('Connected to desktop!', 'success');
+          };
+
+          dc.onclose = () => toast('Disconnected', 'warning');
+          dc.onerror = () => toast('Connection error', 'error');
+          dc.onmessage = e => _handleRPCResponse(e.data);
+        };
+
+        pc.oniceconnectionstatechange = () => {
+          if (pc.iceConnectionState === 'failed') {
+            setStatus('<p style="color:var(--danger)">ICE failed — check network</p>');
+          }
+        };
+
+        setStatus('<div class="spinner"></div><p>Setting remote description...</p>');
+        await pc.setRemoteDescription(offerData);
+
+        setStatus('<div class="spinner"></div><p>Creating answer...</p>');
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+
+        setStatus('<div class="spinner"></div><p>Waiting for ICE candidates...</p>');
+
+        await new Promise((resolve) => {
+          if (pc.iceGatheringState === 'complete') {
+            resolve();
+          } else {
+            pc.addEventListener('icegatheringstatechange', () => {
+              if (pc.iceGatheringState === 'complete') resolve();
+            });
+          }
+        });
+
+        setStatus('<p style="color:var(--accent)">✓ Connection established, waiting for data channel...</p>');
+        console.log("✅ Connection ready, waiting for data channel");
+
+      } catch (e) {
+        console.error("❌ Connection failed:", e);
+        setStatus(`<p style="color:var(--danger)">✗ Connection failed: ${e.message}</p>` +
+          '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
       }
     }
 
+    // ========== LOCAL SIGNALING CONNECTION (for LAN) ==========
     async function connectToPeer(peerId) {
       const statusDiv = document.getElementById('connection-status');
       const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
@@ -1013,11 +1086,15 @@
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        const resp = await fetch(`http://${window.location.hostname}:9000/offer/${peerId}`, {
+
+        // Use the current protocol (http or https)
+        const protocol = window.location.protocol;
+        const resp = await fetch(`${protocol}//${window.location.hostname}:9000/offer/${peerId}`, {
           method: 'POST', mode: 'cors',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
         });
+
         if (!resp.ok) throw new Error(`Server ${resp.status}`);
         await pc.setRemoteDescription(new RTCSessionDescription(await resp.json()));
         setStatus('<p style="color:var(--accent)">✓ Signal exchanged, establishing connection...</p>');
@@ -1074,6 +1151,7 @@
         }).catch(e => toast('Download failed: ' + e.message, 'error'));
       }
     };
+
     // ========== TOAST ==========
     function toast(msg, type = 'info', duration = 3000) {
       const icons = { info: 'ℹ️', success: '✅', error: '❌', warning: '⚠️' };
@@ -1233,6 +1311,7 @@
         toast('Classification failed: ' + e.message, 'error');
       }
     }
+
     // ========== NAVIGATION ==========
     function showView(viewId) {
       // Hide all main content views
@@ -1259,7 +1338,6 @@
     });
 
     // ========== CONNECTION ==========
-
     document.getElementById('disconnect').addEventListener('click', () => {
       if (window.dataChannel) window.dataChannel.close();
       window.location.reload();
