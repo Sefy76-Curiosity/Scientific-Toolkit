@@ -1073,25 +1073,36 @@
             '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
         });
 
-        // Connect to desktop's peer ID
+         // Connect to desktop's peer ID
         const conn = peer.connect(peerId);
 
         conn.on('open', () => {
           console.log('Data channel open via PeerJS');
-          window.dataChannel = {
-            send: (data) => conn.send(data),
-            readyState: 'open',
-            addEventListener: () => {}
-          };
-
-          // Override rpc to use PeerJS connection
+          // Set the data channel to the PeerJS connection
           window.dataChannel = conn;
+
+          // Override the send method to match our RPC expectations
+          conn.send = conn.send.bind(conn);
 
           document.getElementById('connect-screen').style.display = 'none';
           document.getElementById('app').classList.remove('hidden');
           loadSchemes();
           showView('samples');
           toast('Connected to desktop via cloud!', 'success');
+        });
+
+        conn.on('data', (data) => {
+          console.log('Received data via PeerJS:', data);
+          _handleRPCResponse(data);
+        });
+
+        conn.on('close', () => {
+          toast('Disconnected', 'warning');
+        });
+
+        conn.on('error', (err) => {
+          console.error('PeerJS connection error:', err);
+          toast('Connection error', 'error');
         });
 
         conn.on('data', (data) => {
