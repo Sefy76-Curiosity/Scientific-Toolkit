@@ -437,6 +437,8 @@
       transition: width 0.3s ease;
     }
   </style>
+  <!-- Add PeerJS library -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <!-- SPLASH SCREEN -->
@@ -960,109 +962,27 @@
       } catch(e) { console.error('RPC parse error:', e); }
     }
 
-    // Hash format: #peerId  (local mode)
-    //              #peerId|offerB64|desktopIP  (remote/GitLab mode)
-    const _hashRaw = window.location.hash.substring(1);
-    const _hashParts = _hashRaw.split('|');
-    const [peerId, offerB64, desktopIP] = _hashParts;
+    // ========== CONNECTION HANDLING ==========
+    const peerId = window.location.hash.substring(1);
 
     if (!peerId) {
       document.getElementById('connection-status').innerHTML =
         '<p style="color:var(--danger)">No peer ID — scan the QR code from the desktop app.</p>';
-    } else if (offerB64) {
-      console.log("📱 Found embedded offer, connecting directly...");
-      connectWithEmbeddedOffer(peerId, offerB64, desktopIP);
     } else {
-      console.log("Using local signaling server");
-      connectToPeer(peerId);
+      // Try local connection first (fastest)
+      connectToLocalPeer(peerId).catch(() => {
+        // If local fails, try remote via PeerJS
+        console.log("Local connection failed, trying remote via PeerJS...");
+        connectToRemotePeer(peerId);
+      });
     }
 
-    // ========== EMBEDDED OFFER CONNECTION (for remote/GitLab mode) ==========
-    async function connectWithEmbeddedOffer(peerId, offerB64, desktopIP) {
+    // ========== LOCAL CONNECTION (direct to desktop on same network) ==========
+    async function connectToLocalPeer(peerId) {
       const statusDiv = document.getElementById('connection-status');
       const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
 
-      setStatus('<div class="spinner"></div><p>Decoding offer...</p>');
-
-      try {
-        const offerData = JSON.parse(atob(offerB64));
-        console.log("✅ Offer decoded");
-
-        setStatus('<div class="spinner"></div><p>Creating peer connection...</p>');
-
-        const pc = new RTCPeerConnection({
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
-              username: 'openrelayproject', credential: 'openrelayproject' },
-          ]
-        });
-
-        pc.ondatachannel = (event) => {
-          const dc = event.channel;
-          window.dataChannel = dc;
-          dc.onopen = () => {
-            document.getElementById('connect-screen').style.display = 'none';
-            document.getElementById('app').classList.remove('hidden');
-            loadSchemes();
-            showView('samples');
-            toast('Connected to desktop!', 'success');
-          };
-          dc.onclose = () => toast('Disconnected', 'warning');
-          dc.onerror = () => toast('Connection error', 'error');
-          dc.onmessage = e => _handleRPCResponse(e.data);
-        };
-
-        pc.oniceconnectionstatechange = () => {
-          console.log("🔄 ICE connection state:", pc.iceConnectionState);
-          if (pc.iceConnectionState === 'failed') {
-            setStatus('<p style="color:var(--danger)">ICE failed — check network</p>');
-          }
-        };
-
-        setStatus('<div class="spinner"></div><p>Setting remote description...</p>');
-        await pc.setRemoteDescription(offerData);
-
-        setStatus('<div class="spinner"></div><p>Creating answer...</p>');
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-
-        // Vanilla ICE: wait for all candidates to be gathered before sending answer
-        setStatus('<div class="spinner"></div><p>Gathering ICE candidates...</p>');
-        if (pc.iceGatheringState !== 'complete') {
-          await new Promise((resolve) => {
-            pc.onicegatheringstatechange = () => {
-              if (pc.iceGatheringState === 'complete') resolve();
-            };
-            setTimeout(resolve, 10000); // fallback
-          });
-        }
-        console.log("✅ ICE gathering complete");
-
-        // Encode answer as base64
-        const answerData = { type: pc.localDescription.type, sdp: pc.localDescription.sdp };
-        const answerB64 = btoa(JSON.stringify(answerData));
-
-        // Send answer to desktop via a new tab navigation (top-level, not a fetch).
-        // HTTPS → HTTP navigation is allowed by browsers — only subresource fetches are blocked.
-        // The current page (and RTCPeerConnection) stays alive while the tab handles the handshake.
-        const answerUrl = `http://${desktopIP}:9000/answer/${peerId}?sdp=${answerB64}`;
-        setStatus('<div class="spinner"></div><p>Tap the new tab to allow the connection, then return here...</p>');
-        window.open(answerUrl, '_blank');
-
-        setStatus('<p style="color:var(--accent)">✓ Answer sent — waiting for data channel to open...</p>');
-
-      } catch (e) {
-        console.error("❌ Connection failed:", e);
-        setStatus(`<p style="color:var(--danger)">✗ Connection failed: ${e.message}</p>` +
-          '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
-      }
-    }
-
-    // ========== LOCAL SIGNALING CONNECTION (for LAN) ==========
-    async function connectToPeer(peerId) {
-      const statusDiv = document.getElementById('connection-status');
-      const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
+      setStatus('<div class="spinner"></div><p>Connecting locally...</p>');
 
       const pc = new RTCPeerConnection({
         iceServers: [
@@ -1089,8 +1009,7 @@
 
       pc.oniceconnectionstatechange = () => {
         if (pc.iceConnectionState === 'failed') {
-          setStatus('<p style="color:var(--danger)">ICE failed — ensure same network &amp; desktop server running.</p>' +
-            '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
+          throw new Error('ICE failed');
         }
       };
 
@@ -1098,9 +1017,15 @@
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
-        // In local mode the page is served from the desktop HTTP server,
-        // so window.location.hostname IS the desktop IP. Correct.
-        const resp = await fetch(`http://${window.location.hostname}:9000/offer/${peerId}`, {
+        // Try local IP first (port 9000)
+        const protocol = window.location.protocol;
+        const hostname = window.location.hostname;
+
+        // If we're on a local IP (192.168.x.x, 10.x.x.x), use that
+        const isLocalIP = /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1]))/.test(hostname);
+        const targetHost = isLocalIP ? hostname : 'localhost';
+
+        const resp = await fetch(`${protocol}//${targetHost}:9000/offer/${peerId}`, {
           method: 'POST', mode: 'cors',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
@@ -1108,9 +1033,85 @@
 
         if (!resp.ok) throw new Error(`Server ${resp.status}`);
         await pc.setRemoteDescription(new RTCSessionDescription(await resp.json()));
-        setStatus('<p style="color:var(--accent)">✓ Signal exchanged, establishing connection...</p>');
+        setStatus('<p style="color:var(--accent)">✓ Connected locally</p>');
+        return true;
       } catch(e) {
-        setStatus(`<p style="color:var(--danger)">✗ ${e.message}</p>` +
+        throw e;
+      }
+    }
+
+    // ========== REMOTE CONNECTION (PeerJS cloud) ==========
+    async function connectToRemotePeer(peerId) {
+      const statusDiv = document.getElementById('connection-status');
+      const setStatus = html => { if (statusDiv) statusDiv.innerHTML = html; };
+
+      setStatus('<div class="spinner"></div><p>Connecting via cloud...</p>');
+
+      try {
+        // Connect to PeerJS cloud
+        const peer = new Peer({
+          host: '0.peerjs.com',
+          port: 443,
+          path: '/',
+          secure: true,
+          config: {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+                username: 'openrelayproject', credential: 'openrelayproject' },
+            ]
+          }
+        });
+
+        peer.on('open', (id) => {
+          console.log('Connected to PeerJS cloud with ID:', id);
+        });
+
+        peer.on('error', (err) => {
+          console.error('PeerJS error:', err);
+          setStatus(`<p style="color:var(--danger)">✗ Connection failed: ${err}</p>` +
+            '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
+        });
+
+        // Connect to desktop's peer ID
+        const conn = peer.connect(peerId);
+
+        conn.on('open', () => {
+          console.log('Data channel open via PeerJS');
+          window.dataChannel = {
+            send: (data) => conn.send(data),
+            readyState: 'open',
+            addEventListener: () => {}
+          };
+
+          // Override rpc to use PeerJS connection
+          window.dataChannel = conn;
+
+          document.getElementById('connect-screen').style.display = 'none';
+          document.getElementById('app').classList.remove('hidden');
+          loadSchemes();
+          showView('samples');
+          toast('Connected to desktop via cloud!', 'success');
+        });
+
+        conn.on('data', (data) => {
+          _handleRPCResponse(data);
+        });
+
+        conn.on('close', () => {
+          toast('Disconnected', 'warning');
+        });
+
+        conn.on('error', (err) => {
+          console.error('PeerJS connection error:', err);
+          toast('Connection error', 'error');
+        });
+
+        setStatus('<p style="color:var(--accent)">✓ Connected via cloud</p>');
+
+      } catch (e) {
+        console.error("❌ Remote connection failed:", e);
+        setStatus(`<p style="color:var(--danger)">✗ Connection failed: ${e.message}</p>` +
           '<button onclick="location.reload()" class="btn btn-outline" style="margin-top:12px;">Retry</button>');
       }
     }
