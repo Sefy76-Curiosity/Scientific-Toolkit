@@ -179,7 +179,7 @@ class LocalSignalingHandler(SimpleHTTPRequestHandler):
         pass
 
 # ============================================================================
-# PEERJS REMOTE CONNECTION HANDLER
+# PEERJS REMOTE CONNECTION HANDLER (Fixed)
 # ============================================================================
 class PeerJSConnection:
     def __init__(self, plugin):
@@ -189,36 +189,83 @@ class PeerJSConnection:
         self.pc = None
         self.data_channel = None
         self.loop = None
+        self.ws = None
 
     async def connect(self):
         """Connect to PeerJS cloud and wait for mobile connection"""
         self.peer_id = str(uuid.uuid4())[:8]
+        self.plugin.peer_id = self.peer_id  # CRITICAL: set the plugin's peer_id
         self.plugin._log(f"🔵 PeerJS remote mode started with ID: {self.peer_id}", "info")
 
-        # Connect to PeerJS cloud server
-        async with aiohttp.ClientSession() as session:
-            # Register with PeerJS cloud
-            async with session.post(f'https://0.peerjs.com/peerjs/id') as resp:
-                data = await resp.json()
-                # Wait for mobile to connect
-                async with session.get(f'https://0.peerjs.com/peerjs/{self.peer_id}') as ws_resp:
-                    # WebSocket connection for signaling
-                    async with websockets.connect(f'wss://0.peerjs.com/peerjs?key=peerjs&id={self.peer_id}') as ws:
-                        self.plugin._log("✅ Connected to PeerJS cloud, waiting for mobile...", "ok")
+        # Generate QR code immediately with the peer ID
+        self.plugin.app.root.after(0, self.plugin._update_qr)
+        self.plugin._log("📲 QR code generated with peer ID", "ok")
 
-                        # Update QR code with peer ID
-                        self.plugin.app.root.after(0, self.plugin._update_qr)
+        try:
+            # First, register with PeerJS HTTP API to get a token
+            import aiohttp
+            import random
 
-                        async for message in ws:
-                            data = json.loads(message)
-                            if data['type'] == 'OPEN':
-                                self.plugin._log("📱 Mobile connected via PeerJS", "ok")
-                                # Create WebRTC connection
-                                await self._create_peer_connection()
-                            elif data['type'] == 'OFFER':
-                                await self._handle_offer(data['payload'])
-                            elif data['type'] == 'CANDIDATE':
-                                await self._handle_candidate(data['payload'])
+            # Generate a random key and token (mimicking PeerJS client)
+            key = 'peerjs'
+            token = str(random.randint(1000000000, 9999999999))
+
+            async with aiohttp.ClientSession() as session:
+                # Register with PeerJS server
+                register_url = f"https://0.peerjs.com/{key}/id"
+                self.plugin._log(f"📡 Registering with PeerJS...", "info")
+
+                async with session.post(register_url, json={
+                    'id': self.peer_id,
+                    'token': token
+                }) as resp:
+                    if resp.status != 200:
+                        self.plugin._log(f"❌ PeerJS registration failed: {resp.status}", "err")
+                        return
+
+                    # Now connect via WebSocket with proper query parameters
+                    ws_url = f"wss://0.peerjs.com/peerjs?key={key}&id={self.peer_id}&token={token}"
+                    self.plugin._log(f"🔌 Connecting to WebSocket...", "info")
+
+                    import websockets
+                    self.ws = await websockets.connect(ws_url)
+
+                    # Send handshake
+                    await self.ws.send(json.dumps({
+                        'type': 'OPEN'
+                    }))
+
+                    self.plugin._log("✅ Connected to PeerJS cloud, waiting for mobile...", "ok")
+
+                    # Listen for messages
+                    async for message in self.ws:
+                        data = json.loads(message)
+                        msg_type = data.get('type', 'unknown')
+
+                        # Don't log every OPEN message (too noisy)
+                        if msg_type not in ['OPEN']:
+                            self.plugin._log(f"📨 PeerJS message: {msg_type}", "info")
+
+                        if msg_type == 'OPEN':
+                            # This is just signaling channel open, not mobile connected
+                            pass
+
+                        elif msg_type == 'OFFER':
+                            self.plugin._log("📤 Received WebRTC offer from mobile", "info")
+                            await self._handle_offer(data['payload'])
+
+                        elif msg_type == 'CANDIDATE':
+                            self.plugin._log("🧊 Received ICE candidate from mobile", "info")
+                            await self._handle_candidate(data['payload'])
+
+                        elif msg_type == 'ANSWER':
+                            self.plugin._log("📥 Received WebRTC answer from mobile", "info")
+                            await self._handle_answer(data['payload'])
+
+        except Exception as e:
+            self.plugin._log(f"❌ PeerJS connection error: {e}", "err")
+            import traceback
+            traceback.print_exc()
 
     async def _create_peer_connection(self):
         """Create WebRTC peer connection for data channel"""
@@ -268,20 +315,47 @@ class PeerJSConnection:
                     gather_done.set()
             try:
                 await asyncio.wait_for(gather_done.wait(), timeout=5.0)
+                self.plugin._log("✅ ICE gathering complete", "ok")
             except asyncio.TimeoutError:
-                pass
+                self.plugin._log("⚠️ ICE gathering timeout", "warn")
 
         # Send answer back via PeerJS
-        # (This would be sent through the WebSocket)
+        await self.ws.send(json.dumps({
+            'type': 'ANSWER',
+            'payload': {
+                'sdp': self.pc.localDescription.sdp,
+                'type': self.pc.localDescription.type
+            }
+        }))
+        self.plugin._log("📤 Sent answer to mobile", "ok")
+
+    async def _handle_answer(self, answer):
+        """Handle WebRTC answer from mobile"""
+        rd = RTCSessionDescription(sdp=answer['sdp'], type=answer['type'])
+        await self.pc.setRemoteDescription(rd)
+        self.plugin._log("✅ Remote description set from answer", "ok")
 
     async def _handle_candidate(self, candidate):
         """Handle ICE candidate from mobile"""
-        await self.pc.addIceCandidate(candidate)
+        try:
+            await self.pc.addIceCandidate(candidate)
+        except Exception as e:
+            self.plugin._log(f"⚠️ Error adding ICE candidate: {e}", "warn")
 
     async def _send_candidate(self, candidate):
         """Send ICE candidate to mobile via PeerJS"""
-        # Send through WebSocket
-        pass
+        if self.ws:
+            try:
+                await self.ws.send(json.dumps({
+                    'type': 'CANDIDATE',
+                    'payload': {
+                        'candidate': candidate.candidate,
+                        'sdpMid': candidate.sdpMid,
+                        'sdpMLineIndex': candidate.sdpMLineIndex
+                    }
+                }))
+            except Exception as e:
+                self.plugin._log(f"⚠️ Error sending candidate: {e}", "warn")
 
 class MobileSyncTabPlugin:
 
@@ -1326,7 +1400,7 @@ def register_plugin(main_app):
     if hasattr(main_app.center, "add_tab_plugin"):
         main_app.center.add_tab_plugin(
             plugin_id="mobile_sync_tab",
-            plugin_name="Mobile Sync (Local Direct + PeerJS Remote)",
+            plugin_name="Mobile Sync (WebRTC)",
             plugin_icon="📡",
             plugin_instance=plugin
         )
