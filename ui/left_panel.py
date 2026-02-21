@@ -264,15 +264,13 @@ class LeftPanel:
             traceback.print_exc()
 
     def _parse_csv(self, path):
-        """Parse CSV file, return list of row dictionaries."""
+        """Parse a CSV file and return a list of row dictionaries."""
         import csv, io
         rows = []
         with open(path, 'r', encoding='utf-8-sig') as f:
             non_comment_lines = [line for line in f if not line.strip().startswith('#')]
             filtered_file = io.StringIO(''.join(non_comment_lines))
             reader = csv.DictReader(filtered_file)
-            if not reader.fieldnames:
-                return rows
 
             print(f"\n📥 Original CSV columns: {reader.fieldnames}")
             data_rows = list(reader)
@@ -284,6 +282,7 @@ class LeftPanel:
                     self.app.center.show_progress('import', i+1, total_rows,
                                                 f"Processing row {i+1}")
 
+                # THIS IS THE FIX - call _normalize_row instead of using undefined variable
                 clean_row = self._normalize_row(raw_row, rows)
                 if clean_row:
                     rows.append(clean_row)
@@ -485,9 +484,24 @@ class LeftPanel:
             non_comment_lines = [line for line in f if not line.strip().startswith('#')]
             filtered_file = io.StringIO(''.join(non_comment_lines))
             reader = csv.DictReader(filtered_file)
-            for row in reader:
-                # ... (your existing row processing, including normalization)
-                rows.append(processed_row)
+            if not reader.fieldnames:
+                return rows
+
+            print(f"\n📥 Original CSV columns: {reader.fieldnames}")
+            data_rows = list(reader)
+            total_rows = len(data_rows)
+            self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
+
+            for i, raw_row in enumerate(data_rows):
+                if i % 10 == 0 or i == total_rows - 1:
+                    self.app.center.show_progress('import', i+1, total_rows,
+                                                f"Processing row {i+1}")
+
+                # THIS IS THE CORRECT LINE - calls _normalize_row
+                clean_row = self._normalize_row(raw_row, rows)
+                if clean_row:
+                    rows.append(clean_row)
+
         return rows
 
     def _add_row(self):

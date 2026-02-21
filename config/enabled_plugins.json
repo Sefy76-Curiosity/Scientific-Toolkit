@@ -63,6 +63,7 @@
   "uncertainty_propagation": true,
   "virtual_microscopy_pro": true,
   "zooarchaeology_analytics_suite": true,
-  "ague_hg_mobility": false,
-  "barcode_scanner_unified_suite": true
+  "ague_hg_mobility": true,
+  "barcode_scanner_unified_suite": true,
+  "gis_3d_viewer_pro": true
 }
