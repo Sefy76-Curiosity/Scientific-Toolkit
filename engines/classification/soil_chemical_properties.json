@@ -7,8 +7,7 @@
   "category": "software",
   "icon": "🌱",
   "reference": "USDA Soil Survey Manual; FAO Soil Chemistry Standards; Brady & Weil (2016)",
-  "field": "Soil Science / Pedology",
-
+  "field": "Soil Science",
   "requires_fields": [
     "pH",
     "OM_pct",
@@ -17,7 +16,6 @@
     "P_ppm",
     "K_ppm"
   ],
-
   "classifications": [
     {
       "name": "ULTRA-ACIDIC (pH < 4.5)",
@@ -25,7 +23,11 @@
       "description": "Highly acidic soil; severe nutrient limitations and aluminum toxicity",
       "priority": 1,
       "rules": [
-        { "field": "pH", "operator": "<", "value": 4.5 }
+        {
+          "field": "pH",
+          "operator": "<",
+          "value": 4.5
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.95
@@ -36,10 +38,15 @@
       "description": "Common in humid climates; requires liming for most crops",
       "priority": 2,
       "rules": [
-        { "field": "pH", "operator": "between", "min": 4.5, "max": 5.5 }
+        {
+          "field": "pH",
+          "operator": "between",
+          "min": 4.5,
+          "max": 5.5
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "SLIGHTLY ACIDIC (pH 5.5–6.5)",
@@ -47,10 +54,15 @@
       "description": "Optimal for many crops; good nutrient availability",
       "priority": 3,
       "rules": [
-        { "field": "pH", "operator": "between", "min": 5.5, "max": 6.5 }
+        {
+          "field": "pH",
+          "operator": "between",
+          "min": 5.5,
+          "max": 6.5
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "NEUTRAL (pH 6.5–7.5)",
@@ -58,7 +70,12 @@
       "description": "Ideal soil reaction; maximum nutrient availability",
       "priority": 4,
       "rules": [
-        { "field": "pH", "operator": "between", "min": 6.5, "max": 7.5 }
+        {
+          "field": "pH",
+          "operator": "between",
+          "min": 6.5,
+          "max": 7.5
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.95
@@ -69,22 +86,29 @@
       "description": "High pH; micronutrient deficiencies common (Fe, Zn, Mn)",
       "priority": 5,
       "rules": [
-        { "field": "pH", "operator": ">", "value": 7.5 }
+        {
+          "field": "pH",
+          "operator": ">",
+          "value": 7.5
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
-
     {
       "name": "VERY LOW ORGANIC MATTER (<1%)",
       "color": "#795548",
       "description": "Depleted soil; poor structure and low nutrient retention",
       "priority": 6,
       "rules": [
-        { "field": "OM_pct", "operator": "<", "value": 1.0 }
+        {
+          "field": "OM_pct",
+          "operator": "<",
+          "value": 1.0
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "LOW ORGANIC MATTER (1–3%)",
@@ -92,7 +116,12 @@
       "description": "Typical of arid and semi-arid soils",
       "priority": 7,
       "rules": [
-        { "field": "OM_pct", "operator": "between", "min": 1.0, "max": 3.0 }
+        {
+          "field": "OM_pct",
+          "operator": "between",
+          "min": 1.0,
+          "max": 3.0
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.85
@@ -103,10 +132,15 @@
       "description": "Healthy agricultural soil",
       "priority": 8,
       "rules": [
-        { "field": "OM_pct", "operator": "between", "min": 3.0, "max": 6.0 }
+        {
+          "field": "OM_pct",
+          "operator": "between",
+          "min": 3.0,
+          "max": 6.0
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "HIGH ORGANIC MATTER (>6%)",
@@ -114,22 +148,29 @@
       "description": "Organic-rich soil; excellent structure and nutrient retention",
       "priority": 9,
       "rules": [
-        { "field": "OM_pct", "operator": ">", "value": 6.0 }
+        {
+          "field": "OM_pct",
+          "operator": ">",
+          "value": 6.0
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.95
     },
-
     {
       "name": "LOW CEC (<10 meq/100g)",
       "color": "#9C27B0",
       "description": "Sandy or highly weathered soils; low nutrient-holding capacity",
       "priority": 10,
       "rules": [
-        { "field": "CEC_meq_100g", "operator": "<", "value": 10.0 }
+        {
+          "field": "CEC_meq_100g",
+          "operator": "<",
+          "value": 10.0
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "MODERATE CEC (10–25 meq/100g)",
@@ -137,7 +178,12 @@
       "description": "Loamy soils with moderate fertility",
       "priority": 11,
       "rules": [
-        { "field": "CEC_meq_100g", "operator": "between", "min": 10.0, "max": 25.0 }
+        {
+          "field": "CEC_meq_100g",
+          "operator": "between",
+          "min": 10.0,
+          "max": 25.0
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.85
@@ -148,24 +194,39 @@
       "description": "Clay-rich or organic soils; high nutrient retention",
       "priority": 12,
       "rules": [
-        { "field": "CEC_meq_100g", "operator": ">", "value": 25.0 }
+        {
+          "field": "CEC_meq_100g",
+          "operator": ">",
+          "value": 25.0
+        }
       ],
       "logic": "AND",
       "confidence_score": 0.95
     },
-
     {
       "name": "LOW FERTILITY (N < 20 ppm, P < 10 ppm, K < 80 ppm)",
       "color": "#FF5722",
       "description": "Deficient in major nutrients; requires amendment",
       "priority": 13,
       "rules": [
-        { "field": "N_ppm", "operator": "<", "value": 20.0 },
-        { "field": "P_ppm", "operator": "<", "value": 10.0 },
-        { "field": "K_ppm", "operator": "<", "value": 80.0 }
+        {
+          "field": "N_ppm",
+          "operator": "<",
+          "value": 20.0
+        },
+        {
+          "field": "P_ppm",
+          "operator": "<",
+          "value": 10.0
+        },
+        {
+          "field": "K_ppm",
+          "operator": "<",
+          "value": 80.0
+        }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "MODERATE FERTILITY",
@@ -173,9 +234,24 @@
       "description": "Adequate nutrient levels for many crops",
       "priority": 14,
       "rules": [
-        { "field": "N_ppm", "operator": "between", "min": 20.0, "max": 50.0 },
-        { "field": "P_ppm", "operator": "between", "min": 10.0, "max": 25.0 },
-        { "field": "K_ppm", "operator": "between", "min": 80.0, "max": 150.0 }
+        {
+          "field": "N_ppm",
+          "operator": "between",
+          "min": 20.0,
+          "max": 50.0
+        },
+        {
+          "field": "P_ppm",
+          "operator": "between",
+          "min": 10.0,
+          "max": 25.0
+        },
+        {
+          "field": "K_ppm",
+          "operator": "between",
+          "min": 80.0,
+          "max": 150.0
+        }
       ],
       "logic": "OR",
       "confidence_score": 0.85
@@ -186,14 +262,25 @@
       "description": "Nutrient-rich soil; excellent agricultural potential",
       "priority": 15,
       "rules": [
-        { "field": "N_ppm", "operator": ">", "value": 50.0 },
-        { "field": "P_ppm", "operator": ">", "value": 25.0 },
-        { "field": "K_ppm", "operator": ">", "value": 150.0 }
+        {
+          "field": "N_ppm",
+          "operator": ">",
+          "value": 50.0
+        },
+        {
+          "field": "P_ppm",
+          "operator": ">",
+          "value": 25.0
+        },
+        {
+          "field": "K_ppm",
+          "operator": ">",
+          "value": 150.0
+        }
       ],
       "logic": "OR",
       "confidence_score": 0.95
     },
-
     {
       "name": "INSUFFICIENT CHEMICAL DATA",
       "color": "#9E9E9E",
@@ -204,11 +291,10 @@
       "confidence_score": 0.0
     }
   ],
-
   "output_column_name": "Soil_Chemical_Class",
   "add_confidence_column": true,
   "confidence_column_name": "Auto_Confidence",
   "flag_uncertain": true,
-  "uncertain_threshold": 0.80,
+  "uncertain_threshold": 0.8,
   "flag_column_name": "Flag_For_Review"
 }

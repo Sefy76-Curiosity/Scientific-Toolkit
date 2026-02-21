@@ -7,14 +7,12 @@
   "category": "software",
   "icon": "🪨",
   "reference": "Dunham, R. J. (1962). Classification of carbonate rocks according to depositional texture.",
-  "field": "Sedimentology & Stratigraphy",
-
+  "field": "Sedimentology",
   "requires_fields": [
     "Mud_pct",
     "Grain_pct",
     "Support_Type"
   ],
-
   "classifications": [
     {
       "name": "MUDSTONE (<10% Grains)",
@@ -55,7 +53,7 @@
         }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "PACKSTONE (Grain-supported with Mud)",
@@ -95,7 +93,7 @@
         }
       ],
       "logic": "AND",
-      "confidence_score": 0.90
+      "confidence_score": 0.9
     },
     {
       "name": "INSUFFICIENT TEXTURAL DATA",
@@ -107,11 +105,10 @@
       "confidence_score": 0.0
     }
   ],
-
   "output_column_name": "Carbonate_Type",
   "add_confidence_column": true,
   "confidence_column_name": "Auto_Confidence",
   "flag_uncertain": true,
-  "uncertain_threshold": 0.70,
+  "uncertain_threshold": 0.7,
   "flag_column_name": "Flag_For_Review"
 }

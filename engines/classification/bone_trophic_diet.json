@@ -5,13 +5,11 @@
   "description": "Classifies herbivore vs carnivore based on trace element biopurification",
   "category": "bioarchaeology",
   "icon": "🥩",
-
   "requires_fields": [
     "Sr_ppm",
     "Ca_ppm",
     "Ba_ppm"
   ],
-
   "classifications": [
     {
       "name": "HERBIVORE / PLANT-BASED",
@@ -40,6 +38,6 @@
       "confidence_score": 1.0
     }
   ],
-
-  "output_column_name": "Trophic_Level"
+  "output_column_name": "Trophic_Level",
+  "field": "Bioarchaeology / Isotope Ecology"
 }

@@ -5,13 +5,11 @@
   "description": "Standard QC check for collagen preservation in archaeological bone",
   "category": "bone_chemistry",
   "icon": "🦴",
-
   "requires_fields": [
     "C_pct",
     "N_pct",
     "C_N_Ratio"
   ],
-
   "classifications": [
     {
       "name": "PRESERVED (PASS)",
@@ -42,6 +40,6 @@
       "confidence_score": 1.0
     }
   ],
-
-  "output_column_name": "Collagen_Status"
+  "output_column_name": "Collagen_Status",
+  "field": "Bioarchaeology & Forensic Taphonomy"
 }

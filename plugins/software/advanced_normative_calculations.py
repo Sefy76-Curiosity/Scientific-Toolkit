@@ -1,28 +1,16 @@
 """
-Advanced Normative Calculations Plugin
-Professional-grade implementation of ALL major normative systems:
-- CIPW Norm (standard + matrix algebra method)
-- Hutchison Norm (1974/1975) with biotite/muscovite
-- Niggli Catanorm (molecular norm)
-- Barth-Niggli Catanorm (for granulite facies)
-- Mesonorm (for amphibolite facies)
-- Epinorm (for greenschist facies)
-- Granite Mesonorm (Parslow 1969 modification)
-- Rittmann Norm (with volcanic facies)
-- Catanorm (for high-grade metamorphic rocks)
-- Niggli Molecular Norm
-- SINCLAS method (oxidation ratio optimization)
+Advanced Normative Calculations Plugin v5.0
+Professional-grade implementation of ALL major normative systems.
+New in v5: Vol% (density-based), Ternary diagrams, Pie charts, bug fixes, compact UI.
 """
 
 PLUGIN_INFO = {
-    "category": "software",
-    "menu": "Advanced",
+    "category": "software", "menu": "Advanced",
     "id": "advanced_normative_calculations",
     "name": "Professional Normative Calculator",
     "description": "All industry-standard normative methods: CIPW, Hutchison, Niggli, Mesonorm, Catanorm, Rittmann",
-    "icon": "⚖️",
-    "version": "4.0",
-    "requires": ["pandas", "numpy", "scipy"],
+    "icon": "⚖️", "version": "5.1",
+    "requires": ["pandas", "numpy", "scipy", "matplotlib"],
     "author": "Sefy Levy"
 }
 
@@ -30,2596 +18,1714 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import pandas as pd
 import numpy as np
-from scipy import optimize
 import json
-import os
 from enum import Enum
-from dataclasses import dataclass
-from typing import Dict, List, Tuple, Optional, Any
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+try:
+    import matplotlib
+    matplotlib.use("TkAgg")
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    from matplotlib.patches import FancyArrowPatch
+    import matplotlib.tri as tri
+    HAS_MPL = True
+except ImportError:
+    HAS_MPL = False
 
 # ============================================================================
-# NORMATIVE SYSTEM DEFINITIONS
+# ENUMS
 # ============================================================================
 
 class NormSystem(Enum):
-    """All supported normative systems"""
-    CIPW_STANDARD = "CIPW Standard (Cross et al. 1903)"
-    CIPW_MATRIX = "CIPW Matrix Algebra (Pandey 2009)"
-    HUTCHISON = "Hutchison Norm (1974/1975)"
-    HUTCHISON_BIOTITE = "Hutchison with Biotite"
-    NIGGLI_CATANORM = "Niggli Catanorm (1936)"
-    BARTH_NIGGLI = "Barth-Niggli Catanorm (1952)"
-    MESONORM = "Mesonorm (Winkler 1979)"
-    MESONORM_GRANITE = "Granite Mesonorm (Parslow 1969)"
-    EPINORM = "Epinorm (Barth 1959)"
-    RITTMANN = "Rittmann Norm (1973)"
-    RITTMANN_VOLCANIC = "Rittmann Volcanic Facies"
-    SINCLAS = "SINCLAS Method (Verma et al. 2002)"
-    CATANORM_METAMORPHIC = "Catanorm for Metamorphic (Barth 1959)"
+    CIPW_STANDARD       = "CIPW Standard (Cross et al. 1903)"
+    CIPW_MATRIX         = "CIPW Matrix Algebra (Pandey 2009)"
+    HUTCHISON           = "Hutchison Norm (1974/1975)"
+    HUTCHISON_BIOTITE   = "Hutchison with Biotite"
+    NIGGLI_CATANORM     = "Niggli Catanorm (1936)"
+    BARTH_NIGGLI        = "Barth-Niggli Catanorm (1952)"
+    MESONORM            = "Mesonorm (Winkler 1979)"
+    MESONORM_GRANITE    = "Granite Mesonorm (Parslow 1969)"
+    EPINORM             = "Epinorm (Barth 1959)"
+    RITTMANN            = "Rittmann Norm (1973)"
+    RITTMANN_VOLCANIC   = "Rittmann Volcanic Facies"
+    SINCLAS             = "SINCLAS Method (Verma et al. 2002)"
+    CATANORM_METAMORPHIC= "Catanorm for Metamorphic (Barth 1959)"
 
 class MetamorphicFacies(Enum):
-    """Metamorphic facies for appropriate norm selection"""
-    GRANULITE = "Granulite Facies"      # Use Catanorm
-    AMPHIBOLITE = "Amphibolite Facies"   # Use Mesonorm
-    GREENSCHIST = "Greenschist Facies"   # Use Epinorm
-    ECLOGITE = "Eclogite Facies"         # Special handling
+    GRANULITE   = "Granulite Facies"
+    AMPHIBOLITE = "Amphibolite Facies"
+    GREENSCHIST = "Greenschist Facies"
+    ECLOGITE    = "Eclogite Facies"
 
 # ============================================================================
-# MINERAL DATABASE WITH ALL STANDARD MINERALS
+# MINERAL DATABASE
 # ============================================================================
 
 @dataclass
 class Mineral:
-    """Complete mineral definition for all norm systems"""
     name: str
     formula: str
     mw: float
+    density: float          # g/cm³ for Vol% calculation
     category: str
-    systems: List[NormSystem]  # Which norm systems use this mineral
-    cation_eq: Dict[str, float]  # Cation equivalents for molecular norms
-    stability: Dict[str, Any]  # P-T stability constraints
+    systems: List[NormSystem]
+    cation_eq: Dict[str, float] = field(default_factory=dict)
+    stability: Dict[str, object] = field(default_factory=dict)
+
+_ALL = list(NormSystem)
 
 class MineralDatabase:
-    """Comprehensive mineral database for all normative systems"""
-
-    MINERALS = {
-        # ====================================================================
-        # SILICA MINERALS
-        # ====================================================================
-        'Quartz': Mineral(
-            name='Quartz', formula='SiO2', mw=60.084,
-            category='Tectosilicates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.CIPW_MATRIX,
-                    NormSystem.HUTCHISON, NormSystem.HUTCHISON_BIOTITE,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.BARTH_NIGGLI,
-                    NormSystem.MESONORM, NormSystem.MESONORM_GRANITE,
-                    NormSystem.EPINORM, NormSystem.RITTMANN,
-                    NormSystem.RITTMANN_VOLCANIC, NormSystem.SINCLAS,
-                    NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Si': 1.0},
-            stability={'all_facies': True}
-        ),
-        'Tridymite': Mineral(
-            name='Tridymite', formula='SiO2', mw=60.084,
-            category='Tectosilicates',
-            systems=[NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'Si': 1.0},
-            stability={'T>870°C': True}
-        ),
-        'Cristobalite': Mineral(
-            name='Cristobalite', formula='SiO2', mw=60.084,
-            category='Tectosilicates',
-            systems=[NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'Si': 1.0},
-            stability={'T>1470°C': True}
-        ),
-
-        # ====================================================================
-        # FELDSPARS (Complete solid solution series)
-        # ====================================================================
-        'Orthoclase': Mineral(
-            name='Orthoclase', formula='KAlSi3O8', mw=278.332,
-            category='Feldspars',
-            systems=list(NormSystem),  # All systems
-            cation_eq={'K': 1.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'all_facies': True}
-        ),
-        'Sanidine': Mineral(
-            name='Sanidine', formula='KAlSi3O8', mw=278.332,
-            category='Feldspars',
-            systems=[NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'K': 1.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'volcanic': True}
-        ),
-        'Microcline': Mineral(
-            name='Microcline', formula='KAlSi3O8', mw=278.332,
-            category='Feldspars',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'K': 1.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'low_T': True}
-        ),
-
-        'Albite': Mineral(
-            name='Albite', formula='NaAlSi3O8', mw=262.223,
-            category='Feldspars',
-            systems=list(NormSystem),
-            cation_eq={'Na': 1.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'all_facies': True}
-        ),
-        'Oligoclase': Mineral(
-            name='Oligoclase', formula='(Na,Ca)Al(Al,Si)Si2O8', mw=265.0,
-            category='Feldspars',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 0.8, 'Ca': 0.2, 'Al': 1.2, 'Si': 2.8},
-            stability={'medium_grade': True}
-        ),
-        'Andesine': Mineral(
-            name='Andesine', formula='(Na,Ca)Al(Al,Si)Si2O8', mw=268.0,
-            category='Feldspars',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 0.6, 'Ca': 0.4, 'Al': 1.4, 'Si': 2.6},
-            stability={'medium_grade': True}
-        ),
-        'Labradorite': Mineral(
-            name='Labradorite', formula='(Ca,Na)Al(Al,Si)Si2O8', mw=271.0,
-            category='Feldspars',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 0.4, 'Ca': 0.6, 'Al': 1.6, 'Si': 2.4},
-            stability={'medium_grade': True}
-        ),
-        'Bytownite': Mineral(
-            name='Bytownite', formula='(Ca,Na)Al(Al,Si)Si2O8', mw=274.0,
-            category='Feldspars',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 0.2, 'Ca': 0.8, 'Al': 1.8, 'Si': 2.2},
-            stability={'medium_grade': True}
-        ),
-        'Anorthite': Mineral(
-            name='Anorthite', formula='CaAl2Si2O8', mw=278.207,
-            category='Feldspars',
-            systems=list(NormSystem),
-            cation_eq={'Ca': 1.0, 'Al': 2.0, 'Si': 2.0},
-            stability={'all_facies': True}
-        ),
-
-        # ====================================================================
-        # FELDSPATHOIDS
-        # ====================================================================
-        'Nepheline': Mineral(
-            name='Nepheline', formula='NaAlSiO4', mw=142.054,
-            category='Feldspathoids',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN,
-                    NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'Na': 1.0, 'Al': 1.0, 'Si': 1.0},
-            stability={'silica_undersaturated': True}
-        ),
-        'Kalsilite': Mineral(
-            name='Kalsilite', formula='KAlSiO4', mw=158.160,
-            category='Feldspathoids',
-            systems=[NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'K': 1.0, 'Al': 1.0, 'Si': 1.0},
-            stability={'silica_undersaturated': True, 'high_K': True}
-        ),
-        'Leucite': Mineral(
-            name='Leucite', formula='KAlSi2O6', mw=218.246,
-            category='Feldspathoids',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'K': 1.0, 'Al': 1.0, 'Si': 2.0},
-            stability={'silica_undersaturated': True}
-        ),
-        'Sodalite': Mineral(
-            name='Sodalite', formula='Na4Al3Si3O12Cl', mw=584.665,
-            category='Feldspathoids',
-            systems=[NormSystem.RITTMANN],
-            cation_eq={'Na': 4.0, 'Al': 3.0, 'Si': 3.0, 'Cl': 1.0},
-            stability={'with_Cl': True}
-        ),
-        'Nosean': Mineral(
-            name='Nosean', formula='Na8Al6Si6O24SO4', mw=1068.0,
-            category='Feldspathoids',
-            systems=[NormSystem.RITTMANN],
-            cation_eq={'Na': 8.0, 'Al': 6.0, 'Si': 6.0, 'S': 1.0},
-            stability={'with_S': True}
-        ),
-        'Hauyne': Mineral(
-            name='Hauyne', formula='(Na,Ca)4-8Al6Si6O24(SO4,S)1-2', mw=1045.0,
-            category='Feldspathoids',
-            systems=[NormSystem.RITTMANN],
-            cation_eq={'Na': 5.0, 'Ca': 1.0, 'Al': 6.0, 'Si': 6.0, 'S': 1.0},
-            stability={'with_S': True}
-        ),
-        'Cancrinite': Mineral(
-            name='Cancrinite', formula='Na6Ca2Al6Si6O24(CO3)2', mw=1170.0,
-            category='Feldspathoids',
-            systems=[NormSystem.RITTMANN],
-            cation_eq={'Na': 6.0, 'Ca': 2.0, 'Al': 6.0, 'Si': 6.0, 'C': 2.0},
-            stability={'with_CO2': True}
-        ),
-
-        # ====================================================================
-        # PYROXENES (Complete)
-        # ====================================================================
-        'Enstatite': Mineral(
-            name='Enstatite', formula='MgSiO3', mw=100.389,
-            category='Pyroxenes',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.MESONORM,
-                    NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Mg': 1.0, 'Si': 1.0},
-            stability={'orthopyroxene': True}
-        ),
-        'Ferrosilite': Mineral(
-            name='Ferrosilite', formula='FeSiO3', mw=131.928,
-            category='Pyroxenes',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Fe': 1.0, 'Si': 1.0},
-            stability={'orthopyroxene': True}
-        ),
-        'Hypersthene': Mineral(
-            name='Hypersthene', formula='(Mg,Fe)SiO3', mw=116.0,
-            category='Pyroxenes',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM,
-                    NormSystem.MESONORM_GRANITE, NormSystem.EPINORM,
-                    NormSystem.RITTMANN, NormSystem.SINCLAS],
-            cation_eq={'Mg': 0.5, 'Fe': 0.5, 'Si': 1.0},
-            stability={'intermediate': True}
-        ),
-        'Diopside': Mineral(
-            name='Diopside', formula='CaMgSi2O6', mw=216.550,
-            category='Pyroxenes',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.HUTCHISON_BIOTITE, NormSystem.NIGGLI_CATANORM,
-                    NormSystem.BARTH_NIGGLI, NormSystem.MESONORM,
-                    NormSystem.MESONORM_GRANITE, NormSystem.RITTMANN,
-                    NormSystem.SINCLAS, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 1.0, 'Mg': 1.0, 'Si': 2.0},
-            stability={'clinopyroxene': True}
-        ),
-        'Hedenbergite': Mineral(
-            name='Hedenbergite', formula='CaFeSi2O6', mw=248.090,
-            category='Pyroxenes',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.MESONORM, NormSystem.RITTMANN,
-                    NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 1.0, 'Fe': 1.0, 'Si': 2.0},
-            stability={'clinopyroxene': True}
-        ),
-        'Augite': Mineral(
-            name='Augite', formula='(Ca,Na)(Mg,Fe,Al)(Si,Al)2O6', mw=236.0,
-            category='Pyroxenes',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC,
-                    NormSystem.RITTMANN],
-            cation_eq={'Ca': 0.8, 'Na': 0.1, 'Mg': 0.6, 'Fe': 0.2, 'Al': 0.3, 'Si': 1.7},
-            stability={'intermediate': True}
-        ),
-        'Pigeonite': Mineral(
-            name='Pigeonite', formula='(Mg,Fe,Ca)SiO3', mw=215.0,
-            category='Pyroxenes',
-            systems=[NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'Mg': 0.6, 'Fe': 0.3, 'Ca': 0.1, 'Si': 1.0},
-            stability={'volcanic': True}
-        ),
-        'Aegirine': Mineral(
-            name='Aegirine', formula='NaFeSi2O6', mw=231.001,
-            category='Pyroxenes',
-            systems=[NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC],
-            cation_eq={'Na': 1.0, 'Fe': 1.0, 'Si': 2.0},
-            stability={'alkaline': True}
-        ),
-        'Jadeite': Mineral(
-            name='Jadeite', formula='NaAlSi2O6', mw=202.139,
-            category='Pyroxenes',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 1.0, 'Al': 1.0, 'Si': 2.0},
-            stability={'high_P': True}
-        ),
-        'Spodumene': Mineral(
-            name='Spodumene', formula='LiAlSi2O6', mw=186.090,
-            category='Pyroxenes',
-            systems=[NormSystem.HUTCHISON],
-            cation_eq={'Li': 1.0, 'Al': 1.0, 'Si': 2.0},
-            stability={'Li-rich': True}
-        ),
-
-        # ====================================================================
-        # AMPHIBOLES
-        # ====================================================================
-        'Tremolite': Mineral(
-            name='Tremolite', formula='Ca2Mg5Si8O22(OH)2', mw=812.0,
-            category='Amphiboles',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 2.0, 'Mg': 5.0, 'Si': 8.0},
-            stability={'amphibolite_facies': True}
-        ),
-        'Actinolite': Mineral(
-            name='Actinolite', formula='Ca2(Mg,Fe)5Si8O22(OH)2', mw=835.0,
-            category='Amphiboles',
-            systems=[NormSystem.MESONORM, NormSystem.EPINORM],
-            cation_eq={'Ca': 2.0, 'Mg': 3.0, 'Fe': 2.0, 'Si': 8.0},
-            stability={'greenschist_amphibolite': True}
-        ),
-        'Hornblende': Mineral(
-            name='Hornblende', formula='Ca2(Mg,Fe,Al)5(Al,Si)8O22(OH)2', mw=860.0,
-            category='Amphiboles',
-            systems=[NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM,
-                    NormSystem.MESONORM_GRANITE],
-            cation_eq={'Ca': 2.0, 'Mg': 2.5, 'Fe': 1.5, 'Al': 1.5, 'Si': 6.5},
-            stability={'amphibolite_facies': True}
-        ),
-        'Glaucophane': Mineral(
-            name='Glaucophane', formula='Na2Mg3Al2Si8O22(OH)2', mw=810.0,
-            category='Amphiboles',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Na': 2.0, 'Mg': 3.0, 'Al': 2.0, 'Si': 8.0},
-            stability={'blueschist_facies': True}
-        ),
-
-        # ====================================================================
-        # MICAS (Complete with biotite variants)
-        # ====================================================================
-        'Muscovite': Mineral(
-            name='Muscovite', formula='KAl2(AlSi3O10)(OH)2', mw=398.308,
-            category='Micas',
-            systems=[NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM,
-                    NormSystem.MESONORM_GRANITE, NormSystem.EPINORM,
-                    NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'K': 1.0, 'Al': 3.0, 'Si': 3.0},
-            stability={'pelitic': True}
-        ),
-        'Biotite': Mineral(
-            name='Biotite', formula='K(Mg,Fe)3AlSi3O10(OH)2', mw=433.0,
-            category='Micas',
-            systems=[NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM_GRANITE,
-                    NormSystem.EPINORM],
-            cation_eq={'K': 1.0, 'Mg': 1.5, 'Fe': 1.5, 'Al': 1.0, 'Si': 3.0},
-            stability={'intermediate': True}
-        ),
-        'Phlogopite': Mineral(
-            name='Phlogopite', formula='KMg3AlSi3O10(OH)2', mw=419.0,
-            category='Micas',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'K': 1.0, 'Mg': 3.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'high_T': True, 'Mg_rich': True}
-        ),
-        'Annite': Mineral(
-            name='Annite', formula='KFe3AlSi3O10(OH)2', mw=512.0,
-            category='Micas',
-            systems=[NormSystem.HUTCHISON_BIOTITE],
-            cation_eq={'K': 1.0, 'Fe': 3.0, 'Al': 1.0, 'Si': 3.0},
-            stability={'Fe_rich': True}
-        ),
-        'Lepidolite': Mineral(
-            name='Lepidolite', formula='K(Li,Al)3(AlSi3O10)(OH,F)2', mw=390.0,
-            category='Micas',
-            systems=[NormSystem.HUTCHISON],
-            cation_eq={'K': 1.0, 'Li': 1.5, 'Al': 2.0, 'Si': 3.0},
-            stability={'Li-rich': True}
-        ),
-
-        # ====================================================================
-        # CLAY MINERALS (for epinorm)
-        # ====================================================================
-        'Kaolinite': Mineral(
-            name='Kaolinite', formula='Al2Si2O5(OH)4', mw=258.161,
-            category='Clay minerals',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Al': 2.0, 'Si': 2.0},
-            stability={'greenschist_facies': True}
-        ),
-        'Pyrophyllite': Mineral(
-            name='Pyrophyllite', formula='Al2Si4O10(OH)2', mw=360.314,
-            category='Clay minerals',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Al': 2.0, 'Si': 4.0},
-            stability={'low_grade': True}
-        ),
-        'Talc': Mineral(
-            name='Talc', formula='Mg3Si4O10(OH)2', mw=379.266,
-            category='Clay minerals',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Mg': 3.0, 'Si': 4.0},
-            stability={'ultramafic': True}
-        ),
-        'Serpentine': Mineral(
-            name='Serpentine', formula='Mg3Si2O5(OH)4', mw=277.112,
-            category='Clay minerals',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Mg': 3.0, 'Si': 2.0},
-            stability={'serpentinized': True}
-        ),
-        'Chlorite': Mineral(
-            name='Chlorite', formula='(Mg,Fe)5Al(AlSi3O10)(OH)8', mw=630.0,
-            category='Clay minerals',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Mg': 3.0, 'Fe': 2.0, 'Al': 2.0, 'Si': 3.0},
-            stability={'greenschist_facies': True}
-        ),
-
-        # ====================================================================
-        # OXIDES (Complete)
-        # ====================================================================
-        'Magnetite': Mineral(
-            name='Magnetite', formula='Fe3O4', mw=231.533,
-            category='Oxides',
-            systems=list(NormSystem),
-            cation_eq={'Fe': 3.0},
-            stability={'all_facies': True}
-        ),
-        'Hematite': Mineral(
-            name='Hematite', formula='Fe2O3', mw=159.688,
-            category='Oxides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN,
-                    NormSystem.SINCLAS],
-            cation_eq={'Fe': 2.0},
-            stability={'oxidized': True}
-        ),
-        'Ilmenite': Mineral(
-            name='Ilmenite', formula='FeTiO3', mw=151.710,
-            category='Oxides',
-            systems=list(NormSystem),
-            cation_eq={'Fe': 1.0, 'Ti': 1.0},
-            stability={'all_facies': True}
-        ),
-        'Rutile': Mineral(
-            name='Rutile', formula='TiO2', mw=79.866,
-            category='Oxides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ti': 1.0},
-            stability={'high_P': True}
-        ),
-        'Anatase': Mineral(
-            name='Anatase', formula='TiO2', mw=79.866,
-            category='Oxides',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ti': 1.0},
-            stability={'low_T': True}
-        ),
-        'Brookite': Mineral(
-            name='Brookite', formula='TiO2', mw=79.866,
-            category='Oxides',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ti': 1.0},
-            stability={'low_T': True}
-        ),
-        'Perovskite': Mineral(
-            name='Perovskite', formula='CaTiO3', mw=135.943,
-            category='Oxides',
-            systems=[NormSystem.RITTMANN, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 1.0, 'Ti': 1.0},
-            stability={'high_P': True}
-        ),
-        'Spinel': Mineral(
-            name='Spinel', formula='MgAl2O4', mw=142.266,
-            category='Oxides',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Mg': 1.0, 'Al': 2.0},
-            stability={'granulite_facies': True}
-        ),
-        'Chromite': Mineral(
-            name='Chromite', formula='FeCr2O4', mw=223.837,
-            category='Oxides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.SINCLAS],
-            cation_eq={'Fe': 1.0, 'Cr': 2.0},
-            stability={'ultramafic': True}
-        ),
-        'Corundum': Mineral(
-            name='Corundum', formula='Al2O3', mw=101.961,
-            category='Oxides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.BARTH_NIGGLI,
-                    NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Al': 2.0},
-            stability={'peraluminous': True}
-        ),
-
-        # ====================================================================
-        # CARBONATES
-        # ====================================================================
-        'Calcite': Mineral(
-            name='Calcite', formula='CaCO3', mw=100.087,
-            category='Carbonates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN,
-                    NormSystem.SINCLAS, NormSystem.EPINORM],
-            cation_eq={'Ca': 1.0, 'C': 1.0},
-            stability={'with_CO2': True}
-        ),
-        'Dolomite': Mineral(
-            name='Dolomite', formula='CaMg(CO3)2', mw=184.401,
-            category='Carbonates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.EPINORM],
-            cation_eq={'Ca': 1.0, 'Mg': 1.0, 'C': 2.0},
-            stability={'with_CO2': True}
-        ),
-        'Magnesite': Mineral(
-            name='Magnesite', formula='MgCO3', mw=84.314,
-            category='Carbonates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.EPINORM],
-            cation_eq={'Mg': 1.0, 'C': 1.0},
-            stability={'with_CO2': True, 'Mg_rich': True}
-        ),
-        'Siderite': Mineral(
-            name='Siderite', formula='FeCO3', mw=115.854,
-            category='Carbonates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.EPINORM],
-            cation_eq={'Fe': 1.0, 'C': 1.0},
-            stability={'with_CO2': True, 'Fe_rich': True}
-        ),
-        'Rhodochrosite': Mineral(
-            name='Rhodochrosite', formula='MnCO3', mw=114.947,
-            category='Carbonates',
-            systems=[NormSystem.CIPW_STANDARD],
-            cation_eq={'Mn': 1.0, 'C': 1.0},
-            stability={'with_CO2': True, 'Mn_present': True}
-        ),
-        'Ankerite': Mineral(
-            name='Ankerite', formula='Ca(Fe,Mg)(CO3)2', mw=215.0,
-            category='Carbonates',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ca': 1.0, 'Fe': 0.5, 'Mg': 0.5, 'C': 2.0},
-            stability={'with_CO2': True}
-        ),
-
-        # ====================================================================
-        # SULFATES
-        # ====================================================================
-        'Anhydrite': Mineral(
-            name='Anhydrite', formula='CaSO4', mw=136.141,
-            category='Sulfates',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.SINCLAS],
-            cation_eq={'Ca': 1.0, 'S': 1.0},
-            stability={'with_S': True}
-        ),
-        'Gypsum': Mineral(
-            name='Gypsum', formula='CaSO4·2H2O', mw=172.171,
-            category='Sulfates',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ca': 1.0, 'S': 1.0},
-            stability={'low_T': True, 'with_S': True}
-        ),
-        'Barite': Mineral(
-            name='Barite', formula='BaSO4', mw=233.391,
-            category='Sulfates',
-            systems=[NormSystem.CIPW_STANDARD],
-            cation_eq={'Ba': 1.0, 'S': 1.0},
-            stability={'with_S': True, 'Ba_present': True}
-        ),
-        'Thenardite': Mineral(
-            name='Thenardite', formula='Na2SO4', mw=142.042,
-            category='Sulfates',
-            systems=[NormSystem.RITTMANN],
-            cation_eq={'Na': 2.0, 'S': 1.0},
-            stability={'with_S': True}
-        ),
-        'Alunite': Mineral(
-            name='Alunite', formula='KAl3(SO4)2(OH)6', mw=414.0,
-            category='Sulfates',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'K': 1.0, 'Al': 3.0, 'S': 2.0},
-            stability={'hydrothermal': True}
-        ),
-        'Jarosite': Mineral(
-            name='Jarosite', formula='KFe3(SO4)2(OH)6', mw=500.0,
-            category='Sulfates',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'K': 1.0, 'Fe': 3.0, 'S': 2.0},
-            stability={'hydrothermal': True}
-        ),
-
-        # ====================================================================
-        # PHOSPHATES
-        # ====================================================================
-        'Apatite': Mineral(
-            name='Apatite', formula='Ca5(PO4)3(F,Cl,OH)', mw=504.303,
-            category='Phosphates',
-            systems=list(NormSystem),
-            cation_eq={'Ca': 5.0, 'P': 3.0},
-            stability={'all_facies': True}
-        ),
-        'Monazite': Mineral(
-            name='Monazite', formula='(Ce,La,Nd,Th)PO4', mw=235.0,
-            category='Phosphates',
-            systems=[NormSystem.HUTCHISON],
-            cation_eq={'REE': 1.0, 'P': 1.0},
-            stability={'accessory': True}
-        ),
-        'Xenotime': Mineral(
-            name='Xenotime', formula='YPO4', mw=183.875,
-            category='Phosphates',
-            systems=[NormSystem.HUTCHISON],
-            cation_eq={'Y': 1.0, 'P': 1.0},
-            stability={'accessory': True}
-        ),
-
-        # ====================================================================
-        # HALIDES
-        # ====================================================================
-        'Halite': Mineral(
-            name='Halite', formula='NaCl', mw=58.443,
-            category='Halides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.SINCLAS],
-            cation_eq={'Na': 1.0, 'Cl': 1.0},
-            stability={'evaporitic': True}
-        ),
-        'Sylvite': Mineral(
-            name='Sylvite', formula='KCl', mw=74.551,
-            category='Halides',
-            systems=[NormSystem.CIPW_STANDARD],
-            cation_eq={'K': 1.0, 'Cl': 1.0},
-            stability={'evaporitic': True}
-        ),
-        'Fluorite': Mineral(
-            name='Fluorite', formula='CaF2', mw=78.075,
-            category='Halides',
-            systems=[NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON,
-                    NormSystem.SINCLAS],
-            cation_eq={'Ca': 1.0, 'F': 2.0},
-            stability={'with_F': True}
-        ),
-
-        # ====================================================================
-        # ACCESSORY MINERALS
-        # ====================================================================
-        'Zircon': Mineral(
-            name='Zircon', formula='ZrSiO4', mw=183.307,
-            category='Accessory',
-            systems=list(NormSystem),
-            cation_eq={'Zr': 1.0, 'Si': 1.0},
-            stability={'all_facies': True}
-        ),
-        'Titanite': Mineral(
-            name='Titanite', formula='CaTiSiO5', mw=196.023,
-            category='Accessory',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC,
-                    NormSystem.RITTMANN],
-            cation_eq={'Ca': 1.0, 'Ti': 1.0, 'Si': 1.0},
-            stability={'intermediate': True}
-        ),
-        'Tourmaline': Mineral(
-            name='Tourmaline', formula='Na(Mg,Fe)3Al6(BO3)3Si6O18(OH)4', mw=970.0,
-            category='Accessory',
-            systems=[NormSystem.HUTCHISON, NormSystem.MESONORM_GRANITE],
-            cation_eq={'Na': 1.0, 'Mg': 1.5, 'Fe': 1.5, 'Al': 6.0, 'B': 3.0, 'Si': 6.0},
-            stability={'with_B': True}
-        ),
-        'Topaz': Mineral(
-            name='Topaz', formula='Al2SiO4(F,OH)2', mw=183.0,
-            category='Accessory',
-            systems=[NormSystem.HUTCHISON, NormSystem.MESONORM_GRANITE],
-            cation_eq={'Al': 2.0, 'Si': 1.0},
-            stability={'with_F': True, 'high_T': True}
-        ),
-        'Andalusite': Mineral(
-            name='Andalusite', formula='Al2SiO5', mw=162.046,
-            category='Accessory',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Al': 2.0, 'Si': 1.0},
-            stability={'low_P': True}
-        ),
-        'Kyanite': Mineral(
-            name='Kyanite', formula='Al2SiO5', mw=162.046,
-            category='Accessory',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Al': 2.0, 'Si': 1.0},
-            stability={'high_P': True}
-        ),
-        'Sillimanite': Mineral(
-            name='Sillimanite', formula='Al2SiO5', mw=162.046,
-            category='Accessory',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Al': 2.0, 'Si': 1.0},
-            stability={'high_T': True}
-        ),
-        'Staurolite': Mineral(
-            name='Staurolite', formula='Fe2Al9Si4O23(OH)', mw=812.0,
-            category='Accessory',
-            systems=[NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Fe': 2.0, 'Al': 9.0, 'Si': 4.0},
-            stability={'medium_grade': True}
-        ),
-        'Epidote': Mineral(
-            name='Epidote', formula='Ca2(Al,Fe)3Si3O12(OH)', mw=519.0,
-            category='Accessory',
-            systems=[NormSystem.MESONORM, NormSystem.EPINORM],
-            cation_eq={'Ca': 2.0, 'Al': 2.0, 'Fe': 1.0, 'Si': 3.0},
-            stability={'greenschist_amphibolite': True}
-        ),
-        'Zoisite': Mineral(
-            name='Zoisite', formula='Ca2Al3Si3O12(OH)', mw=454.0,
-            category='Accessory',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 2.0, 'Al': 3.0, 'Si': 3.0},
-            stability={'medium_P': True}
-        ),
-        'Prehnite': Mineral(
-            name='Prehnite', formula='Ca2Al2Si3O10(OH)2', mw=414.0,
-            category='Accessory',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ca': 2.0, 'Al': 2.0, 'Si': 3.0},
-            stability={'low_grade': True}
-        ),
-        'Pumpellyite': Mineral(
-            name='Pumpellyite', formula='Ca2MgAl2Si3O11(OH)3·H2O', mw=560.0,
-            category='Accessory',
-            systems=[NormSystem.EPINORM],
-            cation_eq={'Ca': 2.0, 'Mg': 1.0, 'Al': 2.0, 'Si': 3.0},
-            stability={'low_grade': True}
-        ),
-        'Lawsonite': Mineral(
-            name='Lawsonite', formula='CaAl2Si2O7(OH)2·H2O', mw=314.0,
-            category='Accessory',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 1.0, 'Al': 2.0, 'Si': 2.0},
-            stability={'high_P_low_T': True}
-        ),
-        'Vesuvianite': Mineral(
-            name='Vesuvianite', formula='Ca10Mg2Al4Si9O34(OH)4', mw=1250.0,
-            category='Accessory',
-            systems=[NormSystem.CATANORM_METAMORPHIC],
-            cation_eq={'Ca': 10.0, 'Mg': 2.0, 'Al': 4.0, 'Si': 9.0},
-            stability={'skarn': True}
-        ),
-        'Axinite': Mineral(
-            name='Axinite', formula='Ca2(Fe,Mn)Al2BSi4O15(OH)', mw=660.0,
-            category='Accessory',
-            systems=[NormSystem.HUTCHISON],
-            cation_eq={'Ca': 2.0, 'Fe': 0.5, 'Mn': 0.5, 'Al': 2.0, 'B': 1.0, 'Si': 4.0},
-            stability={'with_B': True}
-        ),
+    MINERALS: Dict[str, Mineral] = {
+        # --- Silica ---
+        'Quartz':      Mineral('Quartz',      'SiO2',             60.084,  2.65, 'Tectosilicates', _ALL, {'Si':1.0}),
+        'Tridymite':   Mineral('Tridymite',   'SiO2',             60.084,  2.26, 'Tectosilicates', [NormSystem.RITTMANN_VOLCANIC], {'Si':1.0}),
+        'Cristobalite':Mineral('Cristobalite','SiO2',             60.084,  2.20, 'Tectosilicates', [NormSystem.RITTMANN_VOLCANIC], {'Si':1.0}),
+        # --- Feldspars ---
+        'Orthoclase':  Mineral('Orthoclase',  'KAlSi3O8',        278.332,  2.56, 'Feldspars', _ALL, {'K':1,'Al':1,'Si':3}),
+        'Sanidine':    Mineral('Sanidine',    'KAlSi3O8',        278.332,  2.53, 'Feldspars', [NormSystem.RITTMANN_VOLCANIC], {'K':1,'Al':1,'Si':3}),
+        'Microcline':  Mineral('Microcline',  'KAlSi3O8',        278.332,  2.56, 'Feldspars', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'K':1,'Al':1,'Si':3}),
+        'Albite':      Mineral('Albite',      'NaAlSi3O8',       262.223,  2.62, 'Feldspars', _ALL, {'Na':1,'Al':1,'Si':3}),
+        'Oligoclase':  Mineral('Oligoclase',  '(Na0.8Ca0.2)AlSi3O8', 265.0, 2.64, 'Feldspars', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Na':0.8,'Ca':0.2,'Al':1.2,'Si':2.8}),
+        'Andesine':    Mineral('Andesine',    '(Na0.6Ca0.4)AlSi3O8', 268.0, 2.67, 'Feldspars', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Na':0.6,'Ca':0.4,'Al':1.4,'Si':2.6}),
+        'Labradorite': Mineral('Labradorite', '(Ca0.6Na0.4)AlSi3O8', 271.0, 2.70, 'Feldspars', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Na':0.4,'Ca':0.6,'Al':1.6,'Si':2.4}),
+        'Bytownite':   Mineral('Bytownite',   '(Ca0.8Na0.2)AlSi3O8', 274.0, 2.72, 'Feldspars', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Na':0.2,'Ca':0.8,'Al':1.8,'Si':2.2}),
+        'Anorthite':   Mineral('Anorthite',   'CaAl2Si2O8',      278.207,  2.76, 'Feldspars', _ALL, {'Ca':1,'Al':2,'Si':2}),
+        # --- Feldspathoids ---
+        'Nepheline':   Mineral('Nepheline',   'NaAlSiO4',        142.054,  2.62, 'Feldspathoids', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC], {'Na':1,'Al':1,'Si':1}),
+        'Kalsilite':   Mineral('Kalsilite',   'KAlSiO4',         158.160,  2.61, 'Feldspathoids', [NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC], {'K':1,'Al':1,'Si':1}),
+        'Leucite':     Mineral('Leucite',     'KAlSi2O6',        218.246,  2.47, 'Feldspathoids', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC], {'K':1,'Al':1,'Si':2}),
+        'Sodalite':    Mineral('Sodalite',    'Na4Al3Si3O12Cl',  584.665,  2.27, 'Feldspathoids', [NormSystem.RITTMANN], {'Na':4,'Al':3,'Si':3,'Cl':1}),
+        'Nosean':      Mineral('Nosean',      'Na8Al6Si6O24SO4', 1068.0,   2.34, 'Feldspathoids', [NormSystem.RITTMANN], {'Na':8,'Al':6,'Si':6,'S':1}),
+        'Cancrinite':  Mineral('Cancrinite',  'Na6Ca2Al6Si6O24(CO3)2', 1170.0, 2.52, 'Feldspathoids', [NormSystem.RITTMANN], {'Na':6,'Ca':2,'Al':6,'Si':6}),
+        # --- Pyroxenes ---
+        'Enstatite':   Mineral('Enstatite',   'MgSiO3',          100.389,  3.21, 'Pyroxenes', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.NIGGLI_CATANORM, NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Mg':1,'Si':1}),
+        'Ferrosilite': Mineral('Ferrosilite', 'FeSiO3',          131.928,  3.96, 'Pyroxenes', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Fe':1,'Si':1}),
+        'Hypersthene': Mineral('Hypersthene', '(Mg,Fe)SiO3',     116.0,    3.40, 'Pyroxenes', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM, NormSystem.MESONORM_GRANITE, NormSystem.EPINORM, NormSystem.RITTMANN, NormSystem.SINCLAS], {'Mg':0.5,'Fe':0.5,'Si':1}),
+        'Diopside':    Mineral('Diopside',    'CaMgSi2O6',       216.550,  3.27, 'Pyroxenes', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.HUTCHISON_BIOTITE, NormSystem.NIGGLI_CATANORM, NormSystem.BARTH_NIGGLI, NormSystem.MESONORM, NormSystem.MESONORM_GRANITE, NormSystem.RITTMANN, NormSystem.SINCLAS, NormSystem.CATANORM_METAMORPHIC], {'Ca':1,'Mg':1,'Si':2}),
+        'Hedenbergite':Mineral('Hedenbergite','CaFeSi2O6',       248.090,  3.65, 'Pyroxenes', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.MESONORM, NormSystem.RITTMANN, NormSystem.CATANORM_METAMORPHIC], {'Ca':1,'Fe':1,'Si':2}),
+        'Augite':      Mineral('Augite',      '(Ca,Mg,Fe,Al)2Si2O6', 236.0, 3.30, 'Pyroxenes', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC, NormSystem.RITTMANN], {}),
+        'Pigeonite':   Mineral('Pigeonite',   '(Mg,Fe,Ca)SiO3',  215.0,    3.38, 'Pyroxenes', [NormSystem.RITTMANN_VOLCANIC], {'Mg':0.6,'Fe':0.3,'Ca':0.1,'Si':1}),
+        'Aegirine':    Mineral('Aegirine',    'NaFeSi2O6',       231.001,   3.58, 'Pyroxenes', [NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC], {'Na':1,'Fe':1,'Si':2}),
+        'Jadeite':     Mineral('Jadeite',     'NaAlSi2O6',       202.139,   3.34, 'Pyroxenes', [NormSystem.CATANORM_METAMORPHIC], {'Na':1,'Al':1,'Si':2}),
+        'Spodumene':   Mineral('Spodumene',   'LiAlSi2O6',       186.090,   3.18, 'Pyroxenes', [NormSystem.HUTCHISON], {'Li':1,'Al':1,'Si':2}),
+        # --- Amphiboles ---
+        'Tremolite':   Mineral('Tremolite',   'Ca2Mg5Si8O22(OH)2', 812.0,  2.98, 'Amphiboles', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Ca':2,'Mg':5,'Si':8}),
+        'Actinolite':  Mineral('Actinolite',  'Ca2(Mg,Fe)5Si8O22(OH)2', 835.0, 3.10, 'Amphiboles', [NormSystem.MESONORM, NormSystem.EPINORM], {'Ca':2,'Mg':3,'Fe':2,'Si':8}),
+        'Hornblende':  Mineral('Hornblende',  'Ca2(Mg,Fe,Al)5(Al,Si)8O22(OH)2', 860.0, 3.20, 'Amphiboles', [NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM, NormSystem.MESONORM_GRANITE], {'Ca':2,'Mg':2.5,'Fe':1.5,'Al':1.5,'Si':6.5}),
+        'Glaucophane': Mineral('Glaucophane', 'Na2Mg3Al2Si8O22(OH)2', 810.0, 3.08, 'Amphiboles', [NormSystem.CATANORM_METAMORPHIC], {'Na':2,'Mg':3,'Al':2,'Si':8}),
+        # --- Micas ---
+        'Muscovite':   Mineral('Muscovite',   'KAl2(AlSi3O10)(OH)2', 398.308, 2.82, 'Micas', [NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM, NormSystem.MESONORM_GRANITE, NormSystem.EPINORM, NormSystem.CATANORM_METAMORPHIC], {'K':1,'Al':3,'Si':3}),
+        'Biotite':     Mineral('Biotite',     'K(Mg,Fe)3AlSi3O10(OH)2', 433.0, 3.00, 'Micas', [NormSystem.HUTCHISON_BIOTITE, NormSystem.MESONORM_GRANITE, NormSystem.EPINORM], {'K':1,'Mg':1.5,'Fe':1.5,'Al':1,'Si':3}),
+        'Phlogopite':  Mineral('Phlogopite',  'KMg3AlSi3O10(OH)2', 419.0,  2.86, 'Micas', [NormSystem.CATANORM_METAMORPHIC], {'K':1,'Mg':3,'Al':1,'Si':3}),
+        'Annite':      Mineral('Annite',      'KFe3AlSi3O10(OH)2', 512.0,  3.30, 'Micas', [NormSystem.HUTCHISON_BIOTITE], {'K':1,'Fe':3,'Al':1,'Si':3}),
+        'Lepidolite':  Mineral('Lepidolite',  'K(Li,Al)3(AlSi3O10)(OH,F)2', 390.0, 2.85, 'Micas', [NormSystem.HUTCHISON], {'K':1,'Li':1.5,'Al':2,'Si':3}),
+        # --- Clay minerals ---
+        'Kaolinite':   Mineral('Kaolinite',   'Al2Si2O5(OH)4',   258.161,  2.60, 'Clay minerals', [NormSystem.EPINORM], {'Al':2,'Si':2}),
+        'Pyrophyllite':Mineral('Pyrophyllite','Al2Si4O10(OH)2',   360.314,  2.82, 'Clay minerals', [NormSystem.EPINORM], {'Al':2,'Si':4}),
+        'Talc':        Mineral('Talc',        'Mg3Si4O10(OH)2',  379.266,  2.75, 'Clay minerals', [NormSystem.EPINORM], {'Mg':3,'Si':4}),
+        'Serpentine':  Mineral('Serpentine',  'Mg3Si2O5(OH)4',   277.112,  2.57, 'Clay minerals', [NormSystem.EPINORM], {'Mg':3,'Si':2}),
+        'Chlorite':    Mineral('Chlorite',    '(Mg,Fe)5Al(AlSi3O10)(OH)8', 630.0, 2.75, 'Clay minerals', [NormSystem.EPINORM], {'Mg':3,'Fe':2,'Al':2,'Si':3}),
+        # --- Oxides ---
+        'Magnetite':   Mineral('Magnetite',   'Fe3O4',           231.533,  5.20, 'Oxides', _ALL, {'Fe':3}),
+        'Hematite':    Mineral('Hematite',    'Fe2O3',           159.688,  5.26, 'Oxides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN, NormSystem.SINCLAS], {'Fe':2}),
+        'Ilmenite':    Mineral('Ilmenite',    'FeTiO3',          151.710,  4.72, 'Oxides', _ALL, {'Fe':1,'Ti':1}),
+        'Rutile':      Mineral('Rutile',      'TiO2',             79.866,  4.25, 'Oxides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Ti':1}),
+        'Anatase':     Mineral('Anatase',     'TiO2',             79.866,  3.88, 'Oxides', [NormSystem.EPINORM], {'Ti':1}),
+        'Perovskite':  Mineral('Perovskite',  'CaTiO3',          135.943,  4.03, 'Oxides', [NormSystem.RITTMANN, NormSystem.CATANORM_METAMORPHIC], {'Ca':1,'Ti':1}),
+        'Spinel':      Mineral('Spinel',      'MgAl2O4',         142.266,  3.55, 'Oxides', [NormSystem.CATANORM_METAMORPHIC], {'Mg':1,'Al':2}),
+        'Chromite':    Mineral('Chromite',    'FeCr2O4',         223.837,  5.09, 'Oxides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.SINCLAS], {'Fe':1,'Cr':2}),
+        'Corundum':    Mineral('Corundum',    'Al2O3',           101.961,  3.99, 'Oxides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.NIGGLI_CATANORM, NormSystem.BARTH_NIGGLI, NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Al':2}),
+        # --- Olivine ---
+        'Olivine':     Mineral('Olivine',     '(Mg,Fe)2SiO4',    172.24,   3.32, 'Olivine', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.HUTCHISON_BIOTITE, NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN], {'Mg':1,'Fe':1,'Si':0.5}),
+        'Forsterite':  Mineral('Forsterite',  'Mg2SiO4',         140.694,  3.22, 'Olivine', [NormSystem.CATANORM_METAMORPHIC], {'Mg':2,'Si':1}),
+        'Fayalite':    Mineral('Fayalite',    'Fe2SiO4',         203.778,  4.39, 'Olivine', [NormSystem.CATANORM_METAMORPHIC], {'Fe':2,'Si':1}),
+        # --- Carbonates ---
+        'Calcite':     Mineral('Calcite',     'CaCO3',           100.087,  2.71, 'Carbonates', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.NIGGLI_CATANORM, NormSystem.RITTMANN, NormSystem.SINCLAS, NormSystem.EPINORM], {'Ca':1}),
+        'Dolomite':    Mineral('Dolomite',    'CaMg(CO3)2',      184.401,  2.87, 'Carbonates', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.EPINORM], {'Ca':1,'Mg':1}),
+        'Magnesite':   Mineral('Magnesite',   'MgCO3',            84.314,  2.96, 'Carbonates', [NormSystem.CIPW_STANDARD, NormSystem.EPINORM], {'Mg':1}),
+        'Siderite':    Mineral('Siderite',    'FeCO3',           115.854,   3.96, 'Carbonates', [NormSystem.CIPW_STANDARD, NormSystem.EPINORM], {'Fe':1}),
+        'Ankerite':    Mineral('Ankerite',    'Ca(Fe,Mg)(CO3)2', 215.0,    2.93, 'Carbonates', [NormSystem.EPINORM], {'Ca':1,'Fe':0.5,'Mg':0.5}),
+        # --- Sulfates ---
+        'Anhydrite':   Mineral('Anhydrite',   'CaSO4',           136.141,  2.96, 'Sulfates', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.SINCLAS], {'Ca':1,'S':1}),
+        'Gypsum':      Mineral('Gypsum',      'CaSO4·2H2O',      172.171,  2.32, 'Sulfates', [NormSystem.EPINORM], {'Ca':1,'S':1}),
+        'Barite':      Mineral('Barite',      'BaSO4',           233.391,  4.48, 'Sulfates', [NormSystem.CIPW_STANDARD], {'Ba':1,'S':1}),
+        'Pyrite':      Mineral('Pyrite',      'FeS2',            119.975,  5.02, 'Sulfides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON], {'Fe':1,'S':2}),
+        # --- Phosphates ---
+        'Apatite':     Mineral('Apatite',     'Ca5(PO4)3(F,Cl,OH)', 504.303, 3.19, 'Phosphates', _ALL, {'Ca':5,'P':3}),
+        # --- Halides ---
+        'Halite':      Mineral('Halite',      'NaCl',             58.443,  2.17, 'Halides', [NormSystem.CIPW_STANDARD, NormSystem.SINCLAS], {'Na':1,'Cl':1}),
+        'Fluorite':    Mineral('Fluorite',    'CaF2',             78.075,  3.18, 'Halides', [NormSystem.CIPW_STANDARD, NormSystem.HUTCHISON, NormSystem.SINCLAS], {'Ca':1,'F':2}),
+        # --- Accessory ---
+        'Zircon':      Mineral('Zircon',      'ZrSiO4',          183.307,  4.65, 'Accessory', _ALL, {'Zr':1,'Si':1}),
+        'Titanite':    Mineral('Titanite',    'CaTiSiO5',        196.023,   3.52, 'Accessory', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC, NormSystem.RITTMANN], {'Ca':1,'Ti':1,'Si':1}),
+        'Tourmaline':  Mineral('Tourmaline',  'Na(Mg,Fe)3Al6(BO3)3Si6O18(OH)4', 970.0, 3.10, 'Accessory', [NormSystem.HUTCHISON, NormSystem.MESONORM_GRANITE], {}),
+        'Andalusite':  Mineral('Andalusite',  'Al2SiO5',         162.046,  3.15, 'Accessory', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Al':2,'Si':1}),
+        'Kyanite':     Mineral('Kyanite',     'Al2SiO5',         162.046,  3.60, 'Accessory', [NormSystem.CATANORM_METAMORPHIC], {'Al':2,'Si':1}),
+        'Sillimanite': Mineral('Sillimanite', 'Al2SiO5',         162.046,  3.23, 'Accessory', [NormSystem.CATANORM_METAMORPHIC], {'Al':2,'Si':1}),
+        'Staurolite':  Mineral('Staurolite',  'Fe2Al9Si4O23(OH)', 812.0,   3.74, 'Accessory', [NormSystem.MESONORM, NormSystem.CATANORM_METAMORPHIC], {'Fe':2,'Al':9,'Si':4}),
+        'Epidote':     Mineral('Epidote',     'Ca2(Al,Fe)3Si3O12(OH)', 519.0, 3.45, 'Accessory', [NormSystem.MESONORM, NormSystem.EPINORM], {'Ca':2,'Al':2,'Fe':1,'Si':3}),
+        'Zoisite':     Mineral('Zoisite',     'Ca2Al3Si3O12(OH)', 454.0,   3.35, 'Accessory', [NormSystem.CATANORM_METAMORPHIC], {'Ca':2,'Al':3,'Si':3}),
+        'Lawsonite':   Mineral('Lawsonite',   'CaAl2Si2O7(OH)2·H2O', 314.0, 3.09, 'Accessory', [NormSystem.CATANORM_METAMORPHIC], {'Ca':1,'Al':2,'Si':2}),
+        'Prehnite':    Mineral('Prehnite',    'Ca2Al2Si3O10(OH)2', 414.0,  2.87, 'Accessory', [NormSystem.EPINORM], {'Ca':2,'Al':2,'Si':3}),
+        'Pumpellyite': Mineral('Pumpellyite', 'Ca2MgAl2Si3O11(OH)3·H2O', 560.0, 3.21, 'Accessory', [NormSystem.EPINORM], {'Ca':2,'Mg':1,'Al':2,'Si':3}),
     }
 
 # ============================================================================
-# NORM CALCULATION ENGINES
+# BASE ENGINE
 # ============================================================================
 
 class NormEngine:
-    """Base class for all norm calculation engines"""
+    OXIDE_MW = {
+        'SiO2':60.084,'TiO2':79.866,'Al2O3':101.961,'Fe2O3':159.688,
+        'FeO':71.844,'MnO':70.937,'MgO':40.304,'CaO':56.077,
+        'Na2O':61.979,'K2O':94.196,'P2O5':141.945,'H2O+':18.015,
+        'CO2':44.010,'SO3':80.064,'Cr2O3':151.990,'NiO':74.692,
+        'BaO':153.329,'SrO':103.619,'ZrO2':123.218,'F':18.998,'Cl':35.453,
+        'Li2O':29.877,'B2O3':69.620
+    }
 
-    def __init__(self):
-        self.minerals = MineralDatabase.MINERALS
+    def oxides_to_mol(self, oxides: Dict[str, float]) -> Dict[str, float]:
+        return {k: oxides.get(k, 0) / mw for k, mw in self.OXIDE_MW.items() if mw > 0}
 
-    def get_molecular_weights(self) -> Dict[str, float]:
-        """Get molecular weights for oxides"""
-        return {
-            'SiO2': 60.084, 'TiO2': 79.866, 'Al2O3': 101.961,
-            'Fe2O3': 159.688, 'FeO': 71.844, 'MnO': 70.937,
-            'MgO': 40.304, 'CaO': 56.077, 'Na2O': 61.979,
-            'K2O': 94.196, 'P2O5': 141.945, 'H2O+': 18.015,
-            'CO2': 44.010, 'SO3': 80.064, 'Cr2O3': 151.990,
-            'NiO': 74.692, 'BaO': 153.329, 'SrO': 103.619,
-            'ZrO2': 123.218, 'F': 18.998, 'Cl': 35.453
-        }
+    def _g(self, d: Dict, k: str, default=0.0) -> float:
+        """Safe dict get, never negative"""
+        return max(0.0, d.get(k, default))
 
-    def oxides_to_molecular(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """Convert wt% to molecular proportions"""
-        mw = self.get_molecular_weights()
-        mol = {}
-        for oxide, wt in oxides.items():
-            if oxide in mw and wt > 0:
-                mol[oxide] = wt / mw[oxide]
-            else:
-                mol[oxide] = 0.0
-        return mol
+    def _sub(self, d: Dict, k: str, val: float):
+        """Subtract from dict, clamp to 0"""
+        d[k] = max(0.0, d.get(k, 0.0) - val)
 
-    def oxides_to_cation(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """Convert wt% to cation proportions (for Niggli norms)"""
-        mw = self.get_molecular_weights()
-        cations = {}
-
-        # Cation multipliers
-        cation_mult = {
-            'SiO2': 1.0, 'TiO2': 1.0, 'Al2O3': 2.0, 'Fe2O3': 2.0,
-            'FeO': 1.0, 'MnO': 1.0, 'MgO': 1.0, 'CaO': 1.0,
-            'Na2O': 2.0, 'K2O': 2.0, 'P2O5': 2.0, 'H2O+': 2.0,
-            'CO2': 1.0, 'SO3': 1.0, 'Cr2O3': 2.0
-        }
-
-        for oxide, wt in oxides.items():
-            if oxide in mw and wt > 0 and oxide in cation_mult:
-                cations[oxide] = (wt / mw[oxide]) * cation_mult[oxide]
-            else:
-                cations[oxide] = 0.0
-
-        return cations
-
+# ============================================================================
+# CIPW ENGINE
+# ============================================================================
 
 class CIPWEngine(NormEngine):
-    """CIPW Norm calculation engine"""
-
-    def calculate(self, oxides: Dict[str, float],
-                  method: str = 'standard',
-                  fe_ratio_method: str = 'le_maitre') -> Dict[str, float]:
-        """
-        Calculate CIPW norm with rigorous sequential rules
-
-        Sequential order (Cross et al. 1903):
-        1. Apatite        (Ca5(PO4)3F)
-        2. Pyrite         (FeS2) if S present
-        3. Ilmenite       (FeTiO3)
-        4. Magnetite      (Fe3O4)
-        5. Chromite       (FeCr2O4) if Cr present
-        6. Orthoclase     (KAlSi3O8)
-        7. Albite         (NaAlSi3O8)
-        8. Anorthite      (CaAl2Si2O8)
-        9. Corundum       (Al2O3) if excess Al
-        10. Diopside      (CaMgSi2O6 / CaFeSi2O6)
-        11. Hypersthene   ((Mg,Fe)SiO3)
-        12. Olivine       ((Mg,Fe)2SiO4) if silica undersaturated
-        13. Quartz        (SiO2) if silica oversaturated
-        14. Nepheline     (NaAlSiO4) if undersaturated
-        15. Leucite       (KAlSi2O6) if undersaturated
-        16. Kalsilite     (KAlSiO4) if undersaturated
-        17. Calcite       (CaCO3) if CO2 present
-        18. Halite        (NaCl) if Cl present
-        19. Fluorite      (CaF2) if F present
-        """
-
-        # Convert to molecular proportions
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
-
-        # ====================================================================
-        # STAGE 1: Accessory minerals (fixed stoichiometry)
-        # ====================================================================
-
-        # 1. Apatite - uses all P2O5
-        if mol.get('P2O5', 0) > 0:
-            ap_mol = mol['P2O5']
-            minerals['Apatite'] = ap_mol * 3.333  # 5Ca / 1.5P
-            mol['CaO'] = mol.get('CaO', 0) - ap_mol * 3.333
-            mol['P2O5'] = 0
-
-        # 2. Pyrite - if SO3 present
-        if mol.get('SO3', 0) > 0 and mol.get('FeO', 0) > 0:
-            py_mol = min(mol['SO3'] / 2, mol['FeO'])
-            minerals['Pyrite'] = py_mol
-            mol['FeO'] -= py_mol
-            mol['SO3'] -= py_mol * 2
-
-        # 3. Ilmenite - TiO2 with FeO
-        if mol.get('TiO2', 0) > 0:
-            il_mol = min(mol['TiO2'], mol.get('FeO', 0))
-            minerals['Ilmenite'] = il_mol
-            mol['TiO2'] -= il_mol
-            mol['FeO'] = mol.get('FeO', 0) - il_mol
-
-        # 4. Magnetite - Fe2O3 with FeO
-        if mol.get('Fe2O3', 0) > 0:
-            mt_mol = mol['Fe2O3']
-            minerals['Magnetite'] = mt_mol
-            # Fe3O4 requires 1 FeO per Fe2O3
-            mol['FeO'] = mol.get('FeO', 0) - mt_mol
-            mol['Fe2O3'] = 0
-
-        # 5. Chromite
-        if mol.get('Cr2O3', 0) > 0 and mol.get('FeO', 0) > 0:
-            cr_mol = min(mol['Cr2O3'], mol['FeO'])
-            minerals['Chromite'] = cr_mol
-            mol['FeO'] -= cr_mol
-            mol['Cr2O3'] -= cr_mol
-
-        # ====================================================================
-        # STAGE 2: Feldspars
-        # ====================================================================
-
-        # 6. Orthoclase - K2O with Al2O3 and SiO2
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O']:
-            or_mol = mol['K2O']
-            minerals['Orthoclase'] = or_mol
-            mol['Al2O3'] -= or_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - or_mol * 3
-            mol['K2O'] = 0
-
-        # 7. Albite - Na2O with Al2O3 and SiO2
-        if mol.get('Na2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['Na2O']:
-            ab_mol = mol['Na2O']
-            minerals['Albite'] = ab_mol
-            mol['Al2O3'] -= ab_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - ab_mol * 3
-            mol['Na2O'] = 0
-
-        # 8. Anorthite - remaining Al2O3 with CaO and SiO2
-        if mol.get('Al2O3', 0) > 0 and mol.get('CaO', 0) >= mol['Al2O3']:
-            an_mol = mol['Al2O3']
-            minerals['Anorthite'] = an_mol
-            mol['Al2O3'] = 0
-            mol['CaO'] -= an_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - an_mol * 2
-
-        # 9. Corundum - excess Al2O3
-        if mol.get('Al2O3', 0) > 0:
-            minerals['Corundum'] = mol['Al2O3']
-            mol['Al2O3'] = 0
-
-        # ====================================================================
-        # STAGE 3: Pyroxenes
-        # ====================================================================
-
-        # 10. Diopside - CaO with MgO/FeO and SiO2
-        if mol.get('CaO', 0) > 0:
-            di_mol = mol['CaO']
-            minerals['Diopside'] = di_mol
-            mol['CaO'] = 0
-            mol['SiO2'] = mol.get('SiO2', 0) - di_mol * 2
-
-            # Consume MgO and FeO
-            mg_needed = di_mol
-            fe_needed = di_mol
-
-            mg_used = min(mol.get('MgO', 0), mg_needed)
-            mol['MgO'] = mol.get('MgO', 0) - mg_used
-
-            fe_used = min(mol.get('FeO', 0), fe_needed)
-            mol['FeO'] = mol.get('FeO', 0) - fe_used
-
-        # 11. Hypersthene - remaining MgO/FeO with SiO2
-        if mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0:
-            hy_mol = mol.get('MgO', 0) + mol.get('FeO', 0)
-            if hy_mol > 0:
-                minerals['Hypersthene'] = hy_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - hy_mol
-                mol['MgO'] = 0
-                mol['FeO'] = 0
-
-        # ====================================================================
-        # STAGE 4: Silica saturation check
-        # ====================================================================
-
-        # 12. Check silica saturation
-        if mol.get('SiO2', 0) < -0.001:  # Silica undersaturated
-            # Convert hypersthene to olivine
-            if 'Hypersthene' in minerals:
-                # 2(Mg,Fe)SiO3 -> (Mg,Fe)2SiO4 + SiO2
-                # Each mole of olivine consumes 2 moles hypersthene and releases 1 SiO2
-                deficit = -mol['SiO2']
-                ol_mol = deficit
-
-                if ol_mol <= minerals['Hypersthene'] / 2:
-                    minerals['Olivine'] = ol_mol
-                    minerals['Hypersthene'] -= ol_mol * 2
-                    mol['SiO2'] = 0
-                else:
-                    ol_mol = minerals['Hypersthene'] / 2
-                    minerals['Olivine'] = ol_mol
-                    minerals['Hypersthene'] = 0
-                    mol['SiO2'] += ol_mol  # Adjust deficit
-
-            # If still undersaturated, form feldspathoids
-            if mol.get('SiO2', 0) < -0.001:
-                if 'Albite' in minerals:
-                    # Albite -> Nepheline + 2SiO2
-                    ne_mol = min(-mol['SiO2'] / 2, minerals['Albite'])
-                    minerals['Nepheline'] = minerals.get('Nepheline', 0) + ne_mol
-                    minerals['Albite'] -= ne_mol
-                    mol['SiO2'] += ne_mol * 2
-
-                if mol.get('SiO2', 0) < -0.001 and 'Orthoclase' in minerals:
-                    # Orthoclase -> Leucite + 2SiO2
-                    lc_mol = min(-mol['SiO2'] / 2, minerals['Orthoclase'])
-                    minerals['Leucite'] = minerals.get('Leucite', 0) + lc_mol
-                    minerals['Orthoclase'] -= lc_mol
-                    mol['SiO2'] += lc_mol * 2
-
-        elif mol.get('SiO2', 0) > 0.001:  # Silica oversaturated
-            # 13. Quartz
-            minerals['Quartz'] = mol['SiO2']
-            mol['SiO2'] = 0
-
-        # ====================================================================
-        # STAGE 5: Volatiles
-        # ====================================================================
-
-        # 14. Calcite - if CO2 present
-        if mol.get('CO2', 0) > 0 and 'CaO' in mol and mol['CaO'] > 0:
-            cc_mol = min(mol['CO2'], mol['CaO'])
-            minerals['Calcite'] = cc_mol
-            mol['CaO'] -= cc_mol
-            mol['CO2'] -= cc_mol
-
-        # 15. Halite - if Cl present
-        if mol.get('Cl', 0) > 0 and mol.get('Na2O', 0) > 0:
-            hl_mol = min(mol['Cl'], mol['Na2O'] * 2)
-            minerals['Halite'] = hl_mol
-            mol['Na2O'] -= hl_mol / 2
-            mol['Cl'] -= hl_mol
-
-        # 16. Fluorite - if F present
-        if mol.get('F', 0) > 0 and mol.get('CaO', 0) > 0:
-            fl_mol = min(mol['F'] / 2, mol['CaO'])
-            minerals['Fluorite'] = fl_mol
-            mol['CaO'] -= fl_mol
-            mol['F'] -= fl_mol * 2
-
-        return minerals
-
-
-class HutchisonEngine(NormEngine):
-    """Hutchison Norm (1974/1975) with biotite/muscovite"""
-
-    def calculate(self, oxides: Dict[str, float],
-                  include_biotite: bool = True) -> Dict[str, float]:
-        """
-        Hutchison Norm calculation
-        Modifications to CIPW:
-        - Includes biotite and muscovite
-        - Different allocation of Al in micas
-        - Accounts for Li, B, F, Cl in appropriate minerals
-        """
-
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
-
-        # ====================================================================
-        # STAGE 1: Accessory minerals (same as CIPW)
-        # ====================================================================
-
-        # Apatite
-        if mol.get('P2O5', 0) > 0:
-            ap_mol = mol['P2O5']
-            minerals['Apatite'] = ap_mol * 3.333
-            mol['CaO'] = mol.get('CaO', 0) - ap_mol * 3.333
-
-        # Ilmenite
-        if mol.get('TiO2', 0) > 0:
-            il_mol = min(mol['TiO2'], mol.get('FeO', 0))
-            minerals['Ilmenite'] = il_mol
-            mol['TiO2'] -= il_mol
-            mol['FeO'] = mol.get('FeO', 0) - il_mol
-
-        # Magnetite
-        if mol.get('Fe2O3', 0) > 0:
-            mt_mol = mol['Fe2O3']
-            minerals['Magnetite'] = mt_mol
-            mol['FeO'] = mol.get('FeO', 0) - mt_mol
-
-        # ====================================================================
-        # STAGE 2: Li-minerals (if Li present)
-        # ====================================================================
-        if mol.get('Li2O', 0) > 0:
-            # Lepidolite or spodumene depending on Al/Si
-            if mol.get('Al2O3', 0) >= mol['Li2O']:
-                sp_mol = mol['Li2O']
-                minerals['Spodumene'] = sp_mol
-                mol['Al2O3'] -= sp_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - sp_mol * 2
-                mol['Li2O'] = 0
-
-        # ====================================================================
-        # STAGE 3: B-minerals (if B present)
-        # ====================================================================
-        if mol.get('B2O3', 0) > 0:
-            # Tourmaline - complex, simplified here
-            tour_mol = mol['B2O3'] / 3
-            minerals['Tourmaline'] = tour_mol
-            mol['B2O3'] = 0
-            # Would consume Na, Mg, Fe, Al, Si appropriately
-
-        # ====================================================================
-        # STAGE 4: Feldspars (modified for mica allowance)
-        # ====================================================================
-
-        # Reserve Al for micas if requested
-        al_for_micas = 0
-        if include_biotite and mol.get('K2O', 0) > 0:
-            # Reserve some Al for biotite (approx 1 Al per K for biotite)
-            al_for_micas = mol['K2O'] * 0.3  # Heuristic
-
-        # Orthoclase - with Al reservation
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O'] + al_for_micas:
-            or_mol = mol['K2O'] * 0.7  # Only 70% of K goes to orthoclase
-            minerals['Orthoclase'] = or_mol
-            mol['Al2O3'] -= or_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - or_mol * 3
-            mol['K2O'] -= or_mol
-
-        # Albite
-        if mol.get('Na2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['Na2O']:
-            ab_mol = mol['Na2O']
-            minerals['Albite'] = ab_mol
-            mol['Al2O3'] -= ab_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - ab_mol * 3
-            mol['Na2O'] = 0
-
-        # Anorthite
-        if mol.get('Al2O3', 0) > 0 and mol.get('CaO', 0) >= mol['Al2O3']:
-            an_mol = mol['Al2O3']
-            minerals['Anorthite'] = an_mol
-            mol['Al2O3'] = 0
-            mol['CaO'] -= an_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - an_mol * 2
-
-        # ====================================================================
-        # STAGE 5: Micas (Hutchison's key modification)
-        # ====================================================================
-
-        if include_biotite and mol.get('K2O', 0) > 0:
-            # Biotite - K(Mg,Fe)3AlSi3O10(OH)2
-            mg_fe_avail = mol.get('MgO', 0) + mol.get('FeO', 0)
-            k_avail = mol['K2O']
-
-            # Each biotite uses 1 K, 3 (Mg+Fe), 1 Al, 3 Si
-            bi_mol = min(k_avail, mg_fe_avail / 3, mol.get('Al2O3', 0))
-
-            if bi_mol > 0:
-                minerals['Biotite'] = bi_mol
-                mol['K2O'] -= bi_mol
-
-                # Consume Mg and Fe in proportion
-                mg_used = min(mol.get('MgO', 0), bi_mol * 1.5)
-                mol['MgO'] -= mg_used
-                fe_used = min(mol.get('FeO', 0), bi_mol * 3 - mg_used)
-                mol['FeO'] -= fe_used
-
-                mol['Al2O3'] -= bi_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - bi_mol * 3
-
-        # Muscovite - KAl2(AlSi3O10)(OH)2
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O'] * 2:
-            mu_mol = mol['K2O']
-            minerals['Muscovite'] = mu_mol
-            mol['K2O'] = 0
-            mol['Al2O3'] -= mu_mol * 2
-            mol['SiO2'] = mol.get('SiO2', 0) - mu_mol * 3
-
-        # ====================================================================
-        # STAGE 6: Pyroxenes and olivine (similar to CIPW)
-        # ====================================================================
-
-        # Diopside
-        if mol.get('CaO', 0) > 0:
-            di_mol = mol['CaO']
-            minerals['Diopside'] = di_mol
-            mol['CaO'] = 0
-            mol['SiO2'] = mol.get('SiO2', 0) - di_mol * 2
-            # Consume Mg/Fe
-            mg_used = min(mol.get('MgO', 0), di_mol)
-            mol['MgO'] -= mg_used
-            fe_used = min(mol.get('FeO', 0), di_mol - mg_used)
-            mol['FeO'] -= fe_used
-
-        # Hypersthene
-        if mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0:
-            hy_mol = mol.get('MgO', 0) + mol.get('FeO', 0)
-            if hy_mol > 0:
-                minerals['Hypersthene'] = hy_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - hy_mol
-                mol['MgO'] = 0
-                mol['FeO'] = 0
-
-        # Silica saturation check (same as CIPW)
-        if mol.get('SiO2', 0) < -0.001:
-            # Convert to olivine, nepheline, etc.
-            # ... (similar to CIPW)
-            pass
-        elif mol.get('SiO2', 0) > 0.001:
-            minerals['Quartz'] = mol['SiO2']
-
-        return minerals
-
-
-class NiggliEngine(NormEngine):
-    """Niggli Catanorm (molecular norm for metamorphic rocks)"""
-
-    def calculate_catanorm(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """
-        Niggli Catanorm for high-grade metamorphic rocks
-        Based on molecular proportions
-        """
-
-        # Convert to cation proportions (Niggli uses cations)
-        cations = self.oxides_to_cation(oxides)
-
-        # Calculate Niggli numbers
-        niggli = self.calculate_niggli_numbers(cations)
-
-        # Calculate catanorm minerals
-        minerals = {}
-
-        # ====================================================================
-        # Catanorm allocation rules (Barth 1959, Niggli 1936)
-        # ====================================================================
+    def calculate(self, oxides: Dict[str, float], **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        mins = {}
 
         # 1. Apatite
-        if cations.get('P2O5', 0) > 0:
-            ap_mol = cations['P2O5'] / 3  # 3P per apatite
-            minerals['Apatite'] = ap_mol
-            cations['CaO'] = cations.get('CaO', 0) - ap_mol * 5
+        p = self._g(m,'P2O5')
+        if p > 0:
+            mins['Apatite'] = p * 10/3
+            self._sub(m,'CaO', p * 10/3 * 56.077/101.961)  # simplified
 
-        # 2. Ilmenite
-        if cations.get('TiO2', 0) > 0 and cations.get('FeO', 0) > 0:
-            il_mol = min(cations['TiO2'], cations['FeO'])
-            minerals['Ilmenite'] = il_mol
-            cations['TiO2'] -= il_mol
-            cations['FeO'] -= il_mol
+        # 2. Pyrite (if SO3 present)
+        so3 = self._g(m,'SO3')
+        if so3 > 0 and self._g(m,'FeO') > 0:
+            py = min(so3/2, self._g(m,'FeO'))
+            mins['Pyrite'] = py
+            self._sub(m,'FeO', py)
+            self._sub(m,'SO3', py*2)
 
-        # 3. Magnetite
-        if cations.get('Fe2O3', 0) > 0:
-            mt_mol = cations['Fe2O3'] / 3  # 3Fe per magnetite
-            minerals['Magnetite'] = mt_mol
-            cations['Fe2O3'] = 0
+        # 3. Ilmenite
+        ti = self._g(m,'TiO2')
+        fe_for_il = self._g(m,'FeO')
+        if ti > 0 and fe_for_il > 0:
+            il = min(ti, fe_for_il)
+            mins['Ilmenite'] = il
+            self._sub(m,'TiO2', il)
+            self._sub(m,'FeO', il)
 
-        # 4. Orthoclase (using Niggli's K-feldspar)
-        if cations.get('K2O', 0) > 0:
-            k_mol = cations['K2O']
+        # Remaining TiO2 -> Rutile
+        if self._g(m,'TiO2') > 0:
+            mins['Rutile'] = m['TiO2']
+            m['TiO2'] = 0
 
-            # Need Al and Si for feldspar
-            al_needed = k_mol
-            si_needed = k_mol * 3
+        # 4. Magnetite
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mt = fe3
+            mins['Magnetite'] = mt
+            self._sub(m,'FeO', mt)
+            m['Fe2O3'] = 0
 
-            if cations.get('Al2O3', 0) >= al_needed and cations.get('SiO2', 0) >= si_needed:
-                minerals['Orthoclase'] = k_mol
-                cations['Al2O3'] -= al_needed
-                cations['SiO2'] -= si_needed
-                cations['K2O'] = 0
+        # 5. Chromite
+        cr = self._g(m,'Cr2O3')
+        if cr > 0 and self._g(m,'FeO') > 0:
+            ch = min(cr, self._g(m,'FeO'))
+            mins['Chromite'] = ch
+            self._sub(m,'FeO', ch)
+            self._sub(m,'Cr2O3', ch)
 
-        # 5. Albite
-        if cations.get('Na2O', 0) > 0:
-            na_mol = cations['Na2O']
-            al_needed = na_mol
-            si_needed = na_mol * 3
+        # Zircon
+        zr = self._g(m,'ZrO2')
+        if zr > 0 and self._g(m,'SiO2') >= zr:
+            mins['Zircon'] = zr
+            self._sub(m,'SiO2', zr)
+            m['ZrO2'] = 0
 
-            if cations.get('Al2O3', 0) >= al_needed and cations.get('SiO2', 0) >= si_needed:
-                minerals['Albite'] = na_mol
-                cations['Al2O3'] -= al_needed
-                cations['SiO2'] -= si_needed
-                cations['Na2O'] = 0
+        # Fluorite
+        f = self._g(m,'F')
+        if f > 0 and self._g(m,'CaO') >= f/2:
+            fl = f/2
+            mins['Fluorite'] = fl
+            self._sub(m,'CaO', fl)
+            m['F'] = 0
 
-        # 6. Anorthite
-        if cations.get('CaO', 0) > 0 and cations.get('Al2O3', 0) > 0:
-            ca_mol = min(cations['CaO'], cations['Al2O3'] / 2)
-            al_used = ca_mol * 2
-            si_used = ca_mol * 2
+        # Halite
+        cl = self._g(m,'Cl')
+        if cl > 0 and self._g(m,'Na2O') >= cl/2:
+            hl = cl/2
+            mins['Halite'] = hl
+            self._sub(m,'Na2O', cl/2)
+            m['Cl'] = 0
 
-            if cations.get('SiO2', 0) >= si_used:
-                minerals['Anorthite'] = ca_mol
-                cations['CaO'] -= ca_mol
-                cations['Al2O3'] -= al_used
-                cations['SiO2'] -= si_used
+        # Calcite (if CO2 present)
+        co2 = self._g(m,'CO2')
+        if co2 > 0 and self._g(m,'CaO') > 0:
+            cc = min(co2, self._g(m,'CaO'))
+            mins['Calcite'] = cc
+            self._sub(m,'CaO', cc)
+            self._sub(m,'CO2', cc)
 
-        # 7. Corundum (excess Al)
-        if cations.get('Al2O3', 0) > 0:
-            minerals['Corundum'] = cations['Al2O3'] / 2
-            cations['Al2O3'] = 0
+        # Anhydrite (remaining SO3)
+        so3 = self._g(m,'SO3')
+        if so3 > 0 and self._g(m,'CaO') > 0:
+            an_sulf = min(so3, self._g(m,'CaO'))
+            mins['Anhydrite'] = an_sulf
+            self._sub(m,'CaO', an_sulf)
+            self._sub(m,'SO3', an_sulf)
 
-        # 8. Pyroxenes (using Niggli's molecular norm)
-        if cations.get('CaO', 0) > 0 and (cations.get('MgO', 0) > 0 or cations.get('FeO', 0) > 0):
-            # Diopside - Ca(Mg,Fe)Si2O6
-            mg_fe = cations.get('MgO', 0) + cations.get('FeO', 0)
-            di_mol = min(cations['CaO'], mg_fe)
+        # 6. Orthoclase
+        k2o = self._g(m,'K2O')
+        if k2o > 0 and self._g(m,'Al2O3') >= k2o and self._g(m,'SiO2') >= k2o*3:
+            mins['Orthoclase'] = k2o
+            self._sub(m,'Al2O3', k2o)
+            self._sub(m,'SiO2', k2o*3)
+            m['K2O'] = 0
 
-            if di_mol > 0:
-                si_needed = di_mol * 2
-                if cations.get('SiO2', 0) >= si_needed:
-                    minerals['Diopside'] = di_mol
-                    cations['CaO'] -= di_mol
+        # 7. Albite
+        na2o = self._g(m,'Na2O')
+        if na2o > 0 and self._g(m,'Al2O3') >= na2o and self._g(m,'SiO2') >= na2o*3:
+            mins['Albite'] = na2o
+            self._sub(m,'Al2O3', na2o)
+            self._sub(m,'SiO2', na2o*3)
+            m['Na2O'] = 0
 
-                    # Consume Mg and Fe in proportion
-                    mg_used = min(cations.get('MgO', 0), di_mol)
-                    cations['MgO'] -= mg_used
-                    fe_used = min(cations.get('FeO', 0), di_mol - mg_used)
-                    cations['FeO'] -= fe_used
+        # 8. Anorthite
+        al = self._g(m,'Al2O3')
+        cao = self._g(m,'CaO')
+        if al > 0 and cao >= al and self._g(m,'SiO2') >= al*2:
+            mins['Anorthite'] = al
+            self._sub(m,'CaO', al)
+            self._sub(m,'SiO2', al*2)
+            m['Al2O3'] = 0
 
-                    cations['SiO2'] -= si_needed
+        # 9. Corundum (excess Al)
+        al = self._g(m,'Al2O3')
+        if al > 0:
+            mins['Corundum'] = al
+            m['Al2O3'] = 0
 
-        # 9. Hypersthene
-        if cations.get('MgO', 0) > 0 or cations.get('FeO', 0) > 0:
-            hy_mol = cations.get('MgO', 0) + cations.get('FeO', 0)
-            if hy_mol > 0 and cations.get('SiO2', 0) >= hy_mol:
-                minerals['Hypersthene'] = hy_mol
-                cations['SiO2'] -= hy_mol
-                cations['MgO'] = 0
-                cations['FeO'] = 0
+        # 10. Diopside
+        cao = self._g(m,'CaO')
+        if cao > 0:
+            mg = self._g(m,'MgO')
+            fe = self._g(m,'FeO')
+            mg_fe = mg + fe
+            di = min(cao, mg_fe, self._g(m,'SiO2')/2)
+            if di > 0:
+                mins['Diopside'] = di
+                self._sub(m,'CaO', di)
+                self._sub(m,'SiO2', di*2)
+                mg_used = min(mg, di)
+                self._sub(m,'MgO', mg_used)
+                self._sub(m,'FeO', di - mg_used)
 
-        # 10. Quartz (remaining silica)
-        if cations.get('SiO2', 0) > 0:
-            minerals['Quartz'] = cations['SiO2']
+        # Remaining CaO -> Wollastonite (simplified)
+        if self._g(m,'CaO') > 0 and self._g(m,'SiO2') >= self._g(m,'CaO'):
+            wo = self._g(m,'CaO')
+            mins['Wollastonite'] = mins.get('Wollastonite', 0) + wo
+            self._sub(m,'SiO2', wo)
+            m['CaO'] = 0
 
-        return minerals
+        # 11. Hypersthene
+        hy = self._g(m,'MgO') + self._g(m,'FeO')
+        if hy > 0 and self._g(m,'SiO2') >= hy:
+            mins['Hypersthene'] = hy
+            self._sub(m,'SiO2', hy)
+            m['MgO'] = 0
+            m['FeO'] = 0
 
-    def calculate_niggli_numbers(self, cations: Dict[str, float]) -> Dict[str, float]:
-        """Calculate Niggli numbers for petrogenetic interpretation"""
+        # 12/13. Silica saturation
+        sio2 = m.get('SiO2', 0)
+        if sio2 < -1e-6:  # Undersaturated - convert Hy -> Ol
+            deficit = -sio2
+            hy_avail = mins.get('Hypersthene', 0)
+            ol_needed = min(deficit, hy_avail/2)
+            if ol_needed > 0:
+                mins['Olivine'] = ol_needed
+                mins['Hypersthene'] = max(0, hy_avail - ol_needed*2)
+                m['SiO2'] = max(0, sio2 + ol_needed)
 
-        total = sum(cations.values())
+            # Still undersaturated -> Nepheline from Albite
+            if m.get('SiO2', 0) < -1e-6 and 'Albite' in mins:
+                deficit = -m.get('SiO2', 0)
+                ne_mol = min(deficit/2, mins['Albite'])
+                mins['Nepheline'] = mins.get('Nepheline', 0) + ne_mol
+                mins['Albite'] = max(0, mins.get('Albite', 0) - ne_mol)
+                m['SiO2'] = max(0, m.get('SiO2', 0) + ne_mol*2)
 
-        niggli = {
-            'si': cations.get('SiO2', 0) * 1000 / total if total > 0 else 0,
-            'al': cations.get('Al2O3', 0) * 1000 / total if total > 0 else 0,
-            'fm': (cations.get('FeO', 0) + cations.get('MgO', 0) +
-                   cations.get('MnO', 0)) * 1000 / total if total > 0 else 0,
-            'c': cations.get('CaO', 0) * 1000 / total if total > 0 else 0,
-            'alk': (cations.get('Na2O', 0) + cations.get('K2O', 0)) * 1000 / total if total > 0 else 0,
-            'ti': cations.get('TiO2', 0) * 1000 / total if total > 0 else 0,
-            'p': cations.get('P2O5', 0) * 1000 / total if total > 0 else 0,
-        }
+            # Leucite from Orthoclase
+            if m.get('SiO2', 0) < -1e-6 and 'Orthoclase' in mins:
+                deficit = -m.get('SiO2', 0)
+                lc_mol = min(deficit/2, mins['Orthoclase'])
+                mins['Leucite'] = mins.get('Leucite', 0) + lc_mol
+                mins['Orthoclase'] = max(0, mins.get('Orthoclase', 0) - lc_mol)
+                m['SiO2'] = max(0, m.get('SiO2', 0) + lc_mol*2)
 
-        # Calculate mg number
-        fe_total = cations.get('FeO', 0) + cations.get('Fe2O3', 0) * 2
-        mg_total = cations.get('MgO', 0)
-        niggli['mg'] = mg_total / (mg_total + fe_total) if (mg_total + fe_total) > 0 else 0
+            m['SiO2'] = max(0, m.get('SiO2', 0))
 
-        # Calculate k number (K/Na+K ratio)
-        k_total = cations.get('K2O', 0)
-        na_total = cations.get('Na2O', 0)
-        niggli['k'] = k_total / (k_total + na_total) if (k_total + na_total) > 0 else 0
+        elif sio2 > 1e-6:
+            mins['Quartz'] = sio2
+            m['SiO2'] = 0
 
-        return niggli
+        return {k: v for k, v in mins.items() if v > 1e-9}
 
 
-class MesonormEngine(NormEngine):
-    """Mesonorm for amphibolite facies metamorphic rocks"""
+# ============================================================================
+# HUTCHISON ENGINE
+# ============================================================================
 
-    def calculate(self, oxides: Dict[str, float],
-                  granite_version: bool = False) -> Dict[str, float]:
-        """
-        Mesonorm calculation (Winkler 1979, Parslow 1969)
-        For amphibolite facies metamorphic rocks
-        Granite version includes biotite and muscovite
-        """
+class HutchisonEngine(NormEngine):
+    def calculate(self, oxides: Dict[str, float], include_biotite: bool = False, **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        mins = {}
 
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
+        # Accessory minerals (same as CIPW)
+        for k_oxide, m_key, factor in [('P2O5','CaO',10/3), ('TiO2','FeO',1)]:
+            val = self._g(m, k_oxide)
+            if val > 0:
+                dep = self._g(m, m_key)
+                used = min(val, dep) if m_key else val
+                mins['Apatite' if k_oxide == 'P2O5' else 'Ilmenite'] = used
+                self._sub(m, k_oxide, used)
+                if m_key:
+                    self._sub(m, m_key, used)
 
-        # ====================================================================
-        # STAGE 1: Accessory minerals
-        # ====================================================================
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mins['Magnetite'] = fe3
+            self._sub(m,'FeO', fe3)
+            m['Fe2O3'] = 0
 
-        # Apatite
-        if mol.get('P2O5', 0) > 0:
-            ap_mol = mol['P2O5']
-            minerals['Apatite'] = ap_mol * 3.333
-            mol['CaO'] = mol.get('CaO', 0) - ap_mol * 3.333
+        # Li minerals
+        li = self._g(m,'Li2O')
+        if li > 0 and self._g(m,'Al2O3') >= li and self._g(m,'SiO2') >= li*2:
+            mins['Spodumene'] = li
+            self._sub(m,'Al2O3', li)
+            self._sub(m,'SiO2', li*2)
+            m['Li2O'] = 0
 
-        # Ilmenite or Titanite (depending on Ca availability)
-        if mol.get('TiO2', 0) > 0:
-            if mol.get('CaO', 0) > mol['TiO2'] and granite_version:
-                # Titanite (sphene) in granites
-                ti_mol = mol['TiO2']
-                minerals['Titanite'] = ti_mol
-                mol['CaO'] -= ti_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - ti_mol
-                mol['TiO2'] = 0
-            else:
-                # Ilmenite
-                il_mol = min(mol['TiO2'], mol.get('FeO', 0))
-                minerals['Ilmenite'] = il_mol
-                mol['TiO2'] -= il_mol
-                mol['FeO'] = mol.get('FeO', 0) - il_mol
+        # Micas if include_biotite
+        if include_biotite:
+            # Muscovite first
+            k = self._g(m,'K2O')
+            al = self._g(m,'Al2O3')
+            si = self._g(m,'SiO2')
+            if k > 0 and al >= k*2 and si >= k*3:
+                mu = k * 0.5  # Split K between muscovite and orthoclase
+                mins['Muscovite'] = mu
+                self._sub(m,'K2O', mu)
+                self._sub(m,'Al2O3', mu*2)
+                self._sub(m,'SiO2', mu*3)
 
-        # Magnetite
-        if mol.get('Fe2O3', 0) > 0:
-            mt_mol = mol['Fe2O3']
-            minerals['Magnetite'] = mt_mol
-            mol['FeO'] = mol.get('FeO', 0) - mt_mol
+            # Biotite
+            k = self._g(m,'K2O')
+            mg = self._g(m,'MgO')
+            fe = self._g(m,'FeO')
+            al = self._g(m,'Al2O3')
+            si = self._g(m,'SiO2')
+            mg_fe = mg + fe
+            if k > 0 and mg_fe > 0 and al > 0 and si > 0:
+                bi = min(k, mg_fe/3, al, si/3)
+                if bi > 0:
+                    mins['Biotite'] = bi
+                    self._sub(m,'K2O', bi)
+                    mg_used = min(mg, bi*1.5)
+                    self._sub(m,'MgO', mg_used)
+                    self._sub(m,'FeO', bi*3 - mg_used)
+                    self._sub(m,'Al2O3', bi)
+                    self._sub(m,'SiO2', bi*3)
 
-        # ====================================================================
-        # STAGE 2: Micas (important in mesonorm)
-        # ====================================================================
+        # Feldspars
+        k = self._g(m,'K2O')
+        if k > 0 and self._g(m,'Al2O3') >= k and self._g(m,'SiO2') >= k*3:
+            mins['Orthoclase'] = k
+            self._sub(m,'Al2O3', k)
+            self._sub(m,'SiO2', k*3)
+            m['K2O'] = 0
 
-        if granite_version:
-            # Granite mesonorm (Parslow 1969) - prioritize micas
+        na = self._g(m,'Na2O')
+        if na > 0 and self._g(m,'Al2O3') >= na and self._g(m,'SiO2') >= na*3:
+            mins['Albite'] = na
+            self._sub(m,'Al2O3', na)
+            self._sub(m,'SiO2', na*3)
+            m['Na2O'] = 0
 
-            # Muscovite - KAl2(AlSi3O10)(OH)2
-            if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O'] * 2:
-                mu_mol = mol['K2O']
-                minerals['Muscovite'] = mu_mol
-                mol['K2O'] = 0
-                mol['Al2O3'] -= mu_mol * 2
-                mol['SiO2'] = mol.get('SiO2', 0) - mu_mol * 3
+        al = self._g(m,'Al2O3')
+        ca = self._g(m,'CaO')
+        if al > 0 and ca >= al and self._g(m,'SiO2') >= al*2:
+            mins['Anorthite'] = al
+            self._sub(m,'CaO', al)
+            self._sub(m,'SiO2', al*2)
+            m['Al2O3'] = 0
 
-            # Biotite - K(Mg,Fe)3AlSi3O10(OH)2
-            if mol.get('K2O', 0) > 0:
-                mg_fe_avail = mol.get('MgO', 0) + mol.get('FeO', 0)
-                bi_mol = min(mol['K2O'], mg_fe_avail / 3, mol.get('Al2O3', 0))
-
-                if bi_mol > 0:
-                    minerals['Biotite'] = bi_mol
-                    mol['K2O'] -= bi_mol
-
-                    # Consume Mg and Fe
-                    mg_used = min(mol.get('MgO', 0), bi_mol * 1.5)
-                    mol['MgO'] -= mg_used
-                    fe_used = min(mol.get('FeO', 0), bi_mol * 3 - mg_used)
-                    mol['FeO'] -= fe_used
-
-                    mol['Al2O3'] -= bi_mol
-                    mol['SiO2'] = mol.get('SiO2', 0) - bi_mol * 3
-
-        # ====================================================================
-        # STAGE 3: Feldspars (with plagioclase solid solution)
-        # ====================================================================
-
-        # Orthoclase/Microcline
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O']:
-            or_mol = mol['K2O']
-            if granite_version:
-                minerals['Microcline'] = or_mol
-            else:
-                minerals['Orthoclase'] = or_mol
-            mol['Al2O3'] -= or_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - or_mol * 3
-            mol['K2O'] = 0
-
-        # Plagioclase series (mesonorm uses intermediate compositions)
-        if mol.get('Na2O', 0) > 0 or mol.get('CaO', 0) > 0:
-            na_mol = mol.get('Na2O', 0)
-            ca_mol = mol.get('CaO', 0)
-
-            # Calculate plagioclase composition
-            if na_mol + ca_mol > 0:
-                an_frac = ca_mol / (na_mol + ca_mol)
-
-                # Assign to appropriate plagioclase based on An content
-                if an_frac < 0.1:
-                    plagioclase = 'Albite'
-                elif an_frac < 0.3:
-                    plagioclase = 'Oligoclase'
-                elif an_frac < 0.5:
-                    plagioclase = 'Andesine'
-                elif an_frac < 0.7:
-                    plagioclase = 'Labradorite'
-                elif an_frac < 0.9:
-                    plagioclase = 'Bytownite'
-                else:
-                    plagioclase = 'Anorthite'
-
-                # Allocate based on stoichiometry
-                total_plag = na_mol + ca_mol
-                al_needed = na_mol + ca_mol * 2
-                si_needed = na_mol * 3 + ca_mol * 2
-
-                if mol.get('Al2O3', 0) >= al_needed and mol.get('SiO2', 0) >= si_needed:
-                    minerals[plagioclase] = total_plag
-                    mol['Al2O3'] -= al_needed
-                    mol['SiO2'] -= si_needed
-                    mol['Na2O'] = 0
-                    mol['CaO'] = 0
-
-        # ====================================================================
-        # STAGE 4: Corundum/Andalusite/Sillimanite
-        # ====================================================================
-
-        if mol.get('Al2O3', 0) > 0:
-            # In mesonorm, excess Al goes to Al2SiO5 polymorphs
-            if mol.get('SiO2', 0) >= mol['Al2O3']:
-                minerals['Andalusite'] = mol['Al2O3']
-                mol['SiO2'] -= mol['Al2O3']
-                mol['Al2O3'] = 0
-            else:
-                minerals['Corundum'] = mol['Al2O3']
-                mol['Al2O3'] = 0
-
-        # ====================================================================
-        # STAGE 5: Amphiboles (important in mesonorm)
-        # ====================================================================
-
-        if mol.get('CaO', 0) > 0 and (mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0):
-            # Form amphibole (simplified as hornblende)
-            mg_fe = mol.get('MgO', 0) + mol.get('FeO', 0)
-            ca_avail = mol['CaO']
-
-            # Hornblende approx: Ca2(Mg,Fe)4AlSi7O22(OH)2
-            hb_mol = min(ca_avail / 2, mg_fe / 4, mol.get('SiO2', 0) / 7)
-
-            if hb_mol > 0:
-                minerals['Hornblende'] = hb_mol
-                mol['CaO'] -= hb_mol * 2
-
-                mg_used = min(mol.get('MgO', 0), hb_mol * 2)
-                mol['MgO'] -= mg_used
-                fe_used = min(mol.get('FeO', 0), hb_mol * 4 - mg_used)
-                mol['FeO'] -= fe_used
-
-                mol['SiO2'] -= hb_mol * 7
-
-        # ====================================================================
-        # STAGE 6: Pyroxenes (if still remaining)
-        # ====================================================================
+        if self._g(m,'Al2O3') > 0:
+            mins['Corundum'] = m['Al2O3']
+            m['Al2O3'] = 0
 
         # Diopside
-        if mol.get('CaO', 0) > 0 and (mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0):
-            di_mol = mol['CaO']
-            minerals['Diopside'] = di_mol
-            mol['CaO'] = 0
-            mol['SiO2'] = mol.get('SiO2', 0) - di_mol * 2
-
-            mg_used = min(mol.get('MgO', 0), di_mol)
-            mol['MgO'] -= mg_used
-            fe_used = min(mol.get('FeO', 0), di_mol - mg_used)
-            mol['FeO'] -= fe_used
+        ca = self._g(m,'CaO')
+        if ca > 0:
+            mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+            di = min(ca, mg+fe, self._g(m,'SiO2')/2)
+            if di > 0:
+                mins['Diopside'] = di
+                self._sub(m,'CaO', di)
+                self._sub(m,'SiO2', di*2)
+                mg_u = min(mg, di)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', di-mg_u)
 
         # Hypersthene
-        if mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0:
-            hy_mol = mol.get('MgO', 0) + mol.get('FeO', 0)
-            if hy_mol > 0 and mol.get('SiO2', 0) >= hy_mol:
-                minerals['Hypersthene'] = hy_mol
-                mol['SiO2'] -= hy_mol
-                mol['MgO'] = 0
-                mol['FeO'] = 0
+        hy = self._g(m,'MgO') + self._g(m,'FeO')
+        if hy > 0 and self._g(m,'SiO2') >= hy:
+            mins['Hypersthene'] = hy
+            self._sub(m,'SiO2', hy)
+            m['MgO'] = 0; m['FeO'] = 0
 
-        # Quartz
-        if mol.get('SiO2', 0) > 0:
-            minerals['Quartz'] = mol['SiO2']
+        # Silica saturation (same logic as CIPW)
+        sio2 = m.get('SiO2', 0)
+        if sio2 < -1e-6:
+            deficit = -sio2
+            hy_a = mins.get('Hypersthene', 0)
+            ol = min(deficit, hy_a/2)
+            if ol > 0:
+                mins['Olivine'] = ol
+                mins['Hypersthene'] = max(0, hy_a - ol*2)
+                m['SiO2'] = max(0, sio2 + ol)
+            m['SiO2'] = max(0, m.get('SiO2', 0))
+            if self._g(m,'SiO2') < 1e-6 and 'Albite' in mins:
+                ne = min(self._g(m,'SiO2')*0.5, mins['Albite'])
+                mins['Nepheline'] = mins.get('Nepheline', 0) + ne
+                mins['Albite'] = max(0, mins['Albite'] - ne)
+        elif sio2 > 1e-6:
+            mins['Quartz'] = sio2
 
-        return minerals
-
-
-class EpinormEngine(NormEngine):
-    """Epinorm for greenschist facies metamorphic rocks"""
-
-    def calculate(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """
-        Epinorm calculation (Barth 1959)
-        For greenschist facies metamorphic rocks
-        Includes clay minerals, zeolites, low-T phases
-        """
-
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
-
-        # ====================================================================
-        # STAGE 1: Accessory minerals
-        # ====================================================================
-
-        # Apatite
-        if mol.get('P2O5', 0) > 0:
-            ap_mol = mol['P2O5']
-            minerals['Apatite'] = ap_mol * 3.333
-            mol['CaO'] = mol.get('CaO', 0) - ap_mol * 3.333
-
-        # Carbonates (important in epinorm)
-        if mol.get('CO2', 0) > 0:
-            # Calcite
-            if mol.get('CaO', 0) > 0:
-                cc_mol = min(mol['CO2'], mol['CaO'])
-                minerals['Calcite'] = cc_mol
-                mol['CaO'] -= cc_mol
-                mol['CO2'] -= cc_mol
-
-            # Dolomite
-            if mol.get('CO2', 0) > 0 and mol.get('MgO', 0) > 0:
-                dol_mol = min(mol['CO2'] / 2, mol['MgO'])
-                minerals['Dolomite'] = dol_mol
-                mol['MgO'] -= dol_mol
-                mol['CO2'] -= dol_mol * 2
-
-            # Siderite
-            if mol.get('CO2', 0) > 0 and mol.get('FeO', 0) > 0:
-                sd_mol = min(mol['CO2'], mol['FeO'])
-                minerals['Siderite'] = sd_mol
-                mol['FeO'] -= sd_mol
-                mol['CO2'] -= sd_mol
-
-        # Oxides (low-T polymorphs)
-        if mol.get('TiO2', 0) > 0:
-            # Anatase or rutile depending on conditions
-            ti_mol = mol['TiO2']
-            minerals['Anatase'] = ti_mol  # Low-T form
-            mol['TiO2'] = 0
-
-        # Magnetite/Hematite
-        if mol.get('Fe2O3', 0) > 0:
-            minerals['Hematite'] = mol['Fe2O3']  # More common in epinorm
-            mol['Fe2O3'] = 0
-
-        # ====================================================================
-        # STAGE 2: Clay minerals (characteristic of epinorm)
-        # ====================================================================
-
-        # Kaolinite - Al2Si2O5(OH)4
-        if mol.get('Al2O3', 0) > 0 and mol.get('SiO2', 0) >= mol['Al2O3']:
-            kaol_mol = mol['Al2O3']
-            minerals['Kaolinite'] = kaol_mol
-            mol['Al2O3'] = 0
-            mol['SiO2'] -= kaol_mol
-
-        # Chlorite - (Mg,Fe)5Al(AlSi3O10)(OH)8
-        if (mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0) and mol.get('Al2O3', 0) > 0:
-            mg_fe = mol.get('MgO', 0) + mol.get('FeO', 0)
-            chl_mol = min(mg_fe / 5, mol['Al2O3'])
-
-            if chl_mol > 0:
-                minerals['Chlorite'] = chl_mol
-
-                # Consume Mg and Fe
-                mg_used = min(mol.get('MgO', 0), chl_mol * 2.5)
-                mol['MgO'] -= mg_used
-                fe_used = min(mol.get('FeO', 0), chl_mol * 5 - mg_used)
-                mol['FeO'] -= fe_used
-
-                mol['Al2O3'] -= chl_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - chl_mol * 3
-
-        # Talc - Mg3Si4O10(OH)2
-        if mol.get('MgO', 0) > 0 and mol.get('SiO2', 0) >= mol['MgO'] * 4/3:
-            talc_mol = mol['MgO'] / 3
-            minerals['Talc'] = talc_mol
-            mol['MgO'] = 0
-            mol['SiO2'] -= talc_mol * 4
-
-        # Serpentine - Mg3Si2O5(OH)4
-        if mol.get('MgO', 0) > 0 and mol.get('SiO2', 0) >= mol['MgO'] * 2/3:
-            srp_mol = mol['MgO'] / 3
-            minerals['Serpentine'] = srp_mol
-            mol['MgO'] = 0
-            mol['SiO2'] -= srp_mol * 2
-
-        # ====================================================================
-        # STAGE 3: White micas
-        # ====================================================================
-
-        # Muscovite/Illite
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O'] * 2:
-            mu_mol = mol['K2O']
-            minerals['Muscovite'] = mu_mol
-            mol['K2O'] = 0
-            mol['Al2O3'] -= mu_mol * 2
-            mol['SiO2'] = mol.get('SiO2', 0) - mu_mol * 3
-
-        # ====================================================================
-        # STAGE 4: Zeolites (simplified)
-        # ====================================================================
-
-        # If still have Na, Ca, Al, form simplified zeolite
-        if (mol.get('Na2O', 0) > 0 or mol.get('CaO', 0) > 0) and mol.get('Al2O3', 0) > 0:
-            # Simplified laumontite-like phase
-            zeo_mol = mol.get('Al2O3', 0)
-            minerals['Laumontite'] = zeo_mol
-            mol['Al2O3'] = 0
-            # Would consume Na, Ca, Si appropriately
-
-        # ====================================================================
-        # STAGE 5: Quartz (remaining silica)
-        # ====================================================================
-
-        if mol.get('SiO2', 0) > 0:
-            minerals['Quartz'] = mol['SiO2']
-
-        return minerals
+        return {k: v for k, v in mins.items() if v > 1e-9}
 
 
-class RittmannEngine(NormEngine):
-    """Rittmann Norm (1973) for volcanic rocks"""
+# ============================================================================
+# NIGGLI ENGINE
+# ============================================================================
 
-    def calculate(self, oxides: Dict[str, float],
-                  volcanic_facies: bool = True) -> Dict[str, float]:
-        """
-        Rittmann Norm calculation
-        Specialized for volcanic rocks with:
-        - High-T polymorphs (sanidine, tridymite, etc.)
-        - Volcanic pyroxenes (pigeonite)
-        - Alkaline minerals (aegirine, sodalite group)
-        """
-
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
-
-        # ====================================================================
-        # STAGE 1: Accessory minerals (with volcanic variants)
-        # ====================================================================
+class NiggliEngine(NormEngine):
+    def calculate_catanorm(self, oxides: Dict[str, float], **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)  # Use oxide mol props (keys are SiO2, Al2O3 etc.)
+        mins = {}
 
         # Apatite
-        if mol.get('P2O5', 0) > 0:
-            ap_mol = mol['P2O5']
-            minerals['Apatite'] = ap_mol * 3.333
-            mol['CaO'] = mol.get('CaO', 0) - ap_mol * 3.333
+        p = self._g(m,'P2O5')
+        if p > 0:
+            mins['Apatite'] = p * 10/3
+            self._sub(m,'CaO', p * 10/3)
 
-        # Perovskite - for high-Ti alkaline rocks
-        if mol.get('TiO2', 0) > 0 and mol.get('CaO', 0) > mol['TiO2']:
-            pv_mol = mol['TiO2']
-            minerals['Perovskite'] = pv_mol
-            mol['CaO'] -= pv_mol
-            mol['TiO2'] = 0
-        elif mol.get('TiO2', 0) > 0:
-            # Ilmenite
-            il_mol = min(mol['TiO2'], mol.get('FeO', 0))
-            minerals['Ilmenite'] = il_mol
-            mol['TiO2'] -= il_mol
-            mol['FeO'] = mol.get('FeO', 0) - il_mol
+        # Ilmenite
+        ti = self._g(m,'TiO2')
+        fe = self._g(m,'FeO')
+        if ti > 0 and fe > 0:
+            il = min(ti, fe)
+            mins['Ilmenite'] = il
+            self._sub(m,'TiO2', il)
+            self._sub(m,'FeO', il)
+
+        if self._g(m,'TiO2') > 0:
+            mins['Rutile'] = m['TiO2']
+            m['TiO2'] = 0
 
         # Magnetite
-        if mol.get('Fe2O3', 0) > 0:
-            mt_mol = mol['Fe2O3']
-            minerals['Magnetite'] = mt_mol
-            mol['FeO'] = mol.get('FeO', 0) - mt_mol
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mins['Magnetite'] = fe3
+            self._sub(m,'FeO', fe3)
+            m['Fe2O3'] = 0
 
-        # ====================================================================
-        # STAGE 2: Alkaline pyroxenes (for peralkaline rocks)
-        # ====================================================================
+        # Orthoclase
+        k = self._g(m,'K2O')
+        if k > 0 and self._g(m,'Al2O3') >= k and self._g(m,'SiO2') >= k*3:
+            mins['Orthoclase'] = k
+            self._sub(m,'Al2O3', k)
+            self._sub(m,'SiO2', k*3)
+            m['K2O'] = 0
 
-        # Check for peralkaline condition (Na+K > Al)
-        na_k = mol.get('Na2O', 0) + mol.get('K2O', 0)
-        al = mol.get('Al2O3', 0)
-
-        if na_k > al:
-            # Excess alkalis - form aegirine
-            excess_alk = na_k - al
-
-            # Aegirine - NaFeSi2O6
-            if mol.get('Fe2O3', 0) > 0:
-                ae_mol = min(excess_alk, mol['Fe2O3'])
-                minerals['Aegirine'] = ae_mol
-                mol['Na2O'] -= ae_mol
-                mol['Fe2O3'] -= ae_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - ae_mol * 2
-
-        # ====================================================================
-        # STAGE 3: Feldspars (with high-T polymorphs)
-        # ====================================================================
-
-        # Sanidine (high-T orthoclase)
-        if mol.get('K2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['K2O']:
-            sa_mol = mol['K2O']
-            minerals['Sanidine'] = sa_mol
-            mol['Al2O3'] -= sa_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - sa_mol * 3
-            mol['K2O'] = 0
-
-        # Albite (may be high-T)
-        if mol.get('Na2O', 0) > 0 and mol.get('Al2O3', 0) >= mol['Na2O']:
-            ab_mol = mol['Na2O']
-            minerals['Albite'] = ab_mol
-            mol['Al2O3'] -= ab_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - ab_mol * 3
-            mol['Na2O'] = 0
+        # Albite
+        na = self._g(m,'Na2O')
+        if na > 0 and self._g(m,'Al2O3') >= na and self._g(m,'SiO2') >= na*3:
+            mins['Albite'] = na
+            self._sub(m,'Al2O3', na)
+            self._sub(m,'SiO2', na*3)
+            m['Na2O'] = 0
 
         # Anorthite
-        if mol.get('Al2O3', 0) > 0 and mol.get('CaO', 0) >= mol['Al2O3']:
-            an_mol = mol['Al2O3']
-            minerals['Anorthite'] = an_mol
-            mol['Al2O3'] = 0
-            mol['CaO'] -= an_mol
-            mol['SiO2'] = mol.get('SiO2', 0) - an_mol * 2
+        al = self._g(m,'Al2O3')
+        ca = self._g(m,'CaO')
+        if al > 0 and ca >= al and self._g(m,'SiO2') >= al*2:
+            mins['Anorthite'] = al
+            self._sub(m,'CaO', al)
+            self._sub(m,'SiO2', al*2)
+            m['Al2O3'] = 0
 
-        # ====================================================================
-        # STAGE 4: Feldspathoids (important in volcanic rocks)
-        # ====================================================================
-
-        # If still have alkalis but no Al, form feldspathoids
-        if mol.get('Na2O', 0) > 0 and mol.get('Al2O3', 0) == 0:
-            # Nepheline - NaAlSiO4 (but no Al left - this is problematic in nature)
-            # In Rittmann norm, this indicates peralkaline condition
-            pass
-
-        # ====================================================================
-        # STAGE 5: Pyroxenes (with volcanic variants)
-        # ====================================================================
+        if self._g(m,'Al2O3') > 0:
+            mins['Corundum'] = m['Al2O3']
+            m['Al2O3'] = 0
 
         # Diopside
-        if mol.get('CaO', 0) > 0 and (mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0):
-            di_mol = mol['CaO']
-            minerals['Diopside'] = di_mol
-            mol['CaO'] = 0
-            mol['SiO2'] = mol.get('SiO2', 0) - di_mol * 2
+        ca = self._g(m,'CaO')
+        if ca > 0:
+            mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+            di = min(ca, mg+fe, self._g(m,'SiO2')/2)
+            if di > 0:
+                mins['Diopside'] = di
+                self._sub(m,'CaO', di)
+                self._sub(m,'SiO2', di*2)
+                mg_u = min(mg, di)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', di-mg_u)
 
-            mg_used = min(mol.get('MgO', 0), di_mol)
-            mol['MgO'] -= mg_used
-            fe_used = min(mol.get('FeO', 0), di_mol - mg_used)
-            mol['FeO'] -= fe_used
+        # Hypersthene
+        hy = self._g(m,'MgO') + self._g(m,'FeO')
+        if hy > 0 and self._g(m,'SiO2') >= hy:
+            mins['Hypersthene'] = hy
+            self._sub(m,'SiO2', hy)
+            m['MgO'] = 0; m['FeO'] = 0
+        elif hy > 0:
+            ol = hy/2
+            mins['Olivine'] = ol
+            m['MgO'] = 0; m['FeO'] = 0
+
+        if self._g(m,'SiO2') > 1e-6:
+            mins['Quartz'] = m['SiO2']
+
+        return {k: v for k, v in mins.items() if v > 1e-9}
+
+    def calculate_niggli_numbers(self, oxides: Dict[str, float]) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        total = sum(m.values())
+        if total == 0:
+            return {}
+        s = lambda k: m.get(k, 0) * 1000 / total
+        fe_total = m.get('FeO', 0) + m.get('Fe2O3', 0) * 2
+        mg_total = m.get('MgO', 0)
+        k_total = m.get('K2O', 0)
+        na_total = m.get('Na2O', 0)
+        return {
+            'si':  s('SiO2'), 'al': s('Al2O3'),
+            'fm':  (m.get('FeO',0)+m.get('MgO',0)+m.get('MnO',0))*1000/total,
+            'c':   s('CaO'),  'alk': (m.get('Na2O',0)+m.get('K2O',0))*1000/total,
+            'ti':  s('TiO2'), 'p':  s('P2O5'),
+            'mg':  mg_total/(mg_total+fe_total) if (mg_total+fe_total) > 0 else 0,
+            'k':   k_total/(k_total+na_total) if (k_total+na_total) > 0 else 0,
+        }
+
+
+# ============================================================================
+# MESONORM ENGINE
+# ============================================================================
+
+class MesonormEngine(NormEngine):
+    def calculate(self, oxides: Dict[str, float], granite_version: bool = False, **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        mins = {}
+
+        # Accessory
+        p = self._g(m,'P2O5')
+        if p > 0:
+            mins['Apatite'] = p * 10/3
+            self._sub(m,'CaO', p*10/3)
+
+        ti = self._g(m,'TiO2')
+        if ti > 0:
+            if granite_version and self._g(m,'CaO') > ti and self._g(m,'SiO2') > ti:
+                mins['Titanite'] = ti
+                self._sub(m,'CaO', ti)
+                self._sub(m,'SiO2', ti)
+                m['TiO2'] = 0
+            elif self._g(m,'FeO') > 0:
+                il = min(ti, self._g(m,'FeO'))
+                mins['Ilmenite'] = il
+                self._sub(m,'TiO2', il)
+                self._sub(m,'FeO', il)
+
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mins['Magnetite'] = fe3
+            self._sub(m,'FeO', fe3)
+            m['Fe2O3'] = 0
+
+        # Micas (granite version first)
+        if granite_version:
+            k = self._g(m,'K2O')
+            al = self._g(m,'Al2O3')
+            si = self._g(m,'SiO2')
+            if k > 0 and al >= k*2 and si >= k*3:
+                mu = k * 0.6
+                mins['Muscovite'] = mu
+                self._sub(m,'K2O', mu)
+                self._sub(m,'Al2O3', mu*2)
+                self._sub(m,'SiO2', mu*3)
+
+            k = self._g(m,'K2O')
+            mg = self._g(m,'MgO'); fe = self._g(m,'FeO'); al = self._g(m,'Al2O3')
+            if k > 0 and (mg+fe) > 0 and al > 0:
+                bi = min(k, (mg+fe)/3, al, self._g(m,'SiO2')/3)
+                if bi > 0:
+                    mins['Biotite'] = bi
+                    self._sub(m,'K2O', bi)
+                    mg_u = min(mg, bi*1.5)
+                    self._sub(m,'MgO', mg_u)
+                    self._sub(m,'FeO', bi*3-mg_u)
+                    self._sub(m,'Al2O3', bi)
+                    self._sub(m,'SiO2', bi*3)
+
+        # K-feldspar
+        k = self._g(m,'K2O')
+        if k > 0 and self._g(m,'Al2O3') >= k and self._g(m,'SiO2') >= k*3:
+            label = 'Microcline' if granite_version else 'Orthoclase'
+            mins[label] = k
+            self._sub(m,'Al2O3', k)
+            self._sub(m,'SiO2', k*3)
+            m['K2O'] = 0
+
+        # Plagioclase (mesonorm uses intermediate compositions)
+        na = self._g(m,'Na2O'); ca = self._g(m,'CaO')
+        if na + ca > 0:
+            an_frac = ca / (na + ca) if (na + ca) > 0 else 0
+            plag_labels = [(0.10,'Albite'),(0.30,'Oligoclase'),(0.50,'Andesine'),
+                          (0.70,'Labradorite'),(0.90,'Bytownite'),(1.01,'Anorthite')]
+            plag = next(lbl for thr,lbl in plag_labels if an_frac <= thr)
+            al_needed = na + ca*2
+            si_needed = na*3 + ca*2
+            if self._g(m,'Al2O3') >= al_needed and self._g(m,'SiO2') >= si_needed:
+                mins[plag] = na + ca
+                self._sub(m,'Al2O3', al_needed)
+                self._sub(m,'SiO2', si_needed)
+                m['Na2O'] = 0; m['CaO'] = 0
+
+        # Excess Al -> Al2SiO5
+        al = self._g(m,'Al2O3')
+        if al > 0:
+            si_avail = self._g(m,'SiO2')
+            if si_avail >= al:
+                mins['Andalusite'] = al
+                self._sub(m,'SiO2', al)
+            else:
+                mins['Corundum'] = al
+            m['Al2O3'] = 0
+
+        # Amphibole
+        ca = self._g(m,'CaO')
+        mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+        if ca > 0 and (mg+fe) > 0:
+            si_avail = self._g(m,'SiO2')
+            hb = min(ca/2, (mg+fe)/4, si_avail/7)
+            if hb > 0:
+                mins['Hornblende'] = hb
+                self._sub(m,'CaO', hb*2)
+                mg_u = min(mg, hb*2)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', hb*4-mg_u)
+                self._sub(m,'SiO2', hb*7)
+
+        # Diopside
+        ca = self._g(m,'CaO')
+        if ca > 0 and (self._g(m,'MgO')+self._g(m,'FeO')) > 0:
+            mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+            di = min(ca, mg+fe, self._g(m,'SiO2')/2)
+            if di > 0:
+                mins['Diopside'] = di
+                self._sub(m,'CaO', di)
+                self._sub(m,'SiO2', di*2)
+                mg_u = min(mg, di)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', di-mg_u)
+
+        # Hypersthene
+        hy = self._g(m,'MgO') + self._g(m,'FeO')
+        si_avail = self._g(m,'SiO2')
+        if hy > 0 and si_avail >= hy:
+            mins['Hypersthene'] = hy
+            self._sub(m,'SiO2', hy)
+            m['MgO'] = 0; m['FeO'] = 0
+        elif hy > 0:
+            mins['Olivine'] = mins.get('Olivine', 0) + hy/2
+            m['MgO'] = 0; m['FeO'] = 0
+
+        if self._g(m,'SiO2') > 1e-6:
+            mins['Quartz'] = m['SiO2']
+
+        return {k: v for k, v in mins.items() if v > 1e-9}
+
+
+# ============================================================================
+# EPINORM ENGINE
+# ============================================================================
+
+class EpinormEngine(NormEngine):
+    def calculate(self, oxides: Dict[str, float], **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        mins = {}
+
+        # Apatite
+        p = self._g(m,'P2O5')
+        if p > 0:
+            mins['Apatite'] = p * 10/3
+            self._sub(m,'CaO', p*10/3)
+
+        # Carbonates
+        co2 = self._g(m,'CO2')
+        if co2 > 0:
+            ca = self._g(m,'CaO')
+            cc = min(co2, ca)
+            if cc > 0:
+                mins['Calcite'] = cc
+                self._sub(m,'CaO', cc)
+                self._sub(m,'CO2', cc)
+            mg = self._g(m,'MgO')
+            dol = min(self._g(m,'CO2')/2, mg)
+            if dol > 0:
+                mins['Dolomite'] = dol
+                self._sub(m,'MgO', dol)
+                self._sub(m,'CO2', dol*2)
+            fe = self._g(m,'FeO')
+            sd = min(self._g(m,'CO2'), fe)
+            if sd > 0:
+                mins['Siderite'] = sd
+                self._sub(m,'FeO', sd)
+                self._sub(m,'CO2', sd)
+
+        # TiO2 -> Anatase (low-T)
+        ti = self._g(m,'TiO2')
+        if ti > 0:
+            mins['Anatase'] = ti
+            m['TiO2'] = 0
+
+        # Fe2O3 -> Hematite
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mins['Hematite'] = fe3
+            m['Fe2O3'] = 0
+
+        # Muscovite
+        k = self._g(m,'K2O')
+        if k > 0 and self._g(m,'Al2O3') >= k*2 and self._g(m,'SiO2') >= k*3:
+            mins['Muscovite'] = k
+            self._sub(m,'Al2O3', k*2)
+            self._sub(m,'SiO2', k*3)
+            m['K2O'] = 0
+
+        # Kaolinite
+        al = self._g(m,'Al2O3')
+        if al > 0 and self._g(m,'SiO2') >= al:
+            mins['Kaolinite'] = al
+            self._sub(m,'SiO2', al)
+            m['Al2O3'] = 0
+
+        # Chlorite (consumes remaining MgO/FeO with any remaining Al)
+        al = self._g(m,'Al2O3')
+        mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+        if (mg+fe) > 0 and al > 0:
+            chl = min((mg+fe)/5, al, self._g(m,'SiO2')/3)
+            if chl > 0:
+                mins['Chlorite'] = chl
+                mg_u = min(mg, chl*2.5)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', chl*5-mg_u)
+                self._sub(m,'Al2O3', chl)
+                self._sub(m,'SiO2', chl*3)
+
+        # Remaining Mg -> Talc (consume before Serpentine to avoid double)
+        mg = self._g(m,'MgO')
+        si_avail = self._g(m,'SiO2')
+        if mg > 0 and si_avail >= mg*4/3:
+            tc = mg/3
+            mins['Talc'] = tc
+            self._sub(m,'SiO2', tc*4)
+            m['MgO'] = 0
+        elif mg > 0 and si_avail >= mg*2/3:
+            srp = mg/3
+            mins['Serpentine'] = srp
+            self._sub(m,'SiO2', srp*2)
+            m['MgO'] = 0
+
+        # Epidote from remaining Ca
+        ca = self._g(m,'CaO'); fe = self._g(m,'FeO')
+        if ca > 0 and fe > 0 and self._g(m,'SiO2') >= ca*1.5:
+            ep = min(ca/2, fe)
+            mins['Epidote'] = ep
+            self._sub(m,'CaO', ep*2)
+            self._sub(m,'FeO', ep)
+            self._sub(m,'SiO2', ep*3)
+
+        # Calcite from remaining CaO + CO2
+        ca = self._g(m,'CaO')
+        if ca > 0:
+            mins['Calcite'] = mins.get('Calcite', 0) + ca
+            m['CaO'] = 0
+
+        if self._g(m,'SiO2') > 1e-6:
+            mins['Quartz'] = m['SiO2']
+
+        return {k: v for k, v in mins.items() if v > 1e-9}
+
+
+# ============================================================================
+# RITTMANN ENGINE
+# ============================================================================
+
+class RittmannEngine(NormEngine):
+    def calculate(self, oxides: Dict[str, float], volcanic_facies: bool = True, **kw) -> Dict[str, float]:
+        m = self.oxides_to_mol(oxides)
+        mins = {}
+
+        # Apatite
+        p = self._g(m,'P2O5')
+        if p > 0:
+            mins['Apatite'] = p * 10/3
+            self._sub(m,'CaO', p*10/3)
+
+        # Perovskite for high-Ti alkaline, else Ilmenite
+        ti = self._g(m,'TiO2')
+        ca = self._g(m,'CaO')
+        if ti > 0 and ca > ti:
+            mins['Perovskite'] = ti
+            self._sub(m,'CaO', ti)
+            m['TiO2'] = 0
+        elif ti > 0 and self._g(m,'FeO') > 0:
+            il = min(ti, self._g(m,'FeO'))
+            mins['Ilmenite'] = il
+            self._sub(m,'TiO2', il)
+            self._sub(m,'FeO', il)
+
+        fe3 = self._g(m,'Fe2O3')
+        if fe3 > 0:
+            mins['Magnetite'] = fe3
+            self._sub(m,'FeO', fe3)
+            m['Fe2O3'] = 0
+
+        # Aegirine (peralkaline)
+        na = self._g(m,'Na2O'); k = self._g(m,'K2O'); al = self._g(m,'Al2O3')
+        excess_alk = (na + k) - al
+        if excess_alk > 0 and self._g(m,'FeO') > 0 and self._g(m,'SiO2') >= excess_alk*2:
+            ae = min(excess_alk, self._g(m,'FeO'))
+            mins['Aegirine'] = ae
+            self._sub(m,'Na2O', ae)
+            self._sub(m,'FeO', ae)
+            self._sub(m,'SiO2', ae*2)
+
+        # Feldspars (Sanidine for volcanic)
+        k = self._g(m,'K2O')
+        if k > 0 and self._g(m,'Al2O3') >= k and self._g(m,'SiO2') >= k*3:
+            label = 'Sanidine' if volcanic_facies else 'Orthoclase'
+            mins[label] = k
+            self._sub(m,'Al2O3', k)
+            self._sub(m,'SiO2', k*3)
+            m['K2O'] = 0
+
+        na = self._g(m,'Na2O')
+        if na > 0 and self._g(m,'Al2O3') >= na and self._g(m,'SiO2') >= na*3:
+            mins['Albite'] = na
+            self._sub(m,'Al2O3', na)
+            self._sub(m,'SiO2', na*3)
+            m['Na2O'] = 0
+
+        al = self._g(m,'Al2O3'); ca = self._g(m,'CaO')
+        if al > 0 and ca >= al and self._g(m,'SiO2') >= al*2:
+            mins['Anorthite'] = al
+            self._sub(m,'CaO', al)
+            self._sub(m,'SiO2', al*2)
+            m['Al2O3'] = 0
+
+        # Nepheline (undersaturated)
+        na = self._g(m,'Na2O')
+        al = self._g(m,'Al2O3')
+        if na > 0 and al > 0 and self._g(m,'SiO2') >= min(na,al):
+            ne = min(na, al)
+            mins['Nepheline'] = ne
+            self._sub(m,'Na2O', ne)
+            self._sub(m,'Al2O3', ne)
+            self._sub(m,'SiO2', ne)
+
+        # Diopside
+        ca = self._g(m,'CaO')
+        if ca > 0 and (self._g(m,'MgO')+self._g(m,'FeO')) > 0:
+            mg = self._g(m,'MgO'); fe = self._g(m,'FeO')
+            di = min(ca, mg+fe, self._g(m,'SiO2')/2)
+            if di > 0:
+                mins['Diopside'] = di
+                self._sub(m,'CaO', di)
+                self._sub(m,'SiO2', di*2)
+                mg_u = min(mg, di)
+                self._sub(m,'MgO', mg_u)
+                self._sub(m,'FeO', di-mg_u)
 
         # Pigeonite (volcanic low-Ca pyroxene)
-        if mol.get('MgO', 0) > 0 or mol.get('FeO', 0) > 0:
-            pg_mol = mol.get('MgO', 0) + mol.get('FeO', 0)
-            if pg_mol > 0:
-                minerals['Pigeonite'] = pg_mol
-                mol['SiO2'] = mol.get('SiO2', 0) - pg_mol
-                mol['MgO'] = 0
-                mol['FeO'] = 0
+        hy = self._g(m,'MgO') + self._g(m,'FeO')
+        if hy > 0 and self._g(m,'SiO2') >= hy:
+            label = 'Pigeonite' if volcanic_facies else 'Hypersthene'
+            mins[label] = hy
+            self._sub(m,'SiO2', hy)
+            m['MgO'] = 0; m['FeO'] = 0
 
-        # ====================================================================
-        # STAGE 6: Silica minerals (with high-T polymorphs)
-        # ====================================================================
+        sio2 = self._g(m,'SiO2')
+        if sio2 > 1e-6:
+            label = 'Tridymite' if volcanic_facies else 'Quartz'
+            mins[label] = sio2
 
-        if mol.get('SiO2', 0) > 0:
-            # Tridymite or cristobalite for volcanic rocks
-            if volcanic_facies:
-                minerals['Tridymite'] = mol['SiO2']
-            else:
-                minerals['Quartz'] = mol['SiO2']
+        return {k: v for k, v in mins.items() if v > 1e-9}
 
-        return minerals
 
+# ============================================================================
+# SINCLAS ENGINE
+# ============================================================================
 
 class SINCLASEngine(NormEngine):
-    """SINCLAS method (Verma et al. 2002) with optimized oxidation ratio"""
-
-    def calculate(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """
-        SINCLAS method with:
-        - Optimized Fe2O3/FeO ratio calculation
-        - Matrix algebra approach
-        - High precision (match input-output within 0.006%)
-        """
-
-        # Step 1: Optimize oxidation ratio
-        fe_ratio = self.optimize_fe_ratio(oxides)
-
-        # Step 2: Apply optimized Fe distribution
-        oxides = self.apply_fe_ratio(oxides, fe_ratio)
-
-        # Step 3: Calculate norm using matrix method
-        minerals = self.matrix_cipw(oxides)
-
-        return minerals
-
-    def optimize_fe_ratio(self, oxides: Dict[str, float]) -> float:
-        """
-        Optimize Fe2O3/FeO ratio using SINCLAS method
-        Based on 11,200 analyses
-        """
+    def calculate(self, oxides: Dict[str, float], **kw) -> Dict[str, float]:
+        oxides = dict(oxides)
         sio2 = oxides.get('SiO2', 0)
+        # Optimize Fe ratio
+        ratio = (0.2 if sio2 < 45 else 0.3 if sio2 < 52 else 0.4 if sio2 < 57
+                 else 0.5 if sio2 < 63 else 0.6 if sio2 < 69 else 0.7)
+        fe2o3 = oxides.get('Fe2O3', 0)
+        feo = oxides.get('FeO', 0)
+        total_fe_fe2o3 = fe2o3 + feo * 159.688 / 143.688
+        oxides['Fe2O3'] = total_fe_fe2o3 * ratio
+        oxides['FeO'] = (total_fe_fe2o3 - oxides['Fe2O3']) * 143.688 / 159.688
+        return CIPWEngine().calculate(oxides)
 
-        # SINCLAS oxidation ratio formula
-        if sio2 < 45:
-            return 0.2
-        elif sio2 < 52:
-            return 0.3
-        elif sio2 < 57:
-            return 0.4
-        elif sio2 < 63:
-            return 0.5
-        elif sio2 < 69:
-            return 0.6
+
+# ============================================================================
+# VOLUME % CALCULATOR
+# ============================================================================
+
+def calculate_vol_percent(mineral_wt: Dict[str, float]) -> tuple:
+    """Convert wt% to vol% using mineral densities.
+
+    Returns:
+        (vol_pct_dict, warnings_list)  — warnings is empty when all densities are known.
+    """
+    _DEFAULT_DENSITY = 2.70  # g/cm³ – crustal average fallback
+    vol = {}
+    warnings = []
+    for mineral, wt in mineral_wt.items():
+        info = MineralDatabase.MINERALS.get(mineral)
+        if info is None or info.density <= 0:
+            density = _DEFAULT_DENSITY
+            warnings.append(
+                f"⚠  {mineral}: density unknown, assumed {_DEFAULT_DENSITY} g/cm³ (Vol% approximate)"
+            )
         else:
-            return 0.7
+            density = info.density
+        vol[mineral] = wt / density
+    total_vol = sum(vol.values())
+    if total_vol > 0:
+        return {k: v / total_vol * 100 for k, v in vol.items()}, warnings
+    return vol, warnings
 
-    def apply_fe_ratio(self, oxides: Dict[str, float], ratio: float) -> Dict[str, float]:
-        """Apply optimized Fe ratio"""
-        result = oxides.copy()
 
-        total_fe_as_fe2o3 = oxides['Fe2O3'] + oxides['FeO'] * (159.688/143.688)
+# ============================================================================
+# PLOT HELPERS
+# ============================================================================
 
-        result['Fe2O3'] = total_fe_as_fe2o3 * ratio
-        result['FeO'] = (total_fe_as_fe2o3 - result['Fe2O3']) * (143.688/159.688)
+def _ternary_coords(a, b, c):
+    """Convert ternary (a,b,c) normalized to Cartesian (x,y)."""
+    total = a + b + c
+    if total == 0:
+        return 0.5, 0.288
+    a, b, c = a/total, b/total, c/total
+    x = 0.5*(2*b + c)/(a + b + c)
+    y = (np.sqrt(3)/2) * c / (a + b + c)
+    return x, y
 
-        return result
+def draw_ternary(ax, title, labels, point, color='red', regions=None):
+    """Draw a ternary diagram with a single data point and optional named regions.
 
-    def matrix_cipw(self, oxides: Dict[str, float]) -> Dict[str, float]:
-        """
-        Matrix algebra approach to CIPW (Pandey 2009)
-        Solves linear equations for mineral allocation
-        """
+    Parameters
+    ----------
+    regions : list of dict, optional
+        Each dict: {'abc': (a, b, c), 'label': str, 'ha': str, 'va': str, 'style': dict}
+        abc are un-normalised ternary coordinates of the text anchor.
+    """
+    verts = np.array([[0, 0], [1, 0], [0.5, np.sqrt(3) / 2]])
 
-        mol = self.oxides_to_molecular(oxides)
-        minerals = {}
+    # Background fill for readability
+    triangle = plt.Polygon(verts, facecolor='#fafafa', edgecolor='black', linewidth=1.5, zorder=0)
+    ax.add_patch(triangle)
 
-        # This is a simplified version - full matrix method
-        # would solve a system of linear equations
+    # Grid lines at 20 % intervals
+    for pct in [0.2, 0.4, 0.6, 0.8]:
+        for i in range(3):
+            p1 = (1 - pct) * verts[i] + pct * verts[(i + 1) % 3]
+            p2 = (1 - pct) * verts[i] + pct * verts[(i + 2) % 3]
+            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color='#cccccc', lw=0.5, zorder=1)
+            # Tick label on first side only (bottom)
+            if i == 0 and pct in [0.2, 0.4, 0.6, 0.8]:
+                ax.text(p1[0], p1[1] - 0.04, f"{int(pct*100)}", fontsize=5,
+                        ha='center', va='top', color='#888')
 
-        # For now, use standard CIPW
-        cipw = CIPWEngine()
-        return cipw.calculate(oxides)
+    # Vertex labels (bold, slightly outside)
+    offsets = [(-0.10, -0.06), (1.06, -0.06), (0.5, np.sqrt(3) / 2 + 0.06)]
+    ha_list  = ['right', 'left', 'center']
+    for lbl, off, ha in zip(labels, offsets, ha_list):
+        ax.text(off[0], off[1], lbl, ha=ha, va='center',
+                fontsize=9, fontweight='bold', zorder=5)
+
+    # Named rock-field regions (beginner helpers)
+    if regions:
+        for reg in regions:
+            a, b, c = reg['abc']
+            rx, ry = _ternary_coords(a, b, c)
+            default_style = dict(fontsize=6, color='#444', ha=reg.get('ha','center'),
+                                 va=reg.get('va','center'), style='italic',
+                                 bbox=dict(boxstyle='round,pad=0.15', fc='white',
+                                           ec='none', alpha=0.6))
+            default_style.update(reg.get('style', {}))
+            ax.text(rx, ry, reg['label'], zorder=4, **default_style)
+
+    # Data point
+    a, b, c = point
+    x, y = _ternary_coords(a, b, c)
+    ax.scatter([x], [y], color=color, s=90, zorder=6, edgecolors='white', linewidths=0.6)
+    total = a + b + c
+    if total > 0:
+        pct = (a/total*100, b/total*100, c/total*100)
+        ax.annotate(f"  {pct[0]:.0f}/{pct[1]:.0f}/{pct[2]:.0f}",
+                    (x, y), fontsize=6, zorder=7, color=color)
+
+    ax.set_xlim(-0.18, 1.18)
+    ax.set_ylim(-0.13, 1.06)
+    ax.set_aspect('equal')
+    ax.axis('off')
+    ax.set_title(title, fontsize=9, pad=4)
+
+
+# Named regions for standard ternary diagrams
+_QORAB_REGIONS = [
+    {'abc': (80,10,10), 'label': 'Quartzolite',         'ha': 'center'},
+    {'abc': (35,55,10), 'label': 'Alkali granite',      'ha': 'center'},
+    {'abc': (35,20,45), 'label': 'Granite',             'ha': 'center'},
+    {'abc': (35, 5,60), 'label': 'Granodiorite',        'ha': 'center'},
+    {'abc': (15,55,30), 'label': 'Syenite',             'ha': 'center'},
+]
+_OABAN_REGIONS = [
+    {'abc': (80,15, 5), 'label': 'Alkali feldspar',     'ha': 'center'},
+    {'abc': (30,55,15), 'label': 'Granite plag.',       'ha': 'center'},
+    {'abc': (10,50,40), 'label': 'Andesine field',      'ha': 'center'},
+    {'abc': ( 5,20,75), 'label': 'Calcic plag.',        'ha': 'center'},
+]
+_ENFSWO_REGIONS = [
+    {'abc': (80,10,10), 'label': 'Orthopyroxene',       'ha': 'center'},
+    {'abc': (40,40,20), 'label': 'Pigeonite',           'ha': 'center'},
+    {'abc': (30,15,55), 'label': 'Augite/Diopside',     'ha': 'center'},
+    {'abc': (10,60,30), 'label': 'Hedenbergite',        'ha': 'center'},
+]
+_FOFAEN_REGIONS = [
+    {'abc': (80,10,10), 'label': 'Fo-rich olivine',     'ha': 'center'},
+    {'abc': (10,80,10), 'label': 'Fa-rich olivine',     'ha': 'center'},
+    {'abc': (10,10,80), 'label': 'Enstatite field',     'ha': 'center'},
+]
+
+
+def make_charts(results_wt: Dict[str, float]) -> 'plt.Figure':
+    """Generate pie chart + 3 ternary diagrams."""
+    fig = plt.figure(figsize=(11, 8))
+    fig.suptitle("Normative Diagrams", fontsize=12, fontweight='bold')
+
+    # ---- PIE CHART ----
+    ax_pie = fig.add_axes([0.02, 0.52, 0.45, 0.42])
+    GROUPS = {
+        'Quartz/SiO2': ['Quartz','Tridymite','Cristobalite'],
+        'Alkali Fsp':  ['Orthoclase','Sanidine','Microcline'],
+        'Plagioclase': ['Albite','Oligoclase','Andesine','Labradorite','Bytownite','Anorthite'],
+        'Feldspathoids':['Nepheline','Leucite','Kalsilite','Sodalite','Nosean','Cancrinite'],
+        'Pyroxenes':   ['Diopside','Hedenbergite','Hypersthene','Enstatite','Ferrosilite','Augite','Pigeonite','Aegirine','Jadeite'],
+        'Amphiboles':  ['Hornblende','Tremolite','Actinolite','Glaucophane'],
+        'Micas':       ['Biotite','Muscovite','Phlogopite','Annite','Lepidolite'],
+        'Olivine':     ['Olivine','Forsterite','Fayalite'],
+        'Oxides':      ['Magnetite','Ilmenite','Hematite','Rutile','Anatase','Chromite','Corundum','Spinel','Perovskite'],
+        'Others':      [],  # catch-all
+    }
+    # Semantic colour palette: geologically meaningful per group
+    GROUP_COLORS = {
+        'Quartz/SiO2':  '#a8d8ea',   # pale blue  – felsic/silica
+        'Alkali Fsp':   '#e8a87c',   # warm salmon – K-feldspar
+        'Plagioclase':  '#f4d35e',   # yellow-gold – plagioclase
+        'Feldspathoids':'#d4a5e8',   # lavender   – undersaturated
+        'Pyroxenes':    '#4a7c59',   # dark green  – mafic
+        'Amphiboles':   '#2d6a4f',   # deep green  – mafic
+        'Micas':        '#c9a84c',   # ochre       – pelitic
+        'Olivine':      '#52b788',   # medium green – ultramafic
+        'Oxides':       '#7b2d8b',   # purple      – oxides
+        'Others':       '#adb5bd',   # neutral grey
+    }
+    known = {m for grp in GROUPS.values() for m in grp}
+    pie_vals, pie_labels, pie_colors = [], [], []
+    for grp, members in GROUPS.items():
+        v = sum(results_wt.get(m, 0) for m in members)
+        if grp == 'Others':
+            v += sum(results_wt.get(m, 0) for m in results_wt if m not in known)
+        if v > 0.5:
+            pie_vals.append(v)
+            pie_labels.append(f"{grp}\n{v:.1f}%")
+            pie_colors.append(GROUP_COLORS.get(grp, '#adb5bd'))
+
+    ax_pie.pie(pie_vals, labels=pie_labels, colors=pie_colors,
+               startangle=140, textprops={'fontsize': 7},
+               wedgeprops={'linewidth':0.7,'edgecolor':'white'},
+               pctdistance=0.82)
+    ax_pie.set_title("Normative Groups (wt%)", fontsize=9, pad=4)
+
+    # ---- TERNARY 1: Q-Or-Ab (QAPF) ----
+    ax_t1 = fig.add_axes([0.50, 0.52, 0.22, 0.42])
+    q  = results_wt.get('Quartz', 0) + results_wt.get('Tridymite', 0)
+    or_ = (results_wt.get('Orthoclase', 0) + results_wt.get('Sanidine', 0) +
+           results_wt.get('Microcline', 0))
+    ab = results_wt.get('Albite', 0)
+    draw_ternary(ax_t1, "Q–Or–Ab", ['Q','Or','Ab'], (q, or_, ab),
+                 color='royalblue', regions=_QORAB_REGIONS)
+
+    # ---- TERNARY 2: Or-Ab-An (Feldspar) ----
+    ax_t2 = fig.add_axes([0.74, 0.52, 0.22, 0.42])
+    an = sum(results_wt.get(m,0) for m in ['Anorthite','Bytownite','Labradorite','Andesine','Oligoclase'])
+    draw_ternary(ax_t2, "Or–Ab–An", ['Or','Ab','An'], (or_, ab, an),
+                 color='darkgreen', regions=_OABAN_REGIONS)
+
+    # ---- TERNARY 3: En-Fs-Wo (Pyroxene) ----
+    ax_t3 = fig.add_axes([0.02, 0.05, 0.22, 0.42])
+    en = results_wt.get('Enstatite', 0) + results_wt.get('Hypersthene', 0)*0.5
+    fs = results_wt.get('Ferrosilite', 0) + results_wt.get('Hypersthene', 0)*0.5 + results_wt.get('Hedenbergite',0)*0.5
+    wo = results_wt.get('Diopside', 0) + results_wt.get('Hedenbergite', 0)*0.5
+    draw_ternary(ax_t3, "En–Fs–Wo (Px)", ['En','Fs','Wo'], (en, fs, wo),
+                 color='firebrick', regions=_ENFSWO_REGIONS)
+
+    # ---- TERNARY 4: Fo-Fa-En (Ol-Opx) ----
+    ax_t4 = fig.add_axes([0.26, 0.05, 0.22, 0.42])
+    fo = results_wt.get('Forsterite',0) + results_wt.get('Olivine',0)*0.5
+    fa = results_wt.get('Fayalite',0)  + results_wt.get('Olivine',0)*0.5
+    draw_ternary(ax_t4, "Fo–Fa–En (Ol-Opx)", ['Fo','Fa','En'], (fo, fa, en),
+                 color='purple', regions=_FOFAEN_REGIONS)
+
+    # ---- BAR CHART: Top minerals ----
+    ax_bar = fig.add_axes([0.52, 0.05, 0.44, 0.40])
+    top = sorted(results_wt.items(), key=lambda x: x[1], reverse=True)[:12]
+    names = [x[0] for x in top]
+    vals  = [x[1] for x in top]
+    bar_colors = plt.cm.viridis(np.linspace(0.1, 0.9, len(names)))
+    bars = ax_bar.barh(names[::-1], vals[::-1], color=bar_colors[::-1])
+    ax_bar.set_xlabel('wt%', fontsize=8)
+    ax_bar.set_title("Top Normative Minerals", fontsize=9)
+    ax_bar.tick_params(labelsize=7)
+    for bar, val in zip(bars, vals[::-1]):
+        ax_bar.text(bar.get_width()+0.3, bar.get_y()+bar.get_height()/2,
+                    f'{val:.1f}', va='center', fontsize=6.5)
+    ax_bar.set_xlim(0, max(vals)*1.15 if vals else 10)
+
+    fig.patch.set_facecolor('#f8f9fa')
+    return fig
 
 
 # ============================================================================
 # MAIN PLUGIN CLASS
 # ============================================================================
 
-class AdvancedNormativeCalculationsPlugin:
-    """Main plugin class with UI for all normative methods"""
+METHOD_DESC = {
+    NormSystem.CIPW_STANDARD.value:        "Standard CIPW norm (Cross et al. 1903). Anhydrous, low-pressure igneous assemblage.",
+    NormSystem.CIPW_MATRIX.value:          "Matrix algebra CIPW (Pandey 2009) with optimized Fe ratio via SINCLAS.",
+    NormSystem.HUTCHISON.value:            "Hutchison (1974/1975) modifications for granites & pegmatites.",
+    NormSystem.HUTCHISON_BIOTITE.value:    "Hutchison Norm including biotite + muscovite allocation.",
+    NormSystem.NIGGLI_CATANORM.value:      "Niggli Catanorm (1936) – molecular norm for high-grade metamorphic.",
+    NormSystem.BARTH_NIGGLI.value:         "Barth-Niggli Catanorm (1952) for granulite facies rocks.",
+    NormSystem.MESONORM.value:             "Mesonorm (Winkler 1979) for amphibolite facies with amphiboles.",
+    NormSystem.MESONORM_GRANITE.value:     "Granite Mesonorm (Parslow 1969) – biotite + muscovite for granitoids.",
+    NormSystem.EPINORM.value:              "Epinorm (Barth 1959) for greenschist facies with clay minerals.",
+    NormSystem.RITTMANN.value:             "Rittmann Norm (1973) for volcanic rocks.",
+    NormSystem.RITTMANN_VOLCANIC.value:    "Rittmann Volcanic – sanidine, tridymite, pigeonite, aegirine.",
+    NormSystem.SINCLAS.value:              "SINCLAS (Verma et al. 2002) with optimised Fe2O3/FeO ratio.",
+    NormSystem.CATANORM_METAMORPHIC.value: "Catanorm for high-grade metamorphic rocks (Barth 1959).",
+}
 
+SAMPLES = {
+    'Granite (typical)':    [72.0, 0.3, 14.5, 1.2, 1.5, 0.05, 0.5, 1.5, 3.5, 4.2, 0.1, 0.5, 0.1, 0.02, 0.0, 0.0, 0.05, 0.0, 0.02, 0.03, 0.01, 0.0, 0.0],
+    'Basalt (MORB)':        [50.5, 1.5, 15.0, 2.0, 8.5, 0.2, 7.5, 11.0, 2.8, 0.2, 0.1, 0.5, 0.1, 0.1, 0.05, 0.01, 0.01, 0.01, 0.01, 0.02, 0.01, 0.0, 0.0],
+    'Granulite (felsic)':   [68.5, 0.5, 15.2, 1.5, 2.8, 0.1, 1.8, 3.2, 3.8, 3.0, 0.2, 0.3, 0.1, 0.02, 0.01, 0.0, 0.05, 0.01, 0.03, 0.02, 0.01, 0.0, 0.0],
+    'Amphibolite':          [51.2, 1.2, 14.8, 2.5, 7.2, 0.2, 6.8, 9.5, 2.5, 1.2, 0.2, 1.2, 0.2, 0.1, 0.05, 0.01, 0.02, 0.01, 0.01, 0.03, 0.01, 0.0, 0.0],
+    'Greenschist':          [48.5, 1.0, 15.5, 3.0, 6.5, 0.2, 5.5, 8.5, 2.2, 1.0, 0.2, 2.5, 1.5, 0.2, 0.05, 0.01, 0.02, 0.01, 0.01, 0.02, 0.01, 0.0, 0.0],
+    'Rhyolite':             [73.5, 0.2, 13.5, 1.0, 1.2, 0.05, 0.3, 1.2, 4.0, 4.5, 0.05, 0.3, 0.05, 0.02, 0.0, 0.0, 0.05, 0.0, 0.02, 0.02, 0.01, 0.0, 0.0],
+    'Phonolite':            [55.0, 0.5, 20.0, 2.5, 2.0, 0.2, 1.0, 2.5, 9.0, 5.0, 0.2, 1.0, 0.5, 0.3, 0.0, 0.0, 0.1, 0.02, 0.05, 0.05, 0.02, 0.0, 0.0],
+    'Carbonatite':          [5.0, 0.1, 1.0, 3.0, 5.0, 0.3, 5.0, 45.0, 0.5, 0.5, 3.0, 1.0, 30.0, 0.5, 0.0, 0.0, 0.2, 0.1, 0.05, 0.1, 0.02, 0.0, 0.0],
+}
+
+OXIDES = ["SiO2","TiO2","Al2O3","Fe2O3","FeO","MnO","MgO","CaO","Na2O","K2O",
+          "P2O5","H2O+","CO2","SO3","Cr2O3","NiO","BaO","SrO","ZrO2","F","Cl","Li2O","B2O3"]
+OXIDE_DEFAULTS = [50.0, 1.0, 15.0, 2.0, 8.0, 0.2, 10.0, 8.0, 3.0, 2.0,
+                  0.5, 0.5, 0.1, 0.05, 0.05, 0.01, 0.05, 0.01, 0.02, 0.05, 0.01, 0.0, 0.0]
+
+ENGINE_MAP = {
+    NormSystem.CIPW_STANDARD:        (CIPWEngine,      {}),
+    NormSystem.CIPW_MATRIX:          (SINCLASEngine,   {}),
+    NormSystem.HUTCHISON:            (HutchisonEngine, {'include_biotite': False}),
+    NormSystem.HUTCHISON_BIOTITE:    (HutchisonEngine, {'include_biotite': True}),
+    NormSystem.NIGGLI_CATANORM:      (NiggliEngine,    {}),
+    NormSystem.BARTH_NIGGLI:         (NiggliEngine,    {}),
+    NormSystem.MESONORM:             (MesonormEngine,  {'granite_version': False}),
+    NormSystem.MESONORM_GRANITE:     (MesonormEngine,  {'granite_version': True}),
+    NormSystem.EPINORM:              (EpinormEngine,   {}),
+    NormSystem.RITTMANN:             (RittmannEngine,  {'volcanic_facies': False}),
+    NormSystem.RITTMANN_VOLCANIC:    (RittmannEngine,  {'volcanic_facies': True}),
+    NormSystem.SINCLAS:              (SINCLASEngine,   {}),
+    NormSystem.CATANORM_METAMORPHIC: (NiggliEngine,    {}),
+}
+
+class AdvancedNormativeCalculationsPlugin:
     def __init__(self, app):
         self.app = app
         self.window = None
-
-        # Initialize calculation engines
-        self.engines = {
-            NormSystem.CIPW_STANDARD: CIPWEngine(),
-            NormSystem.CIPW_MATRIX: CIPWEngine(),
-            NormSystem.HUTCHISON: HutchisonEngine(),
-            NormSystem.HUTCHISON_BIOTITE: HutchisonEngine(),
-            NormSystem.NIGGLI_CATANORM: NiggliEngine(),
-            NormSystem.BARTH_NIGGLI: NiggliEngine(),
-            NormSystem.MESONORM: MesonormEngine(),
-            NormSystem.MESONORM_GRANITE: MesonormEngine(),
-            NormSystem.EPINORM: EpinormEngine(),
-            NormSystem.RITTMANN: RittmannEngine(),
-            NormSystem.RITTMANN_VOLCANIC: RittmannEngine(),
-            NormSystem.SINCLAS: SINCLASEngine(),
-            NormSystem.CATANORM_METAMORPHIC: NiggliEngine(),
-        }
-
-        # Oxide list (expanded)
-        self.oxides = [
-            "SiO2", "TiO2", "Al2O3", "Fe2O3", "FeO", "MnO", "MgO",
-            "CaO", "Na2O", "K2O", "P2O5", "H2O+", "CO2", "SO3",
-            "Cr2O3", "NiO", "BaO", "SrO", "ZrO2", "F", "Cl", "Li2O", "B2O3"
-        ]
-
-        self.initial_values = [
-            50.0, 1.0, 15.0, 2.0, 8.0, 0.2, 10.0, 8.0, 3.0, 2.0,
-            0.5, 0.5, 0.1, 0.05, 0.05, 0.01, 0.05, 0.01, 0.02,
-            0.05, 0.01, 0.0, 0.0
-        ]
-
-        self.results = None
-        self.mol_results = None
-        self.niggli_numbers = None
+        self.results_wt = None
+        self.results_vol = None
+        self.results_mol = None
+        self.niggli = None
+        self.current_system = None
+        self.entries: Dict[str, tk.Entry] = {}
+        self.chart_fig = None
+        self.chart_canvas = None
+        self._vol_warnings: List[str] = []
 
     def open_window(self):
-        """Show the plugin window"""
         if self.window and self.window.winfo_exists():
-            self.window.lift()
-            self.window.focus_force()
-            return
-
+            self.window.lift(); self.window.focus_force(); return
         self.window = tk.Toplevel(self.app.root)
-        self.window.title("Professional Normative Calculator - All Industry Methods")
-        self.window.geometry("1200x900")
-        self._create_ui()
+        self.window.title("Normative Calculator v5")
+        self.window.geometry("820x620")
+        self._build_ui()
 
-    def _create_ui(self):
-        """Create the user interface"""
+    def _build_ui(self):
+        win = self.window
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(0, weight=1)
 
-        # Main container
-        main_container = ttk.PanedWindow(self.window, orient=tk.HORIZONTAL)
-        main_container.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+        pw = ttk.PanedWindow(win, orient=tk.HORIZONTAL)
+        pw.grid(row=0, column=0, sticky='nsew', padx=4, pady=4)
 
-        # Left panel - Input
-        left_panel = ttk.Frame(main_container)
-        main_container.add(left_panel, weight=1)
+        # ---- LEFT PANEL ----
+        left = ttk.Frame(pw, width=270)
+        pw.add(left, weight=0)
+        left.columnconfigure(0, weight=1)
 
-        # Right panel - Results
-        right_panel = ttk.Frame(main_container)
-        main_container.add(right_panel, weight=2)
+        # Method
+        mf = ttk.LabelFrame(left, text="Method", padding=4)
+        mf.grid(row=0, column=0, sticky='ew', pady=(0,3))
+        mf.columnconfigure(1, weight=1)
 
-        # ====================================================================
-        # LEFT PANEL - INPUT
-        # ====================================================================
-
-        # Method selection frame
-        method_frame = ttk.LabelFrame(left_panel, text="Normative Method", padding="10")
-        method_frame.pack(fill=tk.X, pady=(0, 10))
-
-        ttk.Label(method_frame, text="Select method:").grid(row=0, column=0, sticky=tk.W)
         self.method_var = tk.StringVar(value=NormSystem.CIPW_STANDARD.value)
-        method_combo = ttk.Combobox(method_frame, textvariable=self.method_var,
-                                   values=[m.value for m in NormSystem],
-                                   state="readonly", width=40)
-        method_combo.grid(row=0, column=1, padx=(5, 0), sticky=tk.W)
+        ttk.Label(mf, text="System:").grid(row=0, column=0, sticky='w')
+        cb = ttk.Combobox(mf, textvariable=self.method_var,
+                          values=[m.value for m in NormSystem],
+                          state='readonly', width=30)
+        cb.grid(row=0, column=1, sticky='ew', padx=(3,0))
+        cb.bind('<<ComboboxSelected>>', self._on_method_change)
 
-        # Method description
-        self.method_desc = tk.StringVar()
-        ttk.Label(method_frame, textvariable=self.method_desc,
-                 wraplength=300, foreground="gray").grid(row=1, column=0, columnspan=2, pady=(5, 0))
+        self.desc_var = tk.StringVar()
+        ttk.Label(mf, textvariable=self.desc_var, wraplength=255,
+                  foreground='#555', font=('TkDefaultFont', 7)).grid(
+            row=1, column=0, columnspan=2, sticky='w', pady=(2,0))
+        self._on_method_change()
 
-        # Update description on method change
-        method_combo.bind('<<ComboboxSelected>>', self._update_method_description)
-        self._update_method_description()
-
-        # Metamorphic facies (if applicable)
-        facies_frame = ttk.Frame(method_frame)
-        facies_frame.grid(row=2, column=0, columnspan=2, pady=(10, 0), sticky=tk.W)
-
-        ttk.Label(facies_frame, text="Metamorphic facies:").pack(side=tk.LEFT)
+        ttk.Label(mf, text="Facies:").grid(row=2, column=0, sticky='w', pady=(3,0))
         self.facies_var = tk.StringVar(value=MetamorphicFacies.AMPHIBOLITE.value)
-        facies_combo = ttk.Combobox(facies_frame, textvariable=self.facies_var,
-                                   values=[f.value for f in MetamorphicFacies],
-                                   state="readonly", width=20)
-        facies_combo.pack(side=tk.LEFT, padx=(5, 0))
+        ttk.Combobox(mf, textvariable=self.facies_var,
+                     values=[f.value for f in MetamorphicFacies],
+                     state='readonly', width=20).grid(row=2, column=1, sticky='w', padx=(3,0), pady=(3,0))
 
-        # Input frame
-        input_frame = ttk.LabelFrame(left_panel, text="Major and Trace Oxides (wt%)", padding="10")
-        input_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        # Oxide entries in scrollable frame
+        inp = ttk.LabelFrame(left, text="Oxides (wt%)", padding=3)
+        inp.grid(row=1, column=0, sticky='nsew', pady=(0,3))
+        inp.columnconfigure(0, weight=1)
+        left.rowconfigure(1, weight=1)
 
-        # Create scrollable canvas for oxides
-        canvas = tk.Canvas(input_frame, height=500)
-        scrollbar = ttk.Scrollbar(input_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = ttk.Frame(canvas)
+        canvas = tk.Canvas(inp, highlightthickness=0)
+        sb = ttk.Scrollbar(inp, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        sf = ttk.Frame(canvas)
+        sf.bind('<Configure>', lambda e: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.create_window((0,0), window=sf, anchor='nw')
+        canvas.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
 
-        scrollable_frame.bind(
-            "<Configure>",
-            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
+        for i, (oxide, val) in enumerate(zip(OXIDES, OXIDE_DEFAULTS)):
+            r, c = i % 12, i // 12
+            f = ttk.Frame(sf)
+            f.grid(row=r, column=c*2, padx=3, pady=1, sticky='w')
+            ttk.Label(f, text=f"{oxide}:", width=6, anchor='e').pack(side='left')
+            e = ttk.Entry(f, width=8)
+            e.insert(0, str(val))
+            e.pack(side='left', padx=(2,0))
+            self.entries[oxide] = e
 
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
+        # Buttons
+        bf = ttk.Frame(left)
+        bf.grid(row=2, column=0, sticky='ew', pady=2)
+        for text, cmd in [("Calculate", self.calculate_norm),
+                          ("Sample", self.load_sample),
+                          ("Export", self.export_results),
+                          ("Charts", self.show_charts),
+                          ("Clear", self.clear)]:
+            ttk.Button(bf, text=text, command=cmd, width=8).pack(side='left', padx=1)
 
-        # Create oxide entries in two columns
-        self.entries = {}
-        for i, oxide in enumerate(self.oxides):
-            col = i // 12  # 12 rows per column
-            row = i % 12
+        # ---- RIGHT PANEL ----
+        right = ttk.Frame(pw)
+        pw.add(right, weight=1)
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
 
-            frame = ttk.Frame(scrollable_frame)
-            frame.grid(row=row, column=col*2, padx=5, pady=2, sticky=tk.W)
+        nb = ttk.Notebook(right)
+        nb.grid(row=0, column=0, sticky='nsew')
 
-            ttk.Label(frame, text=f"{oxide}:", width=8).pack(side=tk.LEFT)
-            entry = ttk.Entry(frame, width=12)
-            if i < len(self.initial_values):
-                entry.insert(0, str(self.initial_values[i]))
-            entry.pack(side=tk.LEFT, padx=(5, 0))
-
-            self.entries[oxide] = entry
-
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-        # Button frame
-        button_frame = ttk.Frame(left_panel)
-        button_frame.pack(fill=tk.X, pady=5)
-
-        ttk.Button(button_frame, text="Calculate Norm",
-                  command=self.calculate_norm).pack(side=tk.LEFT, padx=2)
-        ttk.Button(button_frame, text="Load Sample",
-                  command=self.load_sample).pack(side=tk.LEFT, padx=2)
-        ttk.Button(button_frame, text="Export Results",
-                  command=self.export_results).pack(side=tk.LEFT, padx=2)
-        ttk.Button(button_frame, text="Clear",
-                  command=self.clear_results).pack(side=tk.LEFT, padx=2)
-
-        # ====================================================================
-        # RIGHT PANEL - RESULTS
-        # ====================================================================
-
-        # Notebook for results
-        self.notebook = ttk.Notebook(right_panel)
-        self.notebook.pack(fill=tk.BOTH, expand=True)
-
-        # Minerals tab
-        minerals_frame = ttk.Frame(self.notebook)
-        self.notebook.add(minerals_frame, text="Normative Minerals")
-
-        # Create tree for minerals
-        columns = ("Mineral", "Formula", "Category", "Wt%", "Mol%", "Vol%")
-        self.tree = ttk.Treeview(minerals_frame, columns=columns, show="headings", height=20)
-
-        for col in columns:
+        # Tab 1: Minerals table
+        tab_min = ttk.Frame(nb)
+        nb.add(tab_min, text="Minerals")
+        cols = ("Mineral", "Category", "Wt%", "Vol%", "Mol prop")
+        self.tree = ttk.Treeview(tab_min, columns=cols, show='headings', height=22)
+        widths = [150, 100, 65, 65, 70]
+        for col, w in zip(cols, widths):
             self.tree.heading(col, text=col)
-            width = 150 if col in ("Mineral", "Formula", "Category") else 80
-            self.tree.column(col, width=width)
+            self.tree.column(col, width=w, anchor='w' if w > 80 else 'center')
+        sb2 = ttk.Scrollbar(tab_min, orient='vertical', command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb2.set)
+        self.tree.pack(side='left', fill='both', expand=True)
+        sb2.pack(side='right', fill='y')
 
-        scrollbar = ttk.Scrollbar(minerals_frame, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scrollbar.set)
+        # Tab 2: Niggli
+        tab_nig = ttk.Frame(nb)
+        nb.add(tab_nig, text="Niggli")
+        self.nig_tree = ttk.Treeview(tab_nig, columns=('Par','Val','Desc'), show='headings')
+        for col, w, lbl in [('Par',60,'Param'),('Val',80,'Value'),('Desc',250,'Meaning')]:
+            self.nig_tree.heading(col, text=lbl)
+            self.nig_tree.column(col, width=w)
+        self.nig_tree.pack(fill='both', expand=True)
 
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        # Tab 3: Classification
+        tab_cls = ttk.Frame(nb)
+        nb.add(tab_cls, text="Classification")
+        self.cls_text = tk.Text(tab_cls, wrap='word', font=('Courier', 8))
+        sb3 = ttk.Scrollbar(tab_cls, orient='vertical', command=self.cls_text.yview)
+        self.cls_text.configure(yscrollcommand=sb3.set)
+        self.cls_text.pack(side='left', fill='both', expand=True)
+        sb3.pack(side='right', fill='y')
 
-        # Niggli numbers tab
-        niggli_frame = ttk.Frame(self.notebook)
-        self.notebook.add(niggli_frame, text="Niggli Numbers")
+        # Tab 4: Charts (embedded)
+        tab_chart = ttk.Frame(nb)
+        nb.add(tab_chart, text="Charts")
+        self.chart_frame = tab_chart
 
-        self.niggli_tree = ttk.Treeview(niggli_frame, columns=("Parameter", "Value"),
-                                        show="headings", height=10)
-        self.niggli_tree.heading("Parameter", text="Parameter")
-        self.niggli_tree.heading("Value", text="Value")
-        self.niggli_tree.column("Parameter", width=150)
-        self.niggli_tree.column("Value", width=100)
-        self.niggli_tree.pack(fill=tk.BOTH, expand=True)
+        self.notebook = nb
 
-        # Classification tab
-        class_frame = ttk.Frame(self.notebook)
-        self.notebook.add(class_frame, text="Classification")
+    def _on_method_change(self, event=None):
+        self.desc_var.set(METHOD_DESC.get(self.method_var.get(), ''))
 
-        self.class_text = tk.Text(class_frame, height=20, wrap=tk.WORD)
-        scrollbar2 = ttk.Scrollbar(class_frame, orient="vertical", command=self.class_text.yview)
-        self.class_text.configure(yscrollcommand=scrollbar2.set)
+    def _get_system(self) -> Optional[NormSystem]:
+        for m in NormSystem:
+            if m.value == self.method_var.get():
+                return m
+        return None
 
-        self.class_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar2.pack(side=tk.RIGHT, fill=tk.Y)
-
-        # Summary tab
-        summary_frame = ttk.Frame(self.notebook)
-        self.notebook.add(summary_frame, text="Summary")
-
-        self.summary_text = tk.Text(summary_frame, height=20, wrap=tk.WORD)
-        scrollbar3 = ttk.Scrollbar(summary_frame, orient="vertical", command=self.summary_text.yview)
-        self.summary_text.configure(yscrollcommand=scrollbar3.set)
-
-        self.summary_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar3.pack(side=tk.RIGHT, fill=tk.Y)
-
-        # Configure grid weights
-        self.window.columnconfigure(0, weight=1)
-        self.window.rowconfigure(0, weight=1)
-
-    def _update_method_description(self, event=None):
-        """Update method description based on selection"""
-        descriptions = {
-            NormSystem.CIPW_STANDARD.value: "Standard CIPW norm (Cross et al. 1903) for igneous rocks. Anhydrous, low-pressure assemblage.",
-            NormSystem.CIPW_MATRIX.value: "Matrix algebra CIPW (Pandey 2009) with optimized accuracy. Match within 0.006%.",
-            NormSystem.HUTCHISON.value: "Hutchison Norm (1974/1975) with modifications for granites and pegmatites.",
-            NormSystem.HUTCHISON_BIOTITE.value: "Hutchison Norm including biotite and muscovite allocation.",
-            NormSystem.NIGGLI_CATANORM.value: "Niggli Catanorm (1936) - molecular norm for high-grade metamorphic rocks.",
-            NormSystem.BARTH_NIGGLI.value: "Barth-Niggli Catanorm (1952) for granulite facies rocks.",
-            NormSystem.MESONORM.value: "Mesonorm (Winkler 1979) for amphibolite facies metamorphic rocks.",
-            NormSystem.MESONORM_GRANITE.value: "Granite Mesonorm (Parslow 1969) with biotite and muscovite for granitoids.",
-            NormSystem.EPINORM.value: "Epinorm (Barth 1959) for greenschist facies rocks with clay minerals.",
-            NormSystem.RITTMANN.value: "Rittmann Norm (1973) for volcanic rocks with high-T polymorphs.",
-            NormSystem.RITTMANN_VOLCANIC.value: "Rittmann Volcanic Facies with sanidine, tridymite, pigeonite.",
-            NormSystem.SINCLAS.value: "SINCLAS method (Verma et al. 2002) with optimized Fe2O3/FeO ratio.",
-            NormSystem.CATANORM_METAMORPHIC.value: "Catanorm for high-grade metamorphic rocks (Barth 1959).",
-        }
-        self.method_desc.set(descriptions.get(self.method_var.get(), ""))
+    def _get_oxides(self) -> Dict[str, float]:
+        return {ox: max(0.0, float(self.entries[ox].get() or 0)) for ox in OXIDES}
 
     def calculate_norm(self):
-        """Calculate norm using selected method"""
         try:
-            # Get oxide values
-            oxides = {}
-            for oxide in self.oxides:
-                try:
-                    value = float(self.entries[oxide].get())
-                    oxides[oxide] = max(0, value)
-                except ValueError:
-                    oxides[oxide] = 0.0
-
-            # Get selected method
-            method_str = self.method_var.get()
-            system = None
-            for m in NormSystem:
-                if m.value == method_str:
-                    system = m
-                    break
-
+            oxides = self._get_oxides()
+            system = self._get_system()
             if not system:
-                messagebox.showerror("Error", "Invalid method selected")
-                return
+                messagebox.showerror("Error", "Invalid method"); return
 
-            # Get engine
-            engine = self.engines.get(system)
-            if not engine:
-                messagebox.showerror("Error", f"No engine for {system.value}")
-                return
+            EngClass, kw = ENGINE_MAP[system]
+            engine = EngClass()
 
-            # Calculate norm based on method
-            minerals = {}
+            if system in (NormSystem.NIGGLI_CATANORM, NormSystem.BARTH_NIGGLI, NormSystem.CATANORM_METAMORPHIC):
+                mol_mins = engine.calculate_catanorm(oxides, **kw)
+                self.niggli = engine.calculate_niggli_numbers(oxides)
+            else:
+                mol_mins = engine.calculate(oxides, **kw)
+                self.niggli = None
 
-            if system in [NormSystem.CIPW_STANDARD, NormSystem.CIPW_MATRIX]:
-                minerals = engine.calculate(oxides)
+            # Convert mol proportions -> wt%
+            wt_raw = {}
+            mol_raw = {}
+            for mineral, mol_prop in mol_mins.items():
+                info = MineralDatabase.MINERALS.get(mineral)
+                if info and mol_prop > 1e-9:
+                    wt_raw[mineral] = mol_prop * info.mw
+                    mol_raw[mineral] = mol_prop
+                elif mol_prop > 1e-9:
+                    wt_raw[mineral] = mol_prop * 100  # fallback
+                    mol_raw[mineral] = mol_prop
 
-            elif system in [NormSystem.HUTCHISON, NormSystem.HUTCHISON_BIOTITE]:
-                include_biotite = (system == NormSystem.HUTCHISON_BIOTITE)
-                minerals = engine.calculate(oxides, include_biotite=include_biotite)
-
-            elif system == NormSystem.NIGGLI_CATANORM:
-                minerals = engine.calculate_catanorm(oxides)
-                # Also calculate Niggli numbers
-                cations = engine.oxides_to_cation(oxides)
-                self.niggli_numbers = engine.calculate_niggli_numbers(cations)
-
-            elif system == NormSystem.BARTH_NIGGLI:
-                # Similar to catanorm but with different allocation
-                minerals = engine.calculate_catanorm(oxides)
-                cations = engine.oxides_to_cation(oxides)
-                self.niggli_numbers = engine.calculate_niggli_numbers(cations)
-
-            elif system in [NormSystem.MESONORM, NormSystem.MESONORM_GRANITE]:
-                granite_version = (system == NormSystem.MESONORM_GRANITE)
-                minerals = engine.calculate(oxides, granite_version=granite_version)
-
-            elif system == NormSystem.EPINORM:
-                minerals = engine.calculate(oxides)
-
-            elif system in [NormSystem.RITTMANN, NormSystem.RITTMANN_VOLCANIC]:
-                volcanic = (system == NormSystem.RITTMANN_VOLCANIC)
-                minerals = engine.calculate(oxides, volcanic_facies=volcanic)
-
-            elif system == NormSystem.SINCLAS:
-                minerals = engine.calculate(oxides)
-
-            elif system == NormSystem.CATANORM_METAMORPHIC:
-                minerals = engine.calculate_catanorm(oxides)
-                cations = engine.oxides_to_cation(oxides)
-                self.niggli_numbers = engine.calculate_niggli_numbers(cations)
-
-            # Convert to weight percent
-            mineral_wt = {}
-            mineral_mol = {}
-
-            for mineral, mol_prop in minerals.items():
-                if mol_prop > 1e-6:
-                    mineral_info = MineralDatabase.MINERALS.get(mineral)
-                    if mineral_info:
-                        mw = mineral_info.mw
-                        wt = mol_prop * mw
-                        mineral_wt[mineral] = wt
-                        mineral_mol[mineral] = mol_prop
-
-            # Normalize to 100%
-            total_wt = sum(mineral_wt.values())
+            total_wt = sum(wt_raw.values())
             if total_wt > 0:
-                for mineral in mineral_wt:
-                    mineral_wt[mineral] = (mineral_wt[mineral] / total_wt) * 100
+                self.results_wt = {k: v/total_wt*100 for k, v in wt_raw.items()}
+            else:
+                self.results_wt = {}
 
-            # Store results
-            self.results = mineral_wt
-            self.mol_results = mineral_mol
+            self.results_vol, self._vol_warnings = calculate_vol_percent(self.results_wt)
+            total_mol = sum(mol_raw.values())
+            self.results_mol = {k: v/total_mol for k, v in mol_raw.items()} if total_mol > 0 else {}
+            self.current_system = system
 
-            # Update display
-            self.update_results(system)
-
-            messagebox.showinfo("Success",
-                f"Norm calculated successfully!\n"
-                f"Method: {system.value}\n"
-                f"Minerals: {len(mineral_wt)}\n"
-                f"Total: {total_wt:.2f}%")
+            self._update_display()
+            n = len(self.results_wt)
+            messagebox.showinfo("Done", f"{system.value}\n{n} minerals | Total wt: {sum(self.results_wt.values()):.1f}%")
 
         except Exception as e:
-            messagebox.showerror("Error", f"Calculation failed: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            import traceback; traceback.print_exc()
+            messagebox.showerror("Error", str(e))
 
-    def update_results(self, system: NormSystem):
-        """Update all result displays"""
+    def _update_display(self):
+        # Clear
+        for item in self.tree.get_children(): self.tree.delete(item)
+        for item in self.nig_tree.get_children(): self.nig_tree.delete(item)
+        self.cls_text.delete('1.0', 'end')
 
-        # Clear trees
-        for item in self.tree.get_children():
-            self.tree.delete(item)
+        if not self.results_wt: return
 
-        for item in self.niggli_tree.get_children():
-            self.niggli_tree.delete(item)
-
-        self.class_text.delete(1.0, tk.END)
-        self.summary_text.delete(1.0, tk.END)
-
-        if not self.results:
-            return
-
-        # ====================================================================
-        # Minerals tab
-        # ====================================================================
-
-        total_mol = sum(self.mol_results.values()) if self.mol_results else 1
-
-        for mineral, wt in sorted(self.results.items(), key=lambda x: x[1], reverse=True):
-            if wt < 0.01:
-                continue
-
-            mineral_info = MineralDatabase.MINERALS.get(mineral, Mineral(
-                name=mineral, formula="", mw=0, category="Unknown",
-                systems=[], cation_eq={}, stability={}
+        # Minerals table
+        for mineral, wt in sorted(self.results_wt.items(), key=lambda x: x[1], reverse=True):
+            if wt < 0.01: continue
+            info = MineralDatabase.MINERALS.get(mineral)
+            cat = info.category if info else 'Unknown'
+            vol = self.results_vol.get(mineral, 0) if self.results_vol else 0
+            mol = self.results_mol.get(mineral, 0) if self.results_mol else 0
+            self.tree.insert('', 'end', values=(
+                mineral, cat, f"{wt:.2f}", f"{vol:.2f}", f"{mol:.5f}"
             ))
 
-            mol_pct = (self.mol_results.get(mineral, 0) / total_mol * 100) if total_mol > 0 else 0
-            vol_pct = wt * 0.8  # Simplified volume conversion
+        # Niggli
+        niggli_descs = {
+            'si': 'Silica saturation', 'al': 'Alumina index',
+            'fm': 'Fe+Mg index', 'c': 'Calcic index',
+            'alk': 'Alkali index', 'ti': 'Titanium index',
+            'p': 'Phosphorus index', 'mg': 'Mg# (0-1)', 'k': 'K/(K+Na)'
+        }
+        if self.niggli:
+            for k, v in self.niggli.items():
+                self.nig_tree.insert('', 'end', values=(k.upper(), f"{v:.3f}", niggli_descs.get(k,'')))
 
-            self.tree.insert("", "end", values=(
-                mineral,
-                mineral_info.formula,
-                mineral_info.category,
-                f"{wt:.2f}",
-                f"{mol_pct:.2f}",
-                f"{vol_pct:.2f}"
-            ))
+        # Classification
+        self.cls_text.insert('1.0', self._build_classification())
 
-        # ====================================================================
-        # Niggli numbers tab
-        # ====================================================================
+        # Auto-refresh embedded chart
+        self._embed_chart()
 
-        if self.niggli_numbers:
-            for param, value in self.niggli_numbers.items():
-                self.niggli_tree.insert("", "end", values=(
-                    param.upper(),
-                    f"{value:.2f}"
-                ))
+    def _build_classification(self) -> str:
+        R = self.results_wt
+        sys_name = self.current_system.value if self.current_system else 'Unknown'
+        q  = R.get('Quartz',0)+R.get('Tridymite',0)
+        or_= R.get('Orthoclase',0)+R.get('Sanidine',0)+R.get('Microcline',0)
+        ab = R.get('Albite',0)
+        an = sum(R.get(m,0) for m in ['Anorthite','Bytownite','Labradorite','Andesine','Oligoclase'])
+        ne = R.get('Nepheline',0)+R.get('Leucite',0)+R.get('Kalsilite',0)
+        ol = R.get('Olivine',0)+R.get('Forsterite',0)+R.get('Fayalite',0)
+        cor= R.get('Corundum',0)
+        aeg= R.get('Aegirine',0)
+        mafics = sum(R.get(m,0) for m in ['Olivine','Diopside','Hypersthene','Hedenbergite',
+                                            'Augite','Hornblende','Biotite','Magnetite','Ilmenite',
+                                            'Forsterite','Fayalite','Pigeonite'])
+        total_fsp = or_ + ab + an
+        lines = [f"Method: {sys_name}", "="*48, ""]
 
-        # ====================================================================
-        # Classification tab
-        # ====================================================================
+        # QAPF
+        total_qapf = q + or_ + ab + an + ne
+        if total_qapf > 0:
+            q_p = q/total_qapf*100; or_p = or_/total_qapf*100
+            ab_p = ab/total_qapf*100; an_p = an/total_qapf*100; ne_p = ne/total_qapf*100
+            lines += [f"QAPF: Q={q_p:.1f} Or={or_p:.1f} Ab={ab_p:.1f} An={an_p:.1f} Ne={ne_p:.1f}", ""]
 
-        self.class_text.insert(1.0, self.generate_classification(system))
-
-        # ====================================================================
-        # Summary tab
-        # ====================================================================
-
-        self.summary_text.insert(1.0, self.generate_summary(system))
-
-    def generate_classification(self, system: NormSystem) -> str:
-        """Generate rock classification based on norms"""
-
-        lines = []
-        lines.append("=" * 60)
-        lines.append(f"ROCK CLASSIFICATION - {system.value}")
-        lines.append("=" * 60)
-        lines.append("")
-
-        # Get key minerals
-        q = self.results.get('Quartz', 0)
-        or_ = self.results.get('Orthoclase', 0)
-        ab = self.results.get('Albite', 0)
-        an = self.results.get('Anorthite', 0)
-        ne = self.results.get('Nepheline', 0)
-        ol = self.results.get('Olivine', 0)
-
-        # Calculate QAPF parameters
-        total_felsic = q + or_ + ab + an + ne
-
-        if total_felsic > 0:
-            q_perc = (q / total_felsic) * 100
-            a_perc = (or_ / total_felsic) * 100
-            p_perc = ((ab + an) / total_felsic) * 100
-            f_perc = (ne / total_felsic) * 100
-        else:
-            q_perc = a_perc = p_perc = f_perc = 0
-
-        # IUGS Classification
-        lines.append("IUGS CLASSIFICATION (QAPF Diagram):")
-        lines.append("-" * 40)
-
-        if q_perc > 60:
-            lines.append(f"  Q = {q_perc:.1f}%: Quartz-rich granitoid")
-        elif q_perc > 20:
-            lines.append(f"  Q = {q_perc:.1f}%: Granite/Granodiorite/Tonalite field")
-        elif q_perc > 5:
-            lines.append(f"  Q = {q_perc:.1f}%: Quartz monzonite/Quartz diorite field")
-        elif q_perc >= 0 and f_perc == 0:
-            lines.append(f"  Q = {q_perc:.1f}%: Foid-free, silica-saturated")
-        elif f_perc > 0:
-            lines.append(f"  F = {f_perc:.1f}%: Foid-bearing rocks")
-
-        lines.append("")
-
-        # Silica saturation
-        lines.append("SILICA SATURATION:")
-        lines.append("-" * 40)
-
+        # Saturation
         if ne > 5:
-            lines.append(f"  Silica-undersaturated (Nepheline = {ne:.1f}%)")
+            lines.append(f"► SILICA-UNDERSATURATED  (Ne/Lc = {ne:.1f}%)")
         elif q > 20:
-            lines.append(f"  Silica-oversaturated (Quartz = {q:.1f}%)")
-        elif q > 5:
-            lines.append(f"  Quartz-normative (Quartz = {q:.1f}%)")
+            lines.append(f"► SILICA-OVERSATURATED   (Q = {q:.1f}%)")
         elif q > 0:
-            lines.append(f"  Slightly quartz-normative (Quartz = {q:.1f}%)")
+            lines.append(f"► Quartz-normative       (Q = {q:.1f}%)")
         elif ol > 0:
-            lines.append(f"  Olivine-normative (Olivine = {ol:.1f}%)")
-        else:
-            lines.append("  Silica-saturated")
+            lines.append(f"► Olivine-normative      (Ol = {ol:.1f}%)")
 
-        lines.append("")
-
-        # Alumina saturation
-        cor = self.results.get('Corundum', 0)
-        aeg = self.results.get('Aegirine', 0)
-
-        lines.append("ALUMINA SATURATION:")
-        lines.append("-" * 40)
-
-        if cor > 5:
-            lines.append(f"  Peraluminous (Corundum = {cor:.1f}%)")
-        elif aeg > 0:
-            lines.append(f"  Peralkaline (Aegirine present)")
-        else:
-            lines.append("  Metaluminous")
-
-        lines.append("")
+        # Al saturation
+        if cor > 5:    lines.append(f"► PERALUMINOUS           (Cor = {cor:.1f}%)")
+        elif aeg > 0:  lines.append(f"► PERALKALINE            (Aeg present)")
+        else:          lines.append("► Metaluminous")
 
         # Color index
-        mafic_minerals = ['Olivine', 'Diopside', 'Hypersthene', 'Hedenbergite',
-                         'Augite', 'Hornblende', 'Biotite', 'Magnetite', 'Ilmenite']
-        color_index = sum(self.results.get(m, 0) for m in mafic_minerals)
+        lines.append(f"\nColor Index M = {mafics:.1f}%")
+        ci_desc = ("Leucocratic" if mafics < 10 else "Mesocratic" if mafics < 35
+                   else "Melanocratic" if mafics < 65 else "Ultramafic")
+        lines.append(f"→ {ci_desc}")
 
-        lines.append("COLOR INDEX (M):")
-        lines.append("-" * 40)
-        lines.append(f"  M = {color_index:.1f}%")
+        # Feldspar comp
+        if total_fsp > 5:
+            Or = or_/total_fsp*100; Ab = ab/total_fsp*100; An = an/total_fsp*100
+            lines.append(f"\nFeldspar: Or{Or:.0f} Ab{Ab:.0f} An{An:.0f}")
 
-        if color_index < 10:
-            lines.append("  Leucocratic (felsic)")
-        elif color_index < 35:
-            lines.append("  Mesocratic (intermediate)")
-        elif color_index < 65:
-            lines.append("  Melanocratic (mafic)")
-        else:
-            lines.append("  Ultramafic")
-
-        # Normative feldspar
-        total_fsp = or_ + ab + an
-        if total_fsp > 0:
-            lines.append("")
-            lines.append("NORMATIVE FELDSPAR COMPOSITION:")
-            lines.append("-" * 40)
-            or_pct = (or_ / total_fsp) * 100
-            ab_pct = (ab / total_fsp) * 100
-            an_pct = (an / total_fsp) * 100
-            lines.append(f"  Or{or_pct:.0f} Ab{ab_pct:.0f} An{an_pct:.0f}")
-
-            if an_pct < 10:
-                lines.append("  Alkali feldspar")
-            elif an_pct < 30:
-                lines.append("  Sodic plagioclase")
-            elif an_pct < 50:
-                lines.append("  Intermediate plagioclase")
-            elif an_pct < 70:
-                lines.append("  Calcic plagioclase")
-            else:
-                lines.append("  Anorthite-rich")
+        # Vol% density warnings
+        if getattr(self, '_vol_warnings', []):
+            lines.append("\n" + "─"*48)
+            lines.append("Vol% density fallbacks:")
+            for w in self._vol_warnings:
+                lines.append(f"  {w}")
 
         return "\n".join(lines)
 
-    def generate_summary(self, system: NormSystem) -> str:
-        """Generate calculation summary"""
+    def _embed_chart(self):
+        if not HAS_MPL or not self.results_wt: return
+        # Clear old
+        for w in self.chart_frame.winfo_children():
+            w.destroy()
+        try:
+            fig = make_charts(self.results_wt)
+            canvas = FigureCanvasTkAgg(fig, master=self.chart_frame)
+            canvas.draw()
+            canvas.get_tk_widget().pack(fill='both', expand=True)
+            self.chart_canvas = canvas
+            self.chart_fig = fig
+        except Exception as e:
+            ttk.Label(self.chart_frame, text=f"Chart error: {e}").pack()
 
-        lines = []
-        lines.append("=" * 60)
-        lines.append(f"CALCULATION SUMMARY")
-        lines.append("=" * 60)
-        lines.append("")
+    def show_charts(self):
+        """Open charts in a separate window for better viewing + PNG export."""
+        if not HAS_MPL:
+            messagebox.showerror("Error", "matplotlib not installed"); return
+        if not self.results_wt:
+            messagebox.showerror("Error", "Calculate a norm first"); return
+        win = tk.Toplevel(self.window)
+        win.title("Normative Diagrams")
+        win.geometry("1100x860")
 
-        lines.append(f"Method: {system.value}")
-        lines.append(f"Date: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        lines.append("")
+        fig = make_charts(self.results_wt)
 
-        # Statistics
-        lines.append("STATISTICS:")
-        lines.append("-" * 40)
-        lines.append(f"Number of normative minerals: {len(self.results)}")
-        lines.append(f"Total norm: {sum(self.results.values()):.2f}%")
+        # Toolbar frame (top)
+        toolbar_frame = ttk.Frame(win)
+        toolbar_frame.pack(side='top', fill='x')
 
-        # Top minerals
-        lines.append("")
-        lines.append("TOP 10 MINERALS (wt%):")
-        lines.append("-" * 40)
+        canvas = FigureCanvasTkAgg(fig, master=win)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
 
-        sorted_minerals = sorted(self.results.items(), key=lambda x: x[1], reverse=True)[:10]
-        for mineral, wt in sorted_minerals:
-            lines.append(f"  {mineral:<20} {wt:>6.2f}%")
+        try:
+            from matplotlib.backends.backend_tkagg import NavigationToolbar2Tk
+            toolbar = NavigationToolbar2Tk(canvas, toolbar_frame)
+            toolbar.update()
+        except Exception:
+            pass
 
-        # Niggli numbers if available
-        if self.niggli_numbers:
-            lines.append("")
-            lines.append("NIGGLI NUMBERS:")
-            lines.append("-" * 40)
-            for param in ['si', 'al', 'fm', 'c', 'alk', 'mg', 'k']:
-                if param in self.niggli_numbers:
-                    lines.append(f"  {param.upper():<6} = {self.niggli_numbers[param]:>8.2f}")
+        # Save PNG button (right-aligned in toolbar frame)
+        def save_png():
+            fp = filedialog.asksaveasfilename(
+                title="Save diagram as PNG",
+                defaultextension=".png",
+                filetypes=[("PNG image","*.png"),("SVG vector","*.svg"),
+                           ("PDF","*.pdf"),("All","*.*")],
+                initialfile="normative_diagrams.png",
+            )
+            if fp:
+                try:
+                    fig.savefig(fp, dpi=180, bbox_inches='tight', facecolor=fig.get_facecolor())
+                    messagebox.showinfo("Saved", fp, parent=win)
+                except Exception as e:
+                    messagebox.showerror("Save error", str(e), parent=win)
 
-        return "\n".join(lines)
+        ttk.Button(toolbar_frame, text="💾 Save PNG/SVG/PDF", command=save_png).pack(
+            side='right', padx=6, pady=2)
 
     def load_sample(self):
-        """Load sample composition"""
-        samples = {
-            'Granite (typical)': [72.0, 0.3, 14.5, 1.2, 1.5, 0.05, 0.5, 1.5, 3.5, 4.2, 0.1, 0.5, 0.1, 0.02, 0.0, 0.0, 0.05, 0.0, 0.02, 0.03, 0.01, 0.0, 0.0],
-            'Basalt (MORB)': [50.5, 1.5, 15.0, 2.0, 8.5, 0.2, 7.5, 11.0, 2.8, 0.2, 0.1, 0.5, 0.1, 0.1, 0.05, 0.01, 0.01, 0.01, 0.01, 0.02, 0.01, 0.0, 0.0],
-            'Granulite (felsic)': [68.5, 0.5, 15.2, 1.5, 2.8, 0.1, 1.8, 3.2, 3.8, 3.0, 0.2, 0.3, 0.1, 0.02, 0.01, 0.0, 0.05, 0.01, 0.03, 0.02, 0.01, 0.0, 0.0],
-            'Amphibolite': [51.2, 1.2, 14.8, 2.5, 7.2, 0.2, 6.8, 9.5, 2.5, 1.2, 0.2, 1.2, 0.2, 0.1, 0.05, 0.01, 0.02, 0.01, 0.01, 0.03, 0.01, 0.0, 0.0],
-            'Greenschist': [48.5, 1.0, 15.5, 3.0, 6.5, 0.2, 5.5, 8.5, 2.2, 1.0, 0.2, 2.5, 1.5, 0.2, 0.05, 0.01, 0.02, 0.01, 0.01, 0.02, 0.01, 0.0, 0.0],
-            'Rhyolite': [73.5, 0.2, 13.5, 1.0, 1.2, 0.05, 0.3, 1.2, 4.0, 4.5, 0.05, 0.3, 0.05, 0.02, 0.0, 0.0, 0.05, 0.0, 0.02, 0.02, 0.01, 0.0, 0.0],
-            'Phonolite': [55.0, 0.5, 20.0, 2.5, 2.0, 0.2, 1.0, 2.5, 9.0, 5.0, 0.2, 1.0, 0.5, 0.3, 0.0, 0.0, 0.1, 0.02, 0.05, 0.05, 0.02, 0.0, 0.0],
-            'Carbonatite': [5.0, 0.1, 1.0, 3.0, 5.0, 0.3, 5.0, 45.0, 0.5, 0.5, 3.0, 1.0, 30.0, 0.5, 0.0, 0.0, 0.2, 0.1, 0.05, 0.1, 0.02, 0.0, 0.0],
-        }
+        dlg = tk.Toplevel(self.window)
+        dlg.title("Load Sample")
+        dlg.geometry("280x260")
+        lb = tk.Listbox(dlg, selectmode='single')
+        for s in SAMPLES: lb.insert('end', s)
+        lb.pack(fill='both', expand=True, padx=8, pady=8)
 
-        dialog = tk.Toplevel(self.window)
-        dialog.title("Load Sample")
-        dialog.geometry("400x500")
+        def do_load():
+            sel = lb.curselection()
+            if sel:
+                vals = SAMPLES[lb.get(sel[0])]
+                for i, ox in enumerate(OXIDES):
+                    self.entries[ox].delete(0, 'end')
+                    self.entries[ox].insert(0, str(vals[i] if i < len(vals) else 0.0))
+                dlg.destroy()
 
-        ttk.Label(dialog, text="Select sample composition:").pack(pady=10)
-
-        listbox = tk.Listbox(dialog)
-        for sample in samples.keys():
-            listbox.insert(tk.END, sample)
-        listbox.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
-
-        def load_selected():
-            selection = listbox.curselection()
-            if selection:
-                sample_name = listbox.get(selection[0])
-                values = samples[sample_name]
-                for i, oxide in enumerate(self.oxides):
-                    if i < len(values):
-                        self.entries[oxide].delete(0, tk.END)
-                        self.entries[oxide].insert(0, str(values[i]))
-                dialog.destroy()
-
-        ttk.Button(dialog, text="Load", command=load_selected).pack(pady=10)
+        ttk.Button(dlg, text="Load", command=do_load).pack(pady=4)
 
     def export_results(self):
-        """Export results to file"""
-        if not self.results:
-            messagebox.showerror("Error", "No results to export")
-            return
+        if not self.results_wt:
+            messagebox.showerror("Error", "No results to export"); return
+        fp = filedialog.asksaveasfilename(
+            defaultextension='.csv',
+            filetypes=[("CSV","*.csv"),("JSON","*.json"),("Text","*.txt"),("All","*.*")])
+        if not fp: return
+        try:
+            if fp.endswith('.json'):
+                out = {
+                    'method': self.method_var.get(),
+                    'timestamp': pd.Timestamp.now().isoformat(),
+                    'minerals': [
+                        {'name': m, 'formula': (MineralDatabase.MINERALS[m].formula if m in MineralDatabase.MINERALS else ''),
+                         'category': (MineralDatabase.MINERALS[m].category if m in MineralDatabase.MINERALS else ''),
+                         'wt_pct': self.results_wt.get(m, 0),
+                         'vol_pct': self.results_vol.get(m, 0),
+                         'mol_prop': self.results_mol.get(m, 0)}
+                        for m in self.results_wt
+                    ]
+                }
+                if self.niggli: out['niggli'] = self.niggli
+                with open(fp, 'w') as f: json.dump(out, f, indent=2)
+            elif fp.endswith('.csv'):
+                rows = []
+                for m, wt in self.results_wt.items():
+                    info = MineralDatabase.MINERALS.get(m)
+                    rows.append({'Mineral': m,
+                                 'Formula': info.formula if info else '',
+                                 'Category': info.category if info else '',
+                                 'Wt%': round(wt, 4),
+                                 'Vol%': round(self.results_vol.get(m, 0), 4),
+                                 'Mol_prop': round(self.results_mol.get(m, 0), 6)})
+                pd.DataFrame(rows).to_csv(fp, index=False)
+            else:
+                with open(fp, 'w') as f:
+                    f.write(f"Method: {self.method_var.get()}\n")
+                    f.write(f"{'Mineral':<22}{'Wt%':>8}{'Vol%':>8}{'Mol':>12}\n")
+                    f.write("-"*50 + "\n")
+                    for m, wt in sorted(self.results_wt.items(), key=lambda x: x[1], reverse=True):
+                        vol = self.results_vol.get(m, 0)
+                        mol = self.results_mol.get(m, 0)
+                        f.write(f"{m:<22}{wt:>8.2f}{vol:>8.2f}{mol:>12.5f}\n")
+                    if self.niggli:
+                        f.write("\nNiggli Numbers:\n")
+                        for k, v in self.niggli.items():
+                            f.write(f"  {k.upper()} = {v:.3f}\n")
+            messagebox.showinfo("Exported", fp)
+        except Exception as e:
+            messagebox.showerror("Export Error", str(e))
 
-        file_path = filedialog.asksaveasfilename(
-            defaultextension=".txt",
-            filetypes=[
-                ("Text files", "*.txt"),
-                ("CSV files", "*.csv"),
-                ("JSON files", "*.json"),
-                ("All files", "*.*")
-            ]
-        )
-
-        if file_path:
-            try:
-                if file_path.endswith('.csv'):
-                    self.export_csv(file_path)
-                elif file_path.endswith('.json'):
-                    self.export_json(file_path)
-                else:
-                    self.export_text(file_path)
-
-                messagebox.showinfo("Success", f"Results exported to:\n{file_path}")
-            except Exception as e:
-                messagebox.showerror("Error", f"Export failed: {str(e)}")
-
-    def export_csv(self, file_path: str):
-        """Export to CSV"""
-        data = []
-        for mineral, wt in self.results.items():
-            mineral_info = MineralDatabase.MINERALS.get(mineral, Mineral(
-                name=mineral, formula="", mw=0, category="Unknown",
-                systems=[], cation_eq={}, stability={}
-            ))
-            mol = self.mol_results.get(mineral, 0)
-            data.append({
-                'Mineral': mineral,
-                'Formula': mineral_info.formula,
-                'Category': mineral_info.category,
-                'Wt%': wt,
-                'Molecular_Proportion': mol
-            })
-
-        df = pd.DataFrame(data)
-        df.to_csv(file_path, index=False)
-
-    def export_json(self, file_path: str):
-        """Export to JSON"""
-        output = {
-            'method': self.method_var.get(),
-            'timestamp': pd.Timestamp.now().isoformat(),
-            'minerals': []
-        }
-
-        for mineral, wt in self.results.items():
-            mineral_info = MineralDatabase.MINERALS.get(mineral, Mineral(
-                name=mineral, formula="", mw=0, category="Unknown",
-                systems=[], cation_eq={}, stability={}
-            ))
-            mol = self.mol_results.get(mineral, 0)
-            output['minerals'].append({
-                'name': mineral,
-                'formula': mineral_info.formula,
-                'category': mineral_info.category,
-                'wt_percent': wt,
-                'molecular_proportion': mol
-            })
-
-        if self.niggli_numbers:
-            output['niggli_numbers'] = self.niggli_numbers
-
-        with open(file_path, 'w') as f:
-            json.dump(output, f, indent=2)
-
-    def export_text(self, file_path: str):
-        """Export to formatted text file"""
-        with open(file_path, 'w') as f:
-            f.write(self.generate_summary(None))
-            f.write("\n\n")
-            f.write(self.generate_classification(None))
-            f.write("\n\n")
-            f.write("MINERALS:\n")
-            f.write("-" * 60 + "\n")
-            f.write(f"{'Mineral':<25} {'Wt%':>8} {'Mol%':>8}\n")
-            f.write("-" * 60 + "\n")
-
-            total_mol = sum(self.mol_results.values()) if self.mol_results else 1
-            for mineral, wt in sorted(self.results.items(), key=lambda x: x[1], reverse=True):
-                mol_pct = (self.mol_results.get(mineral, 0) / total_mol * 100) if total_mol > 0 else 0
-                f.write(f"{mineral:<25} {wt:>8.2f} {mol_pct:>8.2f}\n")
-
-    def clear_results(self):
-        """Clear all results"""
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        for item in self.niggli_tree.get_children():
-            self.niggli_tree.delete(item)
-        self.class_text.delete(1.0, tk.END)
-        self.summary_text.delete(1.0, tk.END)
-        self.results = None
-        self.mol_results = None
-        self.niggli_numbers = None
+    def clear(self):
+        for item in self.tree.get_children(): self.tree.delete(item)
+        for item in self.nig_tree.get_children(): self.nig_tree.delete(item)
+        self.cls_text.delete('1.0', 'end')
+        for w in self.chart_frame.winfo_children(): w.destroy()
+        self.results_wt = self.results_vol = self.results_mol = self.niggli = None
 
 
 def setup_plugin(main_app):
-    """Plugin setup function"""
     plugin = AdvancedNormativeCalculationsPlugin(main_app)
     return plugin
