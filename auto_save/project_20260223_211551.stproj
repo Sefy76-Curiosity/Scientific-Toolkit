@@ -1,0 +1,28 @@
+{
+  "metadata": {
+    "version": "2.0",
+    "saved_at": "2026-02-23T21:18:22.225270",
+    "app_version": "2.0"
+  },
+  "data": {
+    "samples": [],
+    "column_order": []
+  },
+  "ui_state": {
+    "center": {
+      "current_page": 0,
+      "page_size": 50,
+      "search_text": "",
+      "filter_value": "All",
+      "selected_tab": 0
+    },
+    "right": {
+      "selected_scheme": "\ud83d\udd01 Run All Schemes",
+      "run_target": "all"
+    },
+    "window": {
+      "geometry": "1400x850+255+60"
+    }
+  },
+  "settings": {}
+}

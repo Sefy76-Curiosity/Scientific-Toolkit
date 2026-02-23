@@ -80,6 +80,12 @@ class InteractiveContouringPlugin:
         self.window.geometry("1400x850")
         self._create_ui()
 
+        # AUTO-LOAD DATA FROM MAIN APP
+        if hasattr(self.app, 'samples') and self.app.samples:
+            self.window.after(500, self._load_data)  # Load after UI is ready
+        else:
+            self.status_label.config(text="No data in main app - please load data first", fg="orange")
+
     def _create_ui(self):
         """Create the user interface"""
         # Header
@@ -192,11 +198,6 @@ class InteractiveContouringPlugin:
         # Buttons
         button_frame = tk.Frame(parent, bg="#ecf0f1", pady=10)
         button_frame.pack(fill=tk.X, padx=10)
-
-        # Load Data button
-        self.load_btn = tk.Button(button_frame, text="📥 Load Data", bg="#3498db", fg="white",
-                                 width=15, command=self._load_data)
-        self.load_btn.pack(side=tk.LEFT, padx=5)
 
         # Generate button
         self.generate_btn = tk.Button(button_frame, text="🌀 Generate", bg="#9b59b6", fg="white",
