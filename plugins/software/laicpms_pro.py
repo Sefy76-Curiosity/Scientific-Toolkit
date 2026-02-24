@@ -219,7 +219,7 @@ class LAICPMSProPlugin:
 
         self.window = tk.Toplevel(self.app.root)
         self.window.title("⚛️ LA-ICP-MS Pro v1.0")
-        self.window.geometry("1400x850")
+        self.window.geometry("1100x720")
         self.window.transient(self.app.root)
 
         self._create_interface()
@@ -726,7 +726,7 @@ class LAICPMSProPlugin:
         plot_frame = tk.Frame(tab, bg="white")
         plot_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        self.signal_fig, self.signal_ax = plt.subplots(figsize=(8, 5), dpi=100)
+        self.signal_fig, self.signal_ax = plt.subplots(figsize=(6, 4), dpi=100)
         self.signal_fig.patch.set_facecolor('white')
         self.signal_ax.set_facecolor('#f8f9fa')
         self.signal_ax.set_xlabel('Time (seconds)')
@@ -1124,7 +1124,7 @@ class LAICPMSProPlugin:
         plot_frame = tk.Frame(tab, bg="white")
         plot_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        self.upb_fig, self.upb_ax = plt.subplots(figsize=(8, 6), dpi=100)
+        self.upb_fig, self.upb_ax = plt.subplots(figsize=(6, 5), dpi=100)
         self.upb_fig.patch.set_facecolor('white')
         self.upb_ax.set_facecolor('#f8f9fa')
         self.upb_ax.set_xlabel('238U/206Pb')
@@ -1923,15 +1923,16 @@ class LAICPMSProPlugin:
                     new_entries.append(entry)
 
             # Add to main app samples
-            if hasattr(self.app, 'samples'):
+            if hasattr(self.app, 'import_data_from_plugin'):
+                self.app.import_data_from_plugin(new_entries)
+                self._log_message(f"✅ Exported {len(new_entries)} entries to main app")
+                messagebox.showinfo("Success", f"Exported {len(new_entries)} entries to main table")
+            elif hasattr(self.app, 'samples'):
                 self.app.samples.extend(new_entries)
-
-                # Refresh main app display
                 if hasattr(self.app, 'refresh_tree'):
                     self.app.refresh_tree()
                 if hasattr(self.app, '_mark_unsaved_changes'):
                     self.app._mark_unsaved_changes()
-
                 self._log_message(f"✅ Exported {len(new_entries)} entries to main app")
                 messagebox.showinfo("Success", f"Exported {len(new_entries)} entries to main table")
             else:

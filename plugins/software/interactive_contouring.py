@@ -77,7 +77,7 @@ class InteractiveContouringPlugin:
 
         self.window = tk.Toplevel(self.app.root)
         self.window.title(f"{PLUGIN_INFO['icon']} {PLUGIN_INFO['name']} v{PLUGIN_INFO['version']}")
-        self.window.geometry("1400x850")
+        self.window.geometry("1050x700")
         self._create_ui()
 
         # AUTO-LOAD DATA FROM MAIN APP
@@ -233,7 +233,7 @@ class InteractiveContouringPlugin:
         plot_tab = tk.Frame(self.notebook)
         self.notebook.add(plot_tab, text="📈 Contour Plot")
 
-        self.figure = plt.Figure(figsize=(10, 7), dpi=100)
+        self.figure = plt.Figure(figsize=(7, 5), dpi=100)
         self.ax = self.figure.add_subplot(111)
         self.canvas = FigureCanvasTkAgg(self.figure, plot_tab)
 
@@ -676,30 +676,23 @@ class InteractiveContouringPlugin:
             return
 
         try:
-            # Clear existing
-            self.app.samples = []
-
-            # Add samples
+            table_data = []
             for idx, row in self.df.iterrows():
-                sample = {}
-
-                # Add all data
+                sample = {'Sample_ID': f"CNTR_{idx:04d}", 'Notes': "Contouring analysis"}
                 for col in self.df.columns:
                     val = row[col]
                     if not pd.isna(val):
                         sample[col] = str(val)
+                table_data.append(sample)
 
-                # Required fields
-                sample['Sample_ID'] = f"CNTR_{idx:04d}"
-                sample['Notes'] = "Contouring analysis"
+            if hasattr(self.app, 'import_data_from_plugin'):
+                self.app.import_data_from_plugin(table_data)
+            else:
+                self.app.samples = table_data
+                if hasattr(self.app, 'refresh_tree'):
+                    self.app.refresh_tree()
 
-                self.app.samples.append(sample)
-
-            # Refresh
-            if hasattr(self.app, 'refresh_tree'):
-                self.app.refresh_tree()
-
-            messagebox.showinfo("Success", f"Imported {len(self.df)} samples")
+            messagebox.showinfo("Success", f"Imported {len(table_data)} samples")
 
         except Exception as e:
             messagebox.showerror("Error", f"Import failed: {str(e)}")
@@ -707,4 +700,4 @@ class InteractiveContouringPlugin:
 def setup_plugin(main_app):
     """Plugin setup"""
     plugin = InteractiveContouringPlugin(main_app)
-    return plugin  # ← REMOVE ALL MENU CODE
+    return plugin

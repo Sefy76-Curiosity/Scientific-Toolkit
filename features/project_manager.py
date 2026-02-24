@@ -54,8 +54,6 @@ class ProjectManager:
             if hasattr(self.app, 'auto_save') and self.app.auto_save is not None:
                 if hasattr(self.app.auto_save, 'manual_save_triggered'):
                     self.app.auto_save.manual_save_triggered()
-                else:
-                    print("⚠️ Auto-save manager doesn't have manual_save_triggered method")
 
             # Use ttkbootstrap style messagebox (tkinter messagebox doesn't support theming)
             messagebox.showinfo("✅ Success", f"Project saved to:\n{filepath}")

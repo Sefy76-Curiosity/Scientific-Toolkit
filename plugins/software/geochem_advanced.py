@@ -76,7 +76,7 @@ class GeochemAdvancedPlugin:
 
         self.window = tk.Toplevel(self.app.root)
         self.window.title(f"{PLUGIN_INFO['icon']} {PLUGIN_INFO['name']} v{PLUGIN_INFO['version']}")
-        self.window.geometry("1300x800")
+        self.window.geometry("1000x680")
         self._create_ui()
 
 
