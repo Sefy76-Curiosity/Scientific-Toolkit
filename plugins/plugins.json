@@ -293,18 +293,17 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/ternary_plotter.py?ref_type=heads"
   },
   {
-    "id": "museum_import",
-    "name": "Museum Database Pro",
-    "version": "2.0.0",
-    "description": "Import artifacts from 15+ museums - Europeana default, pagination support",
-    "author": "Unknown",
+    "id": "literature_comparison",
+    "name": "Literature Comparison",
+    "version": "2.2",
+    "description": "Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches",
+    "author": "Sefy Levy",
     "category": "software",
-    "icon": "\ud83c\udfdb\ufe0f",
+    "icon": "\ud83d\udcda",
     "requires": [
-      "requests",
-      "bs4"
+      "numpy"
     ],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/museum_import.py?ref_type=heads"
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/literature_comparison.py?ref_type=heads"
   },
   {
     "id": "advanced_export",
@@ -380,6 +379,21 @@
       "scipy"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/ague_hg_mobility.py?ref_type=heads"
+  },
+  {
+    "id": "archaeometry_analysis_suite",
+    "name": "Archaeometry Analysis Suite",
+    "version": "1.0.0",
+    "description": "XRD Rietveld \u00b7 EDS ZAF/\u03a6\u03c1\u03b6 \u00b7 Micro-CT Otsu/Watershed \u00b7 OSL CAM/FMM \u00b7 GPR Hilbert Attributes \u00b7 Total Station LS \u00b7 Munsell Lab\u2194Munsell",
+    "author": "Sefy Levy",
+    "category": "software",
+    "icon": "\ud83d\udcd0",
+    "requires": [
+      "numpy",
+      "pandas",
+      "matplotlib"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/archaeometry_analysis_suite.py?ref_type=heads"
   },
   {
     "id": "compositional_stats_pro",
@@ -587,19 +601,6 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/laicpms_pro.py?ref_type=heads"
   },
   {
-    "id": "literature_comparison",
-    "name": "Literature Comparison",
-    "version": "2.2",
-    "description": "Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches",
-    "author": "Sefy Levy",
-    "category": "software",
-    "icon": "\ud83d\udcda",
-    "requires": [
-      "numpy"
-    ],
-    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/literature_comparison.py?ref_type=heads"
-  },
-  {
     "id": "lithic_morphometrics",
     "name": "Lithic Morphometrics",
     "version": "1.0.2",
@@ -631,6 +632,20 @@
       "scipy"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/magma_modeling.py?ref_type=heads"
+  },
+  {
+    "id": "museum_import",
+    "name": "Museum Database Pro",
+    "version": "2.0.0",
+    "description": "Import artifacts from 15+ museums - Europeana default, pagination support",
+    "author": "Unknown",
+    "category": "software",
+    "icon": "\ud83c\udfdb\ufe0f",
+    "requires": [
+      "requests",
+      "bs4"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/museum_import.py?ref_type=heads"
   },
   {
     "id": "pca_lda_explorer",
@@ -873,7 +888,7 @@
   },
   {
     "id": "barcode_scanner_unified_suite",
-    "name": "Barcode/QR Scanner Unified Suite",
+    "name": "QR/Barcode Scanner Suite",
     "version": "2.4.0",
     "description": "USB HID \u00b7 Serial \u00b7 Bluetooth SPP/LE \u00b7 Webcam \u00b7 Unified UI",
     "author": "Sefy Levy",
@@ -892,7 +907,7 @@
   },
   {
     "id": "chromatography_analytical_unified_suite",
-    "name": "Chromatography & Analytical Chemistry",
+    "name": "Chromatography & Analytical",
     "version": "1.0.0",
     "description": "GC \u00b7 HPLC \u00b7 IC \u00b7 MS \u00b7 NMR \u00b7 Plate Readers \u00b7 Flow Cytometry \u00b7 Titrators \u00b7 CE",
     "author": "Analytical Chemistry Team",
@@ -909,7 +924,7 @@
   },
   {
     "id": "clinical_molecular_diagnostics_suite",
-    "name": "Clinical & Molecular Diagnostics",
+    "name": "Clinical & Molecular Diags",
     "version": "1.0.0",
     "description": "PCR \u00b7 qPCR \u00b7 dPCR \u00b7 Plate Readers \u00b7 Flow Cytometry \u00b7 ELISA \u00b7 Clinical Chemistry",
     "author": "Clinical Diagnostics Team",
@@ -926,7 +941,7 @@
   },
   {
     "id": "electrochemistry_unified_suite",
-    "name": "Electrochemistry Unified Suite",
+    "name": "Electrochemistry Suite",
     "version": "1.0.0",
     "description": "COMPACT \u00b7 CV \u00b7 EIS \u00b7 CCCV \u00b7 Multi-step \u00b7 Safety \u00b7 Multi-channel \u00b7 8 manufacturers",
     "author": "Electrochemistry Unified Team",
@@ -942,7 +957,7 @@
   },
   {
     "id": "elemental_geochemistry_unified_suite",
-    "name": "Elemental Geochemistry Unified Suite",
+    "name": "Elemental Geochem Suite",
     "version": "4.5.1",
     "description": "pXRF \u00b7 LIBS \u00b7 Benchtop XRF \u00b7 ICP \u2014 SciAps \u00b7 Olympus \u00b7 Bruker \u00b7 Thermo \u00b7 1 DRIVER",
     "author": "Sefy Levy",
@@ -955,7 +970,7 @@
   },
   {
     "id": "geophysics_unified_suite",
-    "name": "Geophysics Unified Suite",
+    "name": "Geophysics Suite",
     "version": "1.0.0",
     "description": "Seismometers \u00b7 ERT \u00b7 EM \u00b7 MT \u00b7 Magnetometers \u00b7 Gravimeters \u00b7 GPR \u00b7 GNSS \u00b7 70+ devices",
     "author": "Geophysics Team",
@@ -972,7 +987,7 @@
   },
   {
     "id": "materials_characterization_unified_suite",
-    "name": "Materials Characterization Suite",
+    "name": "Materials Sci Suite",
     "version": "1.0.0",
     "description": "AFM \u00b7 Nanoindentation \u00b7 Mechanical \u00b7 BET \u00b7 DLS \u00b7 Rheology \u00b7 Thermal \u00b7 Hardness \u00b7 Profilometry \u00b7 50+ devices",
     "author": "Materials Science Team",
@@ -1004,7 +1019,7 @@
   },
   {
     "id": "molecular_biology_unified_suite",
-    "name": "Molecular Biology & Lab Automation",
+    "name": "Molecular Biology & Lab",
     "version": "1.0.0",
     "description": "Opentrons \u00b7 Hamilton \u00b7 Tecan \u00b7 Masterflex \u00b7 ASI \u00b7 Andor \u00b7 Nikon \u00b7 30+ devices",
     "author": "Lab Automation Team",
@@ -1021,7 +1036,7 @@
   },
   {
     "id": "physical_properties_unified_suite",
-    "name": "Physical Properties Unified Suite",
+    "name": "Physical Properties Suite",
     "version": "3.1.0",
     "description": "MagSus \u00b7 Granulometer \u00b7 Caliper \u2014 PRODUCTION READY \u00b7 Thread-safe \u00b7 Real SPC",
     "author": "Sefy Levy",
@@ -1037,7 +1052,7 @@
   },
   {
     "id": "physics_test_and_measurement_suite",
-    "name": "Physics Test & Measurement Suite",
+    "name": "Physics T&M Suite",
     "version": "1.2.0",
     "description": "Oscilloscopes \u00b7 DMMs \u00b7 Power Supplies \u00b7 Function Generators \u00b7 LCR \u2014 Keysight \u00b7 Tektronix \u00b7 Rigol \u00b7 Keithley \u00b7 SCPI/VISA",
     "author": "Physics Unified Team",
@@ -1052,7 +1067,7 @@
   },
   {
     "id": "solution_chemistry_unified_suite",
-    "name": "Solution Chemistry Unified Suite",
+    "name": "Solution Chemistry Suite",
     "version": "3.0.0",
     "description": "45+ REAL drivers \u00b7 NIST/USGS \u00b7 PDF \u00b7 API \u00b7 Debye-H\u00fcckel",
     "author": "Sefy Levy",
@@ -1069,20 +1084,24 @@
   },
   {
     "id": "spectroscopy_unified_suite",
-    "name": "Spectroscopy Unified Suite",
-    "version": "4.0.0",
-    "description": "FTIR \u00b7 RAMAN \u00b7 UV-VIS-NIR \u2014 Thermo \u00b7 Bruker \u00b7 PerkinElmer \u00b7 B&W Tek \u00b7 Ocean \u00b7 Agilent \u00b7 Avantes \u00b7 50+ MODELS",
-    "author": "Sefy Levy",
+    "name": "Spectroscopy Suite",
+    "version": "5.0.0",
+    "description": "FTIR \u00b7 RAMAN \u00b7 UV-VIS-NIR \u00b7 52+ instruments \u00b7 Real drivers",
+    "author": "Spectroscopy Team",
     "category": "hardware",
     "icon": "\ud83e\uddea",
     "requires": [
-      "numpy"
+      "numpy",
+      "pandas",
+      "scipy",
+      "matplotlib",
+      "pyserial"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/hardware/spectroscopy_unified_suite.py?ref_type=heads"
   },
   {
     "id": "thermal_analysis_calorimetry_unified_suite",
-    "name": "Thermal Analysis & Calorimetry",
+    "name": "Thermal Analysis Suite",
     "version": "1.0.1",
     "description": "DSC \u00b7 TGA \u00b7 STA \u00b7 LFA \u00b7 Hot Disk \u00b7 DMA \u00b7 RC1 \u00b7 30+ instruments",
     "author": "Thermal Analysis Team",
@@ -1098,7 +1117,7 @@
   },
   {
     "id": "zooarchaeology_unified_suite",
-    "name": "Zooarchaeology Unified Suite",
+    "name": "Zooarchaeology Suite",
     "version": "1.0.0",
     "description": "Digital calipers \u00b7 3D scanners \u00b7 pXRF \u00b7 Microscopes \u00b7 Balances \u00b7 GNSS \u2014 40+ REAL drivers",
     "author": "Zooarchaeology Unified Team",

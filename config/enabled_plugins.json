@@ -73,5 +73,6 @@
   "solution_chemistry_unified_suite": true,
   "spectroscopy_unified_suite": true,
   "thermal_analysis_calorimetry_unified_suite": true,
-  "zooarchaeology_unified_suite": true
+  "zooarchaeology_unified_suite": true,
+  "archaeometry_analysis_suite": true
 }
