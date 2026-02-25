@@ -74,5 +74,21 @@
   "spectroscopy_unified_suite": true,
   "thermal_analysis_calorimetry_unified_suite": true,
   "zooarchaeology_unified_suite": true,
-  "archaeometry_analysis_suite": true
+  "archaeometry_analysis_suite": true,
+  "clinical_diagnostics_suite": true,
+  "archaeometry_analysis_suite_ultimate": true,
+  "electrochemistry_analysis_suite": true,
+  "geophysics_analysis_suite": true,
+  "materials_science_analysis_suite": true,
+  "thermal_analysis_suite": true,
+  "chromatography_analysis_suite": true,
+  "meteorology_analysis_suite": true,
+  "physical_properties_suite": true,
+  "physics_test_measurement_suite": true,
+  "solution_chemistry_analysis_suite": true,
+  "zooarchaeology_analysis_suite": false,
+  "barcode_scanner_suite": true,
+  "molecular_biology_suite": true,
+  "spectroscopy_analysis_suite": true,
+  "zooarchaeology_comprehensive_suite": true
 }

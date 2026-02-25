@@ -12,21 +12,7 @@ APP_INFO = {
     "min_plugins_version": "2.0",
 }
 
-#!/usr/bin/env python3
-"""
-Scientific Toolkit v2.0 - ttkbootstrap Edition
-Fully converted to use ttkbootstrap for consistent theming
-"""
-APP_INFO = {
-    "id": "scientific_toolkit",
-    "name": "Scientific Toolkit",
-    "version": "2.0.0",
-    "author": "Sefy Levy",
-    "description": "Scientific data analysis platform",
-    "min_plugins_version": "2.0",
-}
-
-# ============ DEPENDENCY CHECKER ============
+# ============ DEPENDENCY CHECKER (SINGLE VERSION) ============
 import subprocess
 import sys
 import importlib.util
@@ -69,9 +55,6 @@ def scan_plugin_imports(plugin_dir):
         'statsmodels': 'statsmodels',
         'sympy': 'sympy',
         'xlwings': 'xlwings',
-        'openpyxl': 'openpyxl',
-        'xlrd': 'xlrd',
-        'odf': 'odfpy',
         'reportlab': 'reportlab',
         'pdfkit': 'pdfkit',
         'markdown': 'markdown',
@@ -127,7 +110,6 @@ def scan_plugin_imports(plugin_dir):
 
 def check_main_app_dependencies():
     """Check for main app required packages"""
-
     MAIN_APP_PACKAGES = [
         {'import_name': 'ttkbootstrap', 'pip_name': 'ttkbootstrap',
          'reason': 'Required for modern themed UI'},
@@ -157,7 +139,6 @@ def check_main_app_dependencies():
 
 def install_packages(missing_packages, title="Installing Dependencies", auto_continue=True):
     """Install missing packages with progress dialog"""
-
     if not missing_packages:
         return True
 
@@ -270,7 +251,6 @@ def install_packages(missing_packages, title="Installing Dependencies", auto_con
 
 def check_and_install_all_dependencies():
     """Main dependency checker - handles main app and plugins"""
-
     # Step 1: Check main app dependencies
     print("Checking main application dependencies...")
     main_missing = check_main_app_dependencies()
@@ -364,7 +344,6 @@ import engines
 import engines.classification_engine
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
-import importlib.util
 import sys, traceback
 
 
@@ -393,138 +372,6 @@ from features.project_manager import ProjectManager
 from features.script_exporter import ScriptExporter
 from features.auto_save import AutoSaveManager
 from features.settings_manager import SettingsManager, SettingsDialog
-
-# ============ DEPENDENCY CHECKER ============
-def check_and_install_dependencies():
-    """Check for required packages and offer to install missing ones"""
-    from tkinter import scrolledtext
-    import subprocess
-    import threading
-
-    REQUIRED_PACKAGES = [
-        {'import_name': 'pandas', 'pip_name': 'pandas', 'reason': 'Required for Excel and LibreOffice ODS file import'},
-        {'import_name': 'odf', 'pip_name': 'odfpy', 'reason': 'Required for LibreOffice ODS file import'},
-        {'import_name': 'openpyxl', 'pip_name': 'openpyxl', 'reason': 'Required for modern Excel files (.xlsx)'},
-        {'import_name': 'xlrd', 'pip_name': 'xlrd', 'reason': 'Required for older Excel files (.xls)'},
-        {'import_name': 'numpy', 'pip_name': 'numpy', 'reason': 'Required for numerical operations'},
-        {'import_name': 'packaging', 'pip_name': 'packaging', 'reason': 'Required for version comparison'},
-    ]
-
-    missing_packages = []
-    for package in REQUIRED_PACKAGES:
-        try:
-            __import__(package['import_name'])
-        except ImportError:
-            missing_packages.append(package)
-
-    if not missing_packages:
-        return True
-
-    root = tk.Tk()
-    root.withdraw()
-
-    package_list = "\n".join([f"  • {p['pip_name']} - {p['reason']}" for p in missing_packages])
-    message = (f"The following required packages are missing:\n\n{package_list}\n\n"
-               "Would you like to install them now?\n\n"
-               "This will run: pip install " + " ".join([p['pip_name'] for p in missing_packages]))
-
-    response = messagebox.askyesno("Missing Dependencies", message, parent=root)
-
-    if response:
-        root.destroy()
-        install_root = tk.Tk()
-        install_root.title("Installing Dependencies")
-        install_root.geometry("600x400")
-
-        ws = install_root.winfo_screenwidth()
-        hs = install_root.winfo_screenheight()
-        x = (ws//2) - (600//2)
-        y = (hs//2) - (400//2)
-        install_root.geometry(f"+{x}+{y}")
-        install_root.resizable(False, False)
-
-        tk.Label(install_root, text="📦 Installing Packages",
-                font=("Segoe UI", 14, "bold")).pack(pady=20)
-
-        status_var = tk.StringVar(value="Preparing installation...")
-        tk.Label(install_root, textvariable=status_var,
-                font=("Segoe UI", 10)).pack(pady=10)
-
-        progress = ttk.Progressbar(install_root, mode='indeterminate', length=500)
-        progress.pack(pady=10)
-        progress.start(10)
-
-        text_frame = ttk.Frame(install_root)
-        text_frame.pack(pady=10, padx=20, fill=tk.BOTH, expand=True)
-
-        output_text = scrolledtext.ScrolledText(text_frame, height=12, width=70, font=("Courier", 9))
-        output_text.pack(fill=tk.BOTH, expand=True)
-
-        installation_complete = False
-
-        def safe_close():
-            if installation_complete:
-                install_root.destroy()
-            else:
-                messagebox.showinfo("Please Wait", "Installation is still in progress.")
-
-        close_btn = ttk.Button(install_root, text="Close", state=tk.DISABLED, command=safe_close)
-        close_btn.pack(pady=10)
-
-        def run_installation():
-            nonlocal installation_complete
-            packages_to_install = [p['pip_name'] for p in missing_packages]
-            all_success = True
-
-            for i, package in enumerate(packages_to_install):
-                install_root.after(0, lambda p=package, idx=i: status_var.set(f"Installing {p} ({idx+1}/{len(packages_to_install)})..."))
-                install_root.after(0, lambda p=package: output_text.insert(tk.END, f"\nInstalling {package}...\n"))
-                install_root.after(0, lambda: output_text.see(tk.END))
-
-                try:
-                    result = subprocess.run(
-                        [sys.executable, "-m", "pip", "install", package],
-                        capture_output=True, text=True, timeout=120
-                    )
-                    if result.returncode == 0:
-                        install_root.after(0, lambda p=package: output_text.insert(tk.END, f"✅ Successfully installed {p}\n"))
-                    else:
-                        install_root.after(0, lambda p=package, e=result.stderr: output_text.insert(tk.END, f"❌ Failed to install {p}\nError: {e}\n"))
-                        all_success = False
-                except Exception as e:
-                    install_root.after(0, lambda p=package, err=str(e): output_text.insert(tk.END, f"❌ Error installing {p}: {err}\n"))
-                    all_success = False
-
-                install_root.after(0, lambda: output_text.see(tk.END))
-
-            install_root.after(0, progress.stop)
-            if all_success:
-                install_root.after(0, lambda: status_var.set("✅ All packages installed successfully!"))
-                install_root.after(0, lambda: output_text.insert(tk.END, "\n\n✅ Installation complete!\n"))
-                install_root.after(2000, install_root.destroy)
-            else:
-                install_root.after(0, lambda: status_var.set("⚠️ Some packages failed to install"))
-                install_root.after(0, lambda: output_text.insert(tk.END, "\n\n⚠️ Some packages failed.\n"))
-
-            installation_complete = True
-            install_root.after(0, lambda: close_btn.config(state=tk.NORMAL, text="Continue to Application"))
-
-        threading.Thread(target=run_installation, daemon=True).start()
-        install_root.mainloop()
-
-        try:
-            for package in missing_packages:
-                __import__(package['import_name'])
-            return True
-        except ImportError:
-            return False
-    else:
-        root.destroy()
-        response = messagebox.askyesno(
-            "Continue Without Dependencies?",
-            "Some features will not be available.\n\nDo you want to continue anyway?"
-        )
-        return response
 
 # ============ MESSAGEBOX PARENT PATCH ============
 _messagebox_root = None
@@ -948,7 +795,7 @@ class ScientificToolkit:
         self.file_menu.add_command(label="Export CSV... (Ctrl+E)", command=self._export_csv, accelerator="Ctrl+E")
         self.file_menu.add_command(label="🐍 Export to Python/R Script",
             command=lambda: self.script_exporter.export_current_workflow() if self.script_exporter
-            else messagebox.showinfo("Feature Disabled", "Script Exporter is disabled in Settings"))
+            else lambda: messagebox.showinfo("Feature Disabled", "Script Exporter is disabled in Settings"))
         self.file_menu.add_separator()
         self.recent_menu = tk.Menu(self.file_menu, tearoff=0)
         self.file_menu.add_cascade(label="📜 Recent Files", menu=self.recent_menu)
@@ -1668,9 +1515,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
 
 # ============ MAIN ============
 def main():
-    if not check_and_install_dependencies():
-        return
-
+    # Run the unified dependency checker (already ran at import)
     root = ttk.Window(themename="darkly")
     root.withdraw()
     set_messagebox_parent(root)
