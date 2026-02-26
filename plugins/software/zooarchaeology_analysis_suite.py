@@ -1,11 +1,12 @@
 """
-ZOOARCHAEOLOGY ANALYSIS SUITE v1.0 - COMPLETE PRODUCTION RELEASE
+ZOOARCHAEOLOGY ANALYSIS SUITE v1.1 - COMPLETE PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ My visual design (earth tones - bone/fauna colors)
 ✓ Industry-standard algorithms (fully cited methods)
 ✓ Auto-import from main table (seamless archaeofauna database integration)
 ✓ Manual file import (standalone mode)
-✓ ALL 7 TABS fully implemented (no stubs, no placeholders)
+✓ ALL 8 TABS fully implemented (NISP/MNI, Age, Taphonomy, 3D Morphometrics,
+  Species ID, Mortality, Biometric, FTIR)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 TAB 1: NISP/MNI Calculators    - Number of Identified Specimens, Minimum Number of Individuals (Grayson 1984; Lyman 2008)
@@ -15,6 +16,7 @@ TAB 4: 3D Morphometrics         - Elliptical Fourier analysis, Procrustes (Kuhl 
 TAB 5: Species Classification   - Discriminant analysis, measurement-based keys (Reitz & Wing 2008)
 TAB 6: Mortality Profiles       - Age curves, survivorship, kill-off patterns (Stiner 1990; Klein & Cruz-Uribe 1984)
 TAB 7: Biometric Analysis       - Log-ratio diagrams, sexual dimorphism (Meadow 1999; Payne & Bull 1988)
+TAB 8: FTIR Interpretation      - Crystallinity index, carbonate content, heating assessment
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
 
@@ -23,9 +25,9 @@ PLUGIN_INFO = {
     "name": "Zooarchaeology Suite",
     "category": "software",
     "icon": "🦴",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "Sefy Levy & Claude",
-    "description": "NISP/MNI · Age-at-Death · Taphonomy · 3D Morphometrics · Species ID · Mortality · Log-Ratio — Archaeofauna Analysis",
+    "description": "NISP/MNI · Age-at-Death · Taphonomy · 3D Morphometrics · Species ID · Mortality · Log-Ratio · FTIR — Complete Archaeofauna Analysis",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["sklearn", "shape", "trimesh"],
     "window_size": "1200x800"
@@ -96,6 +98,16 @@ C_BORDER   = "#BC9B7A"   # taupe
 C_STATUS   = "#2E8B57"   # sea green
 C_WARN     = "#CD5C5C"   # indian red
 PLOT_COLORS = ["#A67B5B", "#6B4E3A", "#C49A6C", "#8B5A2B", "#BC9B7A", "#D2B48C", "#F4A460"]
+
+# Expanded taxon list for Age‑at‑Death tab (industry‑standard data exists only for some)
+COMMON_TAXA = [
+    "cattle", "sheep", "pig", "horse",          # have eruption/fusion data
+    "goat", "red deer", "roe deer", "fallow deer", "gazelle",
+    "dog", "cat", "fox", "wolf", "hare", "rabbit",
+    "chicken", "goose", "duck", "turkey", "ostrich",
+    "cod", "salmon", "carp", "seabream", "seabass",
+    "human", "unidentified mammal", "unidentified bird", "unidentified fish"
+]
 
 # ============================================================================
 # THREAD-SAFE UI QUEUE
@@ -905,8 +917,8 @@ class AgeEstimationTab(AnalysisTab):
                 bg="white").pack(anchor=tk.W, padx=4)
         self.age_taxon = tk.StringVar(value="cattle")
         ttk.Combobox(param_frame, textvariable=self.age_taxon,
-                     values=["cattle", "sheep", "pig", "horse"],
-                     width=10, state="readonly").pack(fill=tk.X, padx=4, pady=2)
+                    values=COMMON_TAXA,            # <-- use the expanded list
+                    width=18, state="readonly").pack(fill=tk.X, padx=4, pady=2)
 
         tk.Label(param_frame, text="Method:", font=("Arial", 8),
                 bg="white").pack(anchor=tk.W, padx=4)
@@ -954,6 +966,13 @@ class AgeEstimationTab(AnalysisTab):
             row = self.age_data.iloc[0].to_dict()
             specimen_id = row.get('Specimen_ID', 'S001')
             taxon = self.age_taxon.get()
+
+            if taxon not in self.engine.DENTAL_ERUPTION and taxon not in self.engine.EPIPHYSEAL_FUSION:
+                self.age_results["id"].set(specimen_id)
+                self.age_results["age"].set("—")
+                self.age_results["category"].set("No aging data available")
+                self.status_label.config(text=f"⚠ No standard aging data for {taxon}")
+                return
 
             method = self.age_method.get()
             if "eruption" in method.lower():
@@ -2248,6 +2267,207 @@ class BiometricTab(AnalysisTab):
 
 
 # ============================================================================
+# ENGINE 8 — FTIR INTERPRETATION
+# ============================================================================
+class FTIRInterpreter:
+    """Interpret FTIR data for bone alteration"""
+
+    @staticmethod
+    def interpret_crystallinity(ci: float) -> Dict:
+        """
+        Crystallinity Index (Splitting Factor)
+        Fresh bone: CI < 3.0
+        Heated bone: CI increases with temperature
+        Diagenetically altered: CI > 4.0
+        """
+        if ci < 3.0:
+            return {
+                'status': 'Well preserved',
+                'interpretation': 'Low crystallinity, minimal diagenetic alteration',
+                'confidence': 'high',
+                'recommendation': 'Suitable for isotopic/chemical analysis'
+            }
+        elif ci < 3.5:
+            return {
+                'status': 'Slightly altered',
+                'interpretation': 'Moderate crystallinity, some diagenetic overprint',
+                'confidence': 'moderate',
+                'recommendation': 'Caution for isotopic analysis'
+            }
+        elif ci < 4.0:
+            return {
+                'status': 'Moderately altered',
+                'interpretation': 'Elevated crystallinity, significant diagenetic alteration',
+                'confidence': 'low',
+                'recommendation': 'Not suitable for isotopic analysis'
+            }
+        else:
+            return {
+                'status': 'Highly altered',
+                'interpretation': 'High crystallinity, severe diagenesis or burning',
+                'confidence': 'very low',
+                'recommendation': 'Unsuitable for most analyses'
+            }
+
+    @staticmethod
+    def interpret_carbonate(ratio: float) -> Dict:
+        """
+        Carbonate content (C/P ratio)
+        Fresh bone: C/P ~0.1-0.2
+        Diagenesis: C/P decreases
+        """
+        if ratio > 0.15:
+            return {
+                'status': 'Fresh',
+                'interpretation': 'Well-preserved carbonate, minimal diagenesis',
+                'preservation': 'good'
+            }
+        elif ratio > 0.1:
+            return {
+                'status': 'Moderate',
+                'interpretation': 'Some carbonate loss, moderate preservation',
+                'preservation': 'fair'
+            }
+        else:
+            return {
+                'status': 'Depleted',
+                'interpretation': 'Significant carbonate loss, poor preservation',
+                'preservation': 'poor'
+            }
+
+    @staticmethod
+    def interpret_heating(ci: float, oh_band: bool = True) -> Dict:
+        """
+        Interpret heating based on FTIR
+        """
+        if ci > 4.5 and not oh_band:
+            return {
+                'status': 'Calcined',
+                'temperature': '>600°C',
+                'description': 'Complete organic loss, mineral recrystallization'
+            }
+        elif ci > 4.0:
+            return {
+                'status': 'Carbonized',
+                'temperature': '300-600°C',
+                'description': 'Organic matter charred, increased crystallinity'
+            }
+        elif ci > 3.5:
+            return {
+                'status': 'Heated',
+                'temperature': '<300°C',
+                'description': 'Some heating, minor crystallinity increase'
+            }
+        else:
+            return {
+                'status': 'Unheated',
+                'temperature': 'ambient',
+                'description': 'No evidence of heating'
+            }
+
+
+# ============================================================================
+# TAB 8: FTIR INTERPRETATION
+# ============================================================================
+class FTIRTab(AnalysisTab):
+    def __init__(self, parent, app, ui_queue):
+        super().__init__(parent, app, ui_queue, "FTIR")
+        self.engine = FTIRInterpreter
+        self._build_content_ui()
+
+    def _sample_has_data(self, sample):
+        # FTIR tab doesn't use sample data (manual entry only)
+        return False
+
+    def _build_content_ui(self):
+        main_pane = ttk.PanedWindow(self.content_frame, orient=tk.HORIZONTAL)
+        main_pane.pack(fill=tk.BOTH, expand=True)
+
+        left = tk.Frame(main_pane, bg="white", width=300)
+        main_pane.add(left, weight=1)
+        right = tk.Frame(main_pane, bg="white")
+        main_pane.add(right, weight=2)
+
+        tk.Label(left, text="🧪 FTIR INTERPRETATION",
+                font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
+        tk.Label(left, text="Crystallinity · Carbonate · Heating",
+                font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
+
+        input_frame = tk.LabelFrame(left, text="Input Values", bg="white",
+                                    font=("Arial", 8, "bold"), fg=C_HEADER)
+        input_frame.pack(fill=tk.X, padx=4, pady=4)
+
+        # Crystallinity Index
+        row1 = tk.Frame(input_frame, bg="white")
+        row1.pack(fill=tk.X, pady=2)
+        tk.Label(row1, text="Crystallinity Index (CI/SF):", font=("Arial", 8),
+                bg="white").pack(side=tk.LEFT, padx=4)
+        self.ftir_ci = tk.Entry(row1, width=10)
+        self.ftir_ci.pack(side=tk.LEFT, padx=4)
+
+        # Carbonate/Phosphate Ratio
+        row2 = tk.Frame(input_frame, bg="white")
+        row2.pack(fill=tk.X, pady=2)
+        tk.Label(row2, text="Carbonate/Phosphate (C/P):", font=("Arial", 8),
+                bg="white").pack(side=tk.LEFT, padx=4)
+        self.ftir_cp = tk.Entry(row2, width=10)
+        self.ftir_cp.pack(side=tk.LEFT, padx=4)
+
+        # OH Band Present
+        row3 = tk.Frame(input_frame, bg="white")
+        row3.pack(fill=tk.X, pady=2)
+        self.ftir_oh = tk.BooleanVar(value=True)
+        tk.Checkbutton(row3, text="OH Band Present?", variable=self.ftir_oh,
+                       bg="white", font=("Arial", 8)).pack(side=tk.LEFT, padx=4)
+
+        ttk.Button(left, text="🔬 INTERPRET",
+                   command=self._interpret_ftir).pack(fill=tk.X, padx=4, pady=6)
+
+        # Right panel – output text
+        self.ftir_text = tk.Text(right, wrap=tk.WORD, font=("Courier", 10),
+                                  bg="white", relief=tk.SUNKEN, borderwidth=1)
+        self.ftir_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+    def _interpret_ftir(self):
+        """Run FTIR interpretation and display results"""
+        try:
+            ci = float(self.ftir_ci.get()) if self.ftir_ci.get() else None
+            cp = float(self.ftir_cp.get()) if self.ftir_cp.get() else None
+            oh = self.ftir_oh.get()
+        except ValueError:
+            messagebox.showerror("Error", "Please enter valid numbers")
+            return
+
+        output = []
+        output.append("=" * 60)
+        output.append("FTIR SPECTROSCOPY INTERPRETATION")
+        output.append("=" * 60)
+
+        if ci is not None:
+            output.append(f"\nCrystallinity Index (CI/SF): {ci:.2f}")
+            ci_result = self.engine.interpret_crystallinity(ci)
+            output.append(f"  → {ci_result['status']}")
+            output.append(f"     {ci_result['interpretation']}")
+            output.append(f"     Recommendation: {ci_result['recommendation']}")
+
+        if cp is not None:
+            output.append(f"\nCarbonate/Phosphate Ratio: {cp:.2f}")
+            cp_result = self.engine.interpret_carbonate(cp)
+            output.append(f"  → {cp_result['status']} preservation")
+            output.append(f"     {cp_result['interpretation']}")
+
+        if ci is not None:
+            heat_result = self.engine.interpret_heating(ci, oh)
+            output.append(f"\nHeating Assessment:")
+            output.append(f"  → {heat_result['status']} ({heat_result['temperature']})")
+            output.append(f"     {heat_result['description']}")
+
+        self.ftir_text.delete(1.0, tk.END)
+        self.ftir_text.insert(tk.END, "\n".join(output))
+        self.status_label.config(text="✅ FTIR interpretation complete")
+
+
+# ============================================================================
 # MAIN PLUGIN CLASS
 # ============================================================================
 class ZooarchaeologyAnalysisSuite:
@@ -2263,7 +2483,7 @@ class ZooarchaeologyAnalysisSuite:
             return
 
         self.window = tk.Toplevel(self.app.root)
-        self.window.title("🦴 Zooarchaeology Analysis Suite v1.0")
+        self.window.title("🦴 Zooarchaeology Analysis Suite v1.1")
         self.window.geometry("1200x800")
         self.window.minsize(1100, 700)
         self.window.transient(self.app.root)
@@ -2283,7 +2503,7 @@ class ZooarchaeologyAnalysisSuite:
                 bg=C_HEADER, fg="white").pack(side=tk.LEFT, padx=10)
         tk.Label(header, text="ZOOARCHAEOLOGY ANALYSIS SUITE",
                 font=("Arial", 14, "bold"), bg=C_HEADER, fg="white").pack(side=tk.LEFT)
-        tk.Label(header, text="v1.0 · Archaeofauna Analysis",
+        tk.Label(header, text="v1.1 · Archaeofauna + FTIR",
                 font=("Arial", 9), bg=C_HEADER, fg=C_ACCENT).pack(side=tk.LEFT, padx=10)
 
         self.status_var = tk.StringVar(value="Ready")
@@ -2318,12 +2538,15 @@ class ZooarchaeologyAnalysisSuite:
         self.tabs['biometric'] = BiometricTab(notebook, self.app, self.ui_queue)
         notebook.add(self.tabs['biometric'].frame, text=" Biometric ")
 
+        self.tabs['ftir'] = FTIRTab(notebook, self.app, self.ui_queue)
+        notebook.add(self.tabs['ftir'].frame, text=" 🧪 FTIR ")
+
         footer = tk.Frame(self.window, bg=C_LIGHT, height=25)
         footer.pack(fill=tk.X, side=tk.BOTTOM)
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="Grayson 1984 · Silver 1969 · Behrensmeyer 1978 · Kuhl & Giardina 1982 · Reitz & Wing 2008 · Stiner 1990 · Meadow 1999",
+                text="Grayson 1984 · Silver 1969 · Behrensmeyer 1978 · Kuhl & Giardina 1982 · Reitz & Wing 2008 · Stiner 1990 · Meadow 1999 · FTIR",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)
