@@ -1,10 +1,10 @@
 """
 Chromatography Right Panel (GC/HPLC/LC-MS)
 =============================================
-P1 operations:
-  Summary  : N peaks, retention time range, area range
-  Validate : Retention time > 0, area > 0, required columns
-  Quick    : Area sum, R² of calibration, top peak identity
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows chromatogram and peak data
 """
 
 import tkinter as tk
@@ -36,8 +36,8 @@ class ChromatographyPanel(FieldPanelBase):
         self.heights = []
         self.compounds = []
         self.concentrations = []
-        self.figures = []
         self.samples = []
+        self.peak_summary = []
 
         # Calibration data
         self.calibration_curve = None
@@ -45,9 +45,132 @@ class ChromatographyPanel(FieldPanelBase):
         self.calibration_slope = None
         self.calibration_intercept = None
 
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.chromatogram_frame = None
+        self.calibration_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
+
         # Load data and compute
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_chromatogram()
+        self._redraw_calibration()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL peaks"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.peak_summary):
+                text = f"Showing: Peak {self.peak_summary[idx].get('compound', idx+1)}"
+                color = "blue"
+            else:
+                text = "Showing: Selected peak"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected peaks"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_chromatogram(self):
+        """Redraw chromatogram with current selection."""
+        if not hasattr(self, 'chromatogram_frame') or not self.chromatogram_frame:
+            return
+        try:
+            for widget in self.chromatogram_frame.winfo_children():
+                widget.destroy()
+            self._create_chromatogram(self.chromatogram_frame)
+        except:
+            pass
+
+    def _redraw_calibration(self):
+        """Redraw calibration plot with current selection."""
+        if not hasattr(self, 'calibration_frame') or not self.calibration_frame:
+            return
+        try:
+            for widget in self.calibration_frame.winfo_children():
+                widget.destroy()
+            self._create_calibration_plot(self.calibration_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _extract_data(self):
         """Extract chromatographic data from samples."""
         self.retention_times = []
@@ -55,6 +178,7 @@ class ChromatographyPanel(FieldPanelBase):
         self.heights = []
         self.compounds = []
         self.concentrations = []
+        self.peak_summary = []
 
         if not self.samples:
             return
@@ -66,56 +190,84 @@ class ChromatographyPanel(FieldPanelBase):
         compound_col = self._find_column(self.samples, 'compound', 'analyte', 'peak_name', 'name')
         conc_col = self._find_column(self.samples, 'concentration', 'conc', 'amount')
 
-        for sample in self.samples:
+        for i, sample in enumerate(self.samples):
+            peak = {
+                'index': i,
+                'id': sample.get('Sample_ID', f"Peak {i+1}"),
+                'rt': None,
+                'area': None,
+                'height': None,
+                'compound': None,
+                'concentration': None,
+                'raw_data': sample
+            }
+
             # Retention time
             if rt_col:
                 rt = self._tof(sample.get(rt_col))
                 if rt is not None and rt > 0:
                     self.retention_times.append(rt)
+                    peak['rt'] = rt
 
             # Peak area
             if area_col:
                 area = self._tof(sample.get(area_col))
                 if area is not None:
                     self.areas.append(area)
+                    peak['area'] = area
 
             # Peak height
             if height_col:
                 height = self._tof(sample.get(height_col))
                 if height is not None:
                     self.heights.append(height)
+                    peak['height'] = height
 
             # Compound name
             if compound_col:
                 compound = sample.get(compound_col)
                 if compound:
                     self.compounds.append(str(compound))
+                    peak['compound'] = str(compound)
 
             # Concentration
             if conc_col:
                 conc = self._tof(sample.get(conc_col))
                 if conc is not None:
                     self.concentrations.append(conc)
+                    peak['concentration'] = conc
 
-        # Try to build calibration curve if we have both area and concentration
-        if self.areas and self.concentrations and len(self.areas) == len(self.concentrations):
-            self._build_calibration()
+            self.peak_summary.append(peak)
+
+        # Try to build calibration curve
+        self._build_calibration()
 
     def _build_calibration(self):
         """Build linear calibration curve from area vs concentration."""
-        if len(self.areas) < 3:
+        self.calibration_curve = None
+        self.calibration_r2 = None
+        self.calibration_slope = None
+        self.calibration_intercept = None
+
+        # Get data based on selection or all
+        indices = self.selected_indices if self.selected_indices else range(len(self.peak_summary))
+
+        x_vals = []
+        y_vals = []
+
+        for idx in indices:
+            if idx < len(self.peak_summary):
+                peak = self.peak_summary[idx]
+                if peak['concentration'] is not None and peak['area'] is not None:
+                    if peak['concentration'] > 0 and peak['area'] > 0:
+                        x_vals.append(peak['concentration'])
+                        y_vals.append(peak['area'])
+
+        if len(x_vals) < 3:
             return
 
-        x = np.array(self.concentrations)
-        y = np.array(self.areas)
-
-        # Remove any zeros or negatives
-        mask = (x > 0) & (y > 0)
-        x = x[mask]
-        y = y[mask]
-
-        if len(x) < 3:
-            return
+        x = np.array(x_vals)
+        y = np.array(y_vals)
 
         # Linear regression
         from scipy import stats
@@ -143,9 +295,9 @@ class ChromatographyPanel(FieldPanelBase):
         except (TypeError, ValueError):
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary statistics."""
         rows = []
@@ -200,14 +352,6 @@ class ChromatographyPanel(FieldPanelBase):
             else:
                 rows.append((WARN_ICON, f"{bad_rt} RT ≤ 0"))
 
-        # Validate areas
-        if self.areas:
-            bad_area = sum(1 for a in self.areas if a < 0)
-            if bad_area == 0:
-                rows.append((OK_ICON, "All areas ≥ 0"))
-            else:
-                rows.append((ERROR_ICON, f"{bad_area} negative areas"))
-
         return rows
 
     def _calc_quick(self, samples, columns):
@@ -232,29 +376,43 @@ class ChromatographyPanel(FieldPanelBase):
             if self.calibration_r2 < 0.99:
                 rows.append((WARN_ICON, "R² < 0.99"))
 
-        # Number of compounds detected
-        if self.compounds:
-            compound_counts = Counter(self.compounds)
-            rows.append(("Unique compounds", str(len(compound_counts))))
-
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _add_custom_widgets(self):
-        """Add custom widgets after base class sections."""
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        self._create_chromatogram()
-        self._create_calibration_plot()
-        self._create_peak_table()
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
 
-    def _create_chromatogram(self):
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter peaks",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # Chromatogram
+        self.chromatogram_frame = ttk.Frame(container)
+        self.chromatogram_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_chromatogram(self.chromatogram_frame)
+
+        # Calibration plot
+        self.calibration_frame = ttk.Frame(container)
+        self.calibration_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_calibration_plot(self.calibration_frame)
+
+        # Peak table
+        self._create_peak_table(container)
+
+    def _create_chromatogram(self, parent):
         """Create simulated chromatogram."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Chromatogram", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Chromatogram", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
@@ -264,12 +422,27 @@ class ChromatographyPanel(FieldPanelBase):
         ax.set_title("Chromatogram")
         ax.grid(True, linestyle=':', alpha=0.6)
 
-        if self.retention_times and self.areas:
+        # Filter data based on selection
+        rts = []
+        areas = []
+        compounds = []
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.peak_summary))
+
+        for idx in indices:
+            if idx < len(self.peak_summary):
+                peak = self.peak_summary[idx]
+                if peak['rt'] is not None and peak['area'] is not None:
+                    rts.append(peak['rt'])
+                    areas.append(peak['area'])
+                    compounds.append(peak['compound'] or f"Peak {len(compounds)+1}")
+
+        if rts and areas:
             # Create simulated peaks (Gaussian shapes)
-            rt_array = np.linspace(0, max(self.retention_times) * 1.1, 1000)
+            rt_array = np.linspace(0, max(rts) * 1.1, 1000)
             signal = np.zeros_like(rt_array)
 
-            for rt, area in zip(self.retention_times, self.areas):
+            for rt, area in zip(rts, areas):
                 # Gaussian peak
                 width = 0.1  # approximate peak width
                 peak = area * np.exp(-((rt_array - rt) ** 2) / (2 * width ** 2))
@@ -278,14 +451,13 @@ class ChromatographyPanel(FieldPanelBase):
             ax.plot(rt_array, signal, 'b-', linewidth=1.5)
 
             # Mark peak positions
-            ax.scatter(self.retention_times, [max(signal)] * len(self.retention_times),
+            ax.scatter(rts, [max(signal)] * len(rts),
                       c='red', s=20, zorder=5, alpha=0.7)
 
             # Label major peaks
-            for i, (rt, area) in enumerate(zip(self.retention_times[:5], self.areas[:5])):
-                if area > max(self.areas) * 0.1:  # Only label significant peaks
-                    compound = self.compounds[i] if i < len(self.compounds) else f"Peak {i+1}"
-                    ax.annotate(compound[:8], (rt, max(signal) * 0.9),
+            for i, (rt, area, comp) in enumerate(zip(rts, areas, compounds)):
+                if area > max(areas) * 0.1:  # Only label significant peaks
+                    ax.annotate(comp[:8], (rt, max(signal) * 0.9),
                                rotation=45, fontsize=8)
         else:
             ax.text(0.5, 0.5, "No chromatographic data", ha='center', va='center',
@@ -296,10 +468,10 @@ class ChromatographyPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_calibration_plot(self):
+    def _create_calibration_plot(self, parent):
         """Create calibration curve plot."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Calibration Curve", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Calibration Curve", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 3), dpi=100)
         ax = fig.add_subplot(111)
@@ -333,9 +505,9 @@ class ChromatographyPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_peak_table(self):
+    def _create_peak_table(self, parent):
         """Create table of detected peaks."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Peak List", padding=10)
+        frame = ttk.LabelFrame(parent, text="Peak List", padding=10)
         frame.pack(fill="x", padx=5, pady=5)
 
         cols = ["RT (min)", "Area", "Height", "Compound"]
@@ -345,14 +517,19 @@ class ChromatographyPanel(FieldPanelBase):
             tree.heading(col, text=col)
             tree.column(col, width=90, anchor="center")
 
-        # Add data
-        n = min(len(self.retention_times), len(self.areas), 20)  # Show up to 20 peaks
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.peak_summary))
 
-        for i in range(n):
-            rt = f"{self.retention_times[i]:.2f}" if i < len(self.retention_times) else "-"
-            area = f"{self.areas[i]:.2e}" if i < len(self.areas) else "-"
-            height = f"{self.heights[i]:.2e}" if i < len(self.heights) else "-"
-            compound = self.compounds[i][:15] if i < len(self.compounds) else f"Peak {i+1}"
+        for i in sorted(indices)[:20]:  # Limit to 20 rows
+            if i >= len(self.peak_summary):
+                continue
+
+            peak = self.peak_summary[i]
+
+            rt = f"{peak['rt']:.2f}" if peak['rt'] is not None else "-"
+            area = f"{peak['area']:.2e}" if peak['area'] is not None else "-"
+            height = f"{peak['height']:.2e}" if peak['height'] is not None else "-"
+            compound = peak['compound'][:15] if peak['compound'] else f"Peak {i+1}"
 
             tree.insert("", "end", values=(rt, area, height, compound))
 
@@ -362,22 +539,42 @@ class ChromatographyPanel(FieldPanelBase):
         tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-    # ----------------------------------------------------------------------
-    # Refresh method
-    # ----------------------------------------------------------------------
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.peak_tree = tree
+
+    def _on_table_click(self, event, tree):
+        """Handle click on peak table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
+        try:
+            idx = int(tree.index(item))
+            if idx < len(self.peak_summary):
+                hub_idx = self.peak_summary[idx]['index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
     def refresh(self):
-        """Refresh all data and rebuild UI."""
+        """Reload data and rebuild the entire panel UI."""
         self.samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
         self._extract_data()
 
-        # Update base sections
+        # Rebuild base section widgets
         super().refresh()
 
-        # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        # Rebuild custom widgets
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._add_custom_widgets()
+        # Re-apply current selection
+        self._update_for_selection()

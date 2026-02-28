@@ -1,10 +1,10 @@
 """
 Electrochemistry Right Panel (Cyclic Voltammetry / EIS)
 =========================================================
-P1 operations:
-  Summary  : N scans, potential range, peak current range
-  Validate : Potential columns, current columns, scan rate
-  Quick    : Formal potential E0', ΔEp, ipa/ipc ratio
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows cyclic voltammogram and electrochemical parameters
 """
 
 import tkinter as tk
@@ -38,12 +38,135 @@ class ElectrochemPanel(FieldPanelBase):
         self.epc = None  # cathodic peak potential
         self.ipa = None  # anodic peak current
         self.ipc = None  # cathodic peak current
-        self.figures = []
         self.samples = []
+        self.cv_summary = []
+
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.cv_plot_frame = None
+        self.params_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
 
         # Load data and compute
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_cv_plot()
+        self._redraw_params_table()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL scans"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.cv_summary):
+                text = f"Showing: CV Scan {idx+1}"
+                color = "blue"
+            else:
+                text = "Showing: Selected scan"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected scans"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_cv_plot(self):
+        """Redraw CV plot with current selection."""
+        if not hasattr(self, 'cv_plot_frame') or not self.cv_plot_frame:
+            return
+        try:
+            for widget in self.cv_plot_frame.winfo_children():
+                widget.destroy()
+            self._create_cv_plot(self.cv_plot_frame)
+        except:
+            pass
+
+    def _redraw_params_table(self):
+        """Redraw parameters table with current selection."""
+        if not hasattr(self, 'params_frame') or not self.params_frame:
+            return
+        try:
+            for widget in self.params_frame.winfo_children():
+                widget.destroy()
+            self._create_parameters_table(self.params_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _extract_data(self):
         """Extract electrochemical data from samples."""
         self.potential = []
@@ -52,6 +175,7 @@ class ElectrochemPanel(FieldPanelBase):
         self.epc = None
         self.ipa = None
         self.ipc = None
+        self.cv_summary = []
 
         if not self.samples:
             return
@@ -73,12 +197,21 @@ class ElectrochemPanel(FieldPanelBase):
 
         # Extract potential and current data
         if potential_col and current_col:
-            for sample in self.samples:
+            for i, sample in enumerate(self.samples):
                 e = self._tof(sample.get(potential_col))
-                i = self._tof(sample.get(current_col))
-                if e is not None and i is not None:
+                i_val = self._tof(sample.get(current_col))
+                if e is not None and i_val is not None:
                     self.potential.append(e)
-                    self.current.append(i)
+                    self.current.append(i_val)
+
+                    # Create summary entry
+                    self.cv_summary.append({
+                        'index': i,
+                        'id': sample.get('Sample_ID', f"CV-{i+1:03d}"),
+                        'potential': e,
+                        'current': i_val,
+                        'raw_data': sample
+                    })
 
         # Sort by potential for proper CV plotting
         if self.potential and self.current:
@@ -111,31 +244,39 @@ class ElectrochemPanel(FieldPanelBase):
         if len(self.current) < 10:
             return
 
-        # Find local maxima (anodic peaks) and minima (cathodic peaks)
-        current = np.array(self.current)
-        potential = np.array(self.potential)
-
-        # Smooth the data slightly
-        from scipy.ndimage import gaussian_filter1d
-        try:
-            current_smooth = gaussian_filter1d(current, sigma=2)
-        except:
-            current_smooth = current
+        # Filter data based on selection
+        if self.selected_indices:
+            potentials_filtered = []
+            currents_filtered = []
+            for idx in self.selected_indices:
+                if idx < len(self.cv_summary):
+                    cv = self.cv_summary[idx]
+                    potentials_filtered.append(cv['potential'])
+                    currents_filtered.append(cv['current'])
+            if potentials_filtered and currents_filtered:
+                potential = np.array(potentials_filtered)
+                current = np.array(currents_filtered)
+            else:
+                potential = np.array(self.potential)
+                current = np.array(self.current)
+        else:
+            potential = np.array(self.potential)
+            current = np.array(self.current)
 
         # Find peaks
         from scipy.signal import find_peaks
         try:
             # Anodic peaks (positive current)
-            anodic_peaks, _ = find_peaks(current_smooth, height=np.std(current)*0.5)
+            anodic_peaks, _ = find_peaks(current, height=np.std(current)*0.5)
             if len(anodic_peaks) > 0:
-                idx = anodic_peaks[np.argmax(current_smooth[anodic_peaks])]
+                idx = anodic_peaks[np.argmax(current[anodic_peaks])]
                 self.epa = potential[idx]
                 self.ipa = current[idx]
 
             # Cathodic peaks (negative current - find minima)
-            cathodic_peaks, _ = find_peaks(-current_smooth, height=np.std(current)*0.5)
+            cathodic_peaks, _ = find_peaks(-current, height=np.std(current)*0.5)
             if len(cathodic_peaks) > 0:
-                idx = cathodic_peaks[np.argmax(-current_smooth[cathodic_peaks])]
+                idx = cathodic_peaks[np.argmax(-current[cathodic_peaks])]
                 self.epc = potential[idx]
                 self.ipc = current[idx]
         except:
@@ -156,9 +297,9 @@ class ElectrochemPanel(FieldPanelBase):
         except (TypeError, ValueError):
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary statistics."""
         rows = []
@@ -211,12 +352,6 @@ class ElectrochemPanel(FieldPanelBase):
         else:
             rows.append((INFO_ICON, "No scan rate (optional)"))
 
-        # Check for peak data
-        if self.epa and self.epc:
-            rows.append((OK_ICON, "Peaks detected"))
-        else:
-            rows.append((INFO_ICON, "Could not detect peaks"))
-
         return rows
 
     def _calc_quick(self, samples, columns):
@@ -246,30 +381,43 @@ class ElectrochemPanel(FieldPanelBase):
                 ratio = abs(self.ipa / self.ipc)
                 rows.append(("ipa/ipc", f"{ratio:.3f}"))
 
-                # Check for chemical complications
-                if 0.9 <= ratio <= 1.1:
-                    rows.append((OK_ICON, "Simple redox"))
-                else:
-                    rows.append((WARN_ICON, "Coupled reaction"))
-
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _add_custom_widgets(self):
-        """Add custom widgets after base class sections."""
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        self._create_cv_plot()
-        self._create_parameters_table()
-        self._create_scan_rate_analysis()
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
 
-    def _create_cv_plot(self):
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter scans",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # CV plot
+        self.cv_plot_frame = ttk.Frame(container)
+        self.cv_plot_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_cv_plot(self.cv_plot_frame)
+
+        # Parameters table
+        self.params_frame = ttk.Frame(container)
+        self.params_frame.pack(fill="x", padx=5, pady=5)
+        self._create_parameters_table(self.params_frame)
+
+        # Data table
+        self._create_data_table(container)
+
+    def _create_cv_plot(self, parent):
         """Create cyclic voltammogram plot."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Cyclic Voltammogram", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Cyclic Voltammogram", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
@@ -279,8 +427,23 @@ class ElectrochemPanel(FieldPanelBase):
         ax.set_title("Cyclic Voltammetry")
         ax.grid(True, linestyle=':', alpha=0.6)
 
-        if self.potential and self.current:
-            ax.plot(self.potential, self.current, 'b-', linewidth=1.5, label='CV')
+        # Filter data based on selection
+        potentials = []
+        currents = []
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.cv_summary))
+
+        for idx in indices:
+            if idx < len(self.cv_summary):
+                cv = self.cv_summary[idx]
+                potentials.append(cv['potential'])
+                currents.append(cv['current'])
+
+        if potentials and currents:
+            # Sort for plotting
+            pairs = sorted(zip(potentials, currents))
+            p, c = zip(*pairs)
+            ax.plot(p, c, 'b-', linewidth=1.5, label='CV')
 
             # Mark peaks if detected
             if self.epa and self.ipa:
@@ -306,10 +469,10 @@ class ElectrochemPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_parameters_table(self):
+    def _create_parameters_table(self, parent):
         """Create table of electrochemical parameters."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Electrochemical Parameters", padding=10)
-        frame.pack(fill="x", padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Electrochemical Parameters", padding=10)
+        frame.pack(fill="x")
 
         # Create a simple grid of parameters
         params_frame = ttk.Frame(frame)
@@ -349,42 +512,75 @@ class ElectrochemPanel(FieldPanelBase):
             ttk.Label(row3, text="ΔEp:", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=20)
             ttk.Label(row3, text=f"{dep:.1f} mV").pack(side=tk.LEFT, padx=5)
 
-    def _create_scan_rate_analysis(self):
-        """Create scan rate analysis plot (placeholder for P2)."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Scan Rate Analysis", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+    def _create_data_table(self, parent):
+        """Create table of CV data points."""
+        frame = ttk.LabelFrame(parent, text="Data Points", padding=10)
+        frame.pack(fill="x", padx=5, pady=5)
 
-        fig = Figure(figsize=(5, 3), dpi=100)
-        ax = fig.add_subplot(111)
+        cols = ["ID", "Potential (V)", "Current (A)"]
+        tree = ttk.Treeview(frame, columns=cols, show="headings", height=6)
 
-        ax.text(0.5, 0.5, "Randles-Ševčík Analysis\n(Coming in P2)",
-               ha='center', va='center', transform=ax.transAxes,
-               fontsize=12, style='italic')
-        ax.set_xlabel("√(scan rate)")
-        ax.set_ylabel("Peak current")
-        ax.set_title("Multiple Scan Rates Required")
+        for col in cols:
+            tree.heading(col, text=col)
+            tree.column(col, width=120, anchor="center")
 
-        canvas = FigureCanvasTkAgg(fig, master=frame)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True)
-        self.figures.append(fig)
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.cv_summary))
 
-    # ----------------------------------------------------------------------
-    # Refresh method
-    # ----------------------------------------------------------------------
+        for i in sorted(indices)[:20]:  # Limit to 20 rows
+            if i >= len(self.cv_summary):
+                continue
+
+            cv = self.cv_summary[i]
+
+            tree.insert("", "end", values=(
+                cv['id'][:10],
+                f"{cv['potential']:.4f}",
+                f"{cv['current']:.3e}"
+            ))
+
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.data_tree = tree
+
+    def _on_table_click(self, event, tree):
+        """Handle click on data table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
+        try:
+            idx = int(tree.index(item))
+            if idx < len(self.cv_summary):
+                hub_idx = self.cv_summary[idx]['index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
     def refresh(self):
-        """Refresh all data and rebuild UI."""
+        """Reload data and rebuild the entire panel UI."""
         self.samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
         self._extract_data()
 
-        # Update base sections
+        # Rebuild base section widgets
         super().refresh()
 
-        # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        # Rebuild custom widgets
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._add_custom_widgets()
+        # Re-apply current selection
+        self._update_for_selection()

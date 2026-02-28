@@ -1,18 +1,31 @@
-Sample_ID,Strike,Dip,Trend,Plunge,Type,Notes
-Site_001,045,30,,,plane,Bedding
-Site_001,120,65,,,plane,Joint set
-Site_001,,,130,45,line,Mineral lineation
-Site_002,050,35,,,plane,Folded bedding
-Site_002,058,42,,,plane,Folded bedding
-Site_002,065,48,,,plane,Folded bedding
-Site_002,072,52,,,plane,Folded bedding
-Site_002,080,55,,,plane,Folded bedding
-Site_003,010,70,,,plane,Cleavage
-Site_003,015,72,,,plane,Cleavage
-Site_003,020,68,,,plane,Cleavage
-Site_003,,,045,60,line,Stretching lineation
-Site_004,350,25,,,plane,Bedding
-Site_004,355,28,,,plane,Bedding
-Site_004,002,30,,,plane,Bedding
-Site_004,008,32,,,plane,Bedding
-Site_004,,,080,20,line,Current ripple crests
+StationID,Location,Date,Geologist,FeatureType,Strike_deg,Dip_deg,DipDirection_deg,Trend_deg,Plunge_deg,Rake_deg,Pitch_deg,FoldAxis_deg,FoldPlunge_deg,LineationType,FractureType,VeinType,FaultType,ShearSense,RockType,Comments
+STR-001,Outcrop A,2024-01-10,JSmith,Bedding,045,35,135,,,,,,,,,,,Sandstone,Well-bedded
+STR-002,Outcrop A,2024-01-10,JSmith,Joint,090,45,180,,,,,,,,,Extension,,,,Sandstone,Vertical joint set
+STR-003,Outcrop A,2024-01-10,JSmith,Fault,120,60,210,210,45,30,30,,,,,Normal,SE,Granite,Brecciated zone
+STR-004,Outcrop B,2024-01-11,RJones,Bedding,010,25,100,,,,,,,,,,,Limestone,Thin-bedded
+STR-005,Outcrop B,2024-01-11,RJones,FoldAxis,,,,,,,055,15,F1,,,,,,Limestone,Asymmetric fold
+STR-006,Outcrop B,2024-01-11,RJones,Cleavage,355,40,085,,,,,,,,,,,Limestone,Axial planar
+STR-007,Outcrop C,2024-01-12,MJohnson,Bedding,078,42,168,,,,,,,,,,,Shale,Fissile
+STR-008,Outcrop C,2024-01-12,MJohnson,Lineation,,,,078,12,,,Stretching,,,,,,Shale,Mineral lineation
+STR-009,Outcrop C,2024-01-12,MJohnson,Fault,140,55,230,230,52,38,38,,,,,Reverse,W,Shale,Gouge zone
+STR-010,Outcrop D,2024-01-13,SWilson,Bedding,120,15,210,,,,,,,,,,,Conglomerate,Imbricated
+STR-011,Outcrop D,2024-01-13,SWilson,Joint,030,85,120,,,,,,,,,Shear,,,,Conglomerate,Shear joint
+STR-012,Outcrop D,2024-01-13,SWilson,Vein,095,70,185,,,,,090,30,Quartz,Extension,,,,Conglomerate,En echelon veins
+STR-013,Outcrop E,2024-01-14,TBrown,Bedding,165,28,255,,,,,,,,,,,Gneiss,Migmatitic
+STR-014,Outcrop E,2024-01-14,TBrown,Foliation,160,45,250,,,,,,,,,,,Gneiss,Compositional banding
+STR-015,Outcrop E,2024-01-14,TBrown,Lineation,,,,160,38,,,Mineral,,,,,,Gneiss,Hornblende lineation
+STR-016,Outcrop F,2024-01-15,LDavis,Fault,025,65,115,115,58,42,42,,,,,Strike-slip,Left,Basalt,Slickensides
+STR-017,Outcrop F,2024-01-15,LDavis,Joint,310,50,220,,,,,,,,,Extension,,,,Basalt,Columnar joint
+STR-018,Outcrop F,2024-01-15,LDavis,Bedding,340,22,070,,,,,,,,,,,Basalt,Pillow lava
+STR-019,Outcrop G,2024-01-16,KWilson,FoldAxis,,,,,,,045,20,F2,,,,,,Schist,Crenulation cleavage
+STR-020,Outcrop G,2024-01-16,KWilson,Lineation,,,,045,20,,,Crenulation,,,,,,Schist,Intersection lineation
+STR-021,Outcrop G,2024-01-16,KWilson,Cleavage,135,60,225,,,,,,,,,,,Schist,Slaty cleavage
+STR-022,Outcrop H,2024-01-17,PMiller,Bedding,080,12,170,,,,,,,,,,,Dolomite,Massive
+STR-023,Outcrop H,2024-01-17,PMiller,Fracture,350,75,260,,,,,,,,,Extension,,,,Dolomite,Open fracture
+STR-024,Outcrop H,2024-01-17,PMiller,Vein,080,10,170,,,,,090,15,Calcite,Extension,,,,Dolomite,Stockwork
+STR-025,Outcrop I,2024-01-18,NThompson,Fault,150,70,240,240,65,25,25,,,,,Thrust,NE,Quartzite,Mylonite zone
+STR-026,Outcrop I,2024-01-18,NThompson,Bedding,045,30,135,,,,,,,,,,,Quartzite,Cross-bedded
+STR-027,Outcrop I,2024-01-18,NThompson,Lineation,,,,060,25,,,Mineral,,,,,,Quartzite,Quartz rods
+STR-028,Outcrop J,2024-01-19,OGarcia,Bedding,090,45,180,,,,,,,,,,,Marble,Banded
+STR-029,Outcrop J,2024-01-19,OGarcia,FoldAxis,,,,,,,090,10,F3,,,,,,Marble,Recumbent fold
+STR-030,Outcrop J,2024-01-19,OGarcia,Cleavage,180,50,270,,,,,,,,,,,Marble,Spaced cleavage

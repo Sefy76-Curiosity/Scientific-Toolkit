@@ -1,7 +1,10 @@
 """
 Geochemistry Right Panel
 ==========================
-Full P1 implementation
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows TAS diagram, AFM diagram, and derived values
 """
 
 import tkinter as tk
@@ -39,17 +42,152 @@ class GeochemistryPanel(FieldPanelBase):
     _MAJOR_OXIDES = ['sio2', 'tio2', 'al2o3', 'fe2o3', 'feo', 'mgo', 'mno', 'cao', 'na2o', 'k2o', 'p2o5']
 
     def __init__(self, parent, app):
-        # Initialize base class
         super().__init__(parent, app)
 
         # Initialize data storage
         self.derived_data = []
-        self.figures = []
         self.samples = []
+        self.sample_summary = []
+
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.tas_frame = None
+        self.afm_frame = None
+        self.mg_hist_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
 
         # Force an immediate refresh to populate data
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_tas_diagram()
+        self._redraw_afm_diagram()
+        self._redraw_mg_histogram()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL samples"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.sample_summary):
+                text = f"Showing: Sample {idx+1}"
+                color = "blue"
+            else:
+                text = "Showing: Selected sample"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected samples"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_tas_diagram(self):
+        """Redraw TAS diagram with current selection."""
+        if not hasattr(self, 'tas_frame') or not self.tas_frame:
+            return
+        try:
+            for widget in self.tas_frame.winfo_children():
+                widget.destroy()
+            self._create_tas_diagram(self.tas_frame)
+        except:
+            pass
+
+    def _redraw_afm_diagram(self):
+        """Redraw AFM diagram with current selection."""
+        if not hasattr(self, 'afm_frame') or not self.afm_frame:
+            return
+        try:
+            for widget in self.afm_frame.winfo_children():
+                widget.destroy()
+            self._create_afm_diagram(self.afm_frame)
+        except:
+            pass
+
+    def _redraw_mg_histogram(self):
+        """Redraw Mg# histogram with current selection."""
+        if not hasattr(self, 'mg_hist_frame') or not self.mg_hist_frame:
+            return
+        try:
+            for widget in self.mg_hist_frame.winfo_children():
+                widget.destroy()
+            self._create_mg_histogram(self.mg_hist_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _update_samples(self):
         """Get samples from data hub."""
         try:
@@ -59,13 +197,14 @@ class GeochemistryPanel(FieldPanelBase):
 
     def _compute_derived_values(self):
         """Compute FeOt, Mg#, Na2O+K2O, and anhydrous totals."""
-        self.derived_data.clear()
+        self.derived_data = []
+        self.sample_summary = []
 
         if not self.samples:
             return
 
         for i, sample in enumerate(self.samples):
-            # Get oxide values - look for any column that might contain oxide data
+            # Get oxide values
             oxides = {}
 
             # Common oxide patterns
@@ -143,21 +282,26 @@ class GeochemistryPanel(FieldPanelBase):
             if loi is not None:
                 raw_total += loi
 
-            self.derived_data.append({
+            derived = {
                 'sample': sample,
                 'sample_index': i,
+                'id': sample.get('Sample_ID', f"Sample {i+1}"),
                 'feot': feot,
                 'mg_num': mg_num,
                 'alk_sum': alk_sum,
                 'anhydrous_total': anhydrous_total if anhydrous_total > 0 else None,
                 'raw_total': raw_total if raw_total > 0 else None,
                 'loi': loi,
-                'oxides': oxides
-            })
+                'oxides': oxides,
+                'sio2': oxides.get('sio2')
+            }
 
-    # ----------------------------------------------------------------------
+            self.derived_data.append(derived)
+            self.sample_summary.append(derived)
+
+    # ------------------------------------------------------------------
     # Data processing helpers
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _tof(self, v):
         try:
             if v is None:
@@ -173,9 +317,9 @@ class GeochemistryPanel(FieldPanelBase):
         except (TypeError, ValueError):
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary KPI cards."""
         rows = []
@@ -189,13 +333,9 @@ class GeochemistryPanel(FieldPanelBase):
 
         # Try to find SiO2 values
         sio2_vals = []
-        for s in samples:
-            for col in s:
-                if any(x in col.lower() for x in ['sio2', 'sio', 'sio2_wt', 'sio2%']):
-                    val = self._tof(s[col])
-                    if val is not None and val > 0:
-                        sio2_vals.append(val)
-                        break
+        for d in self.derived_data:
+            if d['sio2'] is not None:
+                sio2_vals.append(d['sio2'])
 
         if sio2_vals:
             rows.append(("SiO₂ range", f"{min(sio2_vals):.1f}–{max(sio2_vals):.1f} wt%"))
@@ -272,15 +412,45 @@ class GeochemistryPanel(FieldPanelBase):
 
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
-    def _create_derived_table(self):
-        """Create a table showing derived values per sample."""
-        if not hasattr(self, 'custom_frame'):
-            return
+    # ------------------------------------------------------------------
+    def _add_custom_widgets(self):
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        frame = ttk.LabelFrame(self.custom_frame, text="Derived Values", padding=10)
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
+
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter samples",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # Derived values table
+        self._create_derived_table(container)
+
+        # TAS diagram
+        self.tas_frame = ttk.Frame(container)
+        self.tas_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_tas_diagram(self.tas_frame)
+
+        # AFM diagram
+        self.afm_frame = ttk.Frame(container)
+        self.afm_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_afm_diagram(self.afm_frame)
+
+        # Mg# histogram
+        self.mg_hist_frame = ttk.Frame(container)
+        self.mg_hist_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_mg_histogram(self.mg_hist_frame)
+
+    def _create_derived_table(self, parent):
+        """Create a table showing derived values per sample."""
+        frame = ttk.LabelFrame(parent, text="Derived Values", padding=10)
         frame.pack(fill="x", padx=5, pady=5)
 
         # Create treeview
@@ -291,21 +461,25 @@ class GeochemistryPanel(FieldPanelBase):
             tree.heading(col, text=col)
             tree.column(col, width=80, anchor="center")
 
-        # Add data
-        if self.derived_data:
-            for i, d in enumerate(self.derived_data[:20]):  # Limit to 20 rows for display
-                sample_id = d['sample'].get('Sample_ID', f"Sample {d.get('sample_index', i+1)}")
-                if len(sample_id) > 10:
-                    sample_id = sample_id[:8] + "…"
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.sample_summary))
 
-                feot = f"{d['feot']:.2f}" if d['feot'] is not None else "-"
-                mg = f"{d['mg_num']:.1f}" if d['mg_num'] is not None else "-"
-                alk = f"{d['alk_sum']:.2f}" if d['alk_sum'] is not None else "-"
-                total = f"{d['raw_total']:.1f}" if d['raw_total'] is not None else "-"
+        for i in sorted(indices)[:20]:  # Limit to 20 rows for display
+            if i >= len(self.sample_summary):
+                continue
 
-                tree.insert("", "end", values=(sample_id, feot, mg, alk, total))
-        else:
-            tree.insert("", "end", values=("No data", "-", "-", "-", "-"))
+            d = self.sample_summary[i]
+
+            sample_id = d['id']
+            if len(sample_id) > 10:
+                sample_id = sample_id[:8] + "…"
+
+            feot = f"{d['feot']:.2f}" if d['feot'] is not None else "-"
+            mg = f"{d['mg_num']:.1f}" if d['mg_num'] is not None else "-"
+            alk = f"{d['alk_sum']:.2f}" if d['alk_sum'] is not None else "-"
+            total = f"{d['raw_total']:.1f}" if d['raw_total'] is not None else "-"
+
+            tree.insert("", "end", values=(sample_id, feot, mg, alk, total))
 
         # Add scrollbar
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
@@ -314,32 +488,31 @@ class GeochemistryPanel(FieldPanelBase):
         tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-    def _create_tas_diagram(self):
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.derived_tree = tree
+
+    def _create_tas_diagram(self, parent):
         """Create TAS diagram."""
-        if not hasattr(self, 'custom_frame'):
-            return
+        frame = ttk.LabelFrame(parent, text="TAS Diagram (Le Bas 1986)", padding=10)
+        frame.pack(fill="both", expand=True)
 
-        frame = ttk.LabelFrame(self.custom_frame, text="TAS Diagram (Le Bas 1986)", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
-
-        # Collect data
+        # Collect data based on selection
         sio2_vals = []
         alk_vals = []
 
-        for d in self.derived_data:
-            if d['alk_sum'] is None:
+        indices = self.selected_indices if self.selected_indices else range(len(self.sample_summary))
+
+        for idx in indices:
+            if idx >= len(self.sample_summary):
                 continue
 
-            # Find SiO2 in sample
-            sio2 = None
-            for col in d['sample']:
-                if any(x in col.lower() for x in ['sio2', 'sio', 'sio2_wt', 'sio2%']):
-                    sio2 = self._tof(d['sample'][col])
-                    break
+            d = self.sample_summary[idx]
+            if d['alk_sum'] is None or d['sio2'] is None:
+                continue
 
-            if sio2 is not None and sio2 > 0 and d['alk_sum'] is not None:
-                sio2_vals.append(sio2)
-                alk_vals.append(d['alk_sum'])
+            sio2_vals.append(d['sio2'])
+            alk_vals.append(d['alk_sum'])
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
@@ -357,7 +530,11 @@ class GeochemistryPanel(FieldPanelBase):
 
         # Plot samples
         if sio2_vals and alk_vals:
-            ax.scatter(sio2_vals, alk_vals, c='red', edgecolors='black', s=50, zorder=5)
+            if self.selected_indices:
+                ax.scatter(sio2_vals, alk_vals, c='red', edgecolors='black', s=50, zorder=5, label='Selected')
+            else:
+                ax.scatter(sio2_vals, alk_vals, c='blue', edgecolors='black', s=50, zorder=5, alpha=0.7, label='All')
+            ax.legend()
         else:
             ax.text(0.5, 0.5, "No data to plot", ha='center', va='center', transform=ax.transAxes)
 
@@ -366,27 +543,26 @@ class GeochemistryPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_afm_diagram(self):
+    def _create_afm_diagram(self, parent):
         """Create AFM diagram."""
-        if not hasattr(self, 'custom_frame'):
-            return
+        frame = ttk.LabelFrame(parent, text="AFM Diagram", padding=10)
+        frame.pack(fill="both", expand=True)
 
-        frame = ttk.LabelFrame(self.custom_frame, text="AFM Diagram", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
-
-        # Collect data
+        # Collect data based on selection
         points = []
-        for d in self.derived_data:
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.sample_summary))
+
+        for idx in indices:
+            if idx >= len(self.sample_summary):
+                continue
+
+            d = self.sample_summary[idx]
             if d['feot'] is None or d['alk_sum'] is None:
                 continue
 
             # Find MgO in sample
-            mgo = None
-            for col in d['sample']:
-                if any(x in col.lower() for x in ['mgo', 'mgo_wt', 'mgo%']):
-                    mgo = self._tof(d['sample'][col])
-                    break
-
+            mgo = d['oxides'].get('mgo')
             if mgo is not None:
                 points.append((d['alk_sum'], d['feot'], mgo))
 
@@ -403,7 +579,11 @@ class GeochemistryPanel(FieldPanelBase):
                     F_vals.append(f/total*100)
                     M_vals.append(m/total*100)
 
-            ax.scatter(F_vals, M_vals, c='blue', edgecolors='black', s=50, alpha=0.7)
+            if self.selected_indices:
+                ax.scatter(F_vals, M_vals, c='red', edgecolors='black', s=50, alpha=0.7, label='Selected')
+            else:
+                ax.scatter(F_vals, M_vals, c='blue', edgecolors='black', s=50, alpha=0.7, label='All')
+
             ax.set_xlabel("FeOₜ (%)")
             ax.set_ylabel("MgO (%)")
             ax.set_title("AFM Diagram")
@@ -424,15 +604,23 @@ class GeochemistryPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_mg_histogram(self):
+    def _create_mg_histogram(self, parent):
         """Create Mg# histogram."""
-        if not hasattr(self, 'custom_frame'):
-            return
+        frame = ttk.LabelFrame(parent, text="Mg# Distribution", padding=10)
+        frame.pack(fill="both", expand=True)
 
-        frame = ttk.LabelFrame(self.custom_frame, text="Mg# Distribution", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        # Collect data based on selection
+        mg_nums = []
 
-        mg_nums = [d['mg_num'] for d in self.derived_data if d['mg_num'] is not None]
+        indices = self.selected_indices if self.selected_indices else range(len(self.sample_summary))
+
+        for idx in indices:
+            if idx >= len(self.sample_summary):
+                continue
+
+            d = self.sample_summary[idx]
+            if d['mg_num'] is not None:
+                mg_nums.append(d['mg_num'])
 
         fig = Figure(figsize=(5, 3), dpi=100)
         ax = fig.add_subplot(111)
@@ -457,9 +645,25 @@ class GeochemistryPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    # ----------------------------------------------------------------------
+    def _on_table_click(self, event, tree):
+        """Handle click on derived table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
+        try:
+            idx = int(tree.index(item))
+            if idx < len(self.sample_summary):
+                hub_idx = self.sample_summary[idx]['sample_index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
     # Refresh method
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def refresh(self):
         """Refresh all data and rebuild UI."""
         self._update_samples()
@@ -469,13 +673,10 @@ class GeochemistryPanel(FieldPanelBase):
         super().refresh()
 
         # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._create_derived_table()
-        self._create_tas_diagram()
-        self._create_afm_diagram()
-        self._create_mg_histogram()
+        # Re-apply current selection
+        self._update_for_selection()

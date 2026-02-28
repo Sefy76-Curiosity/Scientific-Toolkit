@@ -1,10 +1,10 @@
 """
 Materials Characterisation Right Panel
 =========================================
-P1 operations:
-  Summary  : N tests, mean UTS, mean elongation
-  Validate : Stress > 0, strain > 0, no missing values
-  Quick    : Young's modulus E, UTS, yield strength (0.2% offset)
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows stress-strain curves and mechanical properties
 """
 
 import tkinter as tk
@@ -36,12 +36,135 @@ class MaterialsPanel(FieldPanelBase):
         self.yield_stress = None
         self.youngs_modulus = None
         self.elongation = None
-        self.figures = []
         self.samples = []
+        self.test_summary = []
+
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.stress_strain_frame = None
+        self.params_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
 
         # Load data and compute
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_stress_strain_plot()
+        self._redraw_params_table()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL tests"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.test_summary):
+                text = f"Showing: Test {idx+1}"
+                color = "blue"
+            else:
+                text = "Showing: Selected test"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected tests"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_stress_strain_plot(self):
+        """Redraw stress-strain plot with current selection."""
+        if not hasattr(self, 'stress_strain_frame') or not self.stress_strain_frame:
+            return
+        try:
+            for widget in self.stress_strain_frame.winfo_children():
+                widget.destroy()
+            self._create_stress_strain_plot(self.stress_strain_frame)
+        except:
+            pass
+
+    def _redraw_params_table(self):
+        """Redraw parameters table with current selection."""
+        if not hasattr(self, 'params_frame') or not self.params_frame:
+            return
+        try:
+            for widget in self.params_frame.winfo_children():
+                widget.destroy()
+            self._create_parameters_table(self.params_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _extract_data(self):
         """Extract mechanical testing data from samples."""
         self.stress = []
@@ -50,6 +173,7 @@ class MaterialsPanel(FieldPanelBase):
         self.yield_stress = None
         self.youngs_modulus = None
         self.elongation = None
+        self.test_summary = []
 
         if not self.samples:
             return
@@ -68,12 +192,25 @@ class MaterialsPanel(FieldPanelBase):
 
         # Extract stress-strain data
         if stress_col and strain_col:
-            for sample in self.samples:
+            for i, sample in enumerate(self.samples):
                 s = self._tof(sample.get(stress_col))
                 e = self._tof(sample.get(strain_col))
                 if s is not None and e is not None:
                     self.stress.append(s)
                     self.strain.append(e)
+
+                    test = {
+                        'index': i,
+                        'id': sample.get('Sample_ID', f"Test {i+1}"),
+                        'stress': s,
+                        'strain': e,
+                        'uts': None,
+                        'yield': None,
+                        'modulus': None,
+                        'elongation': None,
+                        'raw_data': sample
+                    }
+                    self.test_summary.append(test)
 
         # Sort by strain for proper curve
         if self.stress and self.strain:
@@ -112,7 +249,6 @@ class MaterialsPanel(FieldPanelBase):
         if len(self.stress) < 10 or len(self.strain) < 10:
             return
 
-        # Assume first 20% of strain is elastic
         strain_array = np.array(self.strain)
         stress_array = np.array(self.stress)
 
@@ -136,27 +272,6 @@ class MaterialsPanel(FieldPanelBase):
         except:
             pass
 
-    def _calculate_yield_strength(self):
-        """Calculate 0.2% offset yield strength."""
-        if self.youngs_modulus is None or len(self.stress) < 10:
-            return
-
-        # 0.2% offset line
-        offset = 0.002  # 0.2% strain
-        stress_array = np.array(self.stress)
-        strain_array = np.array(self.strain)
-
-        # Find intersection of stress-strain curve with offset line
-        offset_line = self.youngs_modulus * 1000 * (strain_array - offset)
-
-        # Find where curve crosses above offset line
-        diff = stress_array - offset_line
-        crossover = np.where(diff > 0)[0]
-
-        if len(crossover) > 0:
-            idx = crossover[0]
-            self.yield_stress = stress_array[idx]
-
     def _tof(self, v):
         try:
             if v is None:
@@ -172,9 +287,9 @@ class MaterialsPanel(FieldPanelBase):
         except (TypeError, ValueError):
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary statistics."""
         rows = []
@@ -237,12 +352,6 @@ class MaterialsPanel(FieldPanelBase):
             else:
                 rows.append((WARN_ICON, f"{neg_strain} negative strain"))
 
-        # Check for missing data
-        missing = sum(1 for s in samples
-                     if s.get(stress_col) is None and s.get(strain_col) is None)
-        if missing > 0:
-            rows.append((WARN_ICON, f"{missing} empty rows"))
-
         return rows
 
     def _calc_quick(self, samples, columns):
@@ -251,19 +360,12 @@ class MaterialsPanel(FieldPanelBase):
 
         if self.youngs_modulus:
             rows.append(("Young's modulus", f"{self.youngs_modulus:.1f} GPa"))
-            if hasattr(self, 'modulus_r2'):
-                rows.append(("R²", f"{self.modulus_r2:.4f}"))
 
         if self.uts:
             rows.append(("UTS", f"{self.uts:.1f} MPa"))
 
         if self.yield_stress:
             rows.append(("Yield strength", f"{self.yield_stress:.1f} MPa"))
-        elif self.youngs_modulus:
-            # Try to calculate yield strength
-            self._calculate_yield_strength()
-            if self.yield_stress:
-                rows.append(("Yield (0.2%)", f"{self.yield_stress:.1f} MPa"))
 
         if self.elongation:
             rows.append(("Elongation", f"{self.elongation*100:.1f}%"))
@@ -278,22 +380,41 @@ class MaterialsPanel(FieldPanelBase):
 
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _add_custom_widgets(self):
-        """Add custom widgets after base class sections."""
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        self._create_stress_strain_plot()
-        self._create_parameters_table()
-        self._create_hardness_converter()
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
 
-    def _create_stress_strain_plot(self):
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter tests",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # Stress-strain plot
+        self.stress_strain_frame = ttk.Frame(container)
+        self.stress_strain_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_stress_strain_plot(self.stress_strain_frame)
+
+        # Parameters table
+        self.params_frame = ttk.Frame(container)
+        self.params_frame.pack(fill="x", padx=5, pady=5)
+        self._create_parameters_table(self.params_frame)
+
+        # Data table
+        self._create_data_table(container)
+
+    def _create_stress_strain_plot(self, parent):
         """Create stress-strain curve plot."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Stress-Strain Curve", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Stress-Strain Curve", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
@@ -303,28 +424,33 @@ class MaterialsPanel(FieldPanelBase):
         ax.set_title("Tensile Test")
         ax.grid(True, linestyle=':', alpha=0.6)
 
-        if self.stress and self.strain:
-            ax.plot(self.strain, self.stress, 'b-', linewidth=2, label='Stress-Strain')
+        # Filter data based on selection
+        strains = []
+        stresses = []
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.test_summary))
+
+        for idx in indices:
+            if idx >= len(self.test_summary):
+                continue
+            test = self.test_summary[idx]
+            strains.append(test['strain'])
+            stresses.append(test['stress'])
+
+        if strains and stresses:
+            ax.plot(strains, stresses, 'b-', linewidth=2, label='Stress-Strain')
 
             # Mark UTS
             if self.uts:
-                idx = np.argmax(self.stress)
-                ax.plot(self.strain[idx], self.stress[idx], 'ro', markersize=8, label='UTS')
+                idx = np.argmax(stresses)
+                ax.plot(strains[idx], stresses[idx], 'ro', markersize=8, label='UTS')
                 ax.annotate(f'UTS: {self.uts:.0f} MPa',
-                           (self.strain[idx], self.stress[idx]),
+                           (strains[idx], stresses[idx]),
                            xytext=(10, 10), textcoords='offset points')
-
-            # Mark yield strength
-            if self.yield_stress:
-                idx = np.argmin(np.abs(np.array(self.stress) - self.yield_stress))
-                ax.plot(self.strain[idx], self.stress[idx], 'go', markersize=8, label='Yield')
-                ax.annotate(f'Yield: {self.yield_stress:.0f} MPa',
-                           (self.strain[idx], self.stress[idx]),
-                           xytext=(10, -15), textcoords='offset points')
 
             # Show elastic region
             if self.youngs_modulus:
-                max_strain = max(self.strain) * 0.2
+                max_strain = max(strains) * 0.2
                 e_strain = np.linspace(0, max_strain, 100)
                 e_stress = self.youngs_modulus * 1000 * e_strain
                 ax.plot(e_strain, e_stress, 'r--', linewidth=1,
@@ -340,10 +466,10 @@ class MaterialsPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_parameters_table(self):
+    def _create_parameters_table(self, parent):
         """Create table of mechanical properties."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Mechanical Properties", padding=10)
-        frame.pack(fill="x", padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Mechanical Properties", padding=10)
+        frame.pack(fill="x")
 
         # Create a grid of parameters
         params_frame = ttk.Frame(frame)
@@ -364,92 +490,75 @@ class MaterialsPanel(FieldPanelBase):
                      width=20, anchor="w").pack(side=tk.LEFT, padx=5)
             ttk.Label(row, text=value, width=15, anchor="w").pack(side=tk.LEFT, padx=5)
 
-    def _create_hardness_converter(self):
-        """Create hardness converter tool."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Hardness Converter", padding=10)
+    def _create_data_table(self, parent):
+        """Create table of test data."""
+        frame = ttk.LabelFrame(parent, text="Test Data", padding=10)
         frame.pack(fill="x", padx=5, pady=5)
 
-        # Find hardness column
-        hardness_col = self._find_column(self.samples, 'hardness', 'hv', 'hrc', 'hb')
+        cols = ["ID", "Stress", "Strain"]
+        tree = ttk.Treeview(frame, columns=cols, show="headings", height=6)
 
-        if hardness_col:
-            # Show average hardness
-            hardness_vals = []
-            for s in self.samples:
-                h = self._tof(s.get(hardness_col))
-                if h is not None:
-                    hardness_vals.append(h)
+        for col in cols:
+            tree.heading(col, text=col)
+            tree.column(col, width=100, anchor="center")
 
-            if hardness_vals:
-                avg_hardness = np.mean(hardness_vals)
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.test_summary))
 
-                row = ttk.Frame(frame)
-                row.pack(fill="x", pady=2)
+        for i in sorted(indices)[:20]:  # Limit to 20 rows
+            if i >= len(self.test_summary):
+                continue
 
-                ttk.Label(row, text=f"Mean {hardness_col}:",
-                         font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=5)
-                ttk.Label(row, text=f"{avg_hardness:.1f}").pack(side=tk.LEFT, padx=5)
+            test = self.test_summary[i]
 
-                # Rough conversions (approximate)
-                if 'hv' in hardness_col.lower() or 'vickers' in hardness_col.lower():
-                    uts_est = avg_hardness * 3.2  # Rough HV to MPa
-                    ttk.Label(row, text=f"≈ {uts_est:.0f} MPa UTS").pack(side=tk.LEFT, padx=20)
-        else:
-            ttk.Label(frame, text="Enter hardness value to convert:").pack(anchor="w", pady=2)
+            tid = test['id'][:10]
+            stress = f"{test['stress']:.1f}" if test['stress'] is not None else "-"
+            strain = f"{test['strain']:.3f}" if test['strain'] is not None else "-"
 
-            input_frame = ttk.Frame(frame)
-            input_frame.pack(fill="x", pady=2)
+            tree.insert("", "end", values=(tid, stress, strain))
 
-            self.hardness_entry = ttk.Entry(input_frame, width=10)
-            self.hardness_entry.pack(side=tk.LEFT, padx=5)
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
 
-            self.hardness_scale = ttk.Combobox(input_frame, values=["HV", "HRC", "HB"],
-                                               state="readonly", width=5)
-            self.hardness_scale.set("HV")
-            self.hardness_scale.pack(side=tk.LEFT, padx=5)
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
 
-            ttk.Button(input_frame, text="Convert",
-                      command=self._convert_hardness).pack(side=tk.LEFT, padx=5)
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.data_tree = tree
 
-            self.hardness_result = ttk.Label(frame, text="")
-            self.hardness_result.pack(anchor="w", pady=2)
-
-    def _convert_hardness(self):
-        """Convert hardness values (simplified approximations)."""
+    def _on_table_click(self, event, tree):
+        """Handle click on data table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
         try:
-            value = float(self.hardness_entry.get())
-            scale = self.hardness_scale.get()
+            idx = int(tree.index(item))
+            if idx < len(self.test_summary):
+                hub_idx = self.test_summary[idx]['index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
 
-            if scale == "HV":
-                uts = value * 3.2  # HV to MPa (approximate)
-                result = f"≈ {uts:.0f} MPa UTS"
-            elif scale == "HRC":
-                # Complex conversion, simplified
-                result = f"HRC {value} ≈ {value*10:.0f} ksi (approx)"
-            else:  # HB
-                uts = value * 3.5  # HB to MPa (approximate)
-                result = f"≈ {uts:.0f} MPa UTS"
-
-            self.hardness_result.config(text=result)
-        except:
-            self.hardness_result.config(text="Invalid input")
-
-    # ----------------------------------------------------------------------
-    # Refresh method
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
     def refresh(self):
-        """Refresh all data and rebuild UI."""
+        """Reload data and rebuild the entire panel UI."""
         self.samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
         self._extract_data()
 
-        # Update base sections
+        # Rebuild base section widgets
         super().refresh()
 
-        # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        # Rebuild custom widgets
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._add_custom_widgets()
+        # Re-apply current selection
+        self._update_for_selection()

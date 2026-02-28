@@ -1,10 +1,10 @@
 """
 Meteorology / Environmental Right Panel
 ==========================================
-P1 operations:
-  Summary  : N records, temp range, precipitation sum
-  Validate : Temperature plausibility, missing data %, date column
-  Quick    : Mean/max/min temp, HDD/CDD, extreme event count
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows time series and climate summaries
 """
 
 import tkinter as tk
@@ -40,12 +40,135 @@ class MeteorologyPanel(FieldPanelBase):
         self.pressure = []
         self.solar = []
         self.dates = []
-        self.figures = []
         self.samples = []
+        self.record_summary = []
+
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.time_series_frame = None
+        self.climate_summary_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
 
         # Load data and compute
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_time_series()
+        self._redraw_climate_summary()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL records"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.record_summary):
+                text = f"Showing: Record {idx+1}"
+                color = "blue"
+            else:
+                text = "Showing: Selected record"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected records"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_time_series(self):
+        """Redraw time series plot with current selection."""
+        if not hasattr(self, 'time_series_frame') or not self.time_series_frame:
+            return
+        try:
+            for widget in self.time_series_frame.winfo_children():
+                widget.destroy()
+            self._create_time_series(self.time_series_frame)
+        except:
+            pass
+
+    def _redraw_climate_summary(self):
+        """Redraw climate summary with current selection."""
+        if not hasattr(self, 'climate_summary_frame') or not self.climate_summary_frame:
+            return
+        try:
+            for widget in self.climate_summary_frame.winfo_children():
+                widget.destroy()
+            self._create_climate_summary(self.climate_summary_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _extract_data(self):
         """Extract meteorological data from samples."""
         self.temp = []
@@ -56,6 +179,7 @@ class MeteorologyPanel(FieldPanelBase):
         self.pressure = []
         self.solar = []
         self.dates = []
+        self.record_summary = []
 
         if not self.samples:
             return
@@ -70,93 +194,117 @@ class MeteorologyPanel(FieldPanelBase):
         solar_col = self._find_column(self.samples, 'solar', 'radiation', 'solar_radiation')
         date_col = self._find_column(self.samples, 'date', 'datetime', 'time', 'timestamp')
 
-        for sample in self.samples:
+        for i, sample in enumerate(self.samples):
+            record = {
+                'index': i,
+                'id': sample.get('Sample_ID', f"Record {i+1}"),
+                'temp': None,
+                'precip': None,
+                'humidity': None,
+                'wind_speed': None,
+                'wind_dir': None,
+                'pressure': None,
+                'solar': None,
+                'date': None,
+                'raw_data': sample
+            }
+
             # Temperature
             if temp_col:
                 t = self._tof(sample.get(temp_col))
                 if t is not None:
                     self.temp.append(t)
+                    record['temp'] = t
 
             # Precipitation
             if precip_col:
                 p = self._tof(sample.get(precip_col))
                 if p is not None:
                     self.precip.append(p)
+                    record['precip'] = p
 
             # Humidity
             if humid_col:
                 h = self._tof(sample.get(humid_col))
                 if h is not None:
                     self.humidity.append(h)
+                    record['humidity'] = h
 
             # Wind
             if wind_speed_col:
                 ws = self._tof(sample.get(wind_speed_col))
                 if ws is not None:
                     self.wind_speed.append(ws)
+                    record['wind_speed'] = ws
 
             if wind_dir_col:
                 wd = self._tof(sample.get(wind_dir_col))
                 if wd is not None:
                     self.wind_dir.append(wd)
+                    record['wind_dir'] = wd
 
             # Pressure
             if pressure_col:
                 pres = self._tof(sample.get(pressure_col))
                 if pres is not None:
                     self.pressure.append(pres)
+                    record['pressure'] = pres
 
             # Solar radiation
             if solar_col:
                 sol = self._tof(sample.get(solar_col))
                 if sol is not None:
                     self.solar.append(sol)
+                    record['solar'] = sol
 
             # Date
             if date_col:
                 date_val = sample.get(date_col)
                 if date_val:
                     try:
-                        # Try to parse date
                         if isinstance(date_val, str):
                             for fmt in ['%Y-%m-%d', '%Y/%m/%d', '%d-%m-%Y', '%Y%m%d']:
                                 try:
                                     dt = datetime.strptime(date_val, fmt)
                                     self.dates.append(dt)
+                                    record['date'] = dt
                                     break
                                 except:
                                     pass
-                        elif isinstance(date_val, (int, float)):
-                            # Assume Excel serial date or timestamp
-                            try:
-                                dt = datetime.fromordinal(int(date_val))
-                                self.dates.append(dt)
-                            except:
-                                pass
                     except:
                         pass
 
+            self.record_summary.append(record)
+
     def _calculate_degree_days(self, base_temp=18.0):
         """Calculate heating and cooling degree days."""
-        if not self.temp:
+        temps = [r['temp'] for r in self.record_summary if r['temp'] is not None]
+        if not temps:
             return 0, 0
 
-        hdd = sum(max(0, base_temp - t) for t in self.temp)
-        cdd = sum(max(0, t - base_temp) for t in self.temp)
+        hdd = sum(max(0, base_temp - t) for t in temps)
+        cdd = sum(max(0, t - base_temp) for t in temps)
 
         return hdd, cdd
 
     def _count_extremes(self):
         """Count extreme weather events."""
-        if not self.temp:
-            return {}, {}
-
         extremes = {
-            'heat_wave': sum(1 for t in self.temp if t > 35),
-            'cold_snap': sum(1 for t in self.temp if t < 0),
-            'heavy_rain': sum(1 for p in self.precip if p > 25) if self.precip else 0,
-            'strong_wind': sum(1 for w in self.wind_speed if w > 20) if self.wind_speed else 0,
+            'heat_wave': 0,
+            'cold_snap': 0,
+            'heavy_rain': 0,
+            'strong_wind': 0
         }
+
+        for r in self.record_summary:
+            if r['temp'] is not None and r['temp'] > 35:
+                extremes['heat_wave'] += 1
+            if r['temp'] is not None and r['temp'] < 0:
+                extremes['cold_snap'] += 1
+            if r['precip'] is not None and r['precip'] > 25:
+                extremes['heavy_rain'] += 1
+            if r['wind_speed'] is not None and r['wind_speed'] > 20:
+                extremes['strong_wind'] += 1
 
         return extremes
 
@@ -175,9 +323,9 @@ class MeteorologyPanel(FieldPanelBase):
         except (TypeError, ValueError):
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary statistics."""
         rows = []
@@ -226,18 +374,6 @@ class MeteorologyPanel(FieldPanelBase):
         else:
             rows.append((WARN_ICON, "No temperature data"))
 
-        # Check for date column
-        date_col = self._find_column(samples, 'date', 'datetime', 'time')
-        if date_col:
-            rows.append((OK_ICON, f"Date column: {date_col}"))
-
-            # Check temporal coverage
-            if len(self.dates) > 1:
-                days = (max(self.dates) - min(self.dates)).days
-                rows.append((INFO_ICON, f"Span: {days} days"))
-        else:
-            rows.append((INFO_ICON, "No date column"))
-
         # Check data completeness
         missing = 0
         for s in samples:
@@ -268,33 +404,52 @@ class MeteorologyPanel(FieldPanelBase):
 
         # Extremes
         extremes = self._count_extremes()
-        if extremes.get('heat_wave', 0) > 0:
+        if extremes['heat_wave'] > 0:
             rows.append(("Hot days >35°C", str(extremes['heat_wave'])))
-        if extremes.get('cold_snap', 0) > 0:
+        if extremes['cold_snap'] > 0:
             rows.append(("Cold days <0°C", str(extremes['cold_snap'])))
-        if extremes.get('heavy_rain', 0) > 0:
+        if extremes['heavy_rain'] > 0:
             rows.append(("Heavy rain days", str(extremes['heavy_rain'])))
-        if extremes.get('strong_wind', 0) > 0:
+        if extremes['strong_wind'] > 0:
             rows.append(("Strong wind days", str(extremes['strong_wind'])))
 
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _add_custom_widgets(self):
-        """Add custom widgets after base class sections."""
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        self._create_time_series()
-        self._create_wind_rose()
-        self._create_climate_summary()
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
 
-    def _create_time_series(self):
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter records",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # Time series
+        self.time_series_frame = ttk.Frame(container)
+        self.time_series_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_time_series(self.time_series_frame)
+
+        # Climate summary
+        self.climate_summary_frame = ttk.Frame(container)
+        self.climate_summary_frame.pack(fill="x", padx=5, pady=5)
+        self._create_climate_summary(self.climate_summary_frame)
+
+        # Data table
+        self._create_data_table(container)
+
+    def _create_time_series(self, parent):
         """Create time series plot."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Time Series", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Time Series", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
@@ -306,29 +461,45 @@ class MeteorologyPanel(FieldPanelBase):
 
         has_data = False
 
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.record_summary))
+
+        temps = []
+        precip_vals = []
+        dates = []
+        x_pos = []
+
+        for i, idx in enumerate(sorted(indices)):
+            if idx >= len(self.record_summary):
+                continue
+            record = self.record_summary[idx]
+            if record['date'] is not None:
+                dates.append(record['date'])
+            else:
+                dates.append(i)
+            x_pos.append(i)
+            if record['temp'] is not None:
+                temps.append((i, record['temp']))
+            if record['precip'] is not None:
+                precip_vals.append((i, record['precip']))
+
         # Plot temperature
-        if self.temp:
-            x = self.dates if len(self.dates) == len(self.temp) else range(len(self.temp))
-            ax.plot(x, self.temp, 'r-', linewidth=1.5, label='Temperature', alpha=0.7)
+        if temps:
+            x_t, y_t = zip(*temps)
+            ax.plot(x_t, y_t, 'r-', linewidth=1.5, label='Temperature', alpha=0.7, marker='o')
             has_data = True
 
         # Plot precipitation on secondary axis if needed
-        if self.precip:
+        if precip_vals:
             ax2 = ax.twinx()
-            x = self.dates if len(self.dates) == len(self.precip) else range(len(self.precip))
-            ax2.bar(x, self.precip, alpha=0.3, color='blue', label='Precipitation', width=0.8)
+            x_p, y_p = zip(*precip_vals)
+            ax2.bar(x_p, y_p, alpha=0.3, color='blue', label='Precipitation', width=0.8)
             ax2.set_ylabel('Precipitation (mm)')
             has_data = True
 
         if not has_data:
             ax.text(0.5, 0.5, "No time series data", ha='center', va='center',
                    transform=ax.transAxes, fontsize=12)
-
-        # Format dates if available
-        if self.dates and len(self.dates) > 1:
-            ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d'))
-            ax.xaxis.set_major_locator(mdates.AutoDateLocator())
-            fig.autofmt_xdate()
 
         ax.legend(loc='upper left')
         fig.tight_layout()
@@ -337,57 +508,31 @@ class MeteorologyPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_wind_rose(self):
-        """Create wind rose diagram."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Wind Rose", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
-
-        fig = Figure(figsize=(5, 4), dpi=100)
-
-        if self.wind_speed and self.wind_dir:
-            # Create polar histogram
-            ax = fig.add_subplot(111, projection='polar')
-
-            # Convert directions to radians
-            directions = np.radians(self.wind_dir)
-
-            # Create wind speed bins
-            speed_bins = [0, 2, 5, 10, 15, 20, 30]
-            colors = ['#9ecae1', '#6baed6', '#3182bd', '#08519c', '#08306b']
-
-            # Plot histogram
-            n_bins = 16
-            theta = np.linspace(0, 2*np.pi, n_bins, endpoint=False)
-            width = 2*np.pi / n_bins
-
-            for i, (low, high) in enumerate(zip(speed_bins[:-1], speed_bins[1:])):
-                mask = (np.array(self.wind_speed) >= low) & (np.array(self.wind_speed) < high)
-                if np.any(mask):
-                    dirs = np.array(self.wind_dir)[mask]
-                    hist, _ = np.histogram(dirs, bins=n_bins, range=(0, 360))
-                    ax.bar(theta, hist, width=width, bottom=0 if i==0 else hist_prev,
-                          color=colors[i % len(colors)],
-                          label=f'{low}-{high} m/s', alpha=0.7)
-                    hist_prev = hist if i==0 else hist_prev + hist
-
-            ax.set_theta_zero_location('N')
-            ax.set_theta_direction(-1)
-            ax.set_title('Wind Rose')
-            ax.legend(loc='lower left', bbox_to_anchor=(-0.3, -0.1))
-        else:
-            ax = fig.add_subplot(111)
-            ax.text(0.5, 0.5, "Wind data required", ha='center', va='center',
-                   transform=ax.transAxes, fontsize=12)
-
-        canvas = FigureCanvasTkAgg(fig, master=frame)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True)
-        self.figures.append(fig)
-
-    def _create_climate_summary(self):
+    def _create_climate_summary(self, parent):
         """Create climate summary statistics."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Climate Summary", padding=10)
-        frame.pack(fill="x", padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Climate Summary", padding=10)
+        frame.pack(fill="x")
+
+        # Filter data based on selection
+        temps = []
+        precip_vals = []
+        humidity_vals = []
+        pressure_vals = []
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.record_summary))
+
+        for idx in indices:
+            if idx >= len(self.record_summary):
+                continue
+            record = self.record_summary[idx]
+            if record['temp'] is not None:
+                temps.append(record['temp'])
+            if record['precip'] is not None:
+                precip_vals.append(record['precip'])
+            if record['humidity'] is not None:
+                humidity_vals.append(record['humidity'])
+            if record['pressure'] is not None:
+                pressure_vals.append(record['pressure'])
 
         # Create two columns
         left_col = ttk.Frame(frame)
@@ -397,50 +542,106 @@ class MeteorologyPanel(FieldPanelBase):
         right_col.pack(side=tk.RIGHT, fill="both", expand=True, padx=5)
 
         # Temperature statistics
-        if self.temp:
+        if temps:
             ttk.Label(left_col, text="Temperature (°C):",
                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=2)
-            ttk.Label(left_col, text=f"Mean: {np.mean(self.temp):.1f}").pack(anchor="w")
-            ttk.Label(left_col, text=f"Max: {max(self.temp):.1f}").pack(anchor="w")
-            ttk.Label(left_col, text=f"Min: {min(self.temp):.1f}").pack(anchor="w")
-            ttk.Label(left_col, text=f"Std: {np.std(self.temp):.1f}").pack(anchor="w")
+            ttk.Label(left_col, text=f"Mean: {np.mean(temps):.1f}").pack(anchor="w")
+            ttk.Label(left_col, text=f"Max: {max(temps):.1f}").pack(anchor="w")
+            ttk.Label(left_col, text=f"Min: {min(temps):.1f}").pack(anchor="w")
+            ttk.Label(left_col, text=f"Std: {np.std(temps):.1f}").pack(anchor="w")
 
         # Precipitation statistics
-        if self.precip:
+        if precip_vals:
             ttk.Label(right_col, text="Precipitation (mm):",
                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=2)
-            ttk.Label(right_col, text=f"Total: {sum(self.precip):.1f}").pack(anchor="w")
-            ttk.Label(right_col, text=f"Max daily: {max(self.precip):.1f}").pack(anchor="w")
-            ttk.Label(right_col, text=f"Rainy days: {sum(1 for p in self.precip if p>0.1)}").pack(anchor="w")
+            ttk.Label(right_col, text=f"Total: {sum(precip_vals):.1f}").pack(anchor="w")
+            ttk.Label(right_col, text=f"Max daily: {max(precip_vals):.1f}").pack(anchor="w")
+            rainy = sum(1 for p in precip_vals if p > 0.1)
+            ttk.Label(right_col, text=f"Rainy days: {rainy}").pack(anchor="w")
 
         # Humidity
-        if self.humidity:
+        if humidity_vals:
             ttk.Label(left_col, text="\nHumidity (%):",
                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=2)
-            ttk.Label(left_col, text=f"Mean: {np.mean(self.humidity):.0f}").pack(anchor="w")
+            ttk.Label(left_col, text=f"Mean: {np.mean(humidity_vals):.0f}").pack(anchor="w")
 
         # Pressure
-        if self.pressure:
+        if pressure_vals:
             ttk.Label(right_col, text="\nPressure (hPa):",
                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=2)
-            ttk.Label(right_col, text=f"Mean: {np.mean(self.pressure):.1f}").pack(anchor="w")
+            ttk.Label(right_col, text=f"Mean: {np.mean(pressure_vals):.1f}").pack(anchor="w")
 
-    # ----------------------------------------------------------------------
-    # Refresh method
-    # ----------------------------------------------------------------------
+    def _create_data_table(self, parent):
+        """Create table of meteorological data."""
+        frame = ttk.LabelFrame(parent, text="Data Records", padding=10)
+        frame.pack(fill="x", padx=5, pady=5)
+
+        cols = ["ID", "Temp (°C)", "Precip (mm)", "Humidity (%)", "Pressure (hPa)"]
+        tree = ttk.Treeview(frame, columns=cols, show="headings", height=6)
+
+        for col in cols:
+            tree.heading(col, text=col)
+            tree.column(col, width=90, anchor="center")
+
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.record_summary))
+
+        for i in sorted(indices)[:20]:  # Limit to 20 rows
+            if i >= len(self.record_summary):
+                continue
+
+            record = self.record_summary[i]
+
+            rid = record['id'][:8]
+            temp = f"{record['temp']:.1f}" if record['temp'] is not None else "-"
+            precip = f"{record['precip']:.1f}" if record['precip'] is not None else "-"
+            hum = f"{record['humidity']:.0f}" if record['humidity'] is not None else "-"
+            pres = f"{record['pressure']:.1f}" if record['pressure'] is not None else "-"
+
+            tree.insert("", "end", values=(rid, temp, precip, hum, pres))
+
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.data_tree = tree
+
+    def _on_table_click(self, event, tree):
+        """Handle click on data table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
+        try:
+            idx = int(tree.index(item))
+            if idx < len(self.record_summary):
+                hub_idx = self.record_summary[idx]['index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
     def refresh(self):
-        """Refresh all data and rebuild UI."""
+        """Reload data and rebuild the entire panel UI."""
         self.samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
         self._extract_data()
 
-        # Update base sections
+        # Rebuild base section widgets
         super().refresh()
 
-        # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        # Rebuild custom widgets
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._add_custom_widgets()
+        # Re-apply current selection
+        self._update_for_selection()

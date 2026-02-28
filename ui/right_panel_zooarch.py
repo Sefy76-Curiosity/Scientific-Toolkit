@@ -1,10 +1,10 @@
 """
 Zooarchaeology Right Panel
 ============================
-P1 operations:
-  Summary  : Total NISP, N taxa, most abundant taxon
-  Validate : NISP >= 1, taxon names present, side recorded
-  Quick    : MNI estimate, Shannon diversity H', evenness J
+Features:
+  - Dynamic updates when rows are selected in main table
+  - Scrollable interface for all content
+  - Shows taxon abundance and diversity metrics
 """
 
 import tkinter as tk
@@ -37,12 +37,135 @@ class ZooarchPanel(FieldPanelBase):
         self.elements = []
         self.sides = []
         self.modifications = []
-        self.figures = []
         self.samples = []
+        self.specimen_summary = []
+
+        # Selection tracking
+        self.selected_indices = set()
+
+        # UI elements
+        self.current_selection_label = None
+        self.abundance_frame = None
+        self.diversity_frame = None
+        self.figures = []
+
+        # Create scrollable container
+        self._create_scrollable_container()
 
         # Load data and compute
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Public API called by CenterPanel
+    # ------------------------------------------------------------------
+    def on_selection_changed(self, selected_rows: set):
+        """Called by CenterPanel when selection changes."""
+        if selected_rows == self.selected_indices:
+            return
+        self.selected_indices = selected_rows
+        self._update_for_selection()
+
+    # ------------------------------------------------------------------
+    # Scrollable container
+    # ------------------------------------------------------------------
+    def _create_scrollable_container(self):
+        """Create a scrollable container for all content."""
+        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
+        self.scrollable_frame = ttk.Frame(self.canvas)
+
+        self.scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        )
+
+        self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self._bind_mousewheel()
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar.pack(side="right", fill="y")
+
+        def _configure_canvas(event):
+            if self.canvas.winfo_width() > 0:
+                self.canvas.itemconfig(1, width=event.width)
+        self.canvas.bind('<Configure>', _configure_canvas)
+
+    def _bind_mousewheel(self):
+        """Bind mouse wheel for scrolling."""
+        def _on_mousewheel(event):
+            if event.delta:
+                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                self.canvas.yview_scroll(-1, "units")
+            elif event.num == 5:
+                self.canvas.yview_scroll(1, "units")
+            return "break"
+
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind_all("<Button-4>", _on_mousewheel)
+        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    # ------------------------------------------------------------------
+    # Selection → display routing
+    # ------------------------------------------------------------------
+    def _update_for_selection(self):
+        """Update display based on current selection."""
+        self._set_info_label()
+        self._redraw_abundance_chart()
+        self._redraw_diversity_gauge()
+
+    def _set_info_label(self):
+        """Update selection info label."""
+        if not hasattr(self, 'current_selection_label') or not self.current_selection_label:
+            return
+
+        if not self.selected_indices:
+            text = "Showing: ALL specimens"
+            color = "black"
+        elif len(self.selected_indices) == 1:
+            idx = next(iter(self.selected_indices))
+            if idx < len(self.specimen_summary):
+                text = f"Showing: Specimen {self.specimen_summary[idx].get('id', idx+1)}"
+                color = "blue"
+            else:
+                text = "Showing: Selected specimen"
+                color = "blue"
+        else:
+            text = f"Showing: {len(self.selected_indices)} selected specimens"
+            color = "green"
+
+        try:
+            self.current_selection_label.config(text=text, foreground=color)
+        except:
+            pass
+
+    def _redraw_abundance_chart(self):
+        """Redraw abundance chart with current selection."""
+        if not hasattr(self, 'abundance_frame') or not self.abundance_frame:
+            return
+        try:
+            for widget in self.abundance_frame.winfo_children():
+                widget.destroy()
+            self._create_abundance_chart(self.abundance_frame)
+        except:
+            pass
+
+    def _redraw_diversity_gauge(self):
+        """Redraw diversity gauge with current selection."""
+        if not hasattr(self, 'diversity_frame') or not self.diversity_frame:
+            return
+        try:
+            for widget in self.diversity_frame.winfo_children():
+                widget.destroy()
+            self._create_diversity_gauge(self.diversity_frame)
+        except:
+            pass
+
+    # ------------------------------------------------------------------
+    # Data extraction
+    # ------------------------------------------------------------------
     def _extract_data(self):
         """Extract zooarchaeological data from samples."""
         self.taxa = []
@@ -50,6 +173,7 @@ class ZooarchPanel(FieldPanelBase):
         self.elements = []
         self.sides = []
         self.modifications = []
+        self.specimen_summary = []
 
         if not self.samples:
             return
@@ -61,20 +185,35 @@ class ZooarchPanel(FieldPanelBase):
         side_col = self._find_column(self.samples, 'side')
         mod_col = self._find_column(self.samples, 'modification', 'taphonomy')
 
-        for sample in self.samples:
+        for i, sample in enumerate(self.samples):
+            specimen = {
+                'index': i,
+                'id': sample.get('Sample_ID', f"Specimen {i+1}"),
+                'taxon': None,
+                'nisp': 1,
+                'element': None,
+                'side': None,
+                'modification': None,
+                'raw_data': sample
+            }
+
             # Taxon
             if taxon_col:
                 taxon = sample.get(taxon_col)
                 if taxon and str(taxon).strip():
                     self.taxa.append(str(taxon))
+                    specimen['taxon'] = str(taxon)
 
                     # NISP
                     nisp = 1
                     if nisp_col:
                         try:
-                            nisp = int(float(sample.get(nisp_col, 1)))
+                            nisp_val = sample.get(nisp_col)
+                            if nisp_val is not None:
+                                nisp = int(float(nisp_val))
                         except:
                             pass
+                    specimen['nisp'] = nisp
                     self.nisp_by_taxon[str(taxon)] += nisp
 
             # Element
@@ -82,50 +221,59 @@ class ZooarchPanel(FieldPanelBase):
                 element = sample.get(element_col)
                 if element:
                     self.elements.append(str(element))
+                    specimen['element'] = str(element)
 
             # Side
             if side_col:
                 side = sample.get(side_col)
                 if side:
                     self.sides.append(str(side).lower())
+                    specimen['side'] = str(side)
 
             # Modifications
             if mod_col:
                 mod = sample.get(mod_col)
                 if mod:
                     self.modifications.append(str(mod))
+                    specimen['modification'] = str(mod)
+
+            self.specimen_summary.append(specimen)
 
     def _calculate_diversity(self):
-        """Calculate Shannon diversity index."""
-        if not self.nisp_by_taxon:
-            return None, None
+        """Calculate Shannon diversity index based on selection."""
+        # Get NISP counts based on selection
+        nisp_counts = Counter()
 
-        total_nisp = sum(self.nisp_by_taxon.values())
+        indices = self.selected_indices if self.selected_indices else range(len(self.specimen_summary))
+
+        for idx in indices:
+            if idx >= len(self.specimen_summary):
+                continue
+            spec = self.specimen_summary[idx]
+            if spec['taxon']:
+                nisp_counts[spec['taxon']] += spec['nisp']
+
+        total_nisp = sum(nisp_counts.values())
         if total_nisp == 0:
-            return None, None
+            return None, None, 0
 
         # Shannon index H' = -Σ p_i * ln(p_i)
         H = 0
-        for count in self.nisp_by_taxon.values():
+        for count in nisp_counts.values():
             p = count / total_nisp
             if p > 0:
                 H -= p * math.log(p)
 
         # Evenness J = H' / ln(S)
-        S = len(self.nisp_by_taxon)
+        S = len(nisp_counts)
         J = H / math.log(S) if S > 1 else 1
 
-        return H, J
+        return H, J, S
 
     def _estimate_mni(self):
         """Estimate Minimum Number of Individuals."""
-        # This is a simplified MNI calculation
-        # Full version would need element-side combinations
-        if not self.samples:
-            return 0
-
-        # Simple count of unique specimens
-        return len(self.samples)
+        # Simplified MNI based on unique specimens
+        return len(self.selected_indices) if self.selected_indices else len(self.specimen_summary)
 
     def _tof(self, v):
         try:
@@ -135,9 +283,9 @@ class ZooarchPanel(FieldPanelBase):
         except:
             return None
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Base class overrides
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _calc_summary(self, samples, columns):
         """Summary statistics."""
         rows = []
@@ -186,28 +334,6 @@ class ZooarchPanel(FieldPanelBase):
         else:
             rows.append((ERROR_ICON, "No taxon column"))
 
-        # Check NISP values
-        nisp_col = self._find_column(samples, 'nisp', 'count')
-        if nisp_col:
-            nisp_vals = []
-            for s in samples:
-                v = self._tof(s.get(nisp_col))
-                if v is not None:
-                    nisp_vals.append(v)
-
-            if nisp_vals:
-                invalid = sum(1 for v in nisp_vals if v < 1)
-                if invalid == 0:
-                    rows.append((OK_ICON, "All NISP ≥1"))
-                else:
-                    rows.append((WARN_ICON, f"{invalid} NISP <1"))
-
-        # Check side recording
-        side_col = self._find_column(samples, 'side')
-        if side_col:
-            side_present = sum(1 for s in samples if s.get(side_col))
-            rows.append((INFO_ICON, f"Side recorded for {side_present}/{len(samples)}"))
-
         return rows
 
     def _calc_quick(self, samples, columns):
@@ -215,45 +341,83 @@ class ZooarchPanel(FieldPanelBase):
         rows = []
 
         # Shannon diversity
-        H, J = self._calculate_diversity()
+        H, J, S = self._calculate_diversity()
         if H is not None:
             rows.append(("Shannon H'", f"{H:.3f}"))
             if J is not None:
                 rows.append(("Evenness J", f"{J:.3f}"))
+            rows.append(("Richness S", str(S)))
 
         # MNI estimate
         mni = self._estimate_mni()
         rows.append(("MNI estimate", str(mni)))
 
-        # Fragmentation (simplified)
-        if samples:
-            rows.append(("NISP/MNI ratio", f"{len(samples)/mni:.1f}"))
+        # NISP/MNI ratio
+        total_nisp = 0
+        indices = self.selected_indices if self.selected_indices else range(len(self.specimen_summary))
+        for idx in indices:
+            if idx < len(self.specimen_summary):
+                total_nisp += self.specimen_summary[idx]['nisp']
+
+        if mni > 0:
+            rows.append(("NISP/MNI", f"{total_nisp/mni:.1f}"))
 
         return rows
 
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # Custom UI elements
-    # ----------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _add_custom_widgets(self):
-        """Add custom widgets after base class sections."""
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        """Add custom widgets to the scrollable frame."""
+        container = self.scrollable_frame
 
-        self._create_abundance_chart()
-        self._create_diversity_gauge()
-        self._create_data_table()
+        # Selection info label
+        info_frame = ttk.Frame(container)
+        info_frame.pack(fill=tk.X, padx=5, pady=5)
 
-    def _create_abundance_chart(self):
+        self.current_selection_label = ttk.Label(
+            info_frame,
+            text="Select rows in main table to filter specimens",
+            font=("Segoe UI", 9, "italic")
+        )
+        self.current_selection_label.pack(side=tk.LEFT)
+
+        # Abundance chart
+        self.abundance_frame = ttk.Frame(container)
+        self.abundance_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self._create_abundance_chart(self.abundance_frame)
+
+        # Diversity gauge
+        self.diversity_frame = ttk.Frame(container)
+        self.diversity_frame.pack(fill="x", padx=5, pady=5)
+        self._create_diversity_gauge(self.diversity_frame)
+
+        # Data table
+        self._create_data_table(container)
+
+    def _create_abundance_chart(self, parent):
         """Create bar chart of taxon abundances."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Taxon Abundance", padding=10)
-        frame.pack(fill="both", expand=True, padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Taxon Abundance", padding=10)
+        frame.pack(fill="both", expand=True)
 
         fig = Figure(figsize=(5, 4), dpi=100)
         ax = fig.add_subplot(111)
 
-        if self.nisp_by_taxon:
+        # Get NISP counts based on selection
+        nisp_counts = Counter()
+
+        indices = self.selected_indices if self.selected_indices else range(len(self.specimen_summary))
+
+        for idx in indices:
+            if idx >= len(self.specimen_summary):
+                continue
+            spec = self.specimen_summary[idx]
+            if spec['taxon']:
+                nisp_counts[spec['taxon']] += spec['nisp']
+
+        if nisp_counts:
             # Get top 10 taxa
-            top_taxa = self.nisp_by_taxon.most_common(10)
+            top_taxa = nisp_counts.most_common(10)
             names = [t[0][:15] + "..." if len(t[0]) > 15 else t[0] for t in top_taxa]
             counts = [t[1] for t in top_taxa]
 
@@ -278,16 +442,15 @@ class ZooarchPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_diversity_gauge(self):
+    def _create_diversity_gauge(self, parent):
         """Create gauge for Shannon diversity."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Diversity Metrics", padding=10)
-        frame.pack(fill="x", padx=5, pady=5)
+        frame = ttk.LabelFrame(parent, text="Diversity Metrics", padding=10)
+        frame.pack(fill="x")
 
         fig = Figure(figsize=(5, 2), dpi=100)
         ax = fig.add_subplot(111)
 
-        H, J = self._calculate_diversity()
-        S = len(self.nisp_by_taxon)
+        H, J, S = self._calculate_diversity()
 
         if H is not None:
             max_H = math.log(S) if S > 1 else 1
@@ -310,34 +473,34 @@ class ZooarchPanel(FieldPanelBase):
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.figures.append(fig)
 
-    def _create_data_table(self):
+    def _create_data_table(self, parent):
         """Create table of specimen data."""
-        frame = ttk.LabelFrame(self.custom_frame, text="Specimen Data", padding=10)
+        frame = ttk.LabelFrame(parent, text="Specimen Data", padding=10)
         frame.pack(fill="x", padx=5, pady=5)
 
-        cols = ["Sample", "Taxon", "Element", "Side"]
+        cols = ["ID", "Taxon", "NISP", "Element", "Side"]
         tree = ttk.Treeview(frame, columns=cols, show="headings", height=6)
 
         for col in cols:
             tree.heading(col, text=col)
-            tree.column(col, width=100, anchor="w")
+            tree.column(col, width=90, anchor="w")
 
-        # Find columns
-        taxon_col = self._find_column(self.samples, 'taxon', 'taxa', 'species')
-        element_col = self._find_column(self.samples, 'element', 'bone')
-        side_col = self._find_column(self.samples, 'side')
+        # Filter data based on selection
+        indices = self.selected_indices if self.selected_indices else range(len(self.specimen_summary))
 
-        # Add data (first 20 rows)
-        for i, sample in enumerate(self.samples[:20]):
-            sample_id = sample.get('Sample_ID', f"Sample {i+1}")
-            if len(sample_id) > 10:
-                sample_id = sample_id[:8] + "…"
+        for i in sorted(indices)[:20]:  # Limit to 20 rows
+            if i >= len(self.specimen_summary):
+                continue
 
-            taxon = sample.get(taxon_col, '')[:15] if taxon_col else ''
-            element = sample.get(element_col, '')[:10] if element_col else ''
-            side = sample.get(side_col, '')[:5] if side_col else ''
+            spec = self.specimen_summary[i]
 
-            tree.insert("", "end", values=(sample_id, taxon, element, side))
+            sid = spec['id'][:8]
+            taxon = spec['taxon'][:15] if spec['taxon'] else '-'
+            nisp = str(spec['nisp'])
+            element = spec['element'][:10] if spec['element'] else '-'
+            side = spec['side'][:5] if spec['side'] else '-'
+
+            tree.insert("", "end", values=(sid, taxon, nisp, element, side))
 
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=scrollbar.set)
@@ -345,22 +508,42 @@ class ZooarchPanel(FieldPanelBase):
         tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-    # ----------------------------------------------------------------------
-    # Refresh method
-    # ----------------------------------------------------------------------
+        # Bind click to select main table row
+        tree.bind('<ButtonRelease-1>', lambda e: self._on_table_click(e, tree))
+        self.data_tree = tree
+
+    def _on_table_click(self, event, tree):
+        """Handle click on data table → select matching row in main table."""
+        item = tree.identify_row(event.y)
+        if not item:
+            return
+        try:
+            idx = int(tree.index(item))
+            if idx < len(self.specimen_summary):
+                hub_idx = self.specimen_summary[idx]['index']
+                if hasattr(self.app, 'center') and hasattr(self.app.center, 'selected_rows'):
+                    self.app.center.selected_rows = {hub_idx}
+                    if hasattr(self.app.center, '_refresh'):
+                        self.app.center._refresh()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
     def refresh(self):
-        """Refresh all data and rebuild UI."""
+        """Reload data and rebuild the entire panel UI."""
         self.samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
         self._extract_data()
 
-        # Update base sections
+        # Rebuild base section widgets
         super().refresh()
 
-        # Rebuild custom UI
-        if hasattr(self, 'custom_frame'):
-            self.custom_frame.destroy()
+        # Rebuild custom widgets
+        if hasattr(self, 'scrollable_frame'):
+            for widget in self.scrollable_frame.winfo_children():
+                widget.destroy()
+            self._add_custom_widgets()
 
-        self.custom_frame = ttk.Frame(self.frame)
-        self.custom_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
-
-        self._add_custom_widgets()
+        # Re-apply current selection
+        self._update_for_selection()
