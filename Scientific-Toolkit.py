@@ -17,7 +17,7 @@ import subprocess
 import sys
 import importlib.util
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import messagebox, scrolledtext, ttk, filedialog
 import threading
 import os
 from pathlib import Path

@@ -1,0 +1,15 @@
+Sample_ID,Context,Taxon,Element,Side,NISP,MNI,Age_Class,Modification
+FAU-001,Layer A,Bos taurus,Femur,Left,3,1,Adult,Butchery
+FAU-002,Layer A,Bos taurus,Tibia,Right,2,1,Adult,
+FAU-003,Layer A,Ovis aries,Scapula,Left,1,1,Sub-adult,Burning
+FAU-004,Layer A,Ovis aries,Humerus,Right,2,1,Sub-adult,
+FAU-005,Layer A,Sus scrofa,Mandible,Left,1,1,Adult,Gnawing
+FAU-006,Layer A,Sus scrofa,Radius,Right,1,1,Adult,
+FAU-007,Layer B,Cervus elaphus,Antler,,5,2,Adult,Worked
+FAU-008,Layer B,Cervus elaphus,Femur,Left,2,1,Adult,
+FAU-009,Layer B,Bos taurus,Metatarsal,Right,2,1,Adult,
+FAU-010,Layer B,Ovis aries,Teeth,,8,3,Juvenile,
+FAU-011,Layer C,Lepus europaeus,Tibia,Left,1,1,Adult,
+FAU-012,Layer C,Vulpes vulpes,Mandible,Right,1,1,Adult,
+FAU-013,Layer C,Bos taurus,Scapula,Right,1,1,Adult,Butchery
+FAU-014,Layer C,Ovis aries,Femur,Left,1,1,Adult,

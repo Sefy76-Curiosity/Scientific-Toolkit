@@ -1,0 +1,16 @@
+Sample_ID,Structure_Type,Strike,Dip,Dip_Direction,Plunge,Trend
+SITE-001,Bedding,045,25,135,,
+SITE-001,Joint,120,80,210,,
+SITE-001,Foliation,030,45,120,,
+SITE-002,Bedding,048,22,138,,
+SITE-002,Fault,135,65,225,,
+SITE-002,Lineation,,,,30,045
+SITE-003,Bedding,042,28,132,,
+SITE-003,Joint,115,75,205,,
+SITE-003,Foliation,032,42,122,,
+SITE-004,Bedding,050,20,140,,
+SITE-004,Joint,125,70,215,,
+SITE-004,Lineation,,,,25,050
+SITE-005,Bedding,044,26,134,,
+SITE-005,Fault,140,60,230,,
+SITE-005,Foliation,028,48,118,,

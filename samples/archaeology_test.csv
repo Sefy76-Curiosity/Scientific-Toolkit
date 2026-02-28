@@ -1,0 +1,16 @@
+Artefact_ID,Context,Type,Length_mm,Width_mm,Thickness_mm,Mass_g,Raw_material,Cortex_pct,Platform_type,Retouch_location
+ART-001,Trench A,Flake,45.2,32.1,8.5,28.3,Flint,25,Plain,Edge
+ART-002,Trench A,Blade,68.5,22.3,6.8,19.5,Flint,0,Faceted,None
+ART-003,Trench A,Core,52.8,48.5,32.1,185.2,Flint,45,Plain,
+ART-004,Trench A,Flake,38.6,28.4,7.2,16.8,Flint,15,Plain,Edge
+ART-005,Trench A,Blade,72.3,21.8,6.2,18.2,Flint,0,Faceted,Distal
+ART-006,Trench B,Flake,42.5,30.2,8.1,22.5,Chert,35,Plain,None
+ART-007,Trench B,Blade,65.8,23.5,7.5,21.3,Chert,5,Faceted,Edge
+ART-008,Trench B,Flake,48.2,35.6,9.2,31.5,Chert,55,Cortical,None
+ART-009,Trench B,Point,58.4,28.9,11.2,42.8,Chert,0,Faceted,Bifacial
+ART-010,Trench C,Flake,35.8,25.4,6.5,12.4,Obsidian,10,Plain,Edge
+ART-011,Trench C,Blade,62.5,20.8,5.8,14.2,Obsidian,0,Faceted,None
+ART-012,Trench C,Flake,41.2,29.5,7.8,19.8,Obsidian,20,Plain,Edge
+ART-013,Trench D,Scraper,55.6,38.2,14.5,68.5,Quartzite,65,Plain,Steep
+ART-014,Trench D,Flake,44.8,31.2,8.2,24.5,Quartzite,40,Plain,None
+ART-015,Trench D,Blade,70.2,24.5,7.8,23.8,Quartzite,15,Faceted,Edge

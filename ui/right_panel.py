@@ -159,11 +159,11 @@ class RightPanel:
         self.refresh_for_engine(getattr(self.app, 'current_engine_name', 'classification'))
 
         # ============ RUN OPTIONS ============
-        row2 = ttk.Frame(self.frame, bootstyle="dark")
-        row2.pack(fill=tk.X, padx=1, pady=1)
+        self.row2_frame = ttk.Frame(self.frame, bootstyle="dark")
+        self.row2_frame.pack(fill=tk.X, padx=1, pady=1)
 
         self.all_rows_radio = ttk.Radiobutton(
-            row2,
+            self.row2_frame,
             text="All Rows",
             variable=self.run_target,
             value="all",
@@ -172,7 +172,7 @@ class RightPanel:
         self.all_rows_radio.pack(side=tk.LEFT, padx=2)
 
         self.selected_radio = ttk.Radiobutton(
-            row2,
+            self.row2_frame,
             text="Selected",
             variable=self.run_target,
             value="selected",
@@ -181,10 +181,10 @@ class RightPanel:
         self.selected_radio.pack(side=tk.LEFT, padx=2)
 
         # ============ HUD ============
-        hud_frame = ttk.Frame(self.frame, bootstyle="dark")
-        hud_frame.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+        self.hud_frame = ttk.Frame(self.frame, bootstyle="dark")
+        self.hud_frame.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
 
-        tree_frame = ttk.Frame(hud_frame, bootstyle="dark")
+        tree_frame = ttk.Frame(self.hud_frame, bootstyle="dark")
         tree_frame.pack(fill=tk.BOTH, expand=True)
 
         self.hud_tree = ttk.Treeview(
@@ -450,11 +450,11 @@ class RightPanel:
                 self.all_results,
                 target_idx,
                 self.all_schemes_list,
-                all_derived=self.all_derived_fields   # <-- NEW: pass derived fields
+                all_derived=self.all_derived_fields
             )
             return
 
-        # Otherwise show single-scheme explanation (this should only happen when not in all-mode)
+        # Otherwise show single-scheme explanation
         self._open_sample_detail(target_idx, samples)
 
         return "break"
@@ -525,6 +525,11 @@ class RightPanel:
         self.all_results = None
         self.all_mode = False
         self._update_hud()
+
+        # v3.0 — check whether the new data belongs to a known scientific field
+        samples = self.app.data_hub.get_all()
+        if samples:
+            self.app.root.after(300, lambda: self._check_for_field_switch(samples))
 
     def _refresh_results_cache(self):
         """Reset single‑scheme cache to empty."""
@@ -671,7 +676,7 @@ class RightPanel:
         self.hud_tree.column('#1', width=80)  # Sample ID
         self.hud_tree.column('#2', width=150) # Classification
         self.hud_tree.column('#3', width=60)  # Confidence
-        self.hud_tree.column('#4', width=60)  # Flag (increase this!)
+        self.hud_tree.column('#4', width=60)  # Flag
 
         # Or better - auto-size based on content
         for col in ['#1', '#2', '#3', '#4']:
@@ -836,3 +841,625 @@ class RightPanel:
                             f"Ran {total_schemes} schemes on {total_samples} samples.\n"
                             "Double‑click any row in the HUD to see full details.",
                             parent=self.app.root)
+
+    # ============ v3.0 FIELD DETECTION & PANEL SWITCHING ============
+
+    # Hardware plugin filename stem -> field panel id.
+    # Set by main.py when a hardware button is clicked (zero changes to plugins).
+    # None = utility plugin with no matching field panel.
+    _HARDWARE_PLUGIN_MAP = {
+        "archaeology_archaeometry_unified_suite":     "archaeology",
+        "barcode_scanner_unified_suite":              "archaeology",  # museum collections
+        "chromatography_analytical_unified_suite":    "chromatography",
+        "clinical_molecular_diagnostics_suite":       "molecular",
+        "electrochemistry_unified_suite":             "electrochem",
+        "elemental_geochemistry_unified_suite":       "geochemistry",
+        "geophysics_unified_suite":                   "geophysics",
+        "materials_characterization_unified_suite":   "materials",
+        "meteorology_environmental_unified_suite":    "meteorology",
+        "molecular_biology_unified_suite":            "molecular",
+        "physical_properties_unified_suite":          "physics",
+        "physics_test_and_measurement_suite":         "physics",
+        "solution_chemistry_unified_suite":           "solution",
+        "spectroscopy_unified_suite":                  "spectroscopy",  # ← ADD THIS LINE
+        "thermal_analysis_calorimetry_unified_suite": "materials",
+        "zooarchaeology_unified_suite":               "zooarch",
+    }
+
+    # Detection map — matches DETECT_COLUMNS defined in each stub file.
+    # key   : field_id  (matches the stub filename suffix)
+    # value : (display_name, icon, [column fragments])
+    _FIELD_DETECTION = {
+        "geochemistry":   ("Geochemistry",          "🪨", ["sio2", "tio2", "al2o3", "fe2o3", "mgo", "cao", "na2o", "k2o"]),
+        "geochronology":  ("Geochronology",         "⏳", ["pb206", "pb207", "u238", "ar40", "ar39"]),
+        "petrology":      ("Petrology",             "🔥", ["quartz", "plagioclase", "feldspar", "modal", "normative", "cipw"]),
+        "structural":     ("Structural Geology",    "📐", ["strike", "dip", "plunge", "trend", "azimuth"]),
+        "geophysics":     ("Geophysics",            "🌍", ["resistivity", "velocity", "gravity", "mgal", "susceptibility"]),
+        "spatial":        ("GIS & Spatial",         "🗺️", ["latitude", "longitude", "easting", "northing", "utm"]),
+        "archaeology":    ("Archaeology",           "🏺", ["length_mm", "width_mm", "platform", "lithic", "artifact"]),
+        "zooarch":        ("Zooarchaeology",        "🦴", ["taxon", "nisp", "mni", "faunal"]),
+        # UPDATED SPECTROSCOPY DETECTION - matches hardware plugin output
+        "spectroscopy":   ("Spectroscopy",          "🔬", [
+            "technique", "ftir", "raman", "uv-vis", "nir",
+            "peak_positions", "peaks", "peak", "compound",
+            "wavenumber", "wavelength", "absorbance", "intensity"
+        ]),
+        "chromatography": ("Chromatography",        "⚗️", ["retention_time", "peak_area", "abundance"]),
+        "electrochem":    ("Electrochemistry",      "⚡", ["potential", "scan_rate", "impedance"]),
+        "materials":      ("Materials Science",     "🧱", ["stress", "strain", "modulus", "hardness", "tensile"]),
+        "solution":       ("Solution Chemistry",    "💧", ["conductivity", "tds", "alkalinity", "turbidity"]),
+        "molecular":      ("Molecular Biology",     "🧬", ["ct_value", "cq", "melt_temp", "qpcr", "copies"]),
+        "meteorology":    ("Meteorology",           "🌤️", ["humidity", "rainfall", "dew", "wind_speed"]),
+        "physics":        ("Physics & Measurement", "📡", ["time_s", "fft", "signal", "amplitude"]),
+    }
+
+    def _check_for_field_switch(self, samples):
+        """
+        Called after data loads.  Two-stage detection:
+
+        Stage 1 — Hardware source (highest confidence).
+            main.py stamps self.app._active_hw_plugin with the plugin filename
+            stem whenever a hardware button is clicked.  If that stamp is set
+            we look it up in _HARDWARE_PLUGIN_MAP and get an exact field id —
+            no column guessing needed.  The stamp is consumed here so it only
+            triggers once per hardware session.
+
+        Stage 2 — Column scoring (fallback for CSV / manual / unknown source).
+            Scans column names against each field's detection fragments.
+            Requires at least 2 matches before suggesting anything.
+        """
+        if self.app._is_closing:
+            return
+
+        if not hasattr(self, '_current_field_panel'):
+            self._current_field_panel = 'classification'
+        if not hasattr(self, '_never_ask'):
+            self._never_ask = set()
+
+        # ── Stage 1: hardware plugin source ──────────────────────────────────
+        hw_plugin = getattr(self.app, '_active_hw_plugin', None)
+        if hw_plugin:
+            self.app._active_hw_plugin = None          # consume the stamp
+            field_id = self._HARDWARE_PLUGIN_MAP.get(hw_plugin)
+            if field_id and field_id != self._current_field_panel:
+                if field_id not in self._never_ask:
+                    name, icon, _ = self._FIELD_DETECTION[field_id]
+                    self._show_switch_notification(field_id, name, icon,
+                                                   source="hardware")
+            return   # hardware stamp handled — skip column scoring
+
+        # ── Stage 2: column scoring ───────────────────────────────────────────
+        columns = set()
+        for s in samples[:10]:
+            columns.update(k.lower() for k in s.keys())
+
+        best_field = None
+        best_score = 0
+
+        for field_id, (name, icon, fragments) in self._FIELD_DETECTION.items():
+            score = sum(1 for frag in fragments
+                        if any(frag in col for col in columns))
+            if score > best_score:
+                best_score = score
+                best_field = field_id
+
+        # Need at least 2 column matches to be confident enough to suggest
+        if best_score < 2:
+            return
+
+        if best_field == self._current_field_panel:
+            return
+
+        if best_field in self._never_ask:
+            return
+
+        name, icon, _ = self._FIELD_DETECTION[best_field]
+        self._show_switch_notification(best_field, name, icon, source="columns")
+
+    def _show_switch_notification(self, field_id, name, icon, source="columns"):
+        """
+        Show a compact yes / no / never notification bar inside the right panel.
+        Sits above the classification HUD without destroying it.
+        Auto-dismisses after 20 seconds.
+
+        source = "hardware" : triggered by a hardware plugin button click
+        source = "columns"  : triggered by column-name scoring
+        """
+        # Remove any existing notification first
+        if hasattr(self, '_notification_frame') and self._notification_frame:
+            try:
+                self._notification_frame.destroy()
+            except tk.TclError:
+                pass
+            self._notification_frame = None
+
+        # Build the notification frame
+        notif = ttk.Frame(self.frame, bootstyle="info", relief=tk.RIDGE)
+        self._notification_frame = notif
+
+        # Line 1 — what was detected (wording differs by source)
+        if source == "hardware":
+            detail_text = f"{icon} {name} device active"
+        else:
+            detail_text = f"{icon} {name} detected"
+
+        ttk.Label(
+            notif,
+            text=detail_text,
+            font=("Segoe UI", 8, "bold"),
+            bootstyle="inverse-info",
+            anchor="center",
+        ).pack(fill=tk.X, padx=4, pady=(4, 1))
+
+        # Line 2 — the question
+        ttk.Label(
+            notif,
+            text="Switch to specialised panel?",
+            font=("Segoe UI", 8),
+            bootstyle="info",
+            anchor="center",
+        ).pack(fill=tk.X, padx=4)
+
+        # Buttons row
+        btn_row = ttk.Frame(notif, bootstyle="info")
+        btn_row.pack(fill=tk.X, padx=4, pady=(3, 4))
+
+        def on_yes():
+            self._dismiss_notification()
+            self._load_field_panel(field_id)
+
+        def on_no():
+            self._dismiss_notification()
+            # Suppress for this session only
+            if not hasattr(self, '_never_ask'):
+                self._never_ask = set()
+            self._never_ask.add(field_id)
+
+        def on_never():
+            self._dismiss_notification()
+            if not hasattr(self, '_never_ask'):
+                self._never_ask = set()
+            self._never_ask.add(field_id)
+            # Persist 'never' to config so it survives restarts
+            self._save_never_ask(field_id)
+
+        ttk.Button(
+            btn_row, text="Yes",
+            command=on_yes,
+            bootstyle="success",
+            width=5,
+        ).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(
+            btn_row, text="No",
+            command=on_no,
+            bootstyle="secondary",
+            width=5,
+        ).pack(side=tk.LEFT, padx=2)
+
+        ttk.Button(
+            btn_row, text="Never",
+            command=on_never,
+            bootstyle="danger-link",
+            width=5,
+        ).pack(side=tk.LEFT, padx=2)
+
+        # Place at top of right panel, ABOVE the engine/HUD frames
+        try:
+            notif.pack(fill=tk.X, padx=1, pady=1, before=self.engine_frame)
+        except tk.TclError:
+            # If engine_frame isn't packed yet, just pack at the top
+            notif.pack(fill=tk.X, padx=1, pady=1)
+
+        # Auto-dismiss after 20 seconds
+        self._notif_after_id = self.app.root.after(
+            20000, self._dismiss_notification
+        )
+
+    def _dismiss_notification(self):
+        """Remove the notification bar cleanly."""
+        if hasattr(self, '_notif_after_id') and self._notif_after_id:
+            try:
+                self.app.root.after_cancel(self._notif_after_id)
+            except Exception:
+                pass
+            self._notif_after_id = None
+
+        if hasattr(self, '_notification_frame') and self._notification_frame:
+            try:
+                self._notification_frame.destroy()
+            except tk.TclError:
+                pass
+            self._notification_frame = None
+
+    def _load_field_panel(self, field_id):
+        """
+        Dynamically import right_panel_<field_id>.py and render it
+        """
+        import importlib.util
+        from pathlib import Path
+        from .right_panel import FieldPanelBase
+
+        # Locate the stub file next to this file
+        this_dir = Path(__file__).parent
+        stub_path = this_dir / f"right_panel_{field_id}.py"
+
+        if not stub_path.exists():
+            messagebox.showwarning(
+                "Panel Not Found",
+                f"Panel file not found:\n{stub_path.name}",
+                parent=self.app.root
+            )
+            return
+
+        try:
+            # Dynamically load the stub as part of the 'ui' package
+            import sys as _sys
+            full_name = f"ui.right_panel_{field_id}"
+            spec = importlib.util.spec_from_file_location(full_name, stub_path)
+            module = importlib.util.module_from_spec(spec)
+            module.__package__ = "ui"
+            _sys.modules[full_name] = module
+            spec.loader.exec_module(module)
+
+            # Find the panel class - look for subclasses of FieldPanelBase
+            panel_class = None
+            for attr_name in dir(module):
+                attr = getattr(module, attr_name)
+                if (isinstance(attr, type) and
+                    issubclass(attr, FieldPanelBase) and
+                    attr != FieldPanelBase and
+                    getattr(attr, 'is_right_panel', False)):
+                    panel_class = attr
+                    break
+
+            if panel_class is None:
+                messagebox.showwarning(
+                    "Panel Error",
+                    f"No valid panel class found in {stub_path.name}",
+                    parent=self.app.root
+                )
+                return
+
+            # Hide current classification UI
+            for widget in self.frame.winfo_children():
+                widget.pack_forget()
+
+            # Back button
+            back_bar = ttk.Frame(self.frame, bootstyle="dark")
+            back_bar.pack(fill=tk.X, padx=1, pady=1)
+
+            name, icon, _ = self._FIELD_DETECTION[field_id]
+
+            ttk.Label(
+                back_bar,
+                text=f"{icon} {name}",
+                font=("Segoe UI", 8, "bold"),
+                bootstyle="light",
+            ).pack(side=tk.LEFT, padx=4)
+
+            ttk.Button(
+                back_bar,
+                text="← Back",
+                command=self._restore_classification_panel,
+                bootstyle="secondary-link",
+                width=7,
+            ).pack(side=tk.RIGHT, padx=2)
+
+            # Field panel container
+            panel_container = ttk.Frame(self.frame, bootstyle="dark")
+            panel_container.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+            # Instantiate the panel
+            self._active_field_panel = panel_class(panel_container, self.app)
+            self._current_field_panel = field_id
+            self._back_bar = back_bar
+            self._panel_container = panel_container
+
+            self.app.center.set_status(
+                f"Switched to {name} panel", "success"
+            )
+
+        except Exception as e:
+            messagebox.showerror(
+                "Panel Load Error",
+                f"Could not load {field_id} panel:\n{e}",
+                parent=self.app.root
+            )
+
+    def _restore_classification_panel(self):
+        """Put the original classification UI back."""
+        # Destroy field panel widgets
+        if hasattr(self, '_back_bar') and self._back_bar:
+            try:
+                self._back_bar.destroy()
+            except tk.TclError:
+                pass
+            self._back_bar = None
+
+        if hasattr(self, '_panel_container') and self._panel_container:
+            try:
+                self._panel_container.destroy()
+            except tk.TclError:
+                pass
+            self._panel_container = None
+
+        # Hide everything first (clean slate)
+        for widget in self.frame.winfo_children():
+            widget.pack_forget()
+
+        # Repack the three original frames with their exact original options
+        self.engine_frame.pack(fill=tk.X,   padx=1, pady=1)
+        self.row2_frame.pack(  fill=tk.X,   padx=1, pady=1)
+        self.hud_frame.pack(   fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+        self._current_field_panel = 'classification'
+        self._active_field_panel  = None
+        self.app.center.set_status("Restored Classification panel", "info")
+
+    def _save_never_ask(self, field_id):
+        """Persist a 'never ask' preference for a field to config."""
+        config_path = Path("config/panel_preferences.json")
+        try:
+            prefs = {}
+            if config_path.exists():
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    prefs = json.load(f)
+            never = prefs.get('never_ask', [])
+            if field_id not in never:
+                never.append(field_id)
+            prefs['never_ask'] = never
+            config_path.parent.mkdir(exist_ok=True)
+            with open(config_path, 'w', encoding='utf-8') as f:
+                json.dump(prefs, f, indent=2)
+        except Exception:
+            pass  # Non-critical — silently skip if config can't be written
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# FIELD PANEL BASE CLASS  (v3.0)
+# ══════════════════════════════════════════════════════════════════════════════
+# All 16 field-specific right panels (right_panel_geochemistry.py, etc.)
+# inherit from FieldPanelBase below.
+#
+# Each subclass overrides:
+#   PANEL_ID, PANEL_NAME, PANEL_ICON, DETECT_COLUMNS
+#   _calc_summary()    -> list of (label, value) tuples
+#   _calc_validation() -> list of (icon, message) tuples
+#   _calc_quick()      -> list of (label, value) tuples
+#
+# Layout per panel (compact, 10% width):
+#   ┌────────────────────────────┐
+#   │  ▼  📊 Summary Statistics  │  ← collapsible
+#   ├────────────────────────────┤
+#   │  ▼  ✅ Data Validation     │  ← collapsible
+#   ├────────────────────────────┤
+#   │  ▼  ⚡ Quick Calculation   │  ← collapsible
+#   └────────────────────────────┘
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Shared icon constants used by all field panels
+OK_ICON    = "✅"
+WARN_ICON  = "⚠️"
+ERROR_ICON = "❌"
+INFO_ICON  = "ℹ️"
+
+_SECTION_FONT      = ("Segoe UI", 8, "bold")
+_VALUE_FONT        = ("Segoe UI", 8)
+_LABEL_FONT        = ("Segoe UI", 8)
+_PLACEHOLDER_COLOR = "#666666"
+_COMING_SOON_TEXT  = "Coming soon"
+
+
+class FieldPanelBase:
+    """
+    Base class for all 16 field-specific right panels.
+    Subclasses define identity and override the three _calc_* methods.
+    The base class handles all UI construction, collapse logic, and rendering.
+    """
+
+    PANEL_ID       = "base"
+    PANEL_NAME     = "Base Panel"
+    PANEL_ICON     = "📊"
+    DETECT_COLUMNS = []
+    is_right_panel = True
+
+    def __init__(self, parent, app):
+        self.parent = parent
+        self.app    = app
+
+        self.frame = ttk.Frame(parent, bootstyle="dark")
+        self.frame.pack(fill=tk.BOTH, expand=True)
+
+        self._collapsed = {
+            "summary":    False,
+            "validation": False,
+            "quick":      False,
+        }
+
+        self._build_ui()
+        # Don't call refresh here - let subclasses handle it
+
+    def _build_ui(self):
+        self._summary_outer,    self._summary_body    = self._make_section(
+            self.frame, "📊 Summary Statistics", "summary"
+        )
+        self._validation_outer, self._validation_body = self._make_section(
+            self.frame, "✅ Data Validation", "validation"
+        )
+        self._quick_outer,      self._quick_body      = self._make_section(
+            self.frame, "⚡ Quick Calculation", "quick"
+        )
+
+    def _make_section(self, parent, title, key):
+        outer = ttk.Frame(parent, bootstyle="dark")
+        outer.pack(fill=tk.X, padx=2, pady=(2, 0))
+
+        header = ttk.Button(
+            outer,
+            text=f"▼  {title}",
+            command=lambda k=key: self._toggle_section(k),
+            bootstyle="secondary-link",
+            width=26,
+        )
+        header.pack(fill=tk.X)
+
+        setattr(self, f"_{key}_header", header)
+        setattr(self, f"_{key}_title",  title)
+
+        body = ttk.Frame(outer, bootstyle="dark")
+        body.pack(fill=tk.X, padx=4, pady=(0, 4))
+
+        ttk.Separator(parent, orient="horizontal").pack(
+            fill=tk.X, padx=2, pady=(0, 2)
+        )
+        return outer, body
+
+    def _toggle_section(self, key):
+        self._collapsed[key] = not self._collapsed[key]
+        body   = getattr(self, f"_{key}_body")
+        header = getattr(self, f"_{key}_header")
+        title  = getattr(self, f"_{key}_title")
+        if self._collapsed[key]:
+            body.pack_forget()
+            header.config(text=f"▶  {title}")
+        else:
+            body.pack(fill=tk.X, padx=4, pady=(0, 4))
+            header.config(text=f"▼  {title}")
+
+    def refresh(self):
+        samples = self.app.data_hub.get_all() if hasattr(self.app, 'data_hub') else []
+        columns = self._get_columns(samples)
+        self._render_summary(samples, columns)
+        self._render_validation(samples, columns)
+        self._render_quick(samples, columns)
+
+    def on_data_changed(self, event=None, *args):
+        self.refresh()
+
+    def _render_summary(self, samples, columns):
+        self._clear(self._summary_body)
+        if not samples:
+            self._placeholder(self._summary_body, "No data loaded")
+            return
+        rows = self._calc_summary(samples, columns)
+        if not rows:
+            self._placeholder(self._summary_body)
+            return
+        for label, value in rows:
+            self._kv_row(self._summary_body, label, value)
+
+    def _render_validation(self, samples, columns):
+        self._clear(self._validation_body)
+        if not samples:
+            self._placeholder(self._validation_body, "No data loaded")
+            return
+        rows = self._calc_validation(samples, columns)
+        if not rows:
+            self._placeholder(self._validation_body)
+            return
+        for icon, message in rows:
+            self._status_row(self._validation_body, icon, message)
+
+    def _render_quick(self, samples, columns):
+        self._clear(self._quick_body)
+        if not samples:
+            self._placeholder(self._quick_body, "No data loaded")
+            return
+        rows = self._calc_quick(samples, columns)
+        if not rows:
+            self._placeholder(self._quick_body)
+            return
+        for label, value in rows:
+            self._kv_row(self._quick_body, label, value)
+
+    def _clear(self, frame):
+        for w in frame.winfo_children():
+            w.destroy()
+
+    def _kv_row(self, parent, label, value):
+        row = ttk.Frame(parent, bootstyle="dark")
+        row.pack(fill=tk.X, pady=1)
+        ttk.Label(
+            row, text=str(label)[:18],
+            font=_LABEL_FONT, bootstyle="secondary",
+            anchor="w", width=14,
+        ).pack(side=tk.LEFT)
+        ttk.Label(
+            row, text=str(value)[:16],
+            font=_VALUE_FONT, bootstyle="light",
+            anchor="e",
+        ).pack(side=tk.RIGHT)
+
+    def _status_row(self, parent, icon, message):
+        row = ttk.Frame(parent, bootstyle="dark")
+        row.pack(fill=tk.X, pady=1)
+        ttk.Label(row, text=icon, font=_LABEL_FONT).pack(
+            side=tk.LEFT, padx=(0, 3)
+        )
+        ttk.Label(
+            row, text=str(message)[:22],
+            font=_VALUE_FONT, bootstyle="light", anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+    def _placeholder(self, parent, text=_COMING_SOON_TEXT):
+        ttk.Label(
+            parent, text=text,
+            font=_LABEL_FONT, foreground=_PLACEHOLDER_COLOR,
+        ).pack(anchor="w", pady=2)
+
+    def _get_columns(self, samples):
+        if not samples:
+            return set()
+        cols = set()
+        for s in samples[:5]:
+            cols.update(k.lower() for k in s.keys())
+        return cols
+
+    def _numeric_values(self, samples, key):
+        vals = []
+        for s in samples:
+            v = s.get(key)
+            if v is None:
+                continue
+            try:
+                vals.append(float(v))
+            except (ValueError, TypeError):
+                pass
+        return vals
+
+    def _find_column(self, samples, *fragments):
+        if not samples:
+            return None
+        for key in samples[0].keys():
+            kl = key.lower()
+            for frag in fragments:
+                if frag in kl:
+                    return key
+        return None
+
+    def _safe_mean(self, vals):
+        return round(sum(vals) / len(vals), 3) if vals else None
+
+    def _safe_min(self, vals):
+        return round(min(vals), 3) if vals else None
+
+    def _safe_max(self, vals):
+        return round(max(vals), 3) if vals else None
+
+    def _fmt(self, val, decimals=2):
+        if val is None:
+            return "—"
+        try:
+            return f"{float(val):.{decimals}f}"
+        except (ValueError, TypeError):
+            return str(val)
+
+    def _calc_summary(self, samples, columns):
+        return []
+
+    def _calc_validation(self, samples, columns):
+        return []
+
+    def _calc_quick(self, samples, columns):
+        return []

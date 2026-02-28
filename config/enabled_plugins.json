@@ -85,5 +85,6 @@
   "publication_layouts": true,
   "scripting_console": true,
   "solution_chemistry_analysis_suite": true,
-  "thermal_analysis_suite": true
+  "thermal_analysis_suite": true,
+  "toolkit_ai": true
 }

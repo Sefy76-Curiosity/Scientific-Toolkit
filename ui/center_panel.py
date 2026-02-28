@@ -3,6 +3,7 @@ Center Panel - 80% width, Dynamic Table with Tabs
 Includes status bar between navigation and selection controls
 Fully converted to ttkbootstrap with minimal borders
 FIXED: Added null checks and background processing for large datasets
+ADDED: Copy/Paste functionality (Ctrl+C, Ctrl+V)
 """
 
 import tkinter as tk
@@ -211,7 +212,285 @@ class CenterPanel:
         self.tree.bind("<Button-4>", self._on_tree_mousewheel)
         self.tree.bind("<Button-5>", self._on_tree_mousewheel)
 
+        # ============ COPY/PASTE KEYBOARD SHORTCUTS ============
+        self._setup_copy_paste()
+
         self._configure_row_colors()
+
+    def _setup_copy_paste(self):
+        """Setup keyboard shortcuts for copy/paste"""
+        self.tree.bind("<Control-c>", self.copy_selection)
+        self.tree.bind("<Control-C>", self.copy_selection)
+        self.tree.bind("<Control-v>", self.paste_from_clipboard)
+        self.tree.bind("<Control-V>", self.paste_from_clipboard)
+
+        # Also bind to the frame for when tree doesn't have focus
+        self.frame.bind("<Control-c>", self.copy_selection)
+        self.frame.bind("<Control-C>", self.copy_selection)
+        self.frame.bind("<Control-v>", self.paste_from_clipboard)
+        self.frame.bind("<Control-V>", self.paste_from_clipboard)
+
+    def copy_selection(self, event=None):
+        """Copy selected rows to clipboard in tab-separated format (excel-friendly)"""
+        if not self.selected_rows:
+            # If no rows selected, copy the current page
+            self._copy_current_page()
+            return
+
+        # Get all samples
+        all_samples = self.app.data_hub.get_all()
+        columns = self.tree["columns"][1:]  # Skip checkbox column
+
+        # Build data rows
+        rows = []
+
+        # Add header (optional - uncomment if you want headers)
+        # rows.append("\t".join(columns))
+
+        for idx in sorted(self.selected_rows):
+            if idx < len(all_samples):
+                sample = all_samples[idx]
+                row_data = []
+                for col in columns:
+                    value = sample.get(col, "")
+                    # Format numbers nicely
+                    if isinstance(value, (int, float)):
+                        if abs(value) < 0.01 or abs(value) > 1000:
+                            row_data.append(f"{value:.2e}")
+                        elif value == int(value):
+                            row_data.append(str(int(value)))
+                        else:
+                            row_data.append(f"{value:.2f}")
+                    else:
+                        row_data.append(str(value) if value is not None else "")
+                rows.append("\t".join(row_data))
+
+        # Copy to clipboard
+        if rows:
+            clipboard_text = "\n".join(rows)
+            self.tree.clipboard_clear()
+            self.tree.clipboard_append(clipboard_text)
+            self.set_status(f"📋 Copied {len(rows)} rows to clipboard", "success")
+        else:
+            self.set_status("No data to copy", "warning")
+
+    def _copy_current_page(self):
+        """Copy current page data to clipboard"""
+        all_samples = self.app.data_hub.get_all()
+        columns = self.tree["columns"][1:]
+
+        # Get current page indices
+        start = self.current_page * self.page_size
+        end = min(start + self.page_size, len(all_samples))
+
+        rows = []
+        # Add header
+        rows.append("\t".join(columns))
+
+        for idx in range(start, end):
+            if idx < len(all_samples):
+                sample = all_samples[idx]
+                row_data = []
+                for col in columns:
+                    value = sample.get(col, "")
+                    if isinstance(value, (int, float)):
+                        if abs(value) < 0.01 or abs(value) > 1000:
+                            row_data.append(f"{value:.2e}")
+                        elif value == int(value):
+                            row_data.append(str(int(value)))
+                        else:
+                            row_data.append(f"{value:.2f}")
+                    else:
+                        row_data.append(str(value) if value is not None else "")
+                rows.append("\t".join(row_data))
+
+        if rows:
+            clipboard_text = "\n".join(rows)
+            self.tree.clipboard_clear()
+            self.tree.clipboard_append(clipboard_text)
+            self.set_status(f"📋 Copied page {self.current_page + 1} to clipboard", "success")
+
+    def paste_from_clipboard(self, event=None):
+        """Paste tab-separated data from clipboard into the table"""
+        try:
+            # Get clipboard content
+            clipboard_text = self.tree.clipboard_get()
+            if not clipboard_text.strip():
+                return
+
+            # Parse the data
+            lines = clipboard_text.strip().split('\n')
+            if not lines:
+                return
+
+            # Get columns (excluding checkbox)
+            columns = self.tree["columns"][1:]
+
+            # Check if first line might be headers
+            first_line = lines[0].split('\t')
+            start_line = 0
+
+            # If first line contains non-numeric headers, skip it
+            if len(first_line) == len(columns) and not all(self._is_number(x) for x in first_line):
+                start_line = 1
+
+            # Get selected rows or use current page
+            target_indices = sorted(self.selected_rows) if self.selected_rows else []
+
+            if not target_indices:
+                # If no selection, ask where to paste
+                self._show_paste_dialog(lines, columns, start_line)
+                return
+
+            # Paste to selected rows
+            self._paste_to_rows(lines, columns, target_indices, start_line)
+
+        except tk.TclError:
+            self.set_status("Clipboard is empty", "warning")
+        except Exception as e:
+            self.set_status(f"Paste failed: {str(e)[:50]}", "error")
+
+    def _is_number(self, s):
+        """Check if string can be converted to number"""
+        try:
+            float(s)
+            return True
+        except ValueError:
+            return False
+
+    def _show_paste_dialog(self, lines, columns, start_line):
+        """Show dialog to choose paste location"""
+        dialog = ttk.Toplevel(self.app.root)
+        dialog.title("Paste Options")
+        dialog.geometry("400x200")
+        dialog.transient(self.app.root)
+        dialog.grab_set()
+
+        frame = ttk.Frame(dialog, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            frame,
+            text="Where would you like to paste the data?",
+            font=("Arial", 11, "bold")
+        ).pack(pady=10)
+
+        data_rows = len(lines) - start_line
+        ttk.Label(
+            frame,
+            text=f"Clipboard contains {data_rows} rows of data"
+        ).pack(pady=5)
+
+        def paste_at_cursor():
+            """Paste at current position (append)"""
+            total_rows = self.app.data_hub.row_count()
+            target_indices = list(range(total_rows, total_rows + data_rows))
+            self._paste_to_rows(lines, columns, target_indices, start_line)
+            dialog.destroy()
+
+        def paste_replace():
+            """Replace current page"""
+            start = self.current_page * self.page_size
+            target_indices = list(range(start, start + data_rows))
+            self._paste_to_rows(lines, columns, target_indices, start_line)
+            dialog.destroy()
+
+        def paste_new():
+            """Create new rows"""
+            self._paste_as_new_rows(lines, columns, start_line)
+            dialog.destroy()
+
+        button_frame = ttk.Frame(frame)
+        button_frame.pack(pady=20)
+
+        ttk.Button(
+            button_frame,
+            text="Append as New Rows",
+            command=paste_new,
+            bootstyle="primary",
+            width=20
+        ).pack(pady=5)
+
+        ttk.Button(
+            button_frame,
+            text="Replace Current Page",
+            command=paste_replace,
+            bootstyle="secondary",
+            width=20
+        ).pack(pady=5)
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=dialog.destroy,
+            bootstyle="secondary",
+            width=20
+        ).pack(pady=5)
+
+    def _paste_to_rows(self, lines, columns, target_indices, start_line):
+        """Paste data to specific rows"""
+        updated_count = 0
+
+        for i, line in enumerate(lines[start_line:start_line + len(target_indices)]):
+            if i >= len(target_indices):
+                break
+
+            values = line.split('\t')
+            target_idx = target_indices[i]
+
+            # Update each column
+            updates = {}
+            for j, col in enumerate(columns):
+                if j < len(values) and values[j].strip():
+                    # Try to convert to appropriate type
+                    val = values[j].strip()
+                    if self._is_number(val):
+                        if '.' in val:
+                            updates[col] = float(val)
+                        else:
+                            updates[col] = int(val)
+                    else:
+                        updates[col] = val
+
+            if updates:
+                self.app.data_hub.update_row(target_idx, updates)
+                updated_count += 1
+
+        self._refresh()
+        self.set_status(f"📋 Pasted {updated_count} rows", "success")
+
+    def _paste_as_new_rows(self, lines, columns, start_line):
+        """Create new rows from pasted data"""
+        new_rows = []
+
+        for line in lines[start_line:]:
+            if not line.strip():
+                continue
+
+            values = line.split('\t')
+            new_row = {}
+
+            for j, col in enumerate(columns):
+                if j < len(values) and values[j].strip():
+                    val = values[j].strip()
+                    if self._is_number(val):
+                        if '.' in val:
+                            new_row[col] = float(val)
+                        else:
+                            new_row[col] = int(val)
+                    else:
+                        new_row[col] = val
+
+            if new_row:
+                new_rows.append(new_row)
+
+        if new_rows:
+            # Add to data hub
+            for row in new_rows:
+                self.app.data_hub.add_row(row)
+
+            self._refresh()
+            self.set_status(f"📋 Added {len(new_rows)} new rows", "success")
 
     def _configure_row_colors(self):
         """Configure row colors from color manager"""

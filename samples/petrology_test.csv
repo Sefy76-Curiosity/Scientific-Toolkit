@@ -1,0 +1,17 @@
+Sample_ID,Rock_Type,Quartz_pct,Plagioclase_pct,K_Feldspar_pct,Amphibole_pct,Pyroxene_pct,Olivine_pct,Biotite_pct,Opaque_pct,Total_points
+GRAN-001,Granite,35,28,25,5,2,0,3,2,1000
+GRAN-002,Granite,32,30,28,4,1,0,3,2,1000
+GRAN-003,Granite,38,25,24,5,2,0,4,2,1000
+GABB-001,Gabbro,2,52,1,10,28,3,2,2,1000
+GABB-002,Gabbro,1,55,0,8,30,2,1,3,1000
+GABB-003,Gabbro,3,50,2,12,26,4,1,2,1000
+SYEN-001,Syenite,8,10,65,8,4,0,3,2,1000
+SYEN-002,Syenite,10,12,60,10,3,0,3,2,1000
+DIOR-001,Diorite,12,55,5,15,8,0,3,2,1000
+DIOR-002,Diorite,15,52,8,12,6,0,4,3,1000
+PERID-001,Peridotite,0,5,0,8,20,62,0,5,1000
+PERID-002,Peridotite,0,8,0,5,18,65,0,4,1000
+RHYO-001,Rhyolite,42,15,30,5,2,0,4,2,1000
+RHYO-002,Rhyolite,45,12,28,6,3,0,4,2,1000
+ANDE-001,Andesite,22,48,8,12,5,0,3,2,1000
+ANDE-002,Andesite,25,45,10,10,4,0,4,2,1000
