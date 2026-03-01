@@ -300,6 +300,18 @@
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/sql_console.py?ref_type=heads"
   },
   {
+    "id": "statistical_console",
+    "name": "Statistical Console",
+    "version": "1.0",
+    "description": "Simple statistical commands for data analysis",
+    "author": "Unknown",
+    "category": "add-ons",
+    "field": "General",
+    "icon": "\ud83d\udcca",
+    "requires": [],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/statistical_console.py?ref_type=heads"
+  },
+  {
     "id": "ternary_plotter",
     "name": "Ternary Diagram Plotter",
     "version": "2.0",
@@ -316,9 +328,9 @@
   },
   {
     "id": "toolkit_ai",
-    "name": "Toolkit AI Assistant",
-    "version": "1.0",
-    "description": "Local AI that learns from your workflow and installed components",
+    "name": "Toolkit AI",
+    "version": "2.3",
+    "description": "Full-codebase AI assistant \u2014 deep knowledge of all plugins, schemes, hardware, and workflows!",
     "author": "Unknown",
     "category": "add-ons",
     "field": "General",

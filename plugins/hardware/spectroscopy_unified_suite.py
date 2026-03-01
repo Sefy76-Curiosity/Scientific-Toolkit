@@ -1618,59 +1618,133 @@ class UniversalFileParser:
             return None
 
     @staticmethod
-    def _parse_csv(filepath: str) -> Optional[Spectrum]:
-        """Parse CSV/ASCII files"""
+    def _parse_csv(filepath: str):
+        """
+        Parse CSV/ASCII files.
+        Returns a single Spectrum if the file has exactly two columns,
+        otherwise returns a list of Spectrum objects (one per column).
+        """
         x = []
-        y = []
+        y_columns = {}          # column index -> list of y values
         metadata = {}
+        header = None
+        delim = None
 
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
+            first = f.readline().strip()
+            if not first:
+                return None
+
+            # Guess delimiter
+            if ',' in first:
+                delim = ','
+            elif '\t' in first:
+                delim = '\t'
+            else:
+                delim = ' '   # fallback, may cause issues
+
+            parts = first.split(delim)
+
+            # Determine if first line is header (contains non‑numeric strings)
+            def is_number(s):
+                try:
+                    float(s)
+                    return True
+                except:
+                    return False
+
+            is_header = not all(is_number(p) for p in parts)
+            if is_header:
+                header = parts
+                data_lines = f.readlines()
+            else:
+                # No header, rewind and read all lines
+                f.seek(0)
+                data_lines = f.readlines()
+
+            for line in data_lines:
                 line = line.strip()
                 if not line:
                     continue
 
-                # Extract metadata
+                # Metadata lines (e.g. # key=value)
                 if line.startswith('#') and '=' in line:
-                    parts = line[1:].split('=', 1)
-                    if len(parts) == 2:
-                        metadata[parts[0].strip()] = parts[1].strip()
+                    kv = line[1:].split('=', 1)
+                    if len(kv) == 2:
+                        metadata[kv[0].strip()] = kv[1].strip()
                     continue
 
-                # Parse data
-                for sep in [',', '\t', ' ']:
-                    parts = line.split(sep)
-                    if len(parts) >= 2:
-                        try:
-                            x.append(float(parts[0]))
-                            y.append(float(parts[1]))
-                            break
-                        except:
-                            continue
+                parts = line.split(delim)
+                if len(parts) < 2:
+                    continue
 
-        if x and y:
-            # Detect technique from metadata
-            technique = InstrumentType.UNKNOWN
-            if 'raman' in filepath.lower() or 'cm-1' in metadata.get('xunits', ''):
-                technique = InstrumentType.RAMAN
-            elif 'ftir' in filepath.lower() or 'ir' in filepath.lower():
-                technique = InstrumentType.FTIR
-            elif 'uv' in filepath.lower() or 'vis' in filepath.lower():
-                technique = InstrumentType.UVVIS
-            elif 'nir' in filepath.lower():
-                technique = InstrumentType.NIR
+                try:
+                    x_val = float(parts[0])
+                except:
+                    continue
 
-            return Spectrum(
+                y_vals = []
+                ok = True
+                for i in range(1, len(parts)):
+                    try:
+                        y_vals.append(float(parts[i]))
+                    except:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+
+                x.append(x_val)
+                for idx, yv in enumerate(y_vals):
+                    col = idx + 1  # columns after the first
+                    y_columns.setdefault(col, []).append(yv)
+
+        if not x or not y_columns:
+            return None
+
+        # Determine technique from filename or metadata
+        tech = InstrumentType.UNKNOWN
+        fname_low = filepath.lower()
+        if 'raman' in fname_low or 'cm-1' in metadata.get('xunits', ''):
+            tech = InstrumentType.RAMAN
+        elif 'ftir' in fname_low or 'ir' in fname_low or 'wavenumber' in fname_low:
+            tech = InstrumentType.FTIR
+        elif 'uv' in fname_low or 'vis' in fname_low:
+            tech = InstrumentType.UVVIS
+        elif 'nir' in fname_low:
+            tech = InstrumentType.NIR
+
+        spectra = []
+        for col, ylist in y_columns.items():
+            # Trim to same length (in case of missing values)
+            min_len = min(len(x), len(ylist))
+            x_use = x[:min_len]
+            y_use = ylist[:min_len]
+
+            # Sample name: use header if available, otherwise fallback
+            if header and col < len(header):
+                sample_id = header[col].strip()
+            else:
+                sample_id = f"{Path(filepath).stem}_col{col}"
+
+            spec = Spectrum(
                 timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                sample_id=Path(filepath).stem,
+                sample_id=sample_id,
                 instrument="File Import",
-                technique=technique,
-                x_data=np.array(x),
-                y_data=np.array(y),
+                technique=tech,
+                x_data=np.array(x_use),
+                y_data=np.array(y_use),
                 file_source=filepath,
                 metadata=metadata
             )
-        return None
+            # Assign labels
+            if header and len(header) > 0:
+                spec.x_label = header[0].strip()
+            spec.y_label = sample_id
+            spectra.append(spec)
+
+        # Return a single Spectrum if only one column, otherwise the list
+        return spectra if len(spectra) > 1 else spectra[0]
 
     @staticmethod
     def _parse_spa(filepath: str) -> Optional[Spectrum]:
@@ -2933,39 +3007,46 @@ class SpectroscopyUnifiedSuitePlugin:
         self.import_btn.config(state='disabled')
 
         def parse_thread():
-            spec = SpectroscopyParserFactory.parse_file(path)
+            result = SpectroscopyParserFactory.parse_file(path)
 
             def update_ui():
                 self.import_btn.config(state='normal')
-                if spec:
-                    self.spectra.append(spec)
-                    self.current_spectrum = spec
-
-                    # Auto-detect peaks
-                    if HAS_SCIPY:
-                        spec.find_peaks(spec.technique)
-
-                    self._update_tree()
-                    self.file_count_var.set(f"{len(self.spectra)} files")
-                    self.count_label.config(text=f"📊 {len(self.spectra)} spectra")
-                    self.file_label.config(text=Path(path).name[:30])
-                    self._add_to_log(f"✅ Imported: {spec.technique.value} - {spec.sample_id}")
-
-                    # Plot
-                    if self.plot_embedder:
-                        self.plot_embedder.plot_spectrum(spec)
-
-                    # Update peak label
-                    if spec.peaks:
-                        peak_str = ", ".join([f"{p:.1f}" for p in spec.peaks[:6]])
-                        self.peak_label.config(text=f"⚡ {len(spec.peaks)} peaks: {peak_str}{'...' if len(spec.peaks)>6 else ''}")
-                    else:
-                        self.peak_label.config(text="⚡ No peaks detected")
-
-                    self._update_status(f"✅ Loaded: {Path(path).name}", "#27ae60")
-                else:
+                if result is None:
                     self._add_to_log(f"❌ Failed to parse: {Path(path).name}")
                     self._update_status("❌ Parse failed", "#e74c3c")
+                    return
+
+                # Handle both single spectrum and list of spectra
+                if isinstance(result, list):
+                    for spec in result:
+                        self.spectra.append(spec)
+                        if HAS_SCIPY:
+                            spec.find_peaks(spec.technique)
+                    self.current_spectrum = result[0] if result else None
+                else:
+                    self.spectra.append(result)
+                    self.current_spectrum = result
+                    if HAS_SCIPY:
+                        result.find_peaks(result.technique)
+
+                # Update UI
+                self._update_tree()
+                self.count_label.config(text=f"📊 {len(self.spectra)} spectra")
+                self.file_label.config(text=Path(path).name[:30])
+                self._add_to_log(f"✅ Imported from {Path(path).name}")
+
+                # Plot the current spectrum
+                if self.current_spectrum and self.plot_embedder:
+                    self.plot_embedder.plot_spectrum(self.current_spectrum)
+
+                # Update peak label
+                if self.current_spectrum and self.current_spectrum.peaks:
+                    peak_str = ", ".join([f"{p:.1f}" for p in self.current_spectrum.peaks[:6]])
+                    self.peak_label.config(text=f"⚡ {len(self.current_spectrum.peaks)} peaks: {peak_str}{'...' if len(self.current_spectrum.peaks)>6 else ''}")
+                else:
+                    self.peak_label.config(text="⚡ No peaks detected")
+
+                self._update_status(f"✅ Loaded: {Path(path).name}", "#27ae60")
 
             self.ui_queue.schedule(update_ui)
 
@@ -2985,25 +3066,71 @@ class SpectroscopyUnifiedSuitePlugin:
             count = 0
             for ext in ['*.csv', '*.txt', '*.spa', '*.wdf', '*.jdx', '*.dx', '*.dpt', '*.ngs']:
                 for filepath in Path(folder).glob(ext):
-                    spec = SpectroscopyParserFactory.parse_file(str(filepath))
-                    if spec:
-                        self.spectra.append(spec)
+                    res = SpectroscopyParserFactory.parse_file(str(filepath))
+                    if res is None:
+                        continue
+                    if isinstance(res, list):
+                        for spec in res:
+                            self.spectra.append(spec)
+                            if HAS_SCIPY:
+                                spec.find_peaks(spec.technique)
+                        count += len(res)
+                    else:
+                        self.spectra.append(res)
                         if HAS_SCIPY:
-                            spec.find_peaks(spec.technique)
+                            res.find_peaks(res.technique)
                         count += 1
 
             def update_ui():
                 self._update_tree()
                 self.file_count_var.set(f"{len(self.spectra)} files")
                 self.count_label.config(text=f"📊 {len(self.spectra)} spectra")
-                self._add_to_log(f"📁 Batch imported: {count} files from {Path(folder).name}")
-                self._update_status(f"✅ Imported {count} files", "#27ae60")
+                self._add_to_log(f"📁 Batch imported: {count} spectra from {Path(folder).name}")
+                self._update_status(f"✅ Imported {count} spectra", "#27ae60")
                 self.import_btn.config(state='normal')
                 self.batch_btn.config(state='normal')
 
             self.ui_queue.schedule(update_ui)
 
         threading.Thread(target=batch_thread, daemon=True).start()
+
+    def _import_peak_list(self, path=None):
+        """
+        Import a CSV containing peak assignments (Sample, Peak_cm-1, Assignment)
+        and send it directly to the main data table.
+        """
+        if not path:
+            path = filedialog.askopenfilename(
+                title="Select peak list CSV",
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+            )
+            if not path:
+                return
+
+        try:
+            df = pd.read_csv(path)
+            # Check required columns
+            required = {'Sample', 'Peak_cm-1', 'Assignment'}
+            if not required.issubset(df.columns):
+                missing = required - set(df.columns)
+                messagebox.showerror(
+                    "Invalid Format",
+                    f"File must contain columns: {', '.join(required)}\nMissing: {', '.join(missing)}"
+                )
+                return
+
+            # Convert to list of dicts for data_hub
+            records = df.to_dict(orient='records')
+            self.app.data_hub.add_samples(records)
+            self.app.samples = self.app.data_hub.get_all()
+            if hasattr(self.app.center, '_refresh'):
+                self.app.center._refresh()
+
+            self._add_to_log(f"📋 Imported {len(records)} peak assignments from {Path(path).name}")
+            self._update_status(f"✅ Peak list loaded: {len(records)} rows", "#27ae60")
+
+        except Exception as e:
+            messagebox.showerror("Import Error", f"Failed to read file:\n{str(e)}")
 
     def _import_pptx(self):
         """Open the offline PPTX spectrum digitizer dialog."""
@@ -3281,6 +3408,8 @@ class SpectroscopyUnifiedSuitePlugin:
         """
         Send spectra to main table - ONE row per spectrum.
         Columns are created dynamically from the dictionary keys.
+        The full spectral data (x and y arrays) are stored as JSON strings
+        in columns named after the axis labels (e.g. "Wavenumber (cm⁻¹)", "Absorbance").
         """
         if not self.spectra:
             messagebox.showwarning("No Data", "No spectra to send")
@@ -3310,15 +3439,13 @@ class SpectroscopyUnifiedSuitePlugin:
                 row["Date"] = spec.timestamp.strftime("%Y-%m-%d %H:%M:%S")
 
             # STORE FULL SPECTRUM DATA as JSON strings
+            # Use the axis labels as column names
             if spec.x_data is not None:
-                # Convert numpy array to list and store as JSON
-                row["X_Data"] = json.dumps(spec.x_data.tolist())
+                col_x = spec.x_label.strip() if spec.x_label else "X_Data"
+                row[col_x] = json.dumps(spec.x_data.tolist())
             if spec.y_data is not None:
-                row["Y_Data"] = json.dumps(spec.y_data.tolist())
-            if spec.x_label:
-                row["X_Label"] = spec.x_label
-            if spec.y_label:
-                row["Y_Label"] = spec.y_label
+                col_y = spec.y_label.strip() if spec.y_label else "Y_Data"
+                row[col_y] = json.dumps(spec.y_data.tolist())
 
             # Peak information
             if spec.peaks:
