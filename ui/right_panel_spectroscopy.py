@@ -85,6 +85,28 @@ class SpectroscopyPanel(FieldPanelBase):
         # Load data and compute
         self.refresh()
 
+    def destroy(self):
+        """Clean up bindings and destroy the panel."""
+        print("DEBUG: Cleaning up spectroscopy panel")  # Optional debug
+        try:
+            # Unbind mousewheel events from canvas
+            if hasattr(self, 'canvas') and self.canvas:
+                try:
+                    self.canvas.unbind("<MouseWheel>")
+                    self.canvas.unbind("<Button-4>")
+                    self.canvas.unbind("<Button-5>")
+                except:
+                    pass
+        except:
+            pass
+
+        # Destroy the frame
+        if hasattr(self, 'frame') and self.frame:
+            try:
+                self.frame.destroy()
+            except:
+                pass
+
     # ------------------------------------------------------------------
     # Public API called by CenterPanel._notify_field_panel_selection()
     # ------------------------------------------------------------------
@@ -131,19 +153,59 @@ class SpectroscopyPanel(FieldPanelBase):
         self.canvas.bind('<Configure>', _configure_canvas)
 
     def _bind_mousewheel(self):
-        """Bind mouse wheel for scrolling."""
+        """Bind mouse wheel for scrolling with proper cleanup."""
         def _on_mousewheel(event):
-            if event.delta:
-                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-            elif event.num == 4:
-                self.canvas.yview_scroll(-1, "units")
-            elif event.num == 5:
-                self.canvas.yview_scroll(1, "units")
+            try:
+                # Check if canvas still exists and is valid
+                if not hasattr(self, 'canvas') or not self.canvas:
+                    return "break"
+
+                # Try to check if widget exists - this will raise TclError if destroyed
+                try:
+                    if not self.canvas.winfo_exists():
+                        # Canvas is gone, unbind everything
+                        self._unbind_mousewheel()
+                        return "break"
+                except (tk.TclError, AttributeError):
+                    # Widget was destroyed, unbind everything
+                    self._unbind_mousewheel()
+                    return "break"
+
+                # Safe to scroll
+                if event.delta:
+                    # Windows/macOS
+                    self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                else:
+                    # Linux
+                    if event.num == 4:
+                        self.canvas.yview_scroll(-1, "units")
+                    elif event.num == 5:
+                        self.canvas.yview_scroll(1, "units")
+
+            except (tk.TclError, AttributeError) as e:
+                # Any Tkinter error means the widget is gone - unbind
+                print(f"DEBUG: Mousewheel error - {e}")  # Optional debug
+                self._unbind_mousewheel()
+
             return "break"
 
-        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
-        self.canvas.bind_all("<Button-4>", _on_mousewheel)
-        self.canvas.bind_all("<Button-5>", _on_mousewheel)
+        # Bind the mousewheel events
+        self.canvas.bind("<MouseWheel>", _on_mousewheel)
+        self.canvas.bind("<Button-4>", _on_mousewheel)
+        self.canvas.bind("<Button-5>", _on_mousewheel)
+
+    def _unbind_mousewheel(self):
+        """Unbind mouse wheel events safely."""
+        try:
+            if hasattr(self, 'canvas') and self.canvas:
+                try:
+                    self.canvas.unbind("<MouseWheel>")
+                    self.canvas.unbind("<Button-4>")
+                    self.canvas.unbind("<Button-5>")
+                except:
+                    pass
+        except:
+            pass
 
     # ------------------------------------------------------------------
     # Selection → display routing

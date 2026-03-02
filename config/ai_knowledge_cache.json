@@ -23,7 +23,7 @@
     "chromatography_analytical_unified_suite": {
       "id": "chromatography_analytical_unified_suite",
       "name": "Chromatography & Analytical",
-      "description": "GC \u00b7 HPLC \u00b7 IC \u00b7 MS \u00b7 NMR \u00b7 Plate Readers \u00b7 Flow Cytometry \u00b7 Titrators \u00b7 CE",
+      "description": "GC \u00b7 HPLC \u00b7 IC \u00b7 MS \u00b7 NMR \u00b7 Plate Readers \u00b7 Flow Cytometry \u00b7 Titrators \u00b7 CE \u00b7 Empower \u00b7 MoNA Library \u00b7 MS/MS Tools",
       "icon": "\ud83e\uddea",
       "field": "",
       "category": "hardware",
@@ -72,8 +72,8 @@
     },
     "materials_characterization_unified_suite": {
       "id": "materials_characterization_unified_suite",
-      "name": "Materials Sci Suite",
-      "description": "AFM \u00b7 Nanoindentation \u00b7 Mechanical \u00b7 BET \u00b7 DLS \u00b7 Rheology \u00b7 Thermal \u00b7 Hardness \u00b7 Profilometry \u00b7 50+ devices",
+      "name": "Materials Sci Suite v2.0",
+      "description": "Industry-standard materials characterization: AFM \u00b7 Nanoindentation \u00b7 Mechanical \u00b7 BET \u00b7 DLS \u00b7 Rheology \u00b7 Thermal \u00b7 Hardness \u00b7 Profilometry",
       "icon": "\ud83d\udd2c",
       "field": "",
       "category": "hardware",
@@ -83,7 +83,7 @@
     "meteorology_environmental_unified_suite": {
       "id": "meteorology_environmental_unified_suite",
       "name": "Meteorology & Environment",
-      "description": "Weather stations \u00b7 Pyranometers \u00b7 Sonic \u00b7 Gas \u00b7 600x400",
+      "description": "Multi-station \u00b7 Soil/Lightning/Gusts \u00b7 Cloud \u00b7 Indoor/Outdoor",
       "icon": "\ud83c\udf26\ufe0f",
       "field": "",
       "category": "hardware",
@@ -163,7 +163,7 @@
     "electrochemistry_analysis_suite": {
       "id": "electrochemistry_analysis_suite",
       "name": "Electrochemistry Suite",
-      "description": "CV \u00b7 EIS \u00b7 Tafel \u00b7 Battery \u00b7 Chrono \u00b7 RDE \u2014 Industry standard methods",
+      "description": "CV \u00b7 EIS \u00b7 Tafel \u00b7 Battery \u00b7 Chrono \u00b7 RDE \u00b7 DRT \u00b7 MC Uncertainty",
       "icon": "\u26a1",
       "field": "Electrochemistry",
       "category": "software",
@@ -179,6 +179,16 @@
       "category": "software",
       "path": "plugins/software/museum_import.py",
       "stem": "museum_import"
+    },
+    "advanced_chem_ms_suite": {
+      "id": "advanced_chem_ms_suite",
+      "name": "Advanced Chemometrics & MS",
+      "description": "PCA/PLS \u00b7 MS Deconvolution \u00b7 AMDIS \u00b7 Spectral Matching",
+      "icon": "\ud83d\udcca",
+      "field": "Chromatography & Analytical Chemistry",
+      "category": "software",
+      "path": "plugins/software/advanced_chem_ms_suite.py",
+      "stem": "advanced_chem_ms_suite"
     },
     "advanced_export": {
       "id": "advanced_export",
@@ -209,6 +219,16 @@
       "category": "software",
       "path": "plugins/software/advanced_normative_calculations.py",
       "stem": "advanced_normative_calculations"
+    },
+    "advanced_spectroscopy_suite_compact": {
+      "id": "advanced_spectroscopy_suite_compact",
+      "name": "Advanced Spectroscopy Suite",
+      "description": "Hyper \u00b7 Wizard \u00b7 Apply \u00b7 Batch \u00b7 Kinetics \u00b7 Diagnostics",
+      "icon": "\u26a1",
+      "field": "Spectroscopy",
+      "category": "software",
+      "path": "plugins/software/advanced_spectroscopy_suite.py",
+      "stem": "advanced_spectroscopy_suite"
     },
     "ague_hg_mobility": {
       "id": "ague_hg_mobility",
@@ -243,7 +263,7 @@
     "chromatography_analysis_suite": {
       "id": "chromatography_analysis_suite",
       "name": "Chromatography Suite",
-      "description": "Peak integration \u00b7 Kovats indices \u00b7 AMDIS \u00b7 NMR FID \u00b7 Standard curves \u00b7 Resolution \u00b7 Peak purity \u2014 USP/ICH compliant",
+      "description": "Peak integration \u00b7 Kovats indices \u00b7 AMDIS \u00b7 NMR FID \u00b7 Standard curves \u00b7 Resolution \u00b7 Peak purity \u00b7 matchms \u00b7 nmrglue",
       "icon": "\ud83e\uddea",
       "field": "Chromatography & Analytical Chemistry",
       "category": "software",
@@ -353,7 +373,7 @@
     "physics_test_measurement_suite": {
       "id": "physics_test_measurement_suite",
       "name": "Physics TM Suite",
-      "description": "FFT \u00b7 Pulse \u00b7 I-V \u00b7 LCR \u00b7 Allan \u00b7 Eye \u00b7 Statistics \u2014 IEEE/IEC compliant",
+      "description": "FFT \u00b7 Pulse \u00b7 I-V \u00b7 LCR \u00b7 Allan \u00b7 Eye \u00b7 Statistics \u2014 Live, Freeze, Cursors, Uncertainty",
       "icon": "\ud83d\udcdf",
       "field": "Physics & Test/Measurement",
       "category": "software",
@@ -420,20 +440,10 @@
       "path": "plugins/software/spatial_kriging.py",
       "stem": "spatial_kriging"
     },
-    "spectral_toolbox": {
-      "id": "spectral_toolbox",
-      "name": "Spectral Processing Toolbox",
-      "description": "MATLAB-like spectral analysis: peak detection, baseline correction, smoothing, derivatives, peak fitting",
-      "icon": "\ud83d\udcc9",
-      "field": "Spectroscopy",
-      "category": "software",
-      "path": "plugins/software/spectral_toolbox.py",
-      "stem": "spectral_toolbox"
-    },
     "spectroscopy_analysis_suite": {
       "id": "spectroscopy_analysis_suite",
       "name": "Spectroscopy Analysis Suite",
-      "description": "Library Search \u00b7 Calibration \u00b7 Baseline \u00b7 Peaks \u00b7 MCR \u00b7 Preprocessing \u00b7 Intensity \u2014 ASTM/NIST compliant",
+      "description": "Library Search \u00b7 Calibration \u00b7 Baseline \u00b7 Peaks \u00b7 MCR \u00b7 Preprocessing \u00b7 Intensity \u2014 ASTM/NIST compliant + new advanced features",
       "icon": "\ud83d\udd2c",
       "field": "Spectroscopy",
       "category": "software",
@@ -473,9 +483,9 @@
     "uncertainty_propagation": {
       "id": "uncertainty_propagation",
       "name": "Uncertainty Propagation",
-      "description": "Monte Carlo classification, confidence ellipses, error propagation - NOW with Fast Mode & Safe Fallback!",
+      "description": "Monte Carlo confidence ellipses & error propagation \u2013 now with table write\u2011back",
       "icon": "\ud83c\udfb2",
-      "field": "Geology & Geochemistry",
+      "field": "General",
       "category": "software",
       "path": "plugins/software/uncertainty_propagation.py",
       "stem": "uncertainty_propagation"
@@ -533,7 +543,7 @@
     "geophysics_analysis_suite": {
       "id": "geophysics_analysis_suite",
       "name": "Geophysics Analysis Suite",
-      "description": "Seismic \u00b7 ERT \u00b7 Gravity \u00b7 Magnetics \u00b7 MT \u00b7 GPR \u00b7 Attributes \u2014 Industry standard methods",
+      "description": "Seismic \u00b7 ERT \u00b7 Gravity \u00b7 Magnetics \u00b7 MT \u00b7 GPR \u00b7 Attributes \u2014 with migration, GIS, time\u2011lapse, joint inversion",
       "icon": "\ud83c\udf0d",
       "field": "Geophysics",
       "category": "software",
@@ -623,7 +633,7 @@
     "meteorology_analysis_suite": {
       "id": "meteorology_analysis_suite",
       "name": "Meteorology Suite",
-      "description": "Gap filling \u00b7 AQI \u00b7 Wind Rose \u00b7 Solar \u00b7 Kriging \u00b7 Normals \u00b7 ET \u2014 WMO/EPA/FAO compliant",
+      "description": "QC \u00b7 Gap filling \u00b7 AQI \u00b7 Wind/Pollution Rose \u00b7 Solar \u00b7 Kriging \u00b7 Normals \u00b7 ET \u2014 WMO/EPA/FAO compliant",
       "icon": "\ud83c\udf26\ufe0f",
       "field": "Meteorology & Environmental Science",
       "category": "software",
@@ -879,6 +889,16 @@
       "category": "add-ons",
       "path": "plugins/add-ons/toolkit_ai.py",
       "stem": "toolkit_ai"
+    },
+    "universal_exporter": {
+      "id": "universal_exporter",
+      "name": "Universal Exporter",
+      "description": "Export samples, results, or plots to many scientific formats.",
+      "icon": "\ud83d\udcbe",
+      "field": "",
+      "category": "add-ons",
+      "path": "plugins/add-ons/universal_exporter.py",
+      "stem": "universal_exporter"
     }
   },
   "schemes": {
@@ -4886,5 +4906,5 @@
     "scheme file pearce_mantle_array.json: 'list' object has no attribute 'values'",
     "scheme file soil_salinity_classification__ec_.json: 'list' object has no attribute 'values'"
   ],
-  "timestamp": 1772372352.4994538
+  "timestamp": 1772466460.591867
 }
