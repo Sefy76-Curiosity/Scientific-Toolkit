@@ -67,8 +67,14 @@ def run_first_run_wizard(root):
     choice = {"ids": None}
     dlg = tk.Toplevel(root)
     dlg.title("Welcome to Scientific Toolkit")
-    dlg.transient(root)
     dlg.resizable(False, False)
+    # At startup the main window is still hidden behind the splash screen, so
+    # the dialog must not be tied to it (a dialog tied to a hidden window is
+    # invisible) and has to be forced on top.
+    try:
+        dlg.attributes("-topmost", True)
+    except Exception:
+        pass
 
     frame = ttk.Frame(dlg, padding=20)
     frame.pack(fill="both", expand=True)
@@ -99,11 +105,15 @@ def run_first_run_wizard(root):
     dlg.protocol("WM_DELETE_WINDOW", lambda: pick(()))
     dlg.update_idletasks()
     try:
-        x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_width()) // 2
-        y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3
+        x = (dlg.winfo_screenwidth() - dlg.winfo_reqwidth()) // 2
+        y = (dlg.winfo_screenheight() - dlg.winfo_reqheight()) // 3
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
     except Exception:
         pass
+    dlg.deiconify()
+    dlg.lift()
+    dlg.focus_force()
+    dlg.wait_visibility()
     dlg.grab_set()
     root.wait_window(dlg)
 

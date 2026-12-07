@@ -1205,13 +1205,23 @@ class ScientificToolkit:
 
     def _run_first_run_setup(self):
         """Fresh install: scan the plugin folders and let the user choose."""
+        splash = getattr(self.root, '_splash', None)
         try:
+            if splash is not None:
+                splash.withdraw()      # the splash would cover the dialog
             from features.first_run_wizard import run_first_run_wizard
             config = run_first_run_wizard(self.root)
             if config is not None:
                 self.enabled_plugins = config
         except Exception as e:
             print(f"⚠️ First-run setup skipped: {e}")
+        finally:
+            try:
+                if splash is not None:
+                    splash.deiconify()
+                    self.root.update_idletasks()
+            except Exception:
+                pass
 
     def _load_enabled_plugins(self):
         f = Path("config/enabled_plugins.json")
@@ -1573,6 +1583,39 @@ class ScientificToolkit:
         errors = list(getattr(self, '_plugin_load_errors', []))
         if not errors:
             return
+
+        # Plugins that failed only because a Python package is missing: offer to install it.
+        try:
+            from features.dependency_installer import find_missing_packages, install_packages
+            missing = find_missing_packages(errors)
+        except Exception:
+            missing = {}
+        if not hasattr(self, '_dep_install_tried'):
+            self._dep_install_tried = set()
+        packages = sorted({p for pkgs in missing.values() for p in pkgs} - self._dep_install_tried)
+        if packages:
+            if messagebox.askyesno(
+                    "Missing packages",
+                    "These plugins need packages that are not installed:\n\n"
+                    + "\n".join(f"• {pid}: {', '.join(pk)}" for pid, pk in sorted(missing.items()))
+                    + "\n\nInstall them now?",
+                    parent=parent or self.root):
+                self._dep_install_tried.update(packages)
+
+                def _after_install(ok, tail, _parent=parent):
+                    if not ok:
+                        hint = ""
+                        if "externally-managed" in tail:
+                            hint = ("\n\nYour Python is managed by the system. Install the packages in a "
+                                    "virtual environment, or run pip yourself with --break-system-packages.")
+                        messagebox.showerror("Install failed",
+                                             f"pip could not install: {', '.join(packages)}\n\n{tail}{hint}",
+                                             parent=_parent or self.root)
+                    self._load_plugins()
+                    self._report_plugin_errors(_parent)
+
+                install_packages(parent or self.root, packages, _after_install)
+                return
         lines = [f"• {pid} ({kind}): {str(msg)[:90]}" for kind, pid, msg in errors[:10]]
         if len(errors) > 10:
             lines.append(f"... and {len(errors) - 10} more (see the console)")
@@ -2179,6 +2222,7 @@ def main():
     ws, hs = splash.winfo_screenwidth(), splash.winfo_screenheight()
     splash.geometry(f"{w}x{h}+{(ws-w)//2}+{(hs-h)//2}")
     splash.configure(bg='#2c3e50')
+    root._splash = splash   # lets the first-run dialog hide it while it is open
 
     main_frame = tk.Frame(splash, bg='#2c3e50', padx=30, pady=30)
     main_frame.pack(fill=tk.BOTH, expand=True)
