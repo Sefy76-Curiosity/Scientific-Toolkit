@@ -791,7 +791,14 @@ class ScientificToolkit:
         else:
             self.auto_save = None
 
+        self._first_run = not Path("config/enabled_plugins.json").exists()
         self.enabled_plugins = self._load_enabled_plugins()
+        if self.enabled_plugins == {} and Path("config/enabled_plugins.json").exists():
+            try:
+                with open("config/enabled_plugins.json", encoding="utf-8") as _fh:
+                    self._first_run = (json.load(_fh) == {})   # empty file, not a corrupt one
+            except Exception:
+                pass
         self.hardware_plugins = {}
         self._added_plugins = set()
         self.plot_plugin_types = []
@@ -808,6 +815,8 @@ class ScientificToolkit:
         self._create_panels()
         self._wire_bottom_controls()
 
+        if self._first_run:
+            self._run_first_run_setup()
         self._load_plugins()
         self.root.after(800, self._report_plugin_errors)
         self._refresh_engine_menu()
@@ -1193,6 +1202,16 @@ class ScientificToolkit:
         self.advanced_menu.add_separator()
         self.advanced_menu.add_command(
             label="🔄 Refresh", command=self._rebuild_advanced_menu)
+
+    def _run_first_run_setup(self):
+        """Fresh install: scan the plugin folders and let the user choose."""
+        try:
+            from features.first_run_wizard import run_first_run_wizard
+            config = run_first_run_wizard(self.root)
+            if config is not None:
+                self.enabled_plugins = config
+        except Exception as e:
+            print(f"⚠️ First-run setup skipped: {e}")
 
     def _load_enabled_plugins(self):
         f = Path("config/enabled_plugins.json")
