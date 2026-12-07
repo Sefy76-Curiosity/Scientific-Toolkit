@@ -2125,7 +2125,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
 
         ttk.Label(ded_content, text="Dedicated to my beloved",
                 font=("Segoe UI", 10, "bold")).pack(pady=(0, 2))
-        ttk.Label(ded_content, text="Camila Portes Salles",
+        ttk.Label(ded_content, text="Camila",
                 font=("Segoe UI", 12, "italic")).pack()
         ttk.Label(ded_content, text="Special thanks to my sister",
                 font=("Segoe UI", 9, "bold")).pack(pady=(8, 2))
