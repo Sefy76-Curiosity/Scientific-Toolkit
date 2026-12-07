@@ -848,7 +848,8 @@ See LICENSE for legal details.
 | GitLab Repository | https://gitlab.com/sefy76/scientific-toolkit |
 | GitHub Repository | https://github.com/Sefy76-Curiosity/Scientific-Toolkit |
 | Email | sefy76@gmail.com |
-| DOI | https://doi.org/10.5281/zenodo.18727756 |
+| DOI (all versions) | https://doi.org/10.5281/zenodo.18727755 |
+| DOI (v2.5.0) | https://doi.org/10.5281/zenodo.24932845 |
 
 When reporting an issue, please include:
 - Your operating system

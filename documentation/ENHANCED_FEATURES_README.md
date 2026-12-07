@@ -578,11 +578,11 @@ License
 
 Author:     Sefy Levy
 GitLab:     https://gitlab.com/sefy76/scientific-toolkit
-DOI:        https://doi.org/10.5281/zenodo.18727756
+DOI:        https://doi.org/10.5281/zenodo.18727755 (all versions)
 
 Citation
-  Levy, S. (2026). Scientific Toolkit v2.0 [Computer software].
-  https://doi.org/10.5281/zenodo.18727756
+  Levy, S. (2026). Scientific Toolkit v2.5.0 [Computer software].
+  https://doi.org/10.5281/zenodo.24932845
 
 Support & Feedback
   Email:         sefy76@gmail.com

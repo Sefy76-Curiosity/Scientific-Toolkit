@@ -198,8 +198,8 @@ class AdvancedExportPlugin:
 
         citation_text = (
             "When publishing results from this toolkit, please cite:\n\n"
-            "Levy, S. (2026). Scientific Toolkit v2.0.\n"
-            "Zenodo. https://doi.org/10.5281/zenodo.18727756"
+            "Levy, S. (2026). Scientific Toolkit v2.5.0.\n"
+            "Zenodo. https://doi.org/10.5281/zenodo.24932845"
         )
 
         tk.Label(citation_frame, text=citation_text,

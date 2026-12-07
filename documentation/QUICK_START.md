@@ -511,7 +511,8 @@ Everything working great? → Star the repository and tell colleagues!
 Quick Contacts
     Email:         sefy76@gmail.com
     GitLab Issues: https://gitlab.com/sefy76/scientific-toolkit/-/issues
-    DOI:           https://doi.org/10.5281/zenodo.18727756
+    DOI (all versions): https://doi.org/10.5281/zenodo.18727755
+    DOI (v2.5.0):       https://doi.org/10.5281/zenodo.24932845
 
 Quick Stats Summary
 Category                Count

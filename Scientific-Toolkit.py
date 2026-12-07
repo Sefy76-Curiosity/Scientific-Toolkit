@@ -2029,9 +2029,9 @@ Right-Click     Context Menu (Edit, Copy, Delete)
         citation_frame = ttk.Frame(footer_frame)
         citation_frame.pack(fill=tk.X)
         ttk.Label(citation_frame,
-                text="Levy, S. (2026). Scientific Toolkit v2.0.\n"
+                text="Levy, S. (2026). Scientific Toolkit v2.5.0.\n"
                     "Based on Basalt Provenance Triage Toolkit v10.2.\n"
-                    "https://doi.org/10.5281/zenodo.18727756",
+                    "https://doi.org/10.5281/zenodo.24932845",
                 justify="center", wraplength=500).pack()
 
         button_frame = ttk.Frame(frm)
