@@ -796,6 +796,9 @@ class ScientificToolkit:
         self._added_plugins = set()
         self.plot_plugin_types = []
         self._loaded_plugin_info = {}
+        self._plugin_menu_ids = {}      # plugin file stem -> PLUGIN_INFO id used in the menu
+        self._plot_type_owner = {}      # plot type name -> plugin file stem
+        self._plugin_load_errors = []   # (kind, plugin_id, message), refreshed by _load_plugins
 
         # Build menu first, then bottom bar (side=BOTTOM must be packed before
         # the expand=True main panel on Windows or it gets squeezed out), then
@@ -806,6 +809,7 @@ class ScientificToolkit:
         self._wire_bottom_controls()
 
         self._load_plugins()
+        self.root.after(800, self._report_plugin_errors)
         self._refresh_engine_menu()
 
         self.data_hub.register_observer(self.center)
@@ -1545,7 +1549,24 @@ class ScientificToolkit:
         except Exception as e:
             messagebox.showerror("Error", f"Engine switch failed: {e}")
 
+    def _report_plugin_errors(self, parent=None):
+        """Show one short summary of plugins that failed to load."""
+        errors = list(getattr(self, '_plugin_load_errors', []))
+        if not errors:
+            return
+        lines = [f"• {pid} ({kind}): {str(msg)[:90]}" for kind, pid, msg in errors[:10]]
+        if len(errors) > 10:
+            lines.append(f"... and {len(errors) - 10} more (see the console)")
+        try:
+            messagebox.showwarning(
+                "Plugins failed to load",
+                f"{len(errors)} enabled plugin(s) could not be loaded:\n\n" + "\n".join(lines),
+                parent=parent or self.root)
+        except Exception:
+            pass
+
     def _load_plugins(self):
+        self._plugin_load_errors = []
         config_file = Path("config/enabled_plugins.json")
         if config_file.exists():
             try:
@@ -1618,9 +1639,31 @@ class ScientificToolkit:
                             self.plugin_registry.register_hardware_plugin(plugin_id, info, inst)
                 except Exception as e:
                     print(f"⚠️ Failed to load hardware plugin '{plugin_id}': {e}")
+                    self._plugin_load_errors.append(("hardware", plugin_id, e))
 
         software_dirs = [Path("plugins/software"), Path("plugins/add-ons")]
         software_loaded = False
+
+        # Forget software plugins that are no longer enabled, so they do not
+        # come back when the Advanced menu is rebuilt from _loaded_plugin_info.
+        pruned_any = False
+        for stem, menu_id in list(self._plugin_menu_ids.items()):
+            if not self.enabled_plugins.get(stem, False):
+                self._loaded_plugin_info.pop(menu_id, None)
+                self._added_plugins.discard(menu_id)
+                self._added_plugins.discard(stem)
+                del self._plugin_menu_ids[stem]
+                pruned_any = True
+        for stem in list(getattr(self.center, '_plugin_tab_frames', {})):
+            if not self.enabled_plugins.get(stem, False):
+                self.center.remove_tab_plugin(stem)
+        stale_plots = {n for n, owner in self._plot_type_owner.items()
+                       if not self.enabled_plugins.get(owner, False)}
+        if stale_plots:
+            self.plot_plugin_types = [p for p in self.plot_plugin_types if p[0] not in stale_plots]
+            for n in stale_plots:
+                del self._plot_type_owner[n]
+            pruned_any = True
 
         for software_dir in software_dirs:
             if not software_dir.exists():
@@ -1639,6 +1682,7 @@ class ScientificToolkit:
                         for name, func in module.PLOT_TYPES.items():
                             if name not in [p[0] for p in self.plot_plugin_types]:
                                 self.plot_plugin_types.append((name, func))
+                                self._plot_type_owner[name] = plugin_id
                     if hasattr(module, 'PLUGIN_INFO'):
                         info = module.PLUGIN_INFO
                         inst = None
@@ -1650,12 +1694,15 @@ class ScientificToolkit:
                             software_loaded = True
                             if hasattr(inst, 'create_tab'):
                                 if 'console' not in info.get('category', '') and 'console' not in plugin_id:
-                                    if hasattr(self.center, 'add_tab_plugin'):
+                                    if hasattr(self.center, 'add_tab_plugin') and not (
+                                            hasattr(self.center, 'has_tab_plugin') and self.center.has_tab_plugin(plugin_id)):
                                         self.center.add_tab_plugin(plugin_id, info.get('name', plugin_id), info.get('icon', '🔧'), inst)
                                     continue
                             if plugin_id not in self._added_plugins:
                                 self._add_to_advanced_menu(info, inst)
                                 self._added_plugins.add(plugin_id)
+                                if info.get('id', '') in self._loaded_plugin_info:
+                                    self._plugin_menu_ids[plugin_id] = info.get('id', '')
                             # Register with plugin registry for cross-layer lookup
                             self.plugin_registry.register_software_plugin(plugin_id, info, inst)
                             plugin_name = info.get('name', '').lower()
@@ -1668,9 +1715,17 @@ class ScientificToolkit:
                                                                plugin_instance=inst)
                 except Exception as e:
                     print(f"⚠️ Failed to load software plugin '{plugin_id}': {e}")
+                    self._plugin_load_errors.append(("software", plugin_id, e))
 
         if self.plot_plugin_types:
             self.center.update_plot_types(self.plot_plugin_types)
+        elif pruned_any:
+            try:
+                self.center.plot_types = []
+                self.center.plot_type_combo['values'] = []
+                self.center.plot_type_combo.set("")
+            except Exception:
+                pass
 
         tools_index = help_index = None
         advanced_exists = help_exists = False
@@ -1684,9 +1739,9 @@ class ScientificToolkit:
                 except: pass
         except: pass
 
-        if software_loaded and self._loaded_plugin_info:
+        if (software_loaded and self._loaded_plugin_info) or pruned_any:
             self._rebuild_advanced_menu()
-            if not advanced_exists:
+            if self._loaded_plugin_info and not advanced_exists:
                 if tools_index is not None:
                     self.menu_bar.insert_cascade(tools_index + 1, label="Advanced", menu=self.advanced_menu)
                 elif help_exists:

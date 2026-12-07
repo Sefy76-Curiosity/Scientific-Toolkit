@@ -686,6 +686,23 @@ class CenterPanel:
             self.notebook.insert(insert_pos, tab_frame, text=tab_text)
         except tk.TclError:
             self.notebook.add(tab_frame, text=tab_text)
+        if not hasattr(self, '_plugin_tab_frames'):
+            self._plugin_tab_frames = {}
+        self._plugin_tab_frames[plugin_id] = tab_frame
+
+    def has_tab_plugin(self, plugin_id):
+        return plugin_id in getattr(self, '_plugin_tab_frames', {})
+
+    def remove_tab_plugin(self, plugin_id):
+        """Remove a tab previously added by add_tab_plugin."""
+        frame = getattr(self, '_plugin_tab_frames', {}).pop(plugin_id, None)
+        if frame is None:
+            return
+        try:
+            self.notebook.forget(frame)
+            frame.destroy()
+        except Exception:
+            pass
 
     def add_console_plugin(self, console_name, console_icon, console_instance):
         """Add a console plugin to the console dropdown"""

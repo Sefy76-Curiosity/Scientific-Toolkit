@@ -1069,6 +1069,8 @@ class PluginManager(tk.Toplevel):
 
         if hasattr(self.app, "_load_plugins"):
             self.app._load_plugins()
+            if hasattr(self.app, "_report_plugin_errors"):
+                self.app._report_plugin_errors(parent=self)
 
         if changes > 0:
             self.status_var.set(f"✅ Applied {changes} changes")
