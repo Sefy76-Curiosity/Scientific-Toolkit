@@ -13,10 +13,11 @@ from pathlib import Path
 
 PLUGIN_INFO = {
     'id': 'batch_processor',
-    'name': 'Batch Processor',
+        "name": "Batch Processor",
+    "field": "GIS & Spatial Science",
     'category': 'add-ons',
     'icon': '📁',
-    'version': '2.0',
+    'version': '2.5',
     'requires': [],
     'description': 'Process multiple CSV files in a directory at once'
 }

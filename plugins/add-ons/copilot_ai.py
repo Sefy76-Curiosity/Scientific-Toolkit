@@ -18,10 +18,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'copilot_ai',
-    'name': 'Microsoft Copilot',
+        "name": "Microsoft Copilot",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🅲',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['requests'],
     'description': 'Copilot AI assistant (requires API key)'
 }

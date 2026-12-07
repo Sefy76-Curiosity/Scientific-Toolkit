@@ -1,21 +1,201 @@
-SampleID,ContextID,Length_mm,Width_mm,Thickness_mm,Weight_g,Cortex_percent,RawMaterial,ArtefactType,PlatformType,RetouchType,ButcheryMarks,Weathering,Completeness,Technology,Color,MunsellCode,Comments
-ART-001,TR-101,45.2,32.1,8.5,23.4,15,Flint,Flake,Cortical,Scraper,Present,Slight,Complete,Levallois,Grey,10YR6/1,Distal scraper
-ART-002,TR-101,67.8,24.5,12.3,45.6,0,Obsidian,Blade,Flat,Burin,Absent,Fresh,Complete,P压力的,Grey-black,10YR3/1,Double burin
-ART-003,TR-102,89.3,31.2,15.7,78.9,25,Chert,Core,Platform,Core,Absent,Moderate,Complete,Blade,Grey-brown,10YR5/3,Blade core
-ART-004,TR-102,34.5,28.9,6.7,12.3,5,Quartzite,Flake,Cortical,Notch,Present,Slight,Complete,Discoidal,White,10YR8/1,Used flake
-ART-005,TR-103,78.9,25.6,14.3,67.8,0,Flint,Blade,Flat,Backed,Absent,Fresh,Complete,Aurignacian,Brown,10YR5/3,Backed blade
-ART-006,TR-103,56.7,34.5,9.8,34.5,45,Obsidian,Flake,Cortical,Scraper,Present,Slight,Broken,Levallois,Black,10YR2/1,Side scraper
-ART-007,TR-104,92.1,29.8,18.9,89.1,0,Chert,Blade,Platform,Point,Absent,Fresh,Complete,Gravettian,Tan,10YR6/4,Shouldered point
-ART-008,TR-104,43.2,31.2,7.8,21.3,10,Flint,Flake,Cortical,Notch,Present,Slight,Complete,Mousterian,Grey,10YR5/1,Notched flake
-ART-009,TR-105,71.5,27.8,13.4,54.3,0,Quartzite,Blade,Flat,Backed,Absent,Fresh,Complete,Magdalenian,White,10YR8/2,Backed bladelet
-ART-010,TR-105,63.4,33.9,11.2,43.2,30,Obsidian,Core,Platform,Core,Absent,Moderate,Complete,Blade,Black,10YR2/1,Exhausted core
-ART-011,TR-106,52.8,29.5,9.5,28.9,20,Chert,Flake,Cortical,Scraper,Present,Slight,Complete,Levallois,Grey-brown,10YR4/2,End scraper
-ART-012,TR-106,81.2,26.8,15.2,72.3,0,Flint,Blade,Flat,Burin,Absent,Fresh,Complete,Gravettian,Grey,10YR6/1,Multiple burin
-ART-013,TR-107,47.5,33.2,8.2,19.8,35,Obsidian,Flake,Cortical,Notch,Present,Moderate,Complete,Mousterian,Black,10YR2/1,Denticulate
-ART-014,TR-107,94.5,28.9,19.5,95.6,0,Chert,Blade,Platform,Point,Absent,Fresh,Complete,Solutrean,Tan,10YR7/4,Laurel leaf
-ART-015,TR-108,38.9,30.1,6.8,15.6,12,Flint,Flake,Cortical,Scraper,Present,Slight,Broken,Levallois,Grey,10YR5/1,Hollow scraper
-ART-016,TR-108,73.2,25.9,14.8,58.9,0,Quartzite,Blade,Flat,Backed,Absent,Fresh,Complete,Aurignacian,White,10YR8/1,Strangulated blade
-ART-017,TR-109,62.5,32.8,10.5,39.8,28,Obsidian,Core,Platform,Core,Absent,Moderate,Complete,Blade,Black,10YR2/1,Tested nodule
-ART-018,TR-109,49.8,29.2,8.9,25.6,15,Chert,Flake,Cortical,Notch,Present,Slight,Complete,Discoidal,Grey-brown,10YR4/3,Clactonian notch
-ART-019,TR-110,85.6,27.5,16.8,82.3,0,Flint,Blade,Flat,Burin,Absent,Fresh,Complete,Gravettian,Grey,10YR6/1,Noailles burin
-ART-020,TR-110,55.9,31.5,9.2,31.2,22,Obsidian,Flake,Cortical,Scraper,Present,Slight,Complete,Mousterian,Black,10YR2/1,Transverse scraper
+Sample_ID,SiteCode,Context,Length_mm,Width_mm,Thickness_mm,Mass_g,Weight_g,Cortex_pct,Raw_Material,Type,Retouch,Platform,PlatformPrep,EdgeDamage,Patination,Lithic_morphometrics,Artifact_catalogue,Excavator,Date
+ARCH-0001,LOC-12,Stratum A,33.1,66.1,24.0,354.4,415.4,2.2,Basalt,Burin,Marginal,Linear,None,Heavy,57.9,Measured,CAT-0001,AKim,2024-07-11
+ARCH-0002,LOC-12,Hearth,140.0,69.4,7.4,336.4,433.3,76.6,Basalt,Scraper,Steep,Faceted,Facetted,Moderate,70.2,Measured,CAT-0002,AKim,2024-08-19
+ARCH-0003,SITE-B,Stratum B,105.9,25.2,7.3,66.4,56.0,43.7,Jasper,Core,None,Faceted,Facetted,Minor,29.3,Measured,CAT-0003,RJones,2024-08-18
+ARCH-0004,SITE-A,Stratum B,137.5,77.9,29.5,232.4,438.7,37.4,Flint,Core,None,Punctate,None,Minor,23.0,Measured,CAT-0004,AKim,2024-09-05
+ARCH-0005,SITE-A,Stratum B,73.4,56.0,38.0,492.5,72.9,24.3,Basalt,Burin,Marginal,Cortical,Crushed,Moderate,6.4,Measured,CAT-0005,RJones,2024-08-13
+ARCH-0006,LOC-12,Surface,65.4,35.5,10.3,71.2,431.6,98.0,Flint,Scraper,Marginal,Cortical,None,None,98.8,Measured,CAT-0006,JSmith,2024-01-27
+ARCH-0007,SITE-A,Hearth,50.9,73.9,6.8,408.7,386.8,87.0,Obsidian,Blade,Marginal,Punctate,Linear,Heavy,2.3,Measured,CAT-0007,AKim,2024-03-23
+ARCH-0008,LOC-34,Hearth,66.8,59.3,26.2,349.0,191.2,85.2,Jasper,Burin,Invasive,Crushed,Crushed,Heavy,87.7,Measured,CAT-0008,AKim,2024-03-01
+ARCH-0009,LOC-34,Stratum B,138.4,26.0,29.2,26.9,433.7,14.6,Flint,Core,None,Crushed,Facetted,Moderate,5.0,Measured,CAT-0009,AKim,2024-01-03
+ARCH-0010,SITE-A,Stratum B,50.8,13.2,15.1,449.9,358.0,89.5,Jasper,Flake,Bifacial,Cortical,Facetted,None,28.6,Measured,CAT-0010,AKim,2024-02-02
+ARCH-0011,SITE-C,Surface,48.1,9.8,17.4,446.9,170.6,68.7,Quartzite,Blade,Bifacial,Cortical,Crushed,Minor,47.7,Measured,CAT-0011,RJones,2024-06-12
+ARCH-0012,LOC-34,Surface,37.6,51.8,2.5,461.2,258.6,31.8,Quartzite,Scraper,None,Punctate,Linear,Moderate,3.6,Measured,CAT-0012,AKim,2024-01-05
+ARCH-0013,LOC-12,Surface,66.7,50.5,28.4,323.3,102.9,70.2,Basalt,Flake,None,Linear,Linear,Heavy,98.1,Measured,CAT-0013,AKim,2024-07-04
+ARCH-0014,SITE-A,Hearth,90.0,67.0,16.6,178.8,368.2,52.1,Jasper,Blade,Marginal,Punctate,None,Heavy,87.0,Measured,CAT-0014,AKim,2024-06-28
+ARCH-0015,SITE-A,Stratum B,145.8,45.2,16.2,128.5,322.2,6.7,Quartzite,Scraper,Invasive,Punctate,Facetted,Moderate,24.7,Measured,CAT-0015,JSmith,2024-04-19
+ARCH-0016,LOC-34,Hearth,32.8,16.9,17.2,71.9,234.6,77.7,Basalt,Core,Bifacial,Cortical,None,Moderate,53.9,Measured,CAT-0016,RJones,2024-07-14
+ARCH-0017,LOC-34,Feature 1,94.7,20.6,33.0,388.4,4.2,78.9,Quartzite,Blade,Marginal,Punctate,Facetted,Heavy,75.4,Measured,CAT-0017,RJones,2024-10-18
+ARCH-0018,SITE-B,Stratum B,54.3,52.8,32.8,355.4,83.1,12.6,Flint,Core,Invasive,Punctate,None,Minor,0.4,Measured,CAT-0018,AKim,2024-08-27
+ARCH-0019,SITE-B,Surface,84.9,47.3,19.9,443.1,421.3,63.9,Obsidian,Point,Marginal,Punctate,Linear,Heavy,45.6,Measured,CAT-0019,AKim,2024-02-04
+ARCH-0020,LOC-34,Stratum B,29.6,14.6,29.8,326.6,460.8,19.8,Flint,Flake,None,Punctate,None,Minor,7.3,Measured,CAT-0020,JSmith,2024-12-28
+ARCH-0021,SITE-C,Stratum A,37.1,55.6,20.6,444.3,482.2,34.9,Jasper,Scraper,Steep,Punctate,None,Heavy,93.5,Measured,CAT-0021,AKim,2024-10-19
+ARCH-0022,LOC-12,Surface,62.7,58.2,18.5,386.2,201.9,45.5,Quartzite,Flake,Bifacial,Crushed,Linear,Minor,19.5,Measured,CAT-0022,RJones,2024-01-01
+ARCH-0023,LOC-34,Stratum B,31.3,75.2,33.9,472.5,493.2,38.0,Jasper,Core,Marginal,Punctate,Facetted,Minor,12.7,Measured,CAT-0023,JSmith,2024-10-03
+ARCH-0024,SITE-C,Stratum A,147.8,57.8,19.4,181.6,143.0,67.2,Basalt,Flake,None,Linear,Linear,None,8.3,Measured,CAT-0024,RJones,2024-01-24
+ARCH-0025,SITE-A,Surface,19.7,58.2,36.6,210.1,16.3,3.3,Basalt,Core,Bifacial,Crushed,Facetted,Moderate,84.5,Measured,CAT-0025,RJones,2024-10-15
+ARCH-0026,LOC-34,Stratum A,40.9,26.7,21.0,104.3,246.5,8.9,Obsidian,Flake,Invasive,Crushed,Linear,Heavy,57.0,Measured,CAT-0026,RJones,2024-07-08
+ARCH-0027,LOC-34,Feature 1,147.9,34.1,12.8,416.0,406.3,2.3,Obsidian,Flake,Steep,Faceted,Linear,Heavy,36.5,Measured,CAT-0027,AKim,2024-03-10
+ARCH-0028,LOC-12,Hearth,56.6,69.4,24.5,84.1,360.6,67.0,Quartzite,Flake,None,Cortical,Facetted,None,54.6,Measured,CAT-0028,AKim,2024-01-03
+ARCH-0029,SITE-C,Feature 1,120.6,29.0,24.4,280.2,169.6,20.8,Obsidian,Scraper,None,Punctate,Facetted,None,87.9,Measured,CAT-0029,AKim,2024-12-07
+ARCH-0030,SITE-B,Stratum B,135.8,68.4,36.6,191.3,356.7,83.3,Obsidian,Chopper,None,Cortical,None,None,72.2,Measured,CAT-0030,AKim,2024-01-17
+ARCH-0031,LOC-34,Hearth,42.9,46.5,21.8,363.8,405.0,31.0,Flint,Flake,Marginal,Crushed,Facetted,Moderate,69.9,Measured,CAT-0031,RJones,2024-02-11
+ARCH-0032,LOC-34,Hearth,115.8,51.9,3.9,370.1,25.6,26.3,Obsidian,Burin,Steep,Punctate,Linear,None,24.2,Measured,CAT-0032,RJones,2024-07-06
+ARCH-0033,LOC-34,Surface,81.7,65.8,7.3,69.4,318.0,52.0,Quartzite,Chopper,Bifacial,Linear,Linear,Moderate,76.9,Measured,CAT-0033,JSmith,2024-06-23
+ARCH-0034,SITE-B,Surface,149.1,69.7,5.4,489.8,340.8,94.7,Jasper,Chopper,Marginal,Cortical,Linear,Heavy,93.0,Measured,CAT-0034,AKim,2024-08-20
+ARCH-0035,LOC-34,Stratum B,147.0,12.1,24.2,63.3,154.9,66.7,Flint,Blade,Steep,Punctate,Crushed,None,75.7,Measured,CAT-0035,JSmith,2024-07-26
+ARCH-0036,LOC-12,Feature 1,77.1,70.0,21.3,239.9,435.0,12.5,Flint,Point,Marginal,Punctate,Facetted,Heavy,54.5,Measured,CAT-0036,AKim,2024-11-12
+ARCH-0037,SITE-A,Surface,112.0,34.7,31.5,320.3,230.5,40.2,Flint,Blade,Marginal,Punctate,Linear,Heavy,44.4,Measured,CAT-0037,AKim,2024-09-01
+ARCH-0038,LOC-34,Stratum A,72.7,34.8,38.1,494.8,163.1,18.7,Jasper,Point,Bifacial,Crushed,None,Heavy,29.1,Measured,CAT-0038,AKim,2024-04-26
+ARCH-0039,SITE-C,Hearth,85.0,15.2,15.0,238.8,233.0,43.4,Flint,Chopper,Steep,Punctate,Crushed,None,54.9,Measured,CAT-0039,JSmith,2024-09-12
+ARCH-0040,LOC-34,Surface,54.4,74.3,36.9,470.7,146.2,77.3,Chert,Chopper,Steep,Linear,Linear,Minor,57.2,Measured,CAT-0040,JSmith,2024-10-28
+ARCH-0041,SITE-C,Feature 1,59.1,12.0,22.2,41.1,58.0,97.7,Flint,Scraper,None,Cortical,Crushed,None,0.4,Measured,CAT-0041,AKim,2024-03-09
+ARCH-0042,SITE-C,Hearth,108.6,18.6,38.0,281.0,444.6,35.0,Basalt,Flake,Marginal,Cortical,Facetted,Minor,1.8,Measured,CAT-0042,JSmith,2024-12-05
+ARCH-0043,SITE-C,Surface,18.9,43.0,33.8,19.0,138.3,57.2,Chert,Scraper,Bifacial,Linear,Facetted,Minor,16.2,Measured,CAT-0043,JSmith,2024-07-20
+ARCH-0044,SITE-B,Surface,98.8,6.2,8.4,21.9,391.4,49.8,Obsidian,Flake,Marginal,Linear,Facetted,Heavy,65.1,Measured,CAT-0044,RJones,2024-03-09
+ARCH-0045,LOC-34,Feature 1,60.9,40.2,32.1,317.9,497.1,69.7,Quartzite,Scraper,None,Linear,Crushed,Heavy,94.6,Measured,CAT-0045,AKim,2024-06-14
+ARCH-0046,LOC-12,Stratum B,17.0,33.5,36.3,394.7,181.6,30.4,Quartzite,Blade,Invasive,Linear,None,Moderate,38.1,Measured,CAT-0046,RJones,2024-09-18
+ARCH-0047,LOC-12,Stratum B,139.8,43.6,27.3,436.4,253.8,78.7,Flint,Burin,Marginal,Linear,Linear,Minor,85.5,Measured,CAT-0047,RJones,2024-04-14
+ARCH-0048,LOC-12,Stratum B,82.5,23.0,3.1,331.8,230.9,36.5,Basalt,Flake,Bifacial,Crushed,Crushed,Minor,15.9,Measured,CAT-0048,AKim,2024-07-25
+ARCH-0049,LOC-34,Hearth,40.6,67.2,11.6,122.7,487.7,43.1,Flint,Burin,Invasive,Crushed,None,Moderate,2.4,Measured,CAT-0049,AKim,2024-05-11
+ARCH-0050,SITE-A,Stratum B,149.2,7.4,8.6,135.3,232.3,73.3,Chert,Flake,Steep,Faceted,Crushed,Minor,91.8,Measured,CAT-0050,AKim,2024-04-19
+ARCH-0051,SITE-A,Feature 1,72.6,73.6,20.6,71.8,486.1,31.5,Jasper,Chopper,Invasive,Cortical,Facetted,None,6.3,Measured,CAT-0051,JSmith,2024-06-18
+ARCH-0052,SITE-C,Surface,59.6,55.7,28.2,318.4,150.6,34.3,Jasper,Blade,Bifacial,Cortical,Crushed,Minor,34.3,Measured,CAT-0052,JSmith,2024-03-15
+ARCH-0053,LOC-34,Stratum B,118.0,56.5,28.0,412.4,375.5,62.0,Quartzite,Blade,None,Cortical,None,Minor,23.9,Measured,CAT-0053,RJones,2024-10-01
+ARCH-0054,SITE-C,Stratum A,66.2,18.8,19.5,132.8,276.1,84.0,Basalt,Blade,Invasive,Cortical,None,Moderate,49.6,Measured,CAT-0054,AKim,2024-04-18
+ARCH-0055,SITE-C,Stratum B,51.0,76.6,11.9,378.5,488.4,79.8,Jasper,Flake,Bifacial,Faceted,Crushed,None,7.8,Measured,CAT-0055,AKim,2024-05-12
+ARCH-0056,SITE-C,Stratum B,115.8,21.5,19.2,16.6,382.7,13.6,Obsidian,Point,None,Punctate,Linear,Minor,24.7,Measured,CAT-0056,RJones,2024-07-04
+ARCH-0057,SITE-B,Surface,103.5,67.3,16.2,212.2,361.2,86.9,Obsidian,Chopper,Steep,Linear,None,Minor,75.3,Measured,CAT-0057,JSmith,2024-09-09
+ARCH-0058,LOC-34,Surface,81.6,63.8,18.8,80.7,295.0,93.3,Basalt,Point,Marginal,Cortical,Linear,Minor,2.0,Measured,CAT-0058,JSmith,2024-10-20
+ARCH-0059,SITE-C,Surface,71.0,42.1,4.3,168.5,356.4,72.1,Flint,Point,Marginal,Faceted,Linear,Heavy,22.8,Measured,CAT-0059,JSmith,2024-03-25
+ARCH-0060,SITE-B,Stratum B,119.4,67.1,22.2,278.5,478.7,30.9,Quartzite,Chopper,None,Linear,Facetted,None,14.5,Measured,CAT-0060,AKim,2024-04-13
+ARCH-0061,SITE-C,Stratum B,16.5,56.0,23.0,392.9,119.5,24.6,Obsidian,Scraper,Invasive,Linear,Linear,Heavy,46.7,Measured,CAT-0061,AKim,2024-10-03
+ARCH-0062,SITE-A,Stratum B,51.0,6.8,12.8,130.1,447.8,52.1,Jasper,Blade,Invasive,Faceted,Linear,Moderate,22.5,Measured,CAT-0062,JSmith,2024-01-22
+ARCH-0063,SITE-B,Hearth,77.7,13.9,26.4,161.0,204.6,68.3,Chert,Burin,Steep,Crushed,Facetted,Heavy,90.3,Measured,CAT-0063,RJones,2024-02-15
+ARCH-0064,SITE-B,Stratum A,81.3,68.1,7.4,307.6,372.1,73.1,Basalt,Blade,Bifacial,Faceted,Facetted,None,59.4,Measured,CAT-0064,JSmith,2024-07-19
+ARCH-0065,SITE-A,Stratum B,72.0,56.0,18.5,242.5,386.7,35.9,Flint,Point,Steep,Punctate,None,Heavy,64.3,Measured,CAT-0065,RJones,2024-10-24
+ARCH-0066,LOC-34,Surface,62.2,19.7,11.7,159.6,6.2,98.8,Chert,Blade,Steep,Crushed,Facetted,Heavy,55.5,Measured,CAT-0066,JSmith,2024-04-24
+ARCH-0067,SITE-C,Stratum B,133.3,17.8,14.0,200.5,380.9,4.7,Jasper,Chopper,None,Linear,None,Minor,27.3,Measured,CAT-0067,AKim,2024-12-15
+ARCH-0068,SITE-C,Stratum B,97.6,45.2,29.5,120.8,212.6,50.5,Chert,Flake,Marginal,Crushed,Facetted,Heavy,17.3,Measured,CAT-0068,JSmith,2024-06-04
+ARCH-0069,SITE-B,Stratum A,49.3,9.5,22.7,80.7,2.5,23.5,Jasper,Point,Marginal,Linear,Facetted,Minor,3.2,Measured,CAT-0069,AKim,2024-12-07
+ARCH-0070,SITE-A,Feature 1,83.2,59.3,26.2,111.9,420.7,23.8,Flint,Burin,None,Punctate,Facetted,Heavy,60.0,Measured,CAT-0070,RJones,2024-12-17
+ARCH-0071,LOC-34,Stratum B,100.7,37.1,9.0,22.3,177.4,8.1,Jasper,Burin,None,Cortical,Linear,None,45.7,Measured,CAT-0071,RJones,2024-04-09
+ARCH-0072,LOC-34,Stratum B,132.0,7.1,26.9,267.0,303.7,10.4,Obsidian,Scraper,None,Crushed,Crushed,None,76.5,Measured,CAT-0072,AKim,2024-02-20
+ARCH-0073,SITE-C,Stratum B,60.7,75.1,18.0,236.8,308.8,34.4,Basalt,Chopper,None,Crushed,Facetted,Heavy,42.8,Measured,CAT-0073,JSmith,2024-04-15
+ARCH-0074,LOC-12,Surface,106.3,55.7,21.0,375.3,423.4,24.1,Quartzite,Scraper,None,Faceted,Linear,Heavy,92.4,Measured,CAT-0074,RJones,2024-09-08
+ARCH-0075,SITE-A,Stratum B,60.9,20.6,5.7,272.7,426.2,47.8,Quartzite,Chopper,None,Faceted,Facetted,Minor,68.7,Measured,CAT-0075,AKim,2024-05-22
+ARCH-0076,LOC-12,Surface,52.3,64.1,35.7,88.8,212.7,72.8,Chert,Core,None,Cortical,Linear,Heavy,77.9,Measured,CAT-0076,AKim,2024-05-06
+ARCH-0077,SITE-A,Stratum B,36.0,43.4,6.3,199.0,266.4,42.1,Basalt,Core,Steep,Cortical,Crushed,Heavy,31.3,Measured,CAT-0077,AKim,2024-10-13
+ARCH-0078,LOC-34,Hearth,136.3,74.5,10.2,276.1,389.9,23.1,Chert,Core,Bifacial,Faceted,Linear,Minor,40.2,Measured,CAT-0078,JSmith,2024-12-27
+ARCH-0079,SITE-A,Stratum B,90.7,18.6,38.2,390.0,353.8,94.8,Chert,Burin,Marginal,Punctate,None,Heavy,33.0,Measured,CAT-0079,JSmith,2024-05-03
+ARCH-0080,SITE-A,Stratum B,17.0,60.7,28.1,289.9,41.9,45.2,Obsidian,Point,Marginal,Linear,Linear,None,51.9,Measured,CAT-0080,JSmith,2024-02-18
+ARCH-0081,SITE-A,Feature 1,107.5,63.0,37.9,326.3,424.1,48.0,Jasper,Scraper,Bifacial,Crushed,Crushed,Heavy,89.4,Measured,CAT-0081,AKim,2024-10-15
+ARCH-0082,LOC-34,Hearth,18.0,17.1,35.0,54.1,63.0,27.9,Basalt,Chopper,Invasive,Punctate,Crushed,None,55.3,Measured,CAT-0082,AKim,2024-11-04
+ARCH-0083,SITE-A,Feature 1,20.8,20.8,32.4,427.2,432.8,31.3,Obsidian,Flake,Steep,Faceted,None,Minor,59.6,Measured,CAT-0083,RJones,2024-06-15
+ARCH-0084,SITE-B,Feature 1,24.5,49.8,25.1,109.7,457.0,50.7,Chert,Point,Marginal,Crushed,None,Heavy,53.0,Measured,CAT-0084,JSmith,2024-12-02
+ARCH-0085,SITE-A,Stratum A,100.0,6.0,4.9,495.6,174.7,79.5,Jasper,Blade,None,Punctate,Facetted,Minor,42.2,Measured,CAT-0085,JSmith,2024-04-03
+ARCH-0086,LOC-12,Hearth,130.5,29.7,24.0,377.4,23.7,68.9,Chert,Blade,Steep,Faceted,Crushed,Moderate,37.2,Measured,CAT-0086,RJones,2024-09-08
+ARCH-0087,SITE-C,Feature 1,136.5,66.5,10.9,299.3,293.4,75.9,Chert,Blade,Steep,Linear,Facetted,Minor,14.5,Measured,CAT-0087,RJones,2024-06-04
+ARCH-0088,LOC-12,Stratum B,19.8,50.0,30.1,162.0,440.4,6.7,Jasper,Chopper,Invasive,Punctate,Linear,Minor,90.5,Measured,CAT-0088,JSmith,2024-12-06
+ARCH-0089,SITE-B,Feature 1,123.6,14.1,22.6,117.4,299.5,35.8,Chert,Chopper,Marginal,Crushed,Crushed,Moderate,23.4,Measured,CAT-0089,RJones,2024-07-07
+ARCH-0090,SITE-A,Hearth,43.9,72.1,32.4,299.3,261.1,73.7,Flint,Flake,Bifacial,Punctate,Crushed,Moderate,88.2,Measured,CAT-0090,AKim,2024-09-15
+ARCH-0091,SITE-B,Stratum B,138.1,7.4,39.4,306.0,433.3,70.3,Basalt,Scraper,Marginal,Linear,None,Heavy,40.0,Measured,CAT-0091,JSmith,2024-02-07
+ARCH-0092,SITE-B,Hearth,75.9,75.1,19.2,239.6,68.9,47.9,Obsidian,Burin,Invasive,Cortical,Facetted,Moderate,13.3,Measured,CAT-0092,JSmith,2024-11-06
+ARCH-0093,SITE-C,Surface,106.4,44.4,32.1,361.2,405.6,6.1,Jasper,Blade,Marginal,Faceted,Linear,Moderate,30.9,Measured,CAT-0093,JSmith,2024-02-18
+ARCH-0094,SITE-A,Stratum B,50.6,17.6,30.9,276.8,426.7,15.5,Jasper,Flake,Marginal,Linear,Facetted,Moderate,0.7,Measured,CAT-0094,AKim,2024-05-15
+ARCH-0095,LOC-12,Stratum B,108.2,75.3,6.5,368.2,213.5,6.5,Quartzite,Scraper,Invasive,Cortical,Crushed,None,30.9,Measured,CAT-0095,RJones,2024-04-20
+ARCH-0096,LOC-34,Hearth,108.9,72.3,19.8,160.6,415.6,13.4,Quartzite,Flake,Bifacial,Cortical,Facetted,Heavy,86.0,Measured,CAT-0096,AKim,2024-02-01
+ARCH-0097,SITE-B,Stratum B,63.7,51.2,8.9,289.4,495.0,3.5,Obsidian,Blade,Steep,Punctate,Linear,Heavy,58.3,Measured,CAT-0097,RJones,2024-10-06
+ARCH-0098,SITE-B,Hearth,58.6,22.4,16.6,284.8,47.3,6.5,Flint,Chopper,Marginal,Crushed,None,Minor,78.3,Measured,CAT-0098,RJones,2024-03-09
+ARCH-0099,SITE-B,Stratum B,10.3,36.8,8.8,372.6,135.8,19.1,Quartzite,Burin,Bifacial,Crushed,Facetted,Minor,25.7,Measured,CAT-0099,RJones,2024-06-04
+ARCH-0100,LOC-34,Feature 1,71.1,50.9,29.8,254.4,388.2,36.2,Quartzite,Blade,Invasive,Faceted,Facetted,Heavy,94.4,Measured,CAT-0100,JSmith,2024-09-11
+ARCH-0101,SITE-C,Surface,73.0,20.3,33.2,11.8,431.1,16.3,Flint,Burin,Bifacial,Crushed,Crushed,Moderate,87.9,Measured,CAT-0101,RJones,2024-11-28
+ARCH-0102,SITE-A,Stratum A,89.7,65.5,25.0,480.1,142.4,21.0,Flint,Flake,Steep,Punctate,Crushed,None,25.9,Measured,CAT-0102,JSmith,2024-09-17
+ARCH-0103,SITE-B,Surface,15.3,49.4,24.4,137.7,275.7,95.0,Obsidian,Core,Invasive,Crushed,Linear,Heavy,51.6,Measured,CAT-0103,RJones,2024-07-15
+ARCH-0104,LOC-34,Hearth,95.6,24.4,2.6,350.7,229.3,85.3,Jasper,Flake,Steep,Crushed,None,None,84.6,Measured,CAT-0104,AKim,2024-08-03
+ARCH-0105,SITE-A,Surface,144.9,21.1,21.9,398.3,475.6,93.2,Basalt,Flake,Invasive,Punctate,Linear,Moderate,41.9,Measured,CAT-0105,AKim,2024-06-01
+ARCH-0106,SITE-C,Surface,86.0,42.9,37.9,343.4,192.8,66.2,Quartzite,Point,Marginal,Faceted,Crushed,Minor,97.0,Measured,CAT-0106,RJones,2024-10-21
+ARCH-0107,LOC-12,Hearth,82.4,6.4,39.1,463.2,162.8,90.9,Jasper,Core,Steep,Punctate,Facetted,Heavy,34.3,Measured,CAT-0107,JSmith,2024-03-27
+ARCH-0108,SITE-C,Stratum A,121.4,37.6,19.9,351.8,294.3,90.0,Basalt,Flake,Invasive,Cortical,Facetted,Moderate,5.6,Measured,CAT-0108,AKim,2024-04-18
+ARCH-0109,SITE-C,Feature 1,69.9,17.9,16.3,415.6,257.6,79.0,Jasper,Scraper,Marginal,Crushed,Crushed,Minor,75.9,Measured,CAT-0109,RJones,2024-09-28
+ARCH-0110,SITE-A,Feature 1,37.4,43.4,10.4,360.3,43.2,77.0,Obsidian,Scraper,Bifacial,Crushed,Linear,Moderate,8.4,Measured,CAT-0110,AKim,2024-11-07
+ARCH-0111,SITE-A,Stratum B,100.0,42.8,16.0,453.4,451.9,49.0,Quartzite,Point,Steep,Punctate,None,Minor,38.7,Measured,CAT-0111,RJones,2024-03-02
+ARCH-0112,SITE-B,Feature 1,40.2,27.8,12.7,314.8,129.8,50.9,Flint,Scraper,Marginal,Faceted,None,None,67.4,Measured,CAT-0112,JSmith,2024-04-08
+ARCH-0113,SITE-C,Feature 1,105.1,11.7,29.1,371.6,24.9,88.3,Chert,Scraper,Invasive,Linear,Crushed,Heavy,46.2,Measured,CAT-0113,RJones,2024-03-22
+ARCH-0114,LOC-12,Stratum A,64.3,75.7,18.9,157.3,21.5,61.4,Flint,Point,Steep,Punctate,Crushed,Heavy,96.6,Measured,CAT-0114,RJones,2024-10-09
+ARCH-0115,SITE-C,Stratum A,141.7,67.9,29.1,70.0,177.7,19.0,Jasper,Scraper,Invasive,Cortical,Facetted,Heavy,38.9,Measured,CAT-0115,RJones,2024-09-16
+ARCH-0116,SITE-C,Surface,47.1,16.3,38.4,240.5,234.2,8.1,Flint,Scraper,Invasive,Faceted,Crushed,None,7.6,Measured,CAT-0116,RJones,2024-04-21
+ARCH-0117,SITE-B,Surface,97.1,9.4,3.2,359.1,285.9,27.8,Chert,Chopper,Steep,Linear,Linear,Moderate,72.6,Measured,CAT-0117,JSmith,2024-04-24
+ARCH-0118,SITE-C,Stratum B,58.1,44.4,38.4,167.4,329.0,36.5,Quartzite,Blade,Marginal,Faceted,Linear,Heavy,98.4,Measured,CAT-0118,AKim,2024-11-22
+ARCH-0119,SITE-A,Surface,46.4,7.2,40.0,368.7,36.0,73.6,Quartzite,Point,Invasive,Punctate,None,None,60.0,Measured,CAT-0119,AKim,2024-09-19
+ARCH-0120,LOC-34,Feature 1,126.7,79.5,5.3,51.8,443.5,50.2,Jasper,Scraper,Invasive,Punctate,Linear,None,31.2,Measured,CAT-0120,RJones,2024-08-15
+ARCH-0121,LOC-12,Surface,81.5,62.3,17.5,243.9,1.0,72.1,Jasper,Point,Steep,Punctate,Linear,Minor,70.8,Measured,CAT-0121,JSmith,2024-12-12
+ARCH-0122,SITE-B,Stratum B,66.6,78.3,24.3,9.4,321.3,6.8,Jasper,Blade,Marginal,Faceted,None,Minor,57.4,Measured,CAT-0122,JSmith,2024-08-14
+ARCH-0123,SITE-C,Surface,54.2,67.9,27.9,311.9,211.7,91.5,Chert,Core,None,Linear,None,Minor,87.6,Measured,CAT-0123,AKim,2024-07-13
+ARCH-0124,SITE-A,Stratum B,77.8,38.8,11.3,276.3,419.2,25.3,Jasper,Burin,Bifacial,Linear,Facetted,Moderate,45.5,Measured,CAT-0124,RJones,2024-03-01
+ARCH-0125,SITE-B,Stratum B,94.8,26.2,2.6,448.7,437.0,16.6,Jasper,Blade,Bifacial,Punctate,Facetted,Moderate,99.2,Measured,CAT-0125,AKim,2024-12-22
+ARCH-0126,LOC-12,Feature 1,53.4,70.0,20.9,151.9,102.7,96.9,Quartzite,Flake,Bifacial,Faceted,None,Minor,35.5,Measured,CAT-0126,RJones,2024-04-09
+ARCH-0127,LOC-12,Stratum B,84.8,10.9,10.0,311.4,264.1,53.8,Jasper,Blade,None,Punctate,Crushed,Moderate,87.7,Measured,CAT-0127,AKim,2024-01-26
+ARCH-0128,LOC-34,Hearth,52.5,71.5,32.2,38.9,86.2,99.8,Basalt,Core,Invasive,Crushed,None,Heavy,46.1,Measured,CAT-0128,AKim,2024-03-07
+ARCH-0129,LOC-34,Stratum A,141.9,12.3,10.4,266.7,477.3,9.2,Jasper,Chopper,None,Cortical,Facetted,None,81.9,Measured,CAT-0129,RJones,2024-04-09
+ARCH-0130,SITE-B,Hearth,147.5,18.0,36.8,52.3,304.5,37.0,Basalt,Burin,Marginal,Cortical,None,Minor,6.3,Measured,CAT-0130,RJones,2024-03-16
+ARCH-0131,SITE-B,Stratum B,22.7,11.5,29.5,45.0,125.5,33.2,Jasper,Core,Invasive,Faceted,None,None,32.1,Measured,CAT-0131,JSmith,2024-04-02
+ARCH-0132,SITE-C,Stratum B,11.4,38.1,5.3,356.4,447.0,61.7,Jasper,Scraper,Invasive,Crushed,Crushed,Moderate,32.0,Measured,CAT-0132,RJones,2024-12-27
+ARCH-0133,LOC-12,Stratum A,114.9,27.9,39.5,152.5,391.8,74.2,Obsidian,Point,Bifacial,Cortical,Facetted,Heavy,93.9,Measured,CAT-0133,AKim,2024-05-11
+ARCH-0134,SITE-B,Surface,68.4,56.3,37.5,458.8,402.0,2.3,Chert,Burin,Steep,Punctate,None,None,5.9,Measured,CAT-0134,AKim,2024-12-17
+ARCH-0135,SITE-B,Stratum A,103.0,15.0,30.1,202.8,71.6,82.4,Obsidian,Blade,None,Punctate,Crushed,Heavy,17.0,Measured,CAT-0135,RJones,2024-10-19
+ARCH-0136,LOC-12,Stratum A,14.3,19.5,12.3,286.9,466.3,8.6,Chert,Flake,Invasive,Crushed,Facetted,Minor,66.2,Measured,CAT-0136,AKim,2024-11-21
+ARCH-0137,SITE-C,Feature 1,28.1,15.0,25.8,25.5,101.4,14.6,Chert,Burin,Steep,Linear,Crushed,Heavy,73.5,Measured,CAT-0137,RJones,2024-04-18
+ARCH-0138,LOC-12,Surface,30.3,31.2,13.2,93.9,358.9,4.5,Jasper,Point,None,Faceted,Linear,None,80.6,Measured,CAT-0138,JSmith,2024-05-18
+ARCH-0139,SITE-A,Stratum A,120.8,67.4,12.0,209.8,179.9,30.0,Basalt,Core,Steep,Punctate,Crushed,None,71.8,Measured,CAT-0139,JSmith,2024-05-28
+ARCH-0140,SITE-A,Hearth,146.1,48.8,14.6,196.7,344.2,20.4,Chert,Scraper,Invasive,Linear,Linear,Minor,22.1,Measured,CAT-0140,AKim,2024-08-17
+ARCH-0141,LOC-34,Hearth,72.0,71.0,15.2,348.9,455.7,61.3,Obsidian,Flake,Marginal,Punctate,None,Heavy,64.7,Measured,CAT-0141,JSmith,2024-10-01
+ARCH-0142,SITE-A,Surface,121.9,70.1,23.1,5.6,140.4,83.1,Quartzite,Burin,Steep,Cortical,None,Minor,50.9,Measured,CAT-0142,JSmith,2024-06-04
+ARCH-0143,SITE-C,Hearth,92.2,79.3,14.3,123.7,85.1,71.8,Quartzite,Core,None,Crushed,None,Moderate,46.0,Measured,CAT-0143,AKim,2024-12-02
+ARCH-0144,SITE-C,Stratum A,53.1,14.6,11.1,179.8,47.4,73.5,Basalt,Blade,None,Crushed,Crushed,Minor,12.6,Measured,CAT-0144,AKim,2024-07-16
+ARCH-0145,SITE-A,Hearth,45.8,43.3,21.6,407.5,264.8,77.0,Quartzite,Scraper,Marginal,Crushed,Facetted,Moderate,77.4,Measured,CAT-0145,AKim,2024-09-22
+ARCH-0146,SITE-B,Stratum A,83.6,17.4,22.4,1.8,382.2,52.7,Obsidian,Blade,Invasive,Faceted,None,Heavy,89.8,Measured,CAT-0146,AKim,2024-06-14
+ARCH-0147,LOC-34,Stratum B,105.4,67.4,20.4,205.3,248.1,1.8,Basalt,Core,Invasive,Crushed,Facetted,Heavy,97.4,Measured,CAT-0147,AKim,2024-05-19
+ARCH-0148,SITE-C,Hearth,76.5,16.0,10.8,318.5,41.5,47.8,Quartzite,Burin,Invasive,Crushed,Facetted,Heavy,27.5,Measured,CAT-0148,AKim,2024-08-09
+ARCH-0149,SITE-A,Surface,108.8,26.8,22.0,342.3,491.4,15.6,Basalt,Core,None,Cortical,Linear,Heavy,25.7,Measured,CAT-0149,JSmith,2024-05-20
+ARCH-0150,LOC-12,Stratum B,120.2,10.4,15.6,321.0,156.0,11.2,Basalt,Scraper,Bifacial,Crushed,Linear,Minor,93.5,Measured,CAT-0150,JSmith,2024-01-19
+ARCH-0151,SITE-B,Stratum B,113.1,66.4,4.3,56.0,392.4,83.7,Chert,Chopper,Invasive,Crushed,Linear,Minor,17.3,Measured,CAT-0151,RJones,2024-03-05
+ARCH-0152,LOC-34,Stratum B,116.3,64.4,10.2,386.4,300.5,48.0,Basalt,Point,None,Crushed,Crushed,Heavy,65.5,Measured,CAT-0152,JSmith,2024-02-26
+ARCH-0153,LOC-34,Surface,48.4,64.5,9.5,150.7,3.5,83.9,Quartzite,Chopper,Marginal,Punctate,Facetted,Moderate,79.5,Measured,CAT-0153,AKim,2024-07-13
+ARCH-0154,LOC-12,Surface,140.0,29.5,12.4,440.5,173.2,58.6,Basalt,Flake,Bifacial,Punctate,Linear,Moderate,93.1,Measured,CAT-0154,RJones,2024-11-23
+ARCH-0155,SITE-B,Feature 1,29.0,52.2,30.5,198.1,348.7,79.3,Flint,Point,None,Cortical,Facetted,Moderate,40.9,Measured,CAT-0155,AKim,2024-11-22
+ARCH-0156,SITE-B,Hearth,61.0,8.2,39.3,439.9,474.7,97.0,Jasper,Chopper,Marginal,Crushed,Facetted,None,67.4,Measured,CAT-0156,RJones,2024-06-28
+ARCH-0157,SITE-C,Hearth,29.4,73.6,16.7,209.0,109.6,60.7,Basalt,Scraper,Bifacial,Linear,Crushed,Heavy,0.3,Measured,CAT-0157,AKim,2024-10-25
+ARCH-0158,SITE-A,Feature 1,126.2,11.2,31.7,281.7,285.2,10.0,Flint,Flake,Steep,Punctate,Crushed,Moderate,6.9,Measured,CAT-0158,AKim,2024-11-23
+ARCH-0159,SITE-C,Stratum B,23.4,28.0,31.7,170.2,336.4,42.9,Quartzite,Point,Bifacial,Faceted,Facetted,Moderate,66.3,Measured,CAT-0159,RJones,2024-05-15
+ARCH-0160,LOC-12,Feature 1,59.1,63.5,24.1,19.3,10.4,32.6,Jasper,Point,Invasive,Faceted,Crushed,Minor,98.4,Measured,CAT-0160,RJones,2024-09-16
+ARCH-0161,LOC-12,Surface,57.1,35.8,23.4,475.4,363.2,83.0,Quartzite,Chopper,Bifacial,Cortical,Linear,Heavy,94.7,Measured,CAT-0161,AKim,2024-04-10
+ARCH-0162,SITE-A,Stratum B,39.5,49.5,19.7,497.1,332.3,11.0,Quartzite,Burin,Invasive,Punctate,Linear,Minor,76.6,Measured,CAT-0162,AKim,2024-05-08
+ARCH-0163,SITE-A,Stratum B,107.2,41.3,8.6,471.3,234.7,50.0,Basalt,Core,None,Faceted,Crushed,Moderate,64.8,Measured,CAT-0163,AKim,2024-11-16
+ARCH-0164,SITE-C,Surface,65.1,29.7,26.7,234.3,310.2,31.4,Obsidian,Chopper,Marginal,Crushed,Crushed,Moderate,35.0,Measured,CAT-0164,JSmith,2024-11-24
+ARCH-0165,LOC-34,Stratum B,78.0,49.8,33.6,181.7,251.3,65.4,Basalt,Flake,Marginal,Crushed,Crushed,None,77.7,Measured,CAT-0165,RJones,2024-03-08
+ARCH-0166,SITE-B,Stratum B,72.2,27.5,19.7,126.6,403.6,99.7,Basalt,Burin,None,Linear,Linear,Heavy,72.0,Measured,CAT-0166,AKim,2024-04-10
+ARCH-0167,SITE-A,Hearth,58.9,29.0,14.9,21.8,356.7,49.9,Quartzite,Core,Steep,Cortical,None,Heavy,2.5,Measured,CAT-0167,AKim,2024-07-04
+ARCH-0168,SITE-A,Surface,74.4,51.2,3.2,423.3,379.2,43.8,Chert,Scraper,Steep,Crushed,Crushed,None,48.9,Measured,CAT-0168,RJones,2024-12-20
+ARCH-0169,SITE-B,Hearth,53.8,56.0,17.1,352.1,55.8,79.8,Flint,Chopper,Marginal,Crushed,Linear,Heavy,40.2,Measured,CAT-0169,JSmith,2024-06-07
+ARCH-0170,LOC-12,Feature 1,150.0,32.6,27.6,178.7,264.1,40.8,Basalt,Flake,Steep,Faceted,Facetted,Minor,27.0,Measured,CAT-0170,JSmith,2024-04-08
+ARCH-0171,SITE-C,Surface,115.5,50.9,4.8,95.6,302.2,91.1,Quartzite,Blade,Steep,Linear,Facetted,Heavy,40.5,Measured,CAT-0171,AKim,2024-04-11
+ARCH-0172,LOC-12,Hearth,68.0,62.6,35.6,475.4,134.7,96.3,Obsidian,Burin,None,Cortical,Linear,Minor,80.5,Measured,CAT-0172,AKim,2024-07-27
+ARCH-0173,SITE-C,Hearth,123.9,34.2,3.0,87.9,425.1,18.1,Jasper,Scraper,Marginal,Punctate,Crushed,None,14.1,Measured,CAT-0173,AKim,2024-09-13
+ARCH-0174,LOC-12,Hearth,24.5,65.8,27.5,478.5,398.6,16.6,Quartzite,Burin,Marginal,Linear,Facetted,Heavy,8.3,Measured,CAT-0174,JSmith,2024-10-16
+ARCH-0175,LOC-34,Hearth,122.8,16.0,14.7,309.7,153.8,97.7,Quartzite,Scraper,Invasive,Linear,Linear,Moderate,70.0,Measured,CAT-0175,JSmith,2024-06-22
+ARCH-0176,SITE-C,Stratum B,50.1,10.7,21.8,398.8,344.1,66.6,Jasper,Core,None,Faceted,Linear,Heavy,18.8,Measured,CAT-0176,JSmith,2024-11-11
+ARCH-0177,SITE-B,Surface,38.9,66.9,26.5,51.0,297.0,44.5,Jasper,Scraper,Bifacial,Linear,None,Moderate,86.2,Measured,CAT-0177,JSmith,2024-05-13
+ARCH-0178,SITE-B,Stratum A,13.9,10.6,27.2,122.7,122.2,26.7,Chert,Flake,None,Faceted,Linear,Minor,54.2,Measured,CAT-0178,RJones,2024-01-07
+ARCH-0179,SITE-A,Hearth,77.4,63.3,37.0,234.9,242.0,73.2,Chert,Scraper,Steep,Punctate,None,Minor,77.5,Measured,CAT-0179,RJones,2024-03-24
+ARCH-0180,LOC-34,Stratum B,10.4,36.6,20.3,419.3,318.6,18.6,Chert,Scraper,Marginal,Cortical,Crushed,Heavy,56.1,Measured,CAT-0180,AKim,2024-05-04
+ARCH-0181,LOC-34,Feature 1,123.9,21.7,10.6,413.7,81.8,84.5,Jasper,Core,Steep,Linear,Linear,Heavy,29.9,Measured,CAT-0181,AKim,2024-10-03
+ARCH-0182,LOC-12,Surface,55.2,73.0,30.6,305.0,11.2,78.5,Quartzite,Chopper,Bifacial,Cortical,Linear,None,22.9,Measured,CAT-0182,JSmith,2024-06-27
+ARCH-0183,SITE-A,Hearth,73.1,9.0,23.0,369.0,187.5,57.4,Obsidian,Scraper,Bifacial,Faceted,Linear,Heavy,95.4,Measured,CAT-0183,RJones,2024-05-06
+ARCH-0184,SITE-A,Stratum B,139.1,10.0,11.5,450.8,364.6,78.1,Quartzite,Blade,Steep,Cortical,Facetted,Minor,11.3,Measured,CAT-0184,AKim,2024-12-25
+ARCH-0185,SITE-A,Hearth,109.1,39.2,32.1,257.7,71.6,84.3,Flint,Blade,Marginal,Linear,Facetted,Moderate,19.2,Measured,CAT-0185,AKim,2024-11-03
+ARCH-0186,SITE-A,Feature 1,60.7,22.9,32.5,425.8,240.5,33.8,Quartzite,Scraper,Bifacial,Faceted,Crushed,None,2.6,Measured,CAT-0186,JSmith,2024-12-03
+ARCH-0187,SITE-C,Surface,137.0,62.4,7.7,272.0,95.5,57.1,Quartzite,Point,Bifacial,Punctate,None,Minor,33.9,Measured,CAT-0187,AKim,2024-08-04
+ARCH-0188,LOC-12,Feature 1,21.4,41.4,3.0,17.3,206.0,45.2,Chert,Point,Invasive,Cortical,Facetted,Moderate,91.0,Measured,CAT-0188,AKim,2024-07-01
+ARCH-0189,SITE-C,Surface,144.8,24.0,32.7,380.6,316.0,59.1,Obsidian,Blade,Steep,Punctate,Crushed,None,75.6,Measured,CAT-0189,RJones,2024-07-15
+ARCH-0190,LOC-12,Feature 1,130.1,5.7,12.6,155.8,470.9,65.6,Jasper,Point,Steep,Faceted,None,Heavy,76.0,Measured,CAT-0190,JSmith,2024-04-08
+ARCH-0191,SITE-B,Stratum B,91.2,36.5,33.5,362.9,167.3,75.5,Basalt,Core,Invasive,Cortical,None,Moderate,54.3,Measured,CAT-0191,AKim,2024-01-19
+ARCH-0192,SITE-C,Feature 1,111.6,21.3,6.4,47.3,172.9,2.0,Quartzite,Chopper,Invasive,Faceted,Linear,None,45.5,Measured,CAT-0192,AKim,2024-06-27
+ARCH-0193,LOC-34,Stratum B,122.4,36.0,6.5,54.6,242.6,99.3,Basalt,Scraper,Invasive,Punctate,Crushed,Moderate,67.4,Measured,CAT-0193,RJones,2024-07-11
+ARCH-0194,LOC-12,Stratum A,81.6,64.3,7.8,194.3,288.7,29.6,Quartzite,Core,None,Faceted,None,Moderate,95.7,Measured,CAT-0194,RJones,2024-09-28
+ARCH-0195,SITE-C,Feature 1,11.6,37.5,29.5,364.7,91.8,86.6,Jasper,Burin,Steep,Cortical,Facetted,Minor,93.1,Measured,CAT-0195,AKim,2024-08-02
+ARCH-0196,LOC-34,Feature 1,133.6,71.8,18.7,187.9,21.4,65.4,Flint,Point,Steep,Faceted,Linear,Minor,49.7,Measured,CAT-0196,AKim,2024-03-24
+ARCH-0197,LOC-12,Surface,103.8,11.4,38.0,379.9,494.2,12.3,Flint,Point,Steep,Faceted,Facetted,None,40.7,Measured,CAT-0197,AKim,2024-03-10
+ARCH-0198,SITE-B,Stratum A,42.5,56.3,31.5,26.9,72.4,61.7,Obsidian,Core,Invasive,Punctate,None,Heavy,81.4,Measured,CAT-0198,JSmith,2024-07-19
+ARCH-0199,SITE-C,Stratum A,105.2,5.2,25.3,327.5,96.2,43.8,Basalt,Core,Marginal,Crushed,Crushed,None,13.7,Measured,CAT-0199,RJones,2024-04-16
+ARCH-0200,SITE-A,Surface,120.0,69.6,12.1,266.0,414.2,33.6,Flint,Scraper,Invasive,Faceted,None,None,96.2,Measured,CAT-0200,AKim,2024-09-26

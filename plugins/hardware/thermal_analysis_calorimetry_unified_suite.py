@@ -1,5 +1,5 @@
 """
-THERMAL ANALYSIS & CALORIMETRY UNIFIED SUITE v1.0.1 - COMPLETE PRODUCTION RELEASE
+THERMAL ANALYSIS & CALORIMETRY UNIFIED SUITE v1.5.0 - COMPLETE PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ 2000+ LINES · FULL IMPLEMENTATION · NO CUTS
 ✓ DSC: TA · Netzsch · PerkinElmer · Mettler — Complete parsers
@@ -18,9 +18,10 @@ THERMAL ANALYSIS & CALORIMETRY UNIFIED SUITE v1.0.1 - COMPLETE PRODUCTION RELEAS
 PLUGIN_INFO = {
     "id": "thermal_analysis_calorimetry_unified_suite",
     "name": "Thermal Analysis Suite",
+    "field": "Thermal Analysis",
     "category": "hardware",
     "icon": "🔥",
-    "version": "1.0.1",
+    "version": "1.5.0",
     "author": "Thermal Analysis Team",
     "description": "DSC · TGA · STA · LFA · Hot Disk · DMA · RC1 · 30+ instruments",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],

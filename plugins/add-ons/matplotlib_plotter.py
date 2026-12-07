@@ -17,10 +17,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'matplotlib_plotter',
-    'name': 'Matplotlib Plotter (High Quality)',
+        "name": "Matplotlib Plotter (High Quality)",
+    "field": "Geology & Geochemistry",
     'category': 'add-ons',
     'icon': '📊',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['matplotlib'],
     'description': 'High-quality scientific plots with matplotlib'
 }
@@ -69,7 +70,7 @@ def plot_matplotlib(frame, samples):
                 cr_ni.append(cr/ni)
             if ba > 0 and rb > 0:
                 ba_rb.append(ba/rb)
-        except:
+        except Exception as e:
             pass
 
     ax_list = fig.axes
@@ -104,9 +105,14 @@ def plot_matplotlib(frame, samples):
 
     canvas.draw()
 
+class MatplotlibPlotterPlugin:
+    """Matplotlib Plotter add-on plugin"""
+    def __init__(self, parent_app):
+        self.app = parent_app
+
 PLOT_TYPES = {
     "Matplotlib Dashboard (2x2)": plot_matplotlib
 }
 
 def register_plugin(main_app):
-    return None
+    return MatplotlibPlotterPlugin(main_app)

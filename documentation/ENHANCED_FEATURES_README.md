@@ -1,8 +1,8 @@
-Scientific Toolkit v2.0
+Scientific Toolkit v2.5
 10 Core Productivity & Intelligence Features
 
 This document covers all 10 productivity and intelligence features included in
-Scientific Toolkit v2.0.
+Scientific Toolkit v2.5.
 
 Feature Overview
 Feature                    What It Does                                   Key Benefit
@@ -11,8 +11,8 @@ Recent Files                Auto-tracks last 10 opened files                Open
 Tooltips Everywhere         Helpful hints on all buttons/controls           No learning curve
 Project Save/Load           Complete workspace persistence                  Pick up where you left off
 Script Export               Export workflows as Python/R                    Share, automate, document
-Macro Recorder              Record/replay any workflow (13 action types)    Automate repetitive tasks
-Toolkit AI v2.2             Built-in AI with plugin-aware deep knowledge    Instant expert guidance
+Macro Recorder              Record/replay any workflow (15 action types)    Automate repetitive tasks
+Toolkit AI v2.5             Built-in AI with plugin-aware deep knowledge    Instant expert guidance
 Field Panels v3.0           16 domain-specific right panels                 Instant domain analysis
 Statistical Console         Plain-language stats for non-programmers        Stats without coding
 Auto-Save (Thread-Safe)     Thread-safe auto-save with crash recovery       Never lose work again
@@ -144,7 +144,7 @@ Projects are saved as .stproj (Scientific Toolkit Project) — JSON format:
     "metadata": {
       "version": "2.0",
       "saved_at": "2026-03-01T15:30:00",
-      "app_version": "2.0",
+      "app_version": "2.5",
       "project_name": "Hazor Excavation 2026"
     },
     "data": {
@@ -199,7 +199,7 @@ Feature 6: Macro/Workflow Recorder
 ────────────────────────────────────────────────────────────────────────────────
 
 Record any sequence of actions and replay them instantly.
-Captures 13 action types.
+Captures 15 action types.
 
 What Can Be Recorded?
 Category              Recordable Actions
@@ -243,7 +243,7 @@ Macros are persisted to config/macros.json and survive application restarts.
 
 How to Use
   1. Start:   Workflow → Start Recording  (Ctrl+R)
-  2. Work:    Perform your workflow normally — all 13 action types captured
+  2. Work:    Perform your workflow normally — all 15 action types captured
   3. Stop:    Workflow → Stop Recording   (Ctrl+T)
   4. Name:    Enter a descriptive name (e.g., "Hazor Daily Pipeline")
   5. Manage:  Ctrl+M — view, run, export, import, delete macros
@@ -284,7 +284,7 @@ Example 2: Publication Preparation
   → Reproduce figures exactly for revisions
 
 ────────────────────────────────────────────────────────────────────────────────
-Feature 7: Toolkit AI v2.2
+Feature 7: Toolkit AI v2.5
 ────────────────────────────────────────────────────────────────────────────────
 
 A built-in AI assistant with deep knowledge of the entire toolkit.
@@ -292,7 +292,7 @@ Unlike the external AI plugins (Claude, ChatGPT etc.), Toolkit AI understands
 the toolkit's own structure — its plugins, classification schemes, and data workflows.
 
 Enabling
-  Advanced → Plugin Manager → Add-ons → Toolkit AI → Enable
+  Tools → Plugin Manager → Add-ons → Toolkit AI → Enable
 
 What Toolkit AI Knows
   - Every plugin installed (scanned from source at startup)
@@ -403,7 +403,7 @@ A plain-language statistical console for users who aren't Python programmers.
 Runs inside its own tab in the center panel.
 
 Enabling
-  Advanced → Plugin Manager → Add-ons → Statistical Console → Enable
+  Tools → Plugin Manager → Add-ons → Statistical Console → Enable
 
 Interface
   - Dark-themed terminal-style output area (Consolas font)
@@ -477,7 +477,7 @@ Configuration
 Installation & Setup
 ────────────────────────────────────────────────────────────────────────────────
 
-File Structure (v2.0)
+File Structure (v2.5)
 
 scientific-toolkit/
 ├── Scientific-Toolkit.py              — Main application
@@ -485,7 +485,7 @@ scientific-toolkit/
 │
 ├── features/                          — PRODUCTIVITY FEATURES
 │   ├── auto_save.py                   — Thread-safe auto-save (race condition fixed)
-│   ├── macro_recorder.py              — Workflow recorder (13 action types)
+│   ├── macro_recorder.py              — Workflow recorder (15 action types)
 │   ├── project_manager.py             — Project save/load
 │   ├── script_exporter.py             — Python/R export
 │   ├── tooltip_manager.py             — Hover tooltips
@@ -515,13 +515,13 @@ scientific-toolkit/
 │
 ├── plugins/
 │   ├── add-ons/
-│   │   ├── toolkit_ai.py              — Built-in AI assistant v2.2 (offline, no key)
+│   │   ├── toolkit_ai.py              — Built-in AI assistant v2.5 (offline, no key)
 │   │   ├── statistical_console.py     — Stats console for non-programmers
-│   │   └── [23 other add-ons]
+│   │   └── [25 other add-ons]
 │   ├── hardware/
 │   │   └── [16 hardware suites]
 │   └── software/
-│       └── [37 software plugins]
+│       └── [50 software plugins]
 │
 ├── config/
 │   ├── ai_knowledge_cache.json        — Toolkit AI scan cache (1h TTL, auto-created)
@@ -529,7 +529,7 @@ scientific-toolkit/
 │   ├── recent_files.json
 │   └── user_settings.json
 │
-└── samples/                           — 30+ test files (one per domain)
+└── samples/                           — 24 test files (one per domain)
 
 Quick Install
   git clone https://gitlab.com/sefy76/scientific-toolkit.git
@@ -545,8 +545,8 @@ Verifying Features
   Press F1                       — keyboard shortcuts dialog appears
   Hover any button               — tooltip appears after 500ms
   File → Recent Files            — menu exists
-  Ctrl+R → do something → Ctrl+T — macro recorded (13 action types)
-  Advanced → Plugin Manager      — Toolkit AI and Statistical Console listed
+  Ctrl+R → do something → Ctrl+T — macro recorded (15 action types)
+  Tools → Plugin Manager      — Toolkit AI and Statistical Console listed
   Import geochemistry data       — right panel offers domain panel switch
   Check auto_save/ folder        — recovery.stproj appears after 5 minutes
 

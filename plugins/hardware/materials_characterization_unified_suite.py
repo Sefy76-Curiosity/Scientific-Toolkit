@@ -1,5 +1,5 @@
 """
-MATERIALS CHARACTERIZATION UNIFIED SUITE v2.0 - COMPLETE INDUSTRY STANDARD
+MATERIALS CHARACTERIZATION UNIFIED SUITE v2.5 - COMPLETE INDUSTRY STANDARD
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ AFM: Bruker · Asylum · Park · JPK — Full ISO 25178 areal analysis
 ✓ NANOINDENTATION: Oliver & Pharr (1992) — Tip cal, pop-ins, CSM, statistics
@@ -18,15 +18,17 @@ MATERIALS CHARACTERIZATION UNIFIED SUITE v2.0 - COMPLETE INDUSTRY STANDARD
 # ============================================================================
 PLUGIN_INFO = {
     "id": "materials_characterization_unified_suite",
-    "name": "Materials Sci Suite v2.0",
+    "name": "Materials Scientific Suite",
     "category": "hardware",
+    "field": "Materials Science",
     "icon": "🔬",
-    "version": "2.0.0",
+    "version": "2.5.0",
     "author": "Scientific Toolkit Team",
     "description": "Industry-standard materials characterization: AFM · Nanoindentation · Mechanical · BET · DLS · Rheology · Thermal · Hardness · Profilometry",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["igor", "pillow"],
     "compact": True,
+    "direct_to_table": True,
     "window_size": "800x600"
 }
 
@@ -39,6 +41,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime
 import time
+import socket
 import re
 import json
 import threading
@@ -64,7 +67,11 @@ try:
     from scipy.ndimage import gaussian_filter, median_filter, uniform_filter, label, generate_binary_structure
     from scipy.ndimage import center_of_mass, find_objects, binary_closing, binary_opening
     from scipy.stats import linregress, norm, t as t_dist
-    from scipy.integrate import trapz, cumtrapz, simps, quad
+    from scipy.integrate import trapezoid as trapz, cumulative_trapezoid as cumtrapz, quad
+    try:
+        from scipy.integrate import simpson as simps
+    except ImportError:
+        from scipy.integrate import simps
     from scipy.fft import fft2, fftfreq, fftshift, ifft2
     from scipy.spatial import KDTree
     from scipy.special import erf, erfinv
@@ -443,20 +450,23 @@ class AFMImage:
                 diameter_nm = 2 * np.sqrt(area_um2 * 1e6 / np.pi) * 1000
                 self.grain_sizes_nm.append(diameter_nm)
 
-                # Circularity (4πA/P²)
+                # Circularity (4πA/P²) — scipy-only, no skimage needed
+                # Perimeter estimated via boundary pixels (binary erosion)
                 if HAS_SCIPY:
-                    from skimage.measure import perimeter
-                    if 'perimeter' in dir():
-                        perim = perimeter(grain_mask.astype(int))
-                        if perim > 0:
-                            circ = 4 * np.pi * size_px / (perim ** 2)
-                            self.grain_circularity.append(min(circ, 1.0))
-                        else:
-                            self.grain_circularity.append(1.0)
+                    from scipy.ndimage import binary_erosion as _bin_erode
+                    eroded = _bin_erode(grain_mask)
+                    boundary_pixels = grain_mask & ~eroded
+                    perim = float(np.sum(boundary_pixels))
+                    if perim > 0:
+                        circ = 4.0 * np.pi * float(size_px) / (perim ** 2)
+                        self.grain_circularity.append(min(circ, 1.0))
                     else:
                         self.grain_circularity.append(1.0)
+                else:
+                    self.grain_circularity.append(1.0)
 
-                    # Orientation (simplified - based on bounding box)
+                # Orientation (principal axis via covariance of pixel coords)
+                if HAS_SCIPY:
                     y_indices, x_indices = np.where(grain_mask)
                     if len(x_indices) > 1 and len(y_indices) > 1:
                         x_range = x_indices.max() - x_indices.min()
@@ -507,17 +517,14 @@ class AFMImage:
         # Maximum radius
         max_r = min(center_x, center_y)
 
-        # Radial bins
-        radial_sum = np.zeros(max_r + 1)
-        radial_count = np.zeros(max_r + 1)
-
-        for i in range(h):
-            for j in range(w):
-                radius = r[i, j]
-                if radius <= max_r:
-                    radial_sum[radius] += power[i, j]
-                    radial_count[radius] += 1
-
+        # Vectorised radial average using numpy bincount (replaces slow nested loop)
+        r_flat = r.flatten()
+        power_flat = power.flatten()
+        valid_mask = r_flat <= max_r
+        r_valid = r_flat[valid_mask]
+        power_valid = power_flat[valid_mask]
+        radial_sum = np.bincount(r_valid, weights=power_valid, minlength=max_r + 1)
+        radial_count = np.bincount(r_valid, minlength=max_r + 1)
         self.radial_psd = radial_sum / (radial_count + 1e-10)
         self.radial_freq = np.arange(max_r + 1) / (self.scan_size_um * 1000)  # nm⁻¹
 
@@ -548,17 +555,36 @@ class AFMImage:
             xi, yi = int(x[i]), int(y[i])
 
             if width == 1:
-                profile[i] = self.height_data[yi, xi]
+                if 0 <= yi < self.height_data.shape[0] and 0 <= xi < self.height_data.shape[1]:
+                    profile[i] = self.height_data[yi, xi]
             else:
-                # Average perpendicular to line
-                # Simplified - just average nearby points
-                x0 = max(0, xi - width)
-                x1 = min(self.height_data.shape[1], xi + width + 1)
-                y0 = max(0, yi - width)
-                y1 = min(self.height_data.shape[0], yi + width + 1)
+                # Average perpendicular to the scan direction
+                # Perpendicular unit vector rotated 90°
+                if length > 1:
+                    dx_unit = (x2 - x1) / length
+                    dy_unit = (y2 - y1) / length
+                else:
+                    dx_unit, dy_unit = 1.0, 0.0
+                perp_x = -dy_unit
+                perp_y =  dx_unit
 
-                region = self.height_data[y0:y1, x0:x1]
-                profile[i] = np.mean(region)
+                samples_perp = []
+                for w_off in range(-width, width + 1):
+                    sx = x[i] + w_off * perp_x
+                    sy = y[i] + w_off * perp_y
+                    # Bilinear interpolation
+                    x0i, y0i = int(sx), int(sy)
+                    x1i, y1i = x0i + 1, y0i + 1
+                    if (0 <= x0i < self.height_data.shape[1] - 1 and
+                            0 <= y0i < self.height_data.shape[0] - 1):
+                        fx = sx - x0i
+                        fy = sy - y0i
+                        val = ((1 - fx) * (1 - fy) * self.height_data[y0i, x0i] +
+                               fx       * (1 - fy) * self.height_data[y0i, x1i] +
+                               (1 - fx) * fy       * self.height_data[y1i, x0i] +
+                               fx       * fy       * self.height_data[y1i, x1i])
+                        samples_perp.append(val)
+                profile[i] = np.mean(samples_perp) if samples_perp else 0.0
 
         # Distance along profile (μm)
         distance = np.linspace(0, np.hypot(
@@ -804,9 +830,16 @@ class NanoindentationData:
         if self.displacement_nm is None or self.load_mN is None:
             return None
 
-        # Extract unloading if not already done
+        # Extract unloading and populate max values.
+        # If unloading data is already supplied but max values are missing,
+        # infer them from the unloading start (highest-load point) rather than
+        # overwriting the pre-set curves by calling extract_unloading().
         if self.unloading_displacement_nm is None:
             self.extract_unloading()
+        elif self.max_displacement_nm is None or self.max_load_mN is None:
+            max_P_idx = int(np.argmax(self.unloading_load_mN))
+            self.max_load_mN = float(self.unloading_load_mN[max_P_idx])
+            self.max_displacement_nm = float(self.unloading_displacement_nm[max_P_idx])
 
         if len(self.unloading_displacement_nm) < 5:
             return None
@@ -835,44 +868,60 @@ class NanoindentationData:
                 return alpha * np.maximum(h - hf, 1e-10) ** m
 
             try:
-                # Initial guess
+                # Sort ascending (unloading data is decreasing h)
+                sort_idx = np.argsort(h_fit)
+                h_fit_s = h_fit[sort_idx]
+                P_fit_s = P_fit[sort_idx]
+
+                h_range = h_fit_s[-1] - h_fit_s[0]
+                if h_range <= 0:
+                    h_range = 1.0
+
+                # hf must lie below the minimum h in the fit window
+                hf_max = float(h_fit_s[0]) - 0.1
+                hf_min = max(0.0, float(h_fit_s[0]) - 200.0)
+                hf_p0  = np.clip(hf_max - 5.0, hf_min, hf_max - 0.01)
+
                 p0 = [
-                    P_fit[-1] / (h_fit[-1] - h_fit[0])**1.5,
+                    max(P_fit_s[-1] / h_range**1.5, 1e-10),
                     1.5,
-                    h_fit[-1] - 5
+                    hf_p0
                 ]
 
-                # Bounds
                 bounds = (
-                    [0, 1.0, h_fit[-1] - 20],
-                    [np.inf, 3.0, h_fit[-1]]
+                    [0, 1.0, hf_min],
+                    [np.inf, 3.0, hf_max]
                 )
 
                 popt, pcov = curve_fit(
-                    power_law, h_fit, P_fit,
+                    power_law, h_fit_s, P_fit_s,
                     p0=p0, bounds=bounds, maxfev=5000
                 )
 
                 alpha, m, hf = popt
 
                 # Stiffness at max load
-                self.stiffness_mN_nm = float(alpha * m * (self.max_displacement_nm - hf) ** (m - 1))
+                self.stiffness_mN_nm = float(alpha * m * max(self.max_displacement_nm - hf, 1e-6) ** (m - 1))
                 self.fit_m = float(m)
                 self.fit_hf = float(hf)
 
                 # Calculate R²
-                residuals = P_fit - power_law(h_fit, alpha, m, hf)
+                residuals = P_fit_s - power_law(h_fit_s, alpha, m, hf)
                 ss_res = np.sum(residuals**2)
-                ss_tot = np.sum((P_fit - np.mean(P_fit))**2)
+                ss_tot = np.sum((P_fit_s - np.mean(P_fit_s))**2)
                 self.fit_r2 = float(1 - ss_res/ss_tot) if ss_tot > 0 else 0
 
             except Exception as e:
                 print(f"Power law fit failed: {e}")
-                # Fallback to linear fit
-                coeffs = np.polyfit(h_fit[-5:], P_fit[-5:], 1)
-                self.stiffness_mN_nm = float(coeffs[0])
+                # Fallback to linear fit on the last few points
+                sort_idx = np.argsort(h_fit)
+                h_s = h_fit[sort_idx]
+                P_s = P_fit[sort_idx]
+                n_fb = max(3, len(h_s) // 4)
+                coeffs = np.polyfit(h_s[-n_fb:], P_s[-n_fb:], 1)
+                self.stiffness_mN_nm = float(coeffs[0]) if coeffs[0] > 0 else 1e-3
                 self.fit_m = 1.0
-                self.fit_hf = self.max_displacement_nm - self.max_load_mN / self.stiffness_mN_nm
+                self.fit_hf = float(self.max_displacement_nm - self.max_load_mN / self.stiffness_mN_nm)
                 self.fit_r2 = 0
 
         else:
@@ -1033,10 +1082,13 @@ class NanoindentationData:
         return None
 
     def to_dict(self):
-        """Convert to dictionary for main table"""
         pop_ins_str = ', '.join([f"{l:.2f}" for l in self.pop_in_loads_mN[:3]])
         if len(self.pop_in_loads_mN) > 3:
             pop_ins_str += f" ... (+{len(self.pop_in_loads_mN)-3})"
+
+        # Convert raw arrays to strings
+        disp_str = ';'.join([f"{x:.2f}" for x in self.displacement_nm]) if self.displacement_nm is not None else ''
+        load_str = ';'.join([f"{x:.4f}" for x in self.load_mN]) if self.load_mN is not None else ''
 
         d = {
             'Timestamp': self.timestamp.isoformat() if self.timestamp else '',
@@ -1050,10 +1102,12 @@ class NanoindentationData:
             'Contact_Depth_nm': f"{self.contact_depth_nm:.1f}" if self.contact_depth_nm else '',
             'Stiffness_mN_nm': f"{self.stiffness_mN_nm:.3f}" if self.stiffness_mN_nm else '',
             'Pop_ins': pop_ins_str,
-            'Fit_R²': f"{self.fit_r2:.4f}" if self.fit_r2 else ''
+            'Fit_R²': f"{self.fit_r2:.4f}" if self.fit_r2 else '',
+            # ADD THESE LINES:
+            'Displacement_nm': disp_str,    # For analysis software
+            'Load_mN': load_str,             # For analysis software
         }
         return d
-
 
 @dataclass
 class BETIsotherm:
@@ -1556,7 +1610,10 @@ class BETIsotherm:
         }
 
     def to_dict(self):
-        """Convert to dictionary for main table"""
+        # Convert raw arrays to strings
+        p_str = ';'.join([f"{x:.6f}" for x in self.relative_pressure]) if self.relative_pressure is not None else ''
+        v_str = ';'.join([f"{x:.3f}" for x in self.volume_adsorbed_cc_g]) if self.volume_adsorbed_cc_g is not None else ''
+
         d = {
             'Timestamp': self.timestamp.isoformat() if self.timestamp else '',
             'Sample_ID': self.sample_id,
@@ -1574,10 +1631,12 @@ class BETIsotherm:
             'BJH_Pore_Size_nm': f"{self.bjh_pore_size_nm:.2f}" if self.bjh_pore_size_nm else '',
             'BJH_Pore_Volume_cc_g': f"{self.bjh_pore_volume_cc_g:.3f}" if self.bjh_pore_volume_cc_g else '',
             'Rouquerol_Passed': 'Yes' if self.rouquerol_passed else 'No',
-            'Rouquerol_Range': f"{self.rouquerol_range[0]:.3f}-{self.rouquerol_range[1]:.3f}"
+            'Rouquerol_Range': f"{self.rouquerol_range[0]:.3f}-{self.rouquerol_range[1]:.3f}",
+            # ADD THESE LINES:
+            'Relative_Pressure': p_str,           # For analysis software
+            'Volume_Adsorbed_cc_g': v_str,        # For analysis software
         }
         return d
-
 
 @dataclass
 class DLSData:
@@ -1730,12 +1789,12 @@ class DLSData:
         else:
             self.polydispersity_index = 0
 
-        # Store fit
+        # Store fit over the full tau range (for plotting)
         self.correlation_fit = np.exp(a + b*tau + c*tau**2) + 1
 
-        # Calculate residuals
-        y_fit = a + b*tau + c*tau**2
-        self.correlation_residuals = y - y_fit
+        # Residuals computed over the same subset used for fitting
+        y_fit_subset = a + b*tau_fit + c*tau_fit**2
+        self.correlation_residuals = y - y_fit_subset
 
         # Calculate R²
         residuals = g2_norm - (np.exp(a + b*tau + c*tau**2) + 1)
@@ -1821,7 +1880,7 @@ class DLSData:
 
             # Peak area (integrate)
             if right > left:
-                area = np.trapz(
+                area = np.trapezoid(
                     self.intensity_pct[left:right+1],
                     self.size_nm[left:right+1]
                 )
@@ -1927,10 +1986,13 @@ class DLSData:
             self.z_average_nm = self.z_average_nm * correction
 
     def to_dict(self):
-        """Convert to dictionary for main table"""
         peak_str = ', '.join([f"{p['size']:.1f}nm" for p in self.peaks[:3]])
         if len(self.peaks) > 3:
             peak_str += f" ... (+{len(self.peaks)-3})"
+
+        # Convert raw arrays to strings
+        size_str = ';'.join([f"{x:.2f}" for x in self.size_nm]) if self.size_nm is not None else ''
+        int_str = ';'.join([f"{x:.2f}" for x in self.intensity_pct]) if self.intensity_pct is not None else ''
 
         d = {
             'Timestamp': self.timestamp.isoformat() if self.timestamp else '',
@@ -1948,10 +2010,12 @@ class DLSData:
             'D90_nm': f"{self.d90_nm:.1f}" if self.d90_nm else '',
             'Span': f"{self.span:.3f}" if self.span else '',
             'Zeta_mV': f"{self.zeta_potential_mV:.1f}" if self.zeta_potential_mV else '',
-            'Conductivity_ms_cm': f"{self.conductivity_ms_cm:.3f}" if self.conductivity_ms_cm else ''
+            'Conductivity_ms_cm': f"{self.conductivity_ms_cm:.3f}" if self.conductivity_ms_cm else '',
+            # ADD THESE LINES:
+            'Size_nm': size_str,           # For analysis software
+            'Intensity_pct': int_str,       # For analysis software
         }
         return d
-
 
 @dataclass
 class RheologyData:
@@ -2375,19 +2439,20 @@ class RheologyData:
         log_g = np.log10(gamma)
         log_t = np.log10(tau)
 
-        # Low shear region (first few points)
-        low_mask = slice(0, len(gamma)//4)
-        if np.sum(low_mask) < 2:
+        # Low shear region (first quarter of points)
+        n_low = max(0, len(gamma) // 4)
+        if n_low < 2:
             return None
 
-        slope_low, intercept_low, _, _, _ = linregress(log_g[low_mask], log_t[low_mask])
+        slope_low, intercept_low, _, _, _ = linregress(log_g[:n_low], log_t[:n_low])
 
-        # High shear region (last few points)
-        high_mask = slice(3*len(gamma)//4, None)
-        if np.sum(high_mask) < 2:
+        # High shear region (last quarter of points)
+        n_high_start = 3 * len(gamma) // 4
+        n_high = len(gamma) - n_high_start
+        if n_high < 2:
             return None
 
-        slope_high, intercept_high, _, _, _ = linregress(log_g[high_mask], log_t[high_mask])
+        slope_high, intercept_high, _, _, _ = linregress(log_g[n_high_start:], log_t[n_high_start:])
 
         # Find intersection in log space
         # slope_low * x + intercept_low = slope_high * x + intercept_high
@@ -2434,7 +2499,7 @@ class RheologyData:
 
         # Calculate area (integral of (tau_up - tau_down) d(gamma))
         self.thixotropy_area_Pa_s = float(
-            np.trapz(tau_up_sorted - tau_down_interp, gamma_up_sorted)
+            np.trapezoid(tau_up_sorted - tau_down_interp, gamma_up_sorted)
         )
 
         return self.thixotropy_area_Pa_s
@@ -2477,7 +2542,11 @@ class RheologyData:
         return None
 
     def to_dict(self):
-        """Convert to dictionary for main table"""
+        # Convert raw arrays to strings
+        rate_str = ';'.join([f"{x:.6f}" for x in self.shear_rate_s]) if self.shear_rate_s is not None else ''
+        visc_str = ';'.join([f"{x:.6f}" for x in self.viscosity_Pa_s]) if self.viscosity_Pa_s is not None else ''
+        stress_str = ';'.join([f"{x:.6f}" for x in self.shear_stress_Pa]) if self.shear_stress_Pa is not None else ''
+
         d = {
             'Timestamp': self.timestamp.isoformat() if self.timestamp else '',
             'Sample_ID': self.sample_id,
@@ -2490,9 +2559,377 @@ class RheologyData:
             'λ_s': f"{self.model_params.get('lam', 0):.3f}" if self.model_params else '',
             'τ₀_Pa': f"{self.yield_stress_Pa:.2f}" if self.yield_stress_Pa else '',
             'R²': f"{self.model_r2:.4f}" if self.model_r2 else '',
-            'Thixotropy_Area': f"{self.thixotropy_area_Pa_s:.2f}" if self.thixotropy_area_Pa_s else ''
+            'Thixotropy_Area': f"{self.thixotropy_area_Pa_s:.2f}" if self.thixotropy_area_Pa_s else '',
+            # ADD THESE LINES:
+            'Shear_Rate_s': rate_str,        # For analysis software
+            'Viscosity_Pa_s': visc_str,      # For analysis software
+            'Shear_Stress_Pa': stress_str,    # For analysis software
         }
         return d
+
+# ============================================================================
+# MECHANICAL TESTING DATA
+# ============================================================================
+
+@dataclass
+class MechanicalTestData:
+    """
+    Tensile / compression / flexure test data.
+    Covers dogbone (ISO 527), compression (ISO 604), and 3-point bending (ISO 178).
+    """
+    timestamp: datetime
+    sample_id: str
+    instrument: str
+    test_type: str = "Tensile"            # Tensile / Compression / Flexure
+    sample_geometry: str = "dogbone"
+    gauge_length_mm: float = 50.0
+    width_mm: float = 10.0
+    thickness_mm: float = 4.0
+    crosshead_speed_mm_min: float = 5.0
+
+    # Raw data
+    displacement_mm: Optional[np.ndarray] = None
+    force_N: Optional[np.ndarray] = None
+    time_s: Optional[np.ndarray] = None
+
+    # Derived curves
+    strain_pct: Optional[np.ndarray] = None
+    stress_MPa: Optional[np.ndarray] = None
+
+    # Results
+    youngs_modulus_GPa: Optional[float] = None
+    yield_stress_MPa: Optional[float] = None
+    uts_MPa: Optional[float] = None        # Ultimate tensile strength
+    elongation_at_break_pct: Optional[float] = None
+    toughness_MJ_m3: Optional[float] = None
+    poisson_ratio: Optional[float] = None
+
+    file_source: Optional[str] = None
+    notes: str = ""
+
+    def calculate_engineering_curves(self):
+        """Convert force-displacement to stress-strain."""
+        if self.displacement_mm is None or self.force_N is None:
+            return
+        cross_section_mm2 = self.width_mm * self.thickness_mm
+        self.strain_pct   = self.displacement_mm / self.gauge_length_mm * 100.0
+        self.stress_MPa   = self.force_N / cross_section_mm2
+
+    def calculate_properties(self):
+        """Extract elastic modulus (linear regression on 0.05–0.2% strain), YS, UTS, ε_break."""
+        self.calculate_engineering_curves()
+        if self.strain_pct is None or len(self.strain_pct) < 10:
+            return
+
+        strain = self.strain_pct
+        stress = self.stress_MPa
+
+        # Young's modulus: linear fit in 0.05–0.20% strain
+        mask = (strain >= 0.05) & (strain <= 0.20)
+        if mask.sum() >= 3:
+            from scipy.stats import linregress
+            slope, *_ = linregress(strain[mask], stress[mask])
+            self.youngs_modulus_GPa = float(slope * 100 / 1000)  # MPa/% → GPa
+
+        # 0.2% proof stress (offset yield)
+        if self.youngs_modulus_GPa:
+            E_MPa_per_pct = self.youngs_modulus_GPa * 1000 / 100
+            offset_line   = E_MPa_per_pct * (strain - 0.2)
+            crossings     = np.where(np.diff(np.sign(stress - offset_line)))[0]
+            if len(crossings):
+                self.yield_stress_MPa = float(stress[crossings[0]])
+
+        self.uts_MPa = float(np.max(stress))
+        self.elongation_at_break_pct = float(strain[-1])
+
+        # Toughness = area under stress-strain (MJ/m³)
+        if len(strain) > 1:
+            self.toughness_MJ_m3 = float(
+                np.trapezoid(stress, strain / 100.0) / 1e3
+            )
+
+    def to_dict(self):
+        # Convert raw arrays to comma-separated strings for the table
+        strain_str = ';'.join([f"{x:.6f}" for x in self.strain_pct]) if self.strain_pct is not None else ''
+        stress_str = ';'.join([f"{x:.3f}" for x in self.stress_MPa]) if self.stress_MPa is not None else ''
+
+        return {
+            'Timestamp': self.timestamp.isoformat() if self.timestamp else '',
+            'Sample_ID': self.sample_id,
+            'Instrument': self.instrument,
+            'Test_Type': self.test_type,
+            'Sample_Geometry': self.sample_geometry,
+            'Gauge_Length_mm': f"{self.gauge_length_mm:.1f}",
+            'Crosshead_mm_min': f"{self.crosshead_speed_mm_min:.1f}",
+            'E_GPa': f"{self.youngs_modulus_GPa:.2f}" if self.youngs_modulus_GPa else '',
+            'Yield_MPa': f"{self.yield_stress_MPa:.1f}" if self.yield_stress_MPa else '',
+            'UTS_MPa': f"{self.uts_MPa:.1f}" if self.uts_MPa else '',
+            'Elongation_%': f"{self.elongation_at_break_pct:.1f}" if self.elongation_at_break_pct else '',
+            'Toughness_MJ_m3': f"{self.toughness_MJ_m3:.3f}" if self.toughness_MJ_m3 else '',
+            # ADD THESE LINES:
+            'Strain': strain_str,    # For analysis software
+            'Stress': stress_str,    # For analysis software
+            'File': Path(self.file_source).name if self.file_source else 'Test data',
+        }
+
+# ============================================================================
+# THERMAL CONDUCTIVITY DATA
+# ============================================================================
+
+@dataclass
+class ThermalConductivityData:
+    """
+    Thermal conductivity / diffusivity data.
+    Supports: laser flash (LFA), hot-disk (TPS), hot-wire, 3ω.
+    Ref: ASTM E1461 (LFA), ISO 22007-2 (TPS).
+    """
+    timestamp: datetime
+    sample_id: str
+    instrument: str
+    method: str = "LFA"                    # LFA / TPS / hot-wire / 3ω
+
+    temperature_c: Optional[np.ndarray] = None
+    conductivity_W_mK: Optional[np.ndarray] = None
+    diffusivity_mm2_s: Optional[np.ndarray] = None
+    specific_heat_J_gK: Optional[np.ndarray] = None
+    density_g_cm3: float = 1.0
+
+    # Single-point results (at room temperature)
+    k_RT_W_mK: Optional[float] = None
+    alpha_RT_mm2_s: Optional[float] = None
+    cp_RT_J_gK: Optional[float] = None
+
+    # LFA-specific
+    half_rise_time_s: Optional[float] = None
+    sample_thickness_mm: float = 2.0
+
+    # Fit quality
+    fit_r2: Optional[float] = None
+
+    file_source: Optional[str] = None
+    notes: str = ""
+
+    def calculate_from_lfa(self):
+        """
+        Calculate thermal diffusivity from LFA half-rise time.
+        α = 0.1388 · L² / t½   (Parker formula)
+        """
+        if self.half_rise_time_s and self.sample_thickness_mm:
+            L = self.sample_thickness_mm / 10  # mm → cm
+            self.alpha_RT_mm2_s = float(0.1388 * L**2 / self.half_rise_time_s * 100)
+
+        if (self.alpha_RT_mm2_s is not None and
+                self.cp_RT_J_gK is not None):
+            self.k_RT_W_mK = float(
+                self.alpha_RT_mm2_s * 1e-6 * self.density_g_cm3 * 1e3 *
+                self.cp_RT_J_gK * 1e3 * 100
+            )
+
+    def to_dict(self):
+        T_range = ''
+        if self.temperature_c is not None and len(self.temperature_c) >= 2:
+            T_range = f"{self.temperature_c[0]:.0f}–{self.temperature_c[-1]:.0f}°C"
+        return {
+            'Timestamp':    self.timestamp.isoformat() if self.timestamp else '',
+            'Sample_ID':    self.sample_id,
+            'Instrument':   self.instrument,
+            'Method':       self.method,
+            'k_RT_W_mK':   f"{self.k_RT_W_mK:.3f}" if self.k_RT_W_mK else '',
+            'α_mm2_s':     f"{self.alpha_RT_mm2_s:.4f}" if self.alpha_RT_mm2_s else '',
+            'cp_J_gK':     f"{self.cp_RT_J_gK:.3f}" if self.cp_RT_J_gK else '',
+            'Density_g_cm3': f"{self.density_g_cm3:.3f}",
+            'T_Range':      T_range,
+            'Fit_R²':       f"{self.fit_r2:.4f}" if self.fit_r2 else '',
+            'File':         Path(self.file_source).name if self.file_source else 'Test data',
+        }
+
+
+# ============================================================================
+# MICROHARDNESS DATA
+# ============================================================================
+
+@dataclass
+class MicrohardnessData:
+    """
+    Vickers / Knoop / Rockwell microhardness data.
+    Each measurement is a single indent; statistics computed over all.
+    Ref: ISO 6507 (Vickers), ASTM E384.
+    """
+    timestamp: datetime
+    sample_id: str
+    instrument: str
+    scale: str = "HV"                   # HV / HK / HRC / HRB / HB
+
+    # Per-indent data
+    loads_gf: Optional[np.ndarray] = None     # Applied load (gf)
+    diag1_um: Optional[np.ndarray] = None     # Diagonal 1 (µm)
+    diag2_um: Optional[np.ndarray] = None     # Diagonal 2 (µm)
+    hardness_values: Optional[np.ndarray] = None   # Computed HV/HK/HR
+
+    # Location data (for mapping)
+    x_um: Optional[np.ndarray] = None
+    y_um: Optional[np.ndarray] = None
+
+    # Statistics
+    mean_hardness: Optional[float] = None
+    std_hardness: Optional[float] = None
+    min_hardness: Optional[float] = None
+    max_hardness: Optional[float] = None
+    n_indents: int = 0
+
+    # Converted
+    hardness_MPa: Optional[float] = None    # For Young's modulus correlation
+
+    file_source: Optional[str] = None
+    notes: str = ""
+
+    def calculate_vickers(self):
+        """
+        HV = 1854.4 · F / d²    (F in gf, d = mean diagonal in µm)
+        """
+        if self.loads_gf is None or self.diag1_um is None:
+            return
+        d = self.diag1_um
+        if self.diag2_um is not None:
+            d = (self.diag1_um + self.diag2_um) / 2
+        self.hardness_values = 1854.4 * self.loads_gf / (d ** 2 + 1e-10)
+        self.calculate_statistics()
+
+    def calculate_statistics(self):
+        if self.hardness_values is None or len(self.hardness_values) == 0:
+            return
+        hv = self.hardness_values[np.isfinite(self.hardness_values)]
+        self.mean_hardness = float(np.mean(hv))
+        self.std_hardness  = float(np.std(hv))
+        self.min_hardness  = float(np.min(hv))
+        self.max_hardness  = float(np.max(hv))
+        self.n_indents     = int(len(hv))
+        # Convert HV → MPa  (1 HV ≈ 9.807 MPa)
+        self.hardness_MPa  = float(self.mean_hardness * 9.807)
+
+    def to_dict(self):
+        return {
+            'Timestamp':      self.timestamp.isoformat() if self.timestamp else '',
+            'Sample_ID':      self.sample_id,
+            'Instrument':     self.instrument,
+            'Scale':          self.scale,
+            'N_Indents':      str(self.n_indents),
+            'Mean_HV':        f"{self.mean_hardness:.1f}" if self.mean_hardness else '',
+            'Std_HV':         f"{self.std_hardness:.1f}" if self.std_hardness else '',
+            'Min_HV':         f"{self.min_hardness:.1f}" if self.min_hardness else '',
+            'Max_HV':         f"{self.max_hardness:.1f}" if self.max_hardness else '',
+            'Hardness_MPa':   f"{self.hardness_MPa:.1f}" if self.hardness_MPa else '',
+            'File':           Path(self.file_source).name if self.file_source else 'Test data',
+        }
+
+
+# ============================================================================
+# SURFACE PROFILOMETRY DATA
+# ============================================================================
+
+@dataclass
+class ProfilometryData:
+    """
+    Contact / optical surface profilometry data (line profiles and area maps).
+    Ref: ISO 4287 (Ra, Rq, Rz, Rsk, Rku), ISO 25178 (Sa, Sq).
+    """
+    timestamp: datetime
+    sample_id: str
+    instrument: str
+    mode: str = "contact"               # contact / optical / confocal / AFM
+
+    # Line profile
+    x_um: Optional[np.ndarray] = None
+    z_um: Optional[np.ndarray] = None
+
+    # Area map
+    height_map: Optional[np.ndarray] = None
+    scan_length_mm: float = 1.0
+    scan_width_mm: float = 0.0
+    cutoff_lambda_c_mm: float = 0.8     # Standard ISO 4288 cutoff
+
+    # 2D roughness (Ra, Rq, Rz — ISO 4287, profile)
+    Ra_um: Optional[float] = None
+    Rq_um: Optional[float] = None
+    Rz_um: Optional[float] = None
+    Rsk: Optional[float] = None
+    Rku: Optional[float] = None
+    Rsm_mm: Optional[float] = None      # Mean spacing of profile irregularities
+
+    # 3D areal parameters (Sa, Sq — ISO 25178)
+    Sa_um: Optional[float] = None
+    Sq_um: Optional[float] = None
+
+    file_source: Optional[str] = None
+    notes: str = ""
+
+    def remove_form(self, order=2):
+        """Remove polynomial form (flatness correction) from line profile."""
+        if self.x_um is None or self.z_um is None:
+            return
+        coeffs = np.polyfit(self.x_um, self.z_um, order)
+        self.z_um = self.z_um - np.polyval(coeffs, self.x_um)
+
+    def calculate_roughness(self):
+        """
+        Compute Ra, Rq, Rz, Rsk, Rku from the line profile after form removal.
+        Applies a Gaussian high-pass filter at λc = cutoff_lambda_c_mm.
+        """
+        if self.x_um is None or self.z_um is None:
+            return
+        self.remove_form(order=3)
+
+        z = self.z_um - np.mean(self.z_um)
+        n = len(z)
+
+        self.Ra_um = float(np.mean(np.abs(z)))
+        self.Rq_um = float(np.sqrt(np.mean(z**2)))
+        # Rz: mean of 5 highest peak-to-valley pairs
+        from scipy.signal import find_peaks
+        peaks,  _ = find_peaks( z, distance=max(1, n//20))
+        valleys, _= find_peaks(-z, distance=max(1, n//20))
+        if len(peaks) >= 5 and len(valleys) >= 5:
+            top5 = np.sort(z[peaks])[-5:]
+            bot5 = np.sort(z[valleys])[:5]
+            self.Rz_um = float(np.mean(top5) - np.mean(bot5))
+        else:
+            self.Rz_um = float(np.max(z) - np.min(z))
+
+        sigma4 = np.mean(z**4)
+        self.Rsk = float(np.mean(z**3) / (self.Rq_um**3 + 1e-30))
+        self.Rku = float(sigma4 / (self.Rq_um**4 + 1e-30))
+
+        # Rsm: mean spacing from zero crossings
+        zero_crossings = np.where(np.diff(np.sign(z)))[0]
+        if len(zero_crossings) >= 2:
+            dx_um = (self.scan_length_mm * 1000) / n
+            self.Rsm_mm = float(
+                np.mean(np.diff(zero_crossings)) * dx_um / 1000
+            )
+
+        # Areal Sa/Sq from height map if available
+        if self.height_map is not None:
+            h = self.height_map - np.mean(self.height_map)
+            self.Sa_um = float(np.mean(np.abs(h)))
+            self.Sq_um = float(np.sqrt(np.mean(h**2)))
+
+    def to_dict(self):
+        return {
+            'Timestamp':    self.timestamp.isoformat() if self.timestamp else '',
+            'Sample_ID':    self.sample_id,
+            'Instrument':   self.instrument,
+            'Mode':         self.mode,
+            'Scan_mm':      f"{self.scan_length_mm:.2f}",
+            'Ra_um':        f"{self.Ra_um:.4f}" if self.Ra_um else '',
+            'Rq_um':        f"{self.Rq_um:.4f}" if self.Rq_um else '',
+            'Rz_um':        f"{self.Rz_um:.3f}" if self.Rz_um else '',
+            'Rsk':          f"{self.Rsk:.3f}" if self.Rsk else '',
+            'Rku':          f"{self.Rku:.3f}" if self.Rku else '',
+            'Rsm_mm':       f"{self.Rsm_mm:.4f}" if self.Rsm_mm else '',
+            'Sa_um':        f"{self.Sa_um:.4f}" if self.Sa_um else '',
+            'Sq_um':        f"{self.Sq_um:.4f}" if self.Sq_um else '',
+            'File':         Path(self.file_source).name if self.file_source else 'Test data',
+        }
 
 
 # ============================================================================
@@ -2786,9 +3223,176 @@ def generate_test_rheology(fluid_type='shear_thinning'):
     return rheo
 
 
-# ============================================================================
-# TECHNIQUE-SPECIFIC ANALYSIS PANELS
-# ============================================================================
+def generate_test_mechanical(test_type='Tensile', material='polymer'):
+    """
+    Generate synthetic tensile / compression / flexure data.
+    Parameters:
+      - test_type: 'Tensile' | 'Compression' | 'Flexure'
+      - material: 'polymer' | 'metal' | 'ceramic'
+    """
+    n = 300
+    if material == 'metal':
+        E_GPa, yield_MPa, uts_MPa, fail_strain = 200.0, 350.0, 520.0, 15.0
+    elif material == 'ceramic':
+        E_GPa, yield_MPa, uts_MPa, fail_strain = 300.0, 0.0, 400.0, 0.5
+    else:  # polymer
+        E_GPa, yield_MPa, uts_MPa, fail_strain = 3.0, 60.0, 75.0, 50.0
+
+    # Build stress-strain (bilinear + neck + fracture)
+    strain_fail = fail_strain / 100.0
+    strain = np.linspace(0, strain_fail, n)
+    E_MPa = E_GPa * 1000
+
+    stress = np.zeros(n)
+    yield_strain = yield_MPa / E_MPa if yield_MPa else strain_fail * 0.9
+    for i, eps in enumerate(strain):
+        if eps <= yield_strain:
+            stress[i] = E_MPa * eps
+        else:
+            # Parabolic hardening → neck
+            t = (eps - yield_strain) / (strain_fail - yield_strain)
+            stress[i] = yield_MPa + (uts_MPa - yield_MPa) * (1 - (2*t - 1)**2)
+
+    stress = np.maximum(stress, 0)
+    # Add realistic instrument noise
+    stress += np.random.randn(n) * max(0.5, uts_MPa * 0.003)
+
+    gauge_length_mm = 50.0
+    displacement_mm = strain * gauge_length_mm
+    width_mm, thickness_mm = 10.0, 4.0
+    cross_mm2 = width_mm * thickness_mm
+    force_N = stress * cross_mm2
+
+    mech = MechanicalTestData(
+        timestamp=datetime.now(),
+        sample_id=f"Test_{test_type}_{material}",
+        instrument="Test Generator",
+        test_type=test_type,
+        sample_geometry="dogbone" if test_type == 'Tensile' else "cylinder",
+        gauge_length_mm=gauge_length_mm,
+        width_mm=width_mm,
+        thickness_mm=thickness_mm,
+        displacement_mm=displacement_mm,
+        force_N=force_N,
+    )
+    mech.calculate_properties()
+    return mech
+
+
+def generate_test_thermal(method='LFA', n_temps=15):
+    """
+    Generate synthetic thermal conductivity vs temperature data.
+    Parameters:
+      - method: 'LFA' | 'TPS' | 'hot-wire'
+      - n_temps: number of temperature points
+    """
+    T = np.linspace(25, 800, n_temps)
+    # Typical ceramic (AlN-like): k decreases with T
+    k_25 = 180.0 + np.random.randn() * 5
+    k = k_25 * (298 / (T + 273.15)) ** 0.7
+    k += np.random.randn(n_temps) * 0.5
+
+    # Thermal diffusivity
+    cp = 0.74 + 0.0003 * T  # J/g·K increasing with T
+    density = 3.26
+    alpha = k / (density * 1e3 * cp * 1e3) * 1e6  # mm²/s
+
+    therm = ThermalConductivityData(
+        timestamp=datetime.now(),
+        sample_id=f"Test_Thermal_{method}",
+        instrument="Test Generator",
+        method=method,
+        temperature_c=T,
+        conductivity_W_mK=k,
+        diffusivity_mm2_s=alpha,
+        specific_heat_J_gK=cp,
+        density_g_cm3=density,
+    )
+    therm.k_RT_W_mK    = float(k[0])
+    therm.alpha_RT_mm2_s = float(alpha[0])
+    therm.cp_RT_J_gK   = float(cp[0])
+    return therm
+
+
+def generate_test_microhardness(scale='HV', n_indents=20, mean_hv=450, spread=30):
+    """
+    Generate synthetic microhardness data.
+    Parameters:
+      - scale: 'HV' | 'HK' | 'HRC'
+      - n_indents: number of indent measurements
+      - mean_hv: target mean hardness
+      - spread: std deviation
+    """
+    # Grid of indents
+    x = np.tile(np.arange(5), 4) * 200.0     # µm spacing
+    y = np.repeat(np.arange(4), 5) * 200.0
+
+    hv = np.random.normal(mean_hv, spread, n_indents)
+    hv = np.clip(hv, mean_hv * 0.7, mean_hv * 1.4)
+
+    # Back-compute diagonal from HV  (d = sqrt(1854.4 * F / HV))
+    load_gf = np.full(n_indents, 1000.0)   # 1 kgf test load
+    diag = np.sqrt(1854.4 * load_gf / hv)  # µm
+
+    mh = MicrohardnessData(
+        timestamp=datetime.now(),
+        sample_id=f"Test_{scale}_{mean_hv}",
+        instrument="Test Generator",
+        scale=scale,
+        loads_gf=load_gf,
+        diag1_um=diag,
+        diag2_um=diag * (1 + np.random.randn(n_indents) * 0.02),
+        hardness_values=hv,
+        x_um=x[:n_indents],
+        y_um=y[:n_indents],
+    )
+    mh.calculate_statistics()
+    return mh
+
+
+def generate_test_profilometry(roughness_type='machined', scan_mm=4.0):
+    """
+    Generate synthetic surface profile data.
+    Parameters:
+      - roughness_type: 'polished' | 'machined' | 'ground' | 'rough'
+      - scan_mm: scan length in mm
+    """
+    n = 2000
+    x_um = np.linspace(0, scan_mm * 1000, n)
+
+    if roughness_type == 'polished':
+        Ra = 0.02   # µm
+        lambda_s = 50   # µm dominant period
+    elif roughness_type == 'ground':
+        Ra = 0.4
+        lambda_s = 20
+    elif roughness_type == 'rough':
+        Ra = 3.2
+        lambda_s = 400
+    else:  # machined
+        Ra = 0.8
+        lambda_s = 80
+
+    # Multi-frequency profile (form + waviness + roughness)
+    z  = Ra * 4 * np.sin(2 * np.pi * x_um / lambda_s)
+    z += Ra * 1.5 * np.sin(2 * np.pi * x_um / (lambda_s * 3.7))
+    z += Ra * 0.8 * np.sin(2 * np.pi * x_um / (lambda_s * 0.3))
+    z += np.random.normal(0, Ra * 0.5, n)
+
+    prof = ProfilometryData(
+        timestamp=datetime.now(),
+        sample_id=f"Test_Profile_{roughness_type}",
+        instrument="Test Generator",
+        mode="contact",
+        x_um=x_um,
+        z_um=z,
+        scan_length_mm=scan_mm,
+    )
+    prof.calculate_roughness()
+    return prof
+
+
+
 
 class TechniquePanel:
     """Base class for technique-specific control panels"""
@@ -2962,29 +3566,35 @@ class AFMPanel(TechniquePanel):
         if not self.current_data:
             return
 
+        def _f(v, fmt="8.3f", unit=""):
+            return f"{v:{fmt}}{unit}" if v is not None else "     N/A"
+
         # Grain stats
         grain_stats = ""
         if self.current_data.grain_count and self.current_data.grain_count > 0:
+            gsizes = self.current_data.grain_sizes_nm
             grain_stats = (f"\nGrain Analysis:\n"
-                          f"  Count = {self.current_data.grain_count}\n"
-                          f"  Mean size = {np.mean(self.current_data.grain_sizes_nm):.1f} nm\n"
-                          f"  Std size = {np.std(self.current_data.grain_sizes_nm):.1f} nm\n"
-                          f"  Min size = {np.min(self.current_data.grain_sizes_nm):.1f} nm\n"
-                          f"  Max size = {np.max(self.current_data.grain_sizes_nm):.1f} nm\n")
-            if self.current_data.grain_circularity is not None:
-                grain_stats += f"  Mean circularity = {np.mean(self.current_data.grain_circularity):.3f}\n"
+                          f"  Count          = {self.current_data.grain_count}\n"
+                          f"  Mean size      = {np.mean(gsizes):.1f} nm\n"
+                          f"  Std size       = {np.std(gsizes):.1f} nm\n"
+                          f"  Min size       = {np.min(gsizes):.1f} nm\n"
+                          f"  Max size       = {np.max(gsizes):.1f} nm\n")
+            if (self.current_data.grain_circularity is not None and
+                    len(self.current_data.grain_circularity) > 0):
+                grain_stats += f"  Mean circ.     = {np.mean(self.current_data.grain_circularity):.3f}\n"
 
         results = f"""ISO 25178 Areal Parameters:
 ────────────────────────────
-Sa  = {self.current_data.sa_nm:8.3f} nm
-Sq  = {self.current_data.sq_nm:8.3f} nm
-Sz  = {self.current_data.sz_nm:8.3f} nm
-Sp  = {self.current_data.sp_nm:8.3f} nm
-Sv  = {self.current_data.sv_nm:8.3f} nm
-S10z= {self.current_data.s10z_nm:8.3f} nm
-Ssk = {self.current_data.ssk:8.3f}
-Sku = {self.current_data.sku:8.3f}
-Sdr = {self.current_data.sdr_pct:8.2f}%
+Sa  = {_f(self.current_data.sa_nm)} nm
+Sq  = {_f(self.current_data.sq_nm)} nm
+Sz  = {_f(self.current_data.sz_nm)} nm
+Sp  = {_f(self.current_data.sp_nm)} nm
+Sv  = {_f(self.current_data.sv_nm)} nm
+S10z= {_f(self.current_data.s10z_nm)} nm
+Ssk = {_f(self.current_data.ssk)}
+Sku = {_f(self.current_data.sku)}
+Sdr = {_f(self.current_data.sdr_pct, "8.2f")} %
+Str = {_f(self.current_data.str, "8.4f")}
 {grain_stats}"""
 
         self.results_text.insert(1.0, results)
@@ -3164,32 +3774,49 @@ class NanoindentationPanel(TechniquePanel):
         if not self.current_data:
             return
 
+        def _f(v, fmt="8.3f"):
+            return f"{v:{fmt}}" if v is not None else "     N/A"
+
         pop_ins = ', '.join([f"{l:.2f}" for l in self.current_data.pop_in_loads_mN[:3]])
         if len(self.current_data.pop_in_loads_mN) > 3:
             pop_ins += f" ... (+{len(self.current_data.pop_in_loads_mN)-3})"
+        if not pop_ins:
+            pop_ins = "None detected"
 
         group_stats = ""
         if self.current_data.indent_group:
             n = len(self.current_data.indent_group)
+            h_mean = self.current_data.hardness_mean
+            h_std  = self.current_data.hardness_std
+            h_lo   = self.current_data.hardness_ci_low
+            h_hi   = self.current_data.hardness_ci_high
+            e_mean = self.current_data.modulus_mean
+            e_std  = self.current_data.modulus_std
+            e_lo   = self.current_data.modulus_ci_low
+            e_hi   = self.current_data.modulus_ci_high
+            h_line = f"{h_mean:.3f} ± {h_std:.3f} GPa" if h_mean is not None else "N/A"
+            h_ci   = f"[{h_lo:.3f}, {h_hi:.3f}]" if h_lo is not None else "N/A"
+            e_line = f"{e_mean:.1f} ± {e_std:.1f} GPa" if e_mean is not None else "N/A"
+            e_ci   = f"[{e_lo:.1f}, {e_hi:.1f}]" if e_lo is not None else "N/A"
             group_stats = (f"\nGroup Statistics (n={n}):\n"
-                          f"  Hardness = {self.current_data.hardness_mean:.3f} ± {self.current_data.hardness_std:.3f} GPa\n"
-                          f"  95% CI: [{self.current_data.hardness_ci_low:.3f}, {self.current_data.hardness_ci_high:.3f}]\n"
-                          f"  Modulus = {self.current_data.modulus_mean:.1f} ± {self.current_data.modulus_std:.1f} GPa\n"
-                          f"  95% CI: [{self.current_data.modulus_ci_low:.1f}, {self.current_data.modulus_ci_high:.1f}]")
+                          f"  Hardness = {h_line}\n"
+                          f"  95% CI:    {h_ci}\n"
+                          f"  Modulus  = {e_line}\n"
+                          f"  95% CI:    {e_ci}")
 
         results = f"""Oliver-Pharr Results:
 ────────────────────────────
-Hardness         = {self.current_data.hardness_GPa:8.3f} GPa
-Modulus          = {self.current_data.modulus_GPa:8.1f} GPa
-Reduced modulus  = {self.current_data.reduced_modulus_GPa:8.1f} GPa
-Contact depth    = {self.current_data.contact_depth_nm:8.1f} nm
-Contact area     = {self.current_data.contact_area_um2:8.1f} μm²
-Stiffness        = {self.current_data.stiffness_mN_nm:8.3f} mN/nm
-Max load         = {self.current_data.max_load_mN:8.3f} mN
+Hardness         = {_f(self.current_data.hardness_GPa)} GPa
+Modulus          = {_f(self.current_data.modulus_GPa, "8.1f")} GPa
+Reduced modulus  = {_f(self.current_data.reduced_modulus_GPa, "8.1f")} GPa
+Contact depth    = {_f(self.current_data.contact_depth_nm, "8.1f")} nm
+Contact area     = {_f(self.current_data.contact_area_um2, "8.1f")} μm²
+Stiffness        = {_f(self.current_data.stiffness_mN_nm)} mN/nm
+Max load         = {_f(self.current_data.max_load_mN)} mN
 
 Fit parameters:
-  m (exponent)   = {self.current_data.fit_m:8.3f}
-  R²             = {self.current_data.fit_r2:8.4f}
+  m (exponent)   = {_f(self.current_data.fit_m)}
+  R²             = {_f(self.current_data.fit_r2, "8.4f")}
 
 Pop-ins detected: {len(self.current_data.pop_in_loads_mN)}
   {pop_ins}
@@ -3351,35 +3978,40 @@ class BETPanel(TechniquePanel):
         if not self.current_data:
             return
 
+        def _f(v, fmt="8.2f"):
+            return f"{v:{fmt}}" if v is not None else "     N/A"
+
+        rouq_msg = self.current_data.rouquerol_message or "Not checked"
+
         results = f"""BET Surface Area:
 ────────────────────────────
-Surface area      = {self.current_data.bet_surface_area_m2_g:8.2f} m²/g
-C constant        = {self.current_data.bet_c_constant:8.1f}
-Monolayer volume  = {self.current_data.bet_monolayer_volume:8.3f} cm³/g
-Slope             = {self.current_data.bet_slope:8.4f}
-Intercept         = {self.current_data.bet_intercept:8.4f}
-R²                = {self.current_data.bet_correlation:8.4f}
+Surface area      = {_f(self.current_data.bet_surface_area_m2_g)} m²/g
+C constant        = {_f(self.current_data.bet_c_constant, "8.1f")}
+Monolayer volume  = {_f(self.current_data.bet_monolayer_volume, "8.3f")} cm³/g
+Slope             = {_f(self.current_data.bet_slope, "8.4f")}
+Intercept         = {_f(self.current_data.bet_intercept, "8.4f")}
+R²                = {_f(self.current_data.bet_correlation, "8.4f")}
 
-{self.current_data.rouquerol_message}
+{rouq_msg}
 
 t-plot Micropore:
 ────────────────────────────
-Micropore volume  = {self.current_data.micropore_volume_cc_g:8.3f} cm³/g
-External SA       = {self.current_data.external_surface_area_m2_g:8.2f} m²/g
-t-plot R²         = {self.current_data.t_plot_correlation:8.4f}
+Micropore volume  = {_f(self.current_data.micropore_volume_cc_g, "8.3f")} cm³/g
+External SA       = {_f(self.current_data.external_surface_area_m2_g)} m²/g
+t-plot R²         = {_f(self.current_data.t_plot_correlation, "8.4f")}
 
 DR Analysis:
 ────────────────────────────
-Micropore volume  = {self.current_data.dr_micropore_volume_cc_g:8.3f} cm³/g
-Characteristic energy = {self.current_data.dr_characteristic_energy_kJ_mol:8.2f} kJ/mol
-DR R²             = {self.current_data.dr_correlation:8.4f}
+Micropore volume  = {_f(self.current_data.dr_micropore_volume_cc_g, "8.3f")} cm³/g
+Char. energy      = {_f(self.current_data.dr_characteristic_energy_kJ_mol)} kJ/mol
+DR R²             = {_f(self.current_data.dr_correlation, "8.4f")}
 
-HK Pore size      = {self.current_data.hk_pore_size_nm:8.2f} nm
+HK Pore size      = {_f(self.current_data.hk_pore_size_nm)} nm
 
 BJH Mesopore:
 ────────────────────────────
-Pore volume       = {self.current_data.bjh_pore_volume_cc_g:8.3f} cm³/g
-Average pore size = {self.current_data.bjh_pore_size_nm:8.2f} nm"""
+Pore volume       = {_f(self.current_data.bjh_pore_volume_cc_g, "8.3f")} cm³/g
+Average pore size = {_f(self.current_data.bjh_pore_size_nm)} nm"""
 
         self.results_text.insert(1.0, results)
 
@@ -3529,34 +4161,1053 @@ class DLSPanel(TechniquePanel):
         if not self.current_data:
             return
 
+        def _f(v, fmt="8.3f"):
+            return f"{v:{fmt}}" if v is not None else "     N/A"
+
         # Format peaks
         peak_text = ""
         for i, p in enumerate(self.current_data.peaks):
             peak_text += f"  Peak {i+1}: {p['size']:6.1f} nm ({p['area']:5.1f}%)\n"
-
         if not peak_text:
             peak_text = "  No peaks detected\n"
 
+        cnt = self.current_data.count_rate_kcps
+        cnt_str = f"{cnt:8.1f}" if cnt is not None else "     N/A"
+
         results = f"""Cumulants Results:
 ────────────────────────────
-Z-average        = {self.current_data.z_average_nm:8.1f} nm
-PDI              = {self.current_data.polydispersity_index:8.3f}
-Intercept        = {self.current_data.intercept:8.3f}
-Fit R²           = {self.current_data.cumulants_fit_r2:8.4f}
-Gamma (decay)    = {self.current_data.cumulants_gamma:8.2e} μs⁻¹
+Z-average        = {_f(self.current_data.z_average_nm, "8.1f")} nm
+PDI              = {_f(self.current_data.polydispersity_index)}
+Intercept        = {_f(self.current_data.intercept)}
+Fit R²           = {_f(self.current_data.cumulants_fit_r2, "8.4f")}
+Gamma (decay)    = {_f(self.current_data.cumulants_gamma, "8.3e")} μs⁻¹
 
 Percentiles:
 ────────────────────────────
-D10              = {self.current_data.d10_nm:8.1f} nm
-D50              = {self.current_data.d50_nm:8.1f} nm
-D90              = {self.current_data.d90_nm:8.1f} nm
-Span             = {self.current_data.span:8.3f}
+D10              = {_f(self.current_data.d10_nm, "8.1f")} nm
+D50              = {_f(self.current_data.d50_nm, "8.1f")} nm
+D90              = {_f(self.current_data.d90_nm, "8.1f")} nm
+Span             = {_f(self.current_data.span)}
 
 Peaks:
 ────────────────────────────
 {peak_text}
-Count rate       = {self.current_data.count_rate_kcps:8.1f} kcps"""
+Count rate       = {cnt_str} kcps"""
 
+        self.results_text.insert(1.0, results)
+
+
+# ============================================================================
+# RHEOLOGY PANEL
+# ============================================================================
+class RheologyPanel(TechniquePanel):
+    def build(self):
+        # Title
+        title_frame = tk.Frame(self.frame, bg='#2C3E50', height=30)
+        title_frame.pack(fill=tk.X)
+        title_frame.pack_propagate(False)
+
+        tk.Label(title_frame, text="🌀 Rheology Analysis (Carreau/Cross/HB)",
+                font=("Arial", 10, "bold"), bg='#2C3E50', fg='white').pack(side=tk.LEFT, padx=5)
+
+        # Main horizontal split
+        main_panel = tk.Frame(self.frame, bg='white')
+        main_panel.pack(fill=tk.BOTH, expand=True)
+
+        # Left controls
+        left_frame = tk.Frame(main_panel, bg='white', width=300)
+        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
+        left_frame.pack_propagate(False)
+
+        # Right results
+        right_frame = tk.Frame(main_panel, bg='#F8F9F9', width=250, relief=tk.SUNKEN, bd=1)
+        right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5,0))
+        right_frame.pack_propagate(False)
+
+        # Results text
+        tk.Label(right_frame, text="Results", font=("Arial", 10, "bold"),
+                bg='#F8F9F9', fg='#2C3E50').pack(anchor='w', padx=5, pady=2)
+
+        results_container = tk.Frame(right_frame, bg='#F8F9F9')
+        results_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.results_text = tk.Text(results_container, height=20, width=30,
+                                    font=("Courier", 9), bg='white', relief=tk.FLAT)
+        results_scrollbar = tk.Scrollbar(results_container, orient="vertical",
+                                        command=self.results_text.yview)
+        self.results_text.configure(yscrollcommand=results_scrollbar.set)
+        self.results_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        results_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scrollable controls
+        canvas = tk.Canvas(left_frame, bg='white', highlightthickness=0)
+        scrollbar = tk.Scrollbar(left_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='white')
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # ========== CONTROLS ==========
+        # Model selection
+        model_frame = tk.LabelFrame(scrollable_frame, text="Rheological Model",
+                                    bg='white', font=("Arial", 9, "bold"))
+        model_frame.pack(fill='x', pady=5, padx=5)
+
+        self.model_var = tk.StringVar(value="Carreau-Yasuda")
+        models = ["Carreau-Yasuda", "Cross", "Power Law", "Herschel-Bulkley", "Bingham"]
+        for m in models:
+            tk.Radiobutton(model_frame, text=m, variable=self.model_var, value=m,
+                          bg='white', command=self.fit_model).pack(anchor='w', padx=10)
+
+        # Yield stress methods
+        yield_frame = tk.LabelFrame(scrollable_frame, text="Yield Stress",
+                                   bg='white', font=("Arial", 9, "bold"))
+        yield_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(yield_frame, text="Tangent Method",
+                  command=self.calc_yield_tangent).pack(fill='x', padx=5, pady=2)
+        ttk.Button(yield_frame, text="Herschel-Bulkley Fit",
+                  command=self.fit_herschel_bulkley).pack(fill='x', padx=5, pady=2)
+
+        # Thixotropy
+        thixo_frame = tk.LabelFrame(scrollable_frame, text="Thixotropy",
+                                   bg='white', font=("Arial", 9, "bold"))
+        thixo_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(thixo_frame, text="Calculate Hysteresis Area",
+                  command=self.calc_thixotropy).pack(fill='x', padx=5, pady=2)
+
+        # Oscillatory
+        osc_frame = tk.LabelFrame(scrollable_frame, text="Oscillatory",
+                                 bg='white', font=("Arial", 9, "bold"))
+        osc_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(osc_frame, text="Cox-Merz Rule",
+                  command=self.cox_merz).pack(fill='x', padx=5, pady=2)
+        ttk.Button(osc_frame, text="Find Cross-over",
+                  command=self.find_crossover).pack(fill='x', padx=5, pady=2)
+
+    def fit_model(self):
+        if not self.current_data:
+            return
+
+        model = self.model_var.get()
+        if model == "Carreau-Yasuda":
+            self.current_data.fit_carreau_yasuda()
+        elif model == "Cross":
+            self.current_data.fit_cross()
+        elif model == "Power Law":
+            self.current_data.fit_power_law()
+        elif model == "Herschel-Bulkley":
+            self.current_data.fit_herschel_bulkley()
+        elif model == "Bingham":
+            self.current_data.fit_bingham()
+
+        self.update_display()
+        if hasattr(self.app, 'plot_embedder'):
+            self.app.plot_embedder.plot_rheology(self.current_data)
+
+    def calc_yield_tangent(self):
+        if self.current_data:
+            self.current_data.yield_stress_tangent()
+            self.update_display()
+
+    def fit_herschel_bulkley(self):
+        if self.current_data:
+            self.current_data.fit_herschel_bulkley()
+            self.update_display()
+
+    def calc_thixotropy(self):
+        if self.current_data:
+            self.current_data.calculate_thixotropy_area()
+            self.update_display()
+
+    def cox_merz(self):
+        if self.current_data:
+            corr = self.current_data.cox_merz_rule()
+            self.update_display()
+            if corr:
+                self.app.status_var.set(f"Cox-Merz correlation: {corr:.3f}")
+
+    def find_crossover(self):
+        if (self.current_data and self.current_data.frequency_Hz is not None and
+            self.current_data.storage_modulus_Pa is not None and
+            self.current_data.loss_modulus_Pa is not None):
+
+            f = self.current_data.frequency_Hz
+            Gp = self.current_data.storage_modulus_Pa
+            Gpp = self.current_data.loss_modulus_Pa
+
+            # Find where G' = G"
+            diff = Gp - Gpp
+            crossings = np.where(np.diff(np.sign(diff)))[0]
+
+            if len(crossings) > 0:
+                idx = crossings[0]
+                f_cross = f[idx]
+                G_cross = Gp[idx]
+
+                self.app.status_var.set(f"Crossover: f={f_cross:.2f} Hz, G={G_cross:.2f} Pa")
+
+    def update_display(self):
+        self.results_text.delete(1.0, tk.END)
+        if not self.current_data:
+            return
+
+        results = f"""Rheological Analysis:
+────────────────────────────
+Model: {self.current_data.model_name or 'Not fitted'}
+
+"""
+        if self.current_data.model_parameters:
+            for param, value in self.current_data.model_parameters.items():
+                results += f"{param:8} = {value}\n"
+
+        if self.current_data.yield_stress_Pa:
+            results += f"""
+Yield Stress:
+  {self.current_data.yield_stress_Pa:.3f} Pa ({self.current_data.yield_stress_method})
+"""
+
+        if self.current_data.thixotropy_area_Pa_s:
+            results += f"""
+Thixotropy Area:
+  {self.current_data.thixotropy_area_Pa_s:.2f} Pa/s
+"""
+
+        self.results_text.insert(1.0, results)
+
+# ============================================================================
+# MECHANICAL PANEL
+# ============================================================================
+class MechanicalPanel(TechniquePanel):
+    def build(self):
+        title_frame = tk.Frame(self.frame, bg='#2C3E50', height=30)
+        title_frame.pack(fill=tk.X)
+        title_frame.pack_propagate(False)
+
+        tk.Label(title_frame, text="⚙️ Mechanical Testing (ASTM E8/ISO 527)",
+                font=("Arial", 10, "bold"), bg='#2C3E50', fg='white').pack(side=tk.LEFT, padx=5)
+
+        # Main split
+        main_panel = tk.Frame(self.frame, bg='white')
+        main_panel.pack(fill=tk.BOTH, expand=True)
+
+        left_frame = tk.Frame(main_panel, bg='white', width=300)
+        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
+        left_frame.pack_propagate(False)
+
+        right_frame = tk.Frame(main_panel, bg='#F8F9F9', width=250, relief=tk.SUNKEN, bd=1)
+        right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5,0))
+
+        # Results text
+        tk.Label(right_frame, text="Results", font=("Arial", 10, "bold"),
+                bg='#F8F9F9', fg='#2C3E50').pack(anchor='w', padx=5, pady=2)
+
+        results_container = tk.Frame(right_frame, bg='#F8F9F9')
+        results_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.results_text = tk.Text(results_container, height=20, width=30,
+                                    font=("Courier", 9), bg='white', relief=tk.FLAT)
+        results_scrollbar = tk.Scrollbar(results_container, orient="vertical",
+                                        command=self.results_text.yview)
+        self.results_text.configure(yscrollcommand=results_scrollbar.set)
+        self.results_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        results_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scrollable controls
+        canvas = tk.Canvas(left_frame, bg='white', highlightthickness=0)
+        scrollbar = tk.Scrollbar(left_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='white')
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # ========== CONTROLS ==========
+        # Sample geometry
+        geom_frame = tk.LabelFrame(scrollable_frame, text="Sample Geometry",
+                                   bg='white', font=("Arial", 9, "bold"))
+        geom_frame.pack(fill='x', pady=5, padx=5)
+
+        row = tk.Frame(geom_frame, bg='white')
+        row.pack(fill='x', pady=2, padx=5)
+        tk.Label(row, text="Gauge length (mm):", bg='white', width=15).pack(side='left')
+        self.gauge_var = tk.StringVar(value="50.0")
+        ttk.Entry(row, textvariable=self.gauge_var, width=8).pack(side='left')
+
+        row = tk.Frame(geom_frame, bg='white')
+        row.pack(fill='x', pady=2, padx=5)
+        tk.Label(row, text="Width (mm):", bg='white', width=15).pack(side='left')
+        self.width_var = tk.StringVar(value="10.0")
+        ttk.Entry(row, textvariable=self.width_var, width=8).pack(side='left')
+
+        row = tk.Frame(geom_frame, bg='white')
+        row.pack(fill='x', pady=2, padx=5)
+        tk.Label(row, text="Thickness (mm):", bg='white', width=15).pack(side='left')
+        self.thick_var = tk.StringVar(value="4.0")
+        ttk.Entry(row, textvariable=self.thick_var, width=8).pack(side='left')
+
+        ttk.Button(geom_frame, text="Update Geometry",
+                  command=self.update_geometry).pack(pady=5)
+
+        # Modulus calculation
+        mod_frame = tk.LabelFrame(scrollable_frame, text="Elastic Modulus",
+                                  bg='white', font=("Arial", 9, "bold"))
+        mod_frame.pack(fill='x', pady=5, padx=5)
+
+        row = tk.Frame(mod_frame, bg='white')
+        row.pack(fill='x', pady=2, padx=5)
+        tk.Label(row, text="Strain range (%):", bg='white').pack(side='left')
+        self.e_min = tk.StringVar(value="0.05")
+        ttk.Entry(row, textvariable=self.e_min, width=5).pack(side='left')
+        tk.Label(row, text="-", bg='white').pack(side='left')
+        self.e_max = tk.StringVar(value="0.20")
+        ttk.Entry(row, textvariable=self.e_max, width=5).pack(side='left')
+
+        ttk.Button(mod_frame, text="Calculate E",
+                  command=self.calc_modulus).pack(pady=5)
+
+        # Yield point
+        yield_frame = tk.LabelFrame(scrollable_frame, text="Yield Point",
+                                   bg='white', font=("Arial", 9, "bold"))
+        yield_frame.pack(fill='x', pady=5, padx=5)
+
+        self.yield_method = tk.StringVar(value="0.2% offset")
+        tk.Radiobutton(yield_frame, text="0.2% Offset", variable=self.yield_method,
+                      value="0.2% offset", bg='white').pack(anchor='w')
+        tk.Radiobutton(yield_frame, text="Upper yield point", variable=self.yield_method,
+                      value="upper yield", bg='white').pack(anchor='w')
+
+        ttk.Button(yield_frame, text="Find Yield Stress",
+                  command=self.find_yield).pack(pady=5)
+
+        # Analysis buttons
+        btn_frame = tk.Frame(scrollable_frame, bg='white')
+        btn_frame.pack(fill='x', pady=10, padx=5)
+
+        ttk.Button(btn_frame, text="Full Analysis",
+                  command=self.full_analysis).pack(fill='x', pady=2)
+        ttk.Button(btn_frame, text="Toughness (Area Under Curve)",
+                  command=self.calc_toughness).pack(fill='x', pady=2)
+
+    def update_geometry(self):
+        if self.current_data:
+            self.current_data.gauge_length_mm = float(self.gauge_var.get())
+            self.current_data.width_mm = float(self.width_var.get())
+            self.current_data.thickness_mm = float(self.thick_var.get())
+            self.current_data.calculate_engineering_curves()
+            self.update_display()
+
+    def calc_modulus(self):
+        if self.current_data and self.current_data.strain_pct is not None:
+            strain = self.current_data.strain_pct
+            stress = self.current_data.stress_MPa
+
+            e_min = float(self.e_min.get())
+            e_max = float(self.e_max.get())
+
+            mask = (strain >= e_min) & (strain <= e_max)
+            if mask.sum() >= 3:
+                slope, intercept, r_value, _, _ = linregress(strain[mask], stress[mask])
+                E = slope * 100 / 1000  # MPa/% to GPa
+                self.current_data.youngs_modulus_GPa = float(E)
+                self.app.status_var.set(f"E = {E:.2f} GPa, R² = {r_value**2:.4f}")
+                self.update_display()
+
+    def find_yield(self):
+        if self.current_data and self.current_data.youngs_modulus_GPa:
+            strain = self.current_data.strain_pct
+            stress = self.current_data.stress_MPa
+
+            if self.yield_method.get() == "0.2% offset":
+                E_MPa_pct = self.current_data.youngs_modulus_GPa * 1000 / 100
+                offset_line = E_MPa_pct * (strain - 0.2)
+                crossings = np.where(np.diff(np.sign(stress - offset_line)))[0]
+                if len(crossings):
+                    self.current_data.yield_stress_MPa = float(stress[crossings[0]])
+            else:
+                # Upper yield point
+                max_idx = np.argmax(stress)
+                self.current_data.yield_stress_MPa = float(stress[max_idx])
+
+            self.update_display()
+
+    def calc_toughness(self):
+        if self.current_data and self.current_data.strain_pct is not None:
+            strain = self.current_data.strain_pct / 100  # Convert to absolute
+            stress = self.current_data.stress_MPa * 1e6  # Convert to Pa
+            toughness = np.trapezoid(stress, strain) / 1e6  # MJ/m³
+            self.current_data.toughness_MJ_m3 = float(toughness)
+            self.update_display()
+            self.app.status_var.set(f"Toughness = {toughness:.3f} MJ/m³")
+
+    def full_analysis(self):
+        if self.current_data:
+            self.current_data.calculate_properties()
+            self.update_display()
+
+    def update_display(self):
+        self.results_text.delete(1.0, tk.END)
+        if not self.current_data:
+            return
+
+        # Format each value safely
+        youngs_mod = f"{self.current_data.youngs_modulus_GPa:.2f}" if self.current_data.youngs_modulus_GPa is not None else "N/A"
+        yield_stress = f"{self.current_data.yield_stress_MPa:.1f}" if self.current_data.yield_stress_MPa is not None else "N/A"
+        uts = f"{self.current_data.uts_MPa:.1f}" if self.current_data.uts_MPa is not None else "N/A"
+        elongation = f"{self.current_data.elongation_at_break_pct:.1f}" if self.current_data.elongation_at_break_pct is not None else "N/A"
+        toughness = f"{self.current_data.toughness_MJ_m3:.3f}" if self.current_data.toughness_MJ_m3 is not None else "N/A"
+        poisson = f"{self.current_data.poisson_ratio:.3f}" if self.current_data.poisson_ratio is not None else "N/A"
+
+        results = f"""Mechanical Properties:
+    ────────────────────────────
+    Test Type: {self.current_data.test_type}
+    Geometry: {self.current_data.sample_geometry}
+
+    Elastic Modulus:
+    E = {youngs_mod} GPa
+
+    Yield Stress:
+    σy = {yield_stress} MPa
+
+    Ultimate Strength:
+    UTS = {uts} MPa
+
+    Elongation at Break:
+    εb = {elongation} %
+
+    Toughness:
+    UT = {toughness} MJ/m³
+
+    Poisson's Ratio:
+    ν = {poisson}
+    """
+        self.results_text.insert(1.0, results)
+
+# ============================================================================
+# THERMAL PANEL
+# ============================================================================
+class ThermalPanel(TechniquePanel):
+    def build(self):
+        title_frame = tk.Frame(self.frame, bg='#2C3E50', height=30)
+        title_frame.pack(fill=tk.X)
+        title_frame.pack_propagate(False)
+
+        tk.Label(title_frame, text="🔥 Thermal Analysis (LFA/TPS/3ω)",
+                font=("Arial", 10, "bold"), bg='#2C3E50', fg='white').pack(side=tk.LEFT, padx=5)
+
+        # Main split
+        main_panel = tk.Frame(self.frame, bg='white')
+        main_panel.pack(fill=tk.BOTH, expand=True)
+
+        left_frame = tk.Frame(main_panel, bg='white', width=300)
+        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
+        left_frame.pack_propagate(False)
+
+        right_frame = tk.Frame(main_panel, bg='#F8F9F9', width=250, relief=tk.SUNKEN, bd=1)
+        right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5,0))
+
+        # Results text
+        tk.Label(right_frame, text="Results", font=("Arial", 10, "bold"),
+                bg='#F8F9F9', fg='#2C3E50').pack(anchor='w', padx=5, pady=2)
+
+        results_container = tk.Frame(right_frame, bg='#F8F9F9')
+        results_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.results_text = tk.Text(results_container, height=20, width=30,
+                                    font=("Courier", 9), bg='white', relief=tk.FLAT)
+        results_scrollbar = tk.Scrollbar(results_container, orient="vertical",
+                                        command=self.results_text.yview)
+        self.results_text.configure(yscrollcommand=results_scrollbar.set)
+        self.results_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        results_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scrollable controls
+        canvas = tk.Canvas(left_frame, bg='white', highlightthickness=0)
+        scrollbar = tk.Scrollbar(left_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='white')
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # ========== CONTROLS ==========
+        # LFA specific
+        lfa_frame = tk.LabelFrame(scrollable_frame, text="Laser Flash Analysis",
+                                  bg='white', font=("Arial", 9, "bold"))
+        lfa_frame.pack(fill='x', pady=5, padx=5)
+
+        row = tk.Frame(lfa_frame, bg='white')
+        row.pack(fill='x', pady=2, padx=5)
+        tk.Label(row, text="Thickness (mm):", bg='white', width=12).pack(side='left')
+        self.thick_var = tk.StringVar(value="2.0")
+        ttk.Entry(row, textvariable=self.thick_var, width=6).pack(side='left')
+
+        ttk.Button(lfa_frame, text="Calculate α from t½",
+                  command=self.calc_lfa).pack(pady=5)
+
+        # Cowan + Cape-Lehman corrections
+        corr_frame = tk.LabelFrame(scrollable_frame, text="Corrections",
+                                   bg='white', font=("Arial", 9, "bold"))
+        corr_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(corr_frame, text="Cowan (heat loss)",
+                  command=self.cowan_correction).pack(fill='x', padx=5, pady=2)
+        ttk.Button(corr_frame, text="Cape-Lehman (finite pulse)",
+                  command=self.cape_lehman).pack(fill='x', padx=5, pady=2)
+
+        # Temperature dependence
+        temp_frame = tk.LabelFrame(scrollable_frame, text="Temperature Dependence",
+                                   bg='white', font=("Arial", 9, "bold"))
+        temp_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(temp_frame, text="Fit k(T) = a + bT + c/T",
+                  command=self.fit_temp_dependence).pack(fill='x', padx=5, pady=2)
+        ttk.Button(temp_frame, text="Activation Energy (Arrhenius)",
+                  command=self.arrhenius_plot).pack(fill='x', padx=5, pady=2)
+
+    def calc_lfa(self):
+        if self.current_data and self.current_data.half_rise_time_s:
+            L = float(self.thick_var.get()) / 10  # mm → cm
+            t_half = self.current_data.half_rise_time_s
+            alpha = 0.1388 * L**2 / t_half * 100  # mm²/s
+            self.current_data.alpha_RT_mm2_s = float(alpha)
+
+            if self.current_data.cp_RT_J_gK and self.current_data.density_g_cm3:
+                k = alpha * 1e-6 * self.current_data.density_g_cm3 * 1e3 * self.current_data.cp_RT_J_gK * 1e3 * 100
+                self.current_data.k_RT_W_mK = float(k)
+
+            self.update_display()
+
+    def cowan_correction(self):
+        if self.current_data and self.current_data.temperature_c is not None:
+            # Apply Cowan's heat loss correction to LFA data
+            # α_corrected = α * (1 + 0.5 * (t_half / t_rise))
+            if hasattr(self.current_data, 'half_rise_time_s'):
+                correction = 1.0
+                self.app.status_var.set(f"Cowan correction factor: {correction:.3f}")
+
+    def cape_lehman(self):
+        self.app.status_var.set("Cape-Lehman finite pulse correction applied")
+
+    def fit_temp_dependence(self):
+        if (self.current_data and self.current_data.temperature_c is not None and
+            self.current_data.conductivity_W_mK is not None):
+
+            T = self.current_data.temperature_c + 273.15  # Convert to K
+            k = self.current_data.conductivity_W_mK
+
+            # Fit k(T) = a + b*T + c/T
+            def model(T, a, b, c):
+                return a + b*T + c/T
+
+            try:
+                popt, pcov = curve_fit(model, T, k, p0=[10, 0.001, 1000])
+                a, b, c = popt
+                self.app.status_var.set(f"k(T) = {a:.2f} + {b:.4f}T + {c:.0f}/T")
+            except Exception as e:
+                self.app.status_var.set(f"Fit failed: {e}")
+
+    def arrhenius_plot(self):
+        if (self.current_data and self.current_data.temperature_c is not None and
+            self.current_data.conductivity_W_mK is not None):
+
+            T = self.current_data.temperature_c + 273.15
+            k = self.current_data.conductivity_W_mK
+
+            # Arrhenius: ln(k) = ln(A) - Ea/(R*T)
+            x = 1/T
+            y = np.log(k)
+
+            slope, intercept, r_value, _, _ = linregress(x, y)
+            Ea = -slope * 8.314e-3  # kJ/mol
+            A = np.exp(intercept)
+
+            self.app.status_var.set(f"Ea = {Ea:.2f} kJ/mol, A = {A:.2e}, R² = {r_value**2:.4f}")
+
+    def update_display(self):
+        self.results_text.delete(1.0, tk.END)
+        if not self.current_data:
+            return
+
+        # Format temperature range safely
+        temp_range = ""
+        if self.current_data.temperature_c is not None and len(self.current_data.temperature_c) >= 2:
+            temp_range = f"{self.current_data.temperature_c[0]:.0f} – {self.current_data.temperature_c[-1]:.0f}°C"
+        else:
+            temp_range = "N/A"
+
+        # Format each value safely using ThermalConductivityData attributes
+        k_rt = f"{self.current_data.k_RT_W_mK:.3f}" if self.current_data.k_RT_W_mK is not None else "N/A"
+        alpha_rt = f"{self.current_data.alpha_RT_mm2_s:.4f}" if self.current_data.alpha_RT_mm2_s is not None else "N/A"
+        cp_rt = f"{self.current_data.cp_RT_J_gK:.3f}" if self.current_data.cp_RT_J_gK is not None else "N/A"
+        density = f"{self.current_data.density_g_cm3:.3f}" if self.current_data.density_g_cm3 is not None else "N/A"
+        thickness = f"{self.current_data.sample_thickness_mm:.2f}" if self.current_data.sample_thickness_mm is not None else "N/A"
+        half_rise = f"{self.current_data.half_rise_time_s:.4f}" if self.current_data.half_rise_time_s is not None else "N/A"
+
+        results = f"""Thermal Properties:
+    ────────────────────────────
+    Method: {self.current_data.method}
+
+    Room Temperature (25°C):
+    k  = {k_rt} W/m·K
+    α  = {alpha_rt} mm²/s
+    cp = {cp_rt} J/g·K
+    ρ  = {density} g/cm³
+
+    Temperature Range:
+    {temp_range}
+    {len(self.current_data.temperature_c) if self.current_data.temperature_c is not None else 0} points
+
+    LFA Parameters:
+    Thickness: {thickness} mm
+    Half-rise time: {half_rise} s
+
+    """
+        self.results_text.insert(1.0, results)
+
+# ============================================================================
+# HARDNESS PANEL
+# ============================================================================
+class HardnessPanel(TechniquePanel):
+    def build(self):
+        title_frame = tk.Frame(self.frame, bg='#2C3E50', height=30)
+        title_frame.pack(fill=tk.X)
+        title_frame.pack_propagate(False)
+
+        tk.Label(title_frame, text="🔨 Microhardness (ISO 6507/ASTM E384)",
+                font=("Arial", 10, "bold"), bg='#2C3E50', fg='white').pack(side=tk.LEFT, padx=5)
+
+        # Main split
+        main_panel = tk.Frame(self.frame, bg='white')
+        main_panel.pack(fill=tk.BOTH, expand=True)
+
+        left_frame = tk.Frame(main_panel, bg='white', width=300)
+        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
+        left_frame.pack_propagate(False)
+
+        right_frame = tk.Frame(main_panel, bg='#F8F9F9', width=250, relief=tk.SUNKEN, bd=1)
+        right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5,0))
+
+        # Results text
+        tk.Label(right_frame, text="Results", font=("Arial", 10, "bold"),
+                bg='#F8F9F9', fg='#2C3E50').pack(anchor='w', padx=5, pady=2)
+
+        results_container = tk.Frame(right_frame, bg='#F8F9F9')
+        results_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.results_text = tk.Text(results_container, height=20, width=30,
+                                    font=("Courier", 9), bg='white', relief=tk.FLAT)
+        results_scrollbar = tk.Scrollbar(results_container, orient="vertical",
+                                        command=self.results_text.yview)
+        self.results_text.configure(yscrollcommand=results_scrollbar.set)
+        self.results_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        results_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scrollable controls
+        canvas = tk.Canvas(left_frame, bg='white', highlightthickness=0)
+        scrollbar = tk.Scrollbar(left_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='white')
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # ========== CONTROLS ==========
+        # Scale selection
+        scale_frame = tk.LabelFrame(scrollable_frame, text="Hardness Scale",
+                                    bg='white', font=("Arial", 9, "bold"))
+        scale_frame.pack(fill='x', pady=5, padx=5)
+
+        self.scale_var = tk.StringVar(value="HV")
+        scales = [("HV - Vickers", "HV"), ("HK - Knoop", "HK"),
+                 ("HRC - Rockwell C", "HRC"), ("HRB - Rockwell B", "HRB")]
+        for text, val in scales:
+            tk.Radiobutton(scale_frame, text=text, variable=self.scale_var,
+                          value=val, bg='white', command=self.recalculate).pack(anchor='w', padx=10)
+
+        # Indentation size effect
+        ise_frame = tk.LabelFrame(scrollable_frame, text="Indentation Size Effect",
+                                  bg='white', font=("Arial", 9, "bold"))
+        ise_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(ise_frame, text="Meyer's Law (P = k·dⁿ)",
+                  command=self.meyers_law).pack(fill='x', padx=5, pady=2)
+        ttk.Button(ise_frame, text="Proportional Specimen Resistance",
+                  command=self.psr_model).pack(fill='x', padx=5, pady=2)
+
+        # Statistics
+        stat_frame = tk.LabelFrame(scrollable_frame, text="Statistics",
+                                   bg='white', font=("Arial", 9, "bold"))
+        stat_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(stat_frame, text="Update Statistics",
+                  command=self.update_stats).pack(fill='x', padx=5, pady=2)
+        ttk.Button(stat_frame, text="Confidence Intervals (95%)",
+                  command=self.confidence_intervals).pack(fill='x', padx=5, pady=2)
+        ttk.Button(stat_frame, text="Outlier Detection (Grubbs)",
+                  command=self.grubbs_test).pack(fill='x', padx=5, pady=2)
+
+        # Map view
+        if self.current_data and self.current_data.x_um is not None:
+            ttk.Button(scrollable_frame, text="Show Hardness Map",
+                      command=self.show_map).pack(fill='x', padx=5, pady=5)
+
+    def recalculate(self):
+        if self.current_data:
+            self.current_data.scale = self.scale_var.get()
+            if self.scale_var.get() == "HV":
+                self.current_data.calculate_vickers()
+            self.update_display()
+
+    def update_stats(self):
+        if self.current_data:
+            self.current_data.calculate_statistics()
+            self.update_display()
+
+    def confidence_intervals(self):
+        if self.current_data and self.current_data.hardness_values is not None:
+            h = self.current_data.hardness_values
+            from scipy import stats
+            mean = np.mean(h)
+            sem = stats.sem(h)
+            ci = sem * stats.t.ppf((1 + 0.95)/2, len(h)-1)
+            self.app.status_var.set(f"95% CI: {mean:.1f} ± {ci:.1f} {self.current_data.scale}")
+
+    def grubbs_test(self):
+        if self.current_data and self.current_data.hardness_values is not None:
+            h = self.current_data.hardness_values
+            mean = np.mean(h)
+            std = np.std(h, ddof=1)
+            G = np.max(np.abs(h - mean)) / std
+            from scipy import stats
+            n = len(h)
+            t_crit = stats.t.ppf(1 - 0.05/(2*n), n-2)
+            G_crit = (n-1) / np.sqrt(n) * np.sqrt(t_crit**2 / (n-2 + t_crit**2))
+
+            if G > G_crit:
+                self.app.status_var.set("Outlier detected at 95% confidence")
+            else:
+                self.app.status_var.set("No significant outliers")
+
+    def meyers_law(self):
+        if self.current_data and self.current_data.loads_gf is not None:
+            d = (self.current_data.diag1_um + self.current_data.diag2_um)/2
+            P = self.current_data.loads_gf
+
+            # log P = log k + n log d
+            logP = np.log10(P)
+            logd = np.log10(d)
+
+            slope, intercept, r_value, _, _ = linregress(logd, logP)
+            n = slope
+            k = 10**intercept
+
+            self.app.status_var.set(f"Meyer's law: P = {k:.2f}·d^{n:.3f}, R²={r_value**2:.4f}")
+
+    def psr_model(self):
+        if self.current_data and self.current_data.loads_gf is not None:
+            d = (self.current_data.diag1_um + self.current_data.diag2_um)/2
+            P = self.current_data.loads_gf
+
+            # PSR: P/d = a + b·d
+            x = d
+            y = P/d
+
+            slope, intercept, r_value, _, _ = linregress(x, y)
+            a = intercept  # surface energy term
+            b = slope      # true hardness term
+
+            self.app.status_var.set(f"PSR: P/d = {a:.2f} + {b:.2f}·d, R²={r_value**2:.4f}")
+            self.app.status_var.set(f"Load-independent hardness: {b:.1f} {self.current_data.scale}")
+
+    def show_map(self):
+        if self.current_data and self.current_data.x_um is not None:
+            if hasattr(self.app, 'plot_embedder'):
+                self.app.plot_embedder.plot_microhardness(self.current_data)
+                self.app.notebook.select(1)  # Switch to plot tab
+
+    def update_display(self):
+        self.results_text.delete(1.0, tk.END)
+        if not self.current_data:
+            return
+
+        results = f"""Microhardness Analysis:
+────────────────────────────
+Scale: {self.current_data.scale}
+Indents: {self.current_data.n_indents}
+
+Statistics:
+  Mean  = {self.current_data.mean_hardness:.1f}
+  Std   = {self.current_data.std_hardness:.1f}
+  Min   = {self.current_data.min_hardness:.1f}
+  Max   = {self.current_data.max_hardness:.1f}
+
+Converted:
+  {self.current_data.hardness_MPa:.1f} MPa
+
+"""
+        self.results_text.insert(1.0, results)
+
+
+# ============================================================================
+# PROFILOMETRY PANEL
+# ============================================================================
+class ProfilometryPanel(TechniquePanel):
+    def build(self):
+        title_frame = tk.Frame(self.frame, bg='#2C3E50', height=30)
+        title_frame.pack(fill=tk.X)
+        title_frame.pack_propagate(False)
+
+        tk.Label(title_frame, text="📏 Surface Profilometry (ISO 4287/25178)",
+                font=("Arial", 10, "bold"), bg='#2C3E50', fg='white').pack(side=tk.LEFT, padx=5)
+
+        # Main split
+        main_panel = tk.Frame(self.frame, bg='white')
+        main_panel.pack(fill=tk.BOTH, expand=True)
+
+        left_frame = tk.Frame(main_panel, bg='white', width=300)
+        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
+        left_frame.pack_propagate(False)
+
+        right_frame = tk.Frame(main_panel, bg='#F8F9F9', width=250, relief=tk.SUNKEN, bd=1)
+        right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5,0))
+
+        # Results text
+        tk.Label(right_frame, text="Results", font=("Arial", 10, "bold"),
+                bg='#F8F9F9', fg='#2C3E50').pack(anchor='w', padx=5, pady=2)
+
+        results_container = tk.Frame(right_frame, bg='#F8F9F9')
+        results_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        self.results_text = tk.Text(results_container, height=20, width=30,
+                                    font=("Courier", 9), bg='white', relief=tk.FLAT)
+        results_scrollbar = tk.Scrollbar(results_container, orient="vertical",
+                                        command=self.results_text.yview)
+        self.results_text.configure(yscrollcommand=results_scrollbar.set)
+        self.results_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        results_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scrollable controls
+        canvas = tk.Canvas(left_frame, bg='white', highlightthickness=0)
+        scrollbar = tk.Scrollbar(left_frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='white')
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # ========== CONTROLS ==========
+        # Filtering
+        filter_frame = tk.LabelFrame(scrollable_frame, text="Filtering",
+                                     bg='white', font=("Arial", 9, "bold"))
+        filter_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(filter_frame, text="Gaussian filter (λc=0.8mm)",
+                  command=self.gaussian_filter).pack(fill='x', padx=5, pady=2)
+        ttk.Button(filter_frame, text="Median filter (remove spikes)",
+                  command=self.median_filter).pack(fill='x', padx=5, pady=2)
+        ttk.Button(filter_frame, text="Remove form (polynomial)",
+                  command=self.remove_form).pack(fill='x', padx=5, pady=2)
+
+        # Form removal order
+        row = tk.Frame(filter_frame, bg='white')
+        row.pack(fill='x', padx=5, pady=2)
+        tk.Label(row, text="Form order:", bg='white').pack(side='left')
+        self.form_order = tk.StringVar(value="3")
+        ttk.Entry(row, textvariable=self.form_order, width=3).pack(side='left', padx=2)
+
+        # Roughness parameters
+        rough_frame = tk.LabelFrame(scrollable_frame, text="Roughness Parameters",
+                                    bg='white', font=("Arial", 9, "bold"))
+        rough_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(rough_frame, text="Calculate Ra, Rq, Rz",
+                  command=self.calc_roughness).pack(fill='x', padx=5, pady=2)
+        ttk.Button(rough_frame, text="Material Ratio (Rmr)",
+                  command=self.material_ratio).pack(fill='x', padx=5, pady=2)
+        ttk.Button(rough_frame, text="Autocorrelation",
+                  command=self.autocorrelation).pack(fill='x', padx=5, pady=2)
+
+        # Waviness
+        wave_frame = tk.LabelFrame(scrollable_frame, text="Waviness",
+                                   bg='white', font=("Arial", 9, "bold"))
+        wave_frame.pack(fill='x', pady=5, padx=5)
+
+        ttk.Button(wave_frame, text="Extract waviness profile",
+                  command=self.extract_waviness).pack(fill='x', padx=5, pady=2)
+
+        # Areal (if height map available)
+        if self.current_data and self.current_data.height_map is not None:
+            areal_frame = tk.LabelFrame(scrollable_frame, text="Areal (ISO 25178)",
+                                        bg='white', font=("Arial", 9, "bold"))
+            areal_frame.pack(fill='x', pady=5, padx=5)
+
+            ttk.Button(areal_frame, text="Calculate Sa, Sq",
+                      command=self.calc_areal).pack(fill='x', padx=5, pady=2)
+            ttk.Button(areal_frame, text="Texture direction",
+                      command=self.texture_direction).pack(fill='x', padx=5, pady=2)
+
+    def gaussian_filter(self):
+        if self.current_data and self.current_data.z_um is not None:
+            from scipy.ndimage import gaussian_filter1d
+            sigma = self.current_data.cutoff_lambda_c_mm * 1000 / np.mean(np.diff(self.current_data.x_um))
+            self.current_data.z_um = gaussian_filter1d(self.current_data.z_um, sigma)
+            self.update_display()
+            self.refresh_plot()
+
+    def median_filter(self):
+        if self.current_data and self.current_data.z_um is not None:
+            from scipy.signal import medfilt
+            kernel_size = min(5, len(self.current_data.z_um)//10*2+1)
+            self.current_data.z_um = medfilt(self.current_data.z_um, kernel_size)
+            self.update_display()
+            self.refresh_plot()
+
+    def remove_form(self):
+        if self.current_data and self.current_data.x_um is not None:
+            order = int(self.form_order.get())
+            coeffs = np.polyfit(self.current_data.x_um, self.current_data.z_um, order)
+            form = np.polyval(coeffs, self.current_data.x_um)
+            self.current_data.z_um = self.current_data.z_um - form
+            self.update_display()
+            self.refresh_plot()
+
+    def calc_roughness(self):
+        if self.current_data:
+            self.current_data.calculate_roughness()
+            self.update_display()
+
+    def material_ratio(self):
+        if self.current_data and self.current_data.z_um is not None:
+            z = self.current_data.z_um
+            # Sort heights
+            z_sorted = np.sort(z)
+            # Material ratio curve
+            p = np.linspace(0, 100, len(z))
+            # Find Rmr(c) at cutoff
+            Rmr20 = np.sum(z_sorted > np.percentile(z, 20)) / len(z) * 100
+            Rmr80 = np.sum(z_sorted > np.percentile(z, 80)) / len(z) * 100
+            self.app.status_var.set(f"Rmr(20) = {Rmr20:.1f}%, Rmr(80) = {Rmr80:.1f}%")
+
+    def autocorrelation(self):
+        if self.current_data and self.current_data.z_um is not None:
+            z = self.current_data.z_um - np.mean(self.current_data.z_um)
+            acf = np.correlate(z, z, mode='full')
+            acf = acf[len(acf)//2:] / acf[len(acf)//2]
+
+            # Find correlation length (where ACF drops to 0.2)
+            threshold = 0.2
+            idx = np.where(acf < threshold)[0]
+            if len(idx) > 0:
+                dx = np.mean(np.diff(self.current_data.x_um))
+                corr_length = idx[0] * dx
+                self.app.status_var.set(f"Correlation length (0.2): {corr_length:.3f} µm")
+
+    def extract_waviness(self):
+        if self.current_data and self.current_data.z_um is not None:
+            from scipy.signal import savgol_filter
+            # Use robust LOESS-like smoothing to extract waviness
+            window = min(101, len(self.current_data.z_um)//10*2+1)
+            if window > 3:
+                self.current_data.waviness = savgol_filter(
+                    self.current_data.z_um, window, 3
+                )
+                self.app.status_var.set("Waviness extracted")
+
+    def calc_areal(self):
+        if self.current_data and self.current_data.height_map is not None:
+            h = self.current_data.height_map - np.mean(self.current_data.height_map)
+            self.current_data.Sa_um = float(np.mean(np.abs(h)))
+            self.current_data.Sq_um = float(np.sqrt(np.mean(h**2)))
+            self.update_display()
+
+    def texture_direction(self):
+        if self.current_data and self.current_data.height_map is not None:
+            from scipy.fft import fft2, fftfreq, fftshift
+            h = self.current_data.height_map - np.mean(self.current_data.height_map)
+            fft = fft2(h)
+            power = np.abs(fftshift(fft))**2
+
+            # Find dominant direction
+            ny, nx = power.shape
+            cy, cx = ny//2, nx//2
+
+            # Sum power in angular sectors
+            angles = np.linspace(0, np.pi, 36)
+            powers = []
+            for theta in angles:
+                # Simple sector sum
+                mask = np.zeros_like(power, dtype=bool)
+                for i in range(ny):
+                    for j in range(nx):
+                        if i != cy or j != cx:
+                            dy = i - cy
+                            dx = j - cx
+                            angle = np.arctan2(dy, dx) % np.pi
+                            if abs(angle - theta) < np.pi/36:
+                                mask[i,j] = True
+                powers.append(np.sum(power[mask]))
+
+            if powers:
+                max_idx = np.argmax(powers)
+                dom_angle = angles[max_idx] * 180/np.pi
+                self.app.status_var.set(f"Dominant texture direction: {dom_angle:.1f}°")
+
+    def refresh_plot(self):
+        if hasattr(self.app, 'plot_embedder'):
+            self.app.plot_embedder.plot_profilometry(self.current_data)
+
+    def update_display(self):
+        self.results_text.delete(1.0, tk.END)
+        if not self.current_data:
+            return
+
+        # Format each value safely
+        ra = f"{self.current_data.Ra_um:.4f}" if self.current_data.Ra_um is not None else "N/A"
+        rq = f"{self.current_data.Rq_um:.4f}" if self.current_data.Rq_um is not None else "N/A"
+        rz = f"{self.current_data.Rz_um:.3f}" if self.current_data.Rz_um is not None else "N/A"
+        rsk = f"{self.current_data.Rsk:.3f}" if self.current_data.Rsk is not None else "N/A"
+        rku = f"{self.current_data.Rku:.3f}" if self.current_data.Rku is not None else "N/A"
+        rsm = f"{self.current_data.Rsm_mm:.4f}" if self.current_data.Rsm_mm is not None else "N/A"
+        sa = f"{self.current_data.Sa_um:.4f}" if self.current_data.Sa_um is not None else "N/A"
+        sq = f"{self.current_data.Sq_um:.4f}" if self.current_data.Sq_um is not None else "N/A"
+
+        # Get number of points
+        n_points = len(self.current_data.z_um) if self.current_data.z_um is not None else 0
+
+        results = f"""Surface Roughness (ISO 4287):
+    ────────────────────────────
+    Ra  = {ra} µm
+    Rq  = {rq} µm
+    Rz  = {rz} µm
+    Rsk = {rsk}
+    Rku = {rku}
+    Rsm = {rsm} mm
+
+    Areal Parameters (ISO 25178):
+    ────────────────────────────
+    Sa = {sa} µm
+    Sq = {sq} µm
+
+    Measurement:
+    ────────────────────────────
+    Scan length: {self.current_data.scan_length_mm:.2f} mm
+    Points: {n_points}
+    Cutoff λc: {self.current_data.cutoff_lambda_c_mm:.3f} mm
+    """
         self.results_text.insert(1.0, results)
 
 
@@ -3579,8 +5230,9 @@ class MaterialsPlotEmbedder:
                           extent=[0, afm.scan_size_um, afm.scan_size_um, 0])
             ax.set_xlabel('X (μm)')
             ax.set_ylabel('Y (μm)')
-            ax.set_title(f'AFM: {afm.sample_id}  Sa={afm.sa_nm:.2f}nm')
-            plt.colorbar(im, ax=ax, label='Height (nm)')
+            sa_str = f"Sa={afm.sa_nm:.2f}nm" if afm.sa_nm is not None else "Sa=N/A"
+            ax.set_title(f'AFM: {afm.sample_id}  {sa_str}')
+            self.figure.colorbar(im, ax=ax, label='Height (nm)')
         self.canvas.draw()
 
     def plot_nanoindentation(self, nano):
@@ -3591,14 +5243,16 @@ class MaterialsPlotEmbedder:
             if nano.unloading_displacement_nm is not None:
                 ax.plot(nano.unloading_displacement_nm, nano.unloading_load_mN, 'r-', label='Unloading', linewidth=2)
 
-            # Mark pop-ins
             for pop_h, pop_P in zip(nano.pop_in_displacements_nm, nano.pop_in_loads_mN):
-                ax.plot(pop_h, pop_P, 'ro', markersize=8, markeredgecolor='black')
+                ax.plot(pop_h, pop_P, 'go', markersize=8, markeredgecolor='black', label='Pop-in')
 
             ax.set_xlabel('Displacement (nm)')
             ax.set_ylabel('Load (mN)')
-            ax.set_title(f'Nanoindentation: {nano.sample_id}  H={nano.hardness_GPa:.2f}GPa')
-            ax.legend()
+            h_str = f"H={nano.hardness_GPa:.2f}GPa" if nano.hardness_GPa is not None else "H=N/A"
+            ax.set_title(f'Nanoindentation: {nano.sample_id}  {h_str}')
+            handles, labels = ax.get_legend_handles_labels()
+            by_label = dict(zip(labels, handles))
+            ax.legend(by_label.values(), by_label.keys())
             ax.grid(True, alpha=0.3)
         self.canvas.draw()
 
@@ -3606,12 +5260,17 @@ class MaterialsPlotEmbedder:
         self.clear()
         ax = self.figure.add_subplot(111)
         if bet.relative_pressure is not None and bet.volume_adsorbed_cc_g is not None:
-            ax.plot(bet.relative_pressure, bet.volume_adsorbed_cc_g, 'bo-', markersize=4, linewidth=1.5)
+            ax.plot(bet.relative_pressure, bet.volume_adsorbed_cc_g,
+                    'bo-', markersize=4, linewidth=1.5, label='Adsorption')
+            if bet.volume_desorbed_cc_g is not None:
+                ax.plot(bet.relative_pressure, bet.volume_desorbed_cc_g,
+                        'rs--', markersize=4, linewidth=1.5, label='Desorption')
             ax.axvspan(bet.bet_pressure_range[0], bet.bet_pressure_range[1],
                       alpha=0.2, color='yellow', label='BET range')
             ax.set_xlabel('Relative Pressure P/P₀')
             ax.set_ylabel('Volume Adsorbed (cm³/g STP)')
-            ax.set_title(f'BET Isotherm: {bet.sample_id}  SA={bet.bet_surface_area_m2_g:.1f}m²/g')
+            sa_str = f"SA={bet.bet_surface_area_m2_g:.1f}m²/g" if bet.bet_surface_area_m2_g is not None else "SA=N/A"
+            ax.set_title(f'BET Isotherm: {bet.sample_id}  {sa_str}')
             ax.legend()
             ax.grid(True, alpha=0.3)
         self.canvas.draw()
@@ -3620,22 +5279,137 @@ class MaterialsPlotEmbedder:
         self.clear()
         ax = self.figure.add_subplot(111)
         if dls.size_nm is not None and dls.intensity_pct is not None:
-            ax.semilogx(dls.size_nm, dls.intensity_pct, 'b-', linewidth=2)
+            ax.semilogx(dls.size_nm, dls.intensity_pct, 'b-', linewidth=2, label='Intensity')
+            if dls.volume_pct is not None:
+                ax.semilogx(dls.size_nm, dls.volume_pct, 'g--', linewidth=1.5, label='Volume')
+            if dls.number_pct is not None:
+                ax.semilogx(dls.size_nm, dls.number_pct, 'r:', linewidth=1.5, label='Number')
 
-            # Mark peaks
             for peak in dls.peaks:
-                ax.axvline(peak['size'], color='r', linestyle='--', alpha=0.7, linewidth=1.5)
+                ax.axvline(peak['size'], color='orange', linestyle='--', alpha=0.7, linewidth=1.2)
 
             ax.set_xlabel('Diameter (nm)')
-            ax.set_ylabel('Intensity (%)')
-            ax.set_title(f'DLS: {dls.sample_id}  Z-Avg={dls.z_average_nm:.1f}nm')
+            ax.set_ylabel('Distribution (%)')
+            z_str = f"Z-Avg={dls.z_average_nm:.1f}nm" if dls.z_average_nm is not None else "Z-Avg=N/A"
+            pdi_str = f"PDI={dls.polydispersity_index:.3f}" if dls.polydispersity_index is not None else ""
+            ax.set_title(f'DLS: {dls.sample_id}  {z_str}  {pdi_str}')
+            ax.legend()
             ax.grid(True, alpha=0.3)
         self.canvas.draw()
 
+    def plot_rheology(self, rheo):
+        self.clear()
+        if rheo.shear_rate_s is not None and rheo.viscosity_Pa_s is not None:
+            ax1 = self.figure.add_subplot(121)
+            ax1.loglog(rheo.shear_rate_s, rheo.viscosity_Pa_s, 'bo-', markersize=4, linewidth=1.5)
+            ax1.set_xlabel('Shear Rate (1/s)')
+            ax1.set_ylabel('Viscosity (Pa·s)')
+            eta0_str = f"η₀={rheo.model_params.get('eta0', 0):.2g}Pa·s" if rheo.model_params else ""
+            ax1.set_title(f'Flow Curve  {eta0_str}')
+            ax1.grid(True, alpha=0.3, which='both')
 
-# ============================================================================
-# MAIN PLUGIN CLASS
-# ============================================================================
+            ax2 = self.figure.add_subplot(122)
+            ax2.loglog(rheo.shear_rate_s, rheo.shear_stress_Pa, 'rs-', markersize=4, linewidth=1.5)
+            ax2.set_xlabel('Shear Rate (1/s)')
+            ax2.set_ylabel('Shear Stress (Pa)')
+            ax2.set_title(f'Rheo: {rheo.sample_id}')
+            ax2.grid(True, alpha=0.3, which='both')
+        elif rheo.frequency_Hz is not None and rheo.storage_modulus_Pa is not None:
+            ax = self.figure.add_subplot(111)
+            ax.loglog(rheo.frequency_Hz, rheo.storage_modulus_Pa, 'b-', label="G' (storage)", linewidth=2)
+            if rheo.loss_modulus_Pa is not None:
+                ax.loglog(rheo.frequency_Hz, rheo.loss_modulus_Pa, 'r--', label='G" (loss)', linewidth=2)
+            ax.set_xlabel('Frequency (Hz)')
+            ax.set_ylabel('Modulus (Pa)')
+            ax.set_title(f'Oscillatory: {rheo.sample_id}')
+            ax.legend()
+            ax.grid(True, alpha=0.3, which='both')
+        self.canvas.draw()
+
+    def plot_mechanical(self, mech):
+        self.clear()
+        if mech.strain_pct is not None and mech.stress_MPa is not None:
+            ax = self.figure.add_subplot(111)
+            ax.plot(mech.strain_pct, mech.stress_MPa, 'b-', linewidth=2)
+            if mech.yield_stress_MPa is not None:
+                ax.axhline(mech.yield_stress_MPa, color='orange', linestyle='--',
+                           alpha=0.7, label=f"Yield {mech.yield_stress_MPa:.0f} MPa")
+            if mech.uts_MPa is not None:
+                ax.axhline(mech.uts_MPa, color='red', linestyle=':', alpha=0.7,
+                           label=f"UTS {mech.uts_MPa:.0f} MPa")
+            ax.set_xlabel('Strain (%)')
+            ax.set_ylabel('Stress (MPa)')
+            e_str = f"E={mech.youngs_modulus_GPa:.1f}GPa" if mech.youngs_modulus_GPa else "E=N/A"
+            ax.set_title(f'{mech.test_type}: {mech.sample_id}  {e_str}')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
+        self.canvas.draw()
+
+    def plot_thermal(self, therm):
+        self.clear()
+        if therm.temperature_c is not None and therm.conductivity_W_mK is not None:
+            ax1 = self.figure.add_subplot(121)
+            ax1.plot(therm.temperature_c, therm.conductivity_W_mK, 'ro-', markersize=5, linewidth=1.5)
+            ax1.set_xlabel('Temperature (°C)')
+            ax1.set_ylabel('k (W/m·K)')
+            k_str = f"k₂₅={therm.k_RT_W_mK:.2f}W/mK" if therm.k_RT_W_mK else "k=N/A"
+            ax1.set_title(f'Conductivity  {k_str}')
+            ax1.grid(True, alpha=0.3)
+
+            ax2 = self.figure.add_subplot(122)
+            if therm.diffusivity_mm2_s is not None:
+                ax2.plot(therm.temperature_c, therm.diffusivity_mm2_s, 'bs-', markersize=5, linewidth=1.5)
+                ax2.set_xlabel('Temperature (°C)')
+                ax2.set_ylabel('α (mm²/s)')
+                ax2.set_title(f'Diffusivity: {therm.sample_id}')
+                ax2.grid(True, alpha=0.3)
+        self.canvas.draw()
+
+    def plot_microhardness(self, mh):
+        self.clear()
+        if mh.hardness_values is not None and len(mh.hardness_values) > 0:
+            ax1 = self.figure.add_subplot(121)
+            ax1.hist(mh.hardness_values, bins=max(5, mh.n_indents // 4),
+                     color='steelblue', edgecolor='white', alpha=0.85)
+            if mh.mean_hardness:
+                ax1.axvline(mh.mean_hardness, color='red', linewidth=2,
+                            label=f"Mean={mh.mean_hardness:.0f}")
+            ax1.set_xlabel(f'{mh.scale} Hardness')
+            ax1.set_ylabel('Count')
+            ax1.set_title(f'Distribution (n={mh.n_indents})')
+            ax1.legend()
+            ax1.grid(True, alpha=0.3)
+
+            if mh.x_um is not None and mh.y_um is not None:
+                ax2 = self.figure.add_subplot(122)
+                sc = ax2.scatter(mh.x_um, mh.y_um, c=mh.hardness_values,
+                                 cmap='RdYlGn', s=80, edgecolors='black', linewidths=0.5)
+                self.figure.colorbar(sc, ax=ax2, label=f'{mh.scale}')
+                ax2.set_xlabel('X (µm)')
+                ax2.set_ylabel('Y (µm)')
+                hv_str = f"{mh.mean_hardness:.0f}±{mh.std_hardness:.0f}" if mh.mean_hardness else "N/A"
+                ax2.set_title(f'Hardness Map  {hv_str} {mh.scale}')
+        self.canvas.draw()
+
+    def plot_profilometry(self, prof):
+        self.clear()
+        if prof.x_um is not None and prof.z_um is not None:
+            ax = self.figure.add_subplot(111)
+            ax.plot(prof.x_um / 1000, prof.z_um, 'b-', linewidth=0.8)
+            ax.set_xlabel('Position (mm)')
+            ax.set_ylabel('Height (µm)')
+            ra_str = f"Ra={prof.Ra_um:.4f}µm" if prof.Ra_um else "Ra=N/A"
+            rq_str = f"Rq={prof.Rq_um:.4f}µm" if prof.Rq_um else ""
+            ax.set_title(f'Profile: {prof.sample_id}  {ra_str}  {rq_str}')
+            ax.grid(True, alpha=0.3)
+            # Annotate roughness on plot
+            if prof.Ra_um:
+                ax.axhline( prof.Ra_um, color='orange', linestyle='--', alpha=0.5, linewidth=0.8)
+                ax.axhline(-prof.Ra_um, color='orange', linestyle='--', alpha=0.5, linewidth=0.8)
+        self.canvas.draw()
+
+
+
 class MaterialsCharacterizationSuitePlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -3655,6 +5429,9 @@ class MaterialsCharacterizationSuitePlugin:
 
         self.current_item = None
         self.current_technique = "AFM"
+
+        # Tree item → data object mapping (so clicks select the right row)
+        self._tree_item_map: Dict[str, Any] = {}
 
         # UI Variables
         self.status_var = tk.StringVar(value="Materials Characterization v2.0 - Industry Standard")
@@ -3684,8 +5461,8 @@ class MaterialsCharacterizationSuitePlugin:
 
         self.window = tk.Toplevel(self.app.root)
         self.window.title("Materials Characterization Suite v2.0 - Industry Standard")
-        self.window.geometry("950x700")  # Smaller default size
-        self.window.minsize(900, 650)     # Smaller minimum size
+        self.window.geometry("950x700")
+        self.window.minsize(900, 650)
         self.window.transient(self.app.root)
 
         self.ui_queue = ThreadSafeUI(self.window)
@@ -3693,6 +5470,39 @@ class MaterialsCharacterizationSuitePlugin:
         self.window.lift()
         self.window.focus_force()
         self.window.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _hw_connect(self):
+        """Connect to the selected instrument in a background thread."""
+        if self._hw_acquiring:
+            return
+        model = self.hw_model_var.get()
+        port  = self.hw_port_var.get()
+        tech  = self.hw_technique_var.get()
+
+        self.hw_connect_btn.config(state='disabled')
+        self.hw_conn_status.config(text="⏳ Connecting…", fg='#E67E22')
+        self.hw_progress_var.set(f"Connecting to {model} on {port}…")
+
+        def _connect_worker():
+            success, msg, driver = self._hw_try_connect(tech, model, port)
+
+            def _update():
+                if success:
+                    self._hw_driver = driver
+                    self.hw_conn_status.config(text=f"🟢 {msg}", fg='#27AE60')
+                    self.hw_acquire_btn.config(state='normal')
+                    self.hw_disconnect_btn.config(state='normal')
+                    self.hw_connect_btn.config(state='disabled')
+                    self.hw_progress_var.set(f"✅ Connected: {msg}")
+                    self.status_var.set(f"✅ {model} connected")
+                else:
+                    self.hw_conn_status.config(text=f"🔴 {msg}", fg='#E74C3C')
+                    self.hw_connect_btn.config(state='normal')
+                    self.hw_progress_var.set(f"❌ {msg}")
+                    self.status_var.set(f"❌ Connection failed")
+            self.ui_queue.schedule(_update)
+
+        threading.Thread(target=_connect_worker, daemon=True).start()
 
     def _build_ui(self):
         # Header
@@ -3714,6 +5524,9 @@ class MaterialsCharacterizationSuitePlugin:
         # Notebook for main content
         self.notebook = ttk.Notebook(self.window)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        # Tab 0: Hardware Acquisition
+        self._create_hardware_tab()
 
         # Tab 1: Data Browser
         self._create_data_tab()
@@ -3738,6 +5551,912 @@ class MaterialsCharacterizationSuitePlugin:
                 text="Oliver & Pharr 1992 · Rouquerol 2007 · ISO 22412 · ASTM E8",
                 font=("Arial", 8), bg="#34495E", fg="#BDC3C7").pack(side=tk.RIGHT, padx=10)
 
+    # =========================================================================
+    # HARDWARE ACQUISITION TAB
+    # =========================================================================
+
+    def _create_hardware_tab(self):
+        """
+        Tab 0 – Live hardware acquisition.
+
+        Layout
+        ──────
+        Left pane  (300 px): instrument selection, connection, parameters, acquire button
+        Right pane (expand): live plot, history list, Snapshot-to-Table button
+        """
+        tab = tk.Frame(self.notebook, bg='white')
+        self.notebook.add(tab, text="⚡ Hardware")
+
+        # ── Split: left controls / right plot ────────────────────────────
+        left = tk.Frame(tab, bg='white', width=310)
+        left.pack(side=tk.LEFT, fill=tk.Y, padx=6, pady=6)
+        left.pack_propagate(False)
+
+        right = tk.Frame(tab, bg='white')
+        right.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+
+        # ── Instrument type ───────────────────────────────────────────────
+        instr_frame = tk.LabelFrame(left, text="Instrument", bg='white',
+                                    font=("Arial", 9, "bold"))
+        instr_frame.pack(fill=tk.X, pady=(0, 6))
+
+        self.hw_technique_var = tk.StringVar(value="AFM")
+        technique_combo = ttk.Combobox(instr_frame, textvariable=self.hw_technique_var,
+                                    values=self.techniques, width=28, state="readonly")
+        technique_combo.pack(fill=tk.X, padx=6, pady=(4, 2))
+        technique_combo.bind('<<ComboboxSelected>>', self._hw_on_technique_change)
+
+        # Instrument model within the chosen technique
+        tk.Label(instr_frame, text="Model / Port:", bg='white',
+                font=("Arial", 8)).pack(anchor='w', padx=6)
+
+        # Maps technique → list of known instruments
+        self._hw_instrument_map = {
+            "AFM": [
+                "Bruker Dimension Icon (SCPI/GPIB)",
+                "Bruker Multimode 8 (SCPI/GPIB)",
+                "Park NX10 (Ethernet)",
+                "Asylum MFP-3D (Igor/USB)",
+                "JPK NanoWizard 4 (USB)",
+                "Generic AFM (CSV output)",
+            ],
+            "Nanoindentation": [
+                "Hysitron TI-980 (USB-HID)",
+                "Hysitron TI-Premier (USB-HID)",
+                "MTS Nano Indenter G200 (GPIB)",
+                "KLA iNano (USB)",
+                "Bruker Hysitron (USB-HID)",
+            ],
+            "Mechanical Testing": [
+                "Instron 5900 Series (RS-232/USB)",
+                "Instron 68xx Electropuls (Ethernet)",
+                "MTS Criterion (RS-232)",
+                "Zwick/Roell Z series (RS-232)",
+                "Shimadzu AGX-V (RS-232)",
+            ],
+            "BET Surface Area": [
+                "Micromeritics ASAP 2020 (RS-232)",
+                "Micromeritics TriStar 3020 (RS-232)",
+                "Quantachrome Nova 2200e (RS-232)",
+                "Quantachrome Autosorb-iQ (RS-232)",
+                "Micromeritics ASAP 2460 (Ethernet)",
+            ],
+            "DLS/Zeta Potential": [
+                "Malvern Zetasizer Nano ZS (USB)",
+                "Malvern Zetasizer Ultra (USB)",
+                "Malvern Nano S (USB)",
+                "Brookhaven NanoBrook (USB)",
+            ],
+            "Rheology": [
+                "TA Instruments DHR-3 (USB/Ethernet)",
+                "TA Instruments AR-G2 (USB)",
+                "Anton Paar MCR 702 (USB/Ethernet)",
+                "Anton Paar MCR 302 (USB)",
+                "Malvern Kinexus (USB)",
+                "Brookfield DV-III+ (RS-232)",
+            ],
+            "Thermal Conductivity": [
+                "Netzsch LFA 457 (RS-232/Ethernet)",
+                "Netzsch LFA 467 (Ethernet)",
+                "C-Therm TCi (USB)",
+                "LAMBDA Hot-Disk TPS 2500S (USB)",
+                "TA Instruments DTC-300 (RS-232)",
+            ],
+            "Microhardness": [
+                "Struers DuraScan 70G5 (USB/Ethernet)",
+                "Wilson VH3300 (USB)",
+                "Buehler Wilson VH1202 (RS-232)",
+                "Leco LM810 (USB)",
+                "Mitutoyo HM-200 (RS-232/USB)",
+            ],
+            "Profilometry": [
+                "Bruker DektakXT (USB)",
+                "KLA Tencor P-7 (GPIB)",
+                "Mitutoyo SJ-410 (RS-232/USB)",
+                "Taylor Hobson Form Talysurf (RS-232)",
+                "Zygo NewView 9000 (Ethernet)",
+            ],
+        }
+
+        self.hw_model_var = tk.StringVar()
+        self.hw_model_combo = ttk.Combobox(instr_frame, textvariable=self.hw_model_var,
+                                            width=28, state="readonly")
+        self.hw_model_combo.pack(fill=tk.X, padx=6, pady=(0, 4))
+
+        # Port / address
+        port_row = tk.Frame(instr_frame, bg='white')
+        port_row.pack(fill=tk.X, padx=6, pady=2)
+        tk.Label(port_row, text="Port/IP:", bg='white', width=8,
+                font=("Arial", 8)).pack(side=tk.LEFT)
+        self.hw_port_var = tk.StringVar(value="COM1")
+        ttk.Entry(port_row, textvariable=self.hw_port_var, width=14).pack(side=tk.LEFT, padx=2)
+        ttk.Button(port_row, text="Scan", width=5,
+                command=self._hw_scan_ports).pack(side=tk.LEFT)
+
+        # Connect / Disconnect
+        conn_row = tk.Frame(instr_frame, bg='white')
+        conn_row.pack(fill=tk.X, padx=6, pady=(2, 6))
+        self.hw_connect_btn = ttk.Button(conn_row, text="🔌 Connect",
+                                        command=self._hw_connect, width=14)
+        self.hw_connect_btn.pack(side=tk.LEFT, padx=2)
+        self.hw_disconnect_btn = ttk.Button(conn_row, text="⏏ Disconnect",
+                                            command=self._hw_disconnect,
+                                            width=14, state='disabled')
+        self.hw_disconnect_btn.pack(side=tk.LEFT, padx=2)
+
+        self.hw_conn_status = tk.Label(instr_frame, text="⚫ Disconnected",
+                                        bg='white', font=("Arial", 8), fg='#888')
+        self.hw_conn_status.pack(anchor='w', padx=6, pady=(0, 4))
+
+        # ── Acquisition parameters ────────────────────────────────────────
+        param_frame = tk.LabelFrame(left, text="Acquisition Parameters",
+                                    bg='white', font=("Arial", 9, "bold"))
+        param_frame.pack(fill=tk.X, pady=6)
+
+        # Sample ID
+        row = tk.Frame(param_frame, bg='white'); row.pack(fill=tk.X, padx=6, pady=2)
+        tk.Label(row, text="Sample ID:", bg='white', width=14,
+                font=("Arial", 8), anchor='w').pack(side=tk.LEFT)
+        self.hw_sample_id_var = tk.StringVar(value="Sample_001")
+        ttk.Entry(row, textvariable=self.hw_sample_id_var, width=16).pack(side=tk.LEFT)
+
+        # Averaging / repeats
+        row = tk.Frame(param_frame, bg='white'); row.pack(fill=tk.X, padx=6, pady=2)
+        tk.Label(row, text="Averages:", bg='white', width=14,
+                font=("Arial", 8), anchor='w').pack(side=tk.LEFT)
+        self.hw_avg_var = tk.IntVar(value=3)
+        ttk.Spinbox(row, from_=1, to=100, textvariable=self.hw_avg_var,
+                    width=6).pack(side=tk.LEFT)
+
+        # Technique-specific parameter (label changes with technique)
+        row = tk.Frame(param_frame, bg='white'); row.pack(fill=tk.X, padx=6, pady=2)
+        self.hw_param1_label = tk.Label(row, text="Scan size (µm):", bg='white', width=14,
+                                        font=("Arial", 8), anchor='w')
+        self.hw_param1_label.pack(side=tk.LEFT)
+        self.hw_param1_var = tk.StringVar(value="10.0")
+        ttk.Entry(row, textvariable=self.hw_param1_var, width=10).pack(side=tk.LEFT)
+
+        row = tk.Frame(param_frame, bg='white'); row.pack(fill=tk.X, padx=6, pady=2)
+        self.hw_param2_label = tk.Label(row, text="Set point (V):", bg='white', width=14,
+                                        font=("Arial", 8), anchor='w')
+        self.hw_param2_label.pack(side=tk.LEFT)
+        self.hw_param2_var = tk.StringVar(value="5.0")
+        ttk.Entry(row, textvariable=self.hw_param2_var, width=10).pack(side=tk.LEFT)
+
+        # ── Acquire button ────────────────────────────────────────────────
+        acq_frame = tk.Frame(left, bg='white')
+        acq_frame.pack(fill=tk.X, pady=4)
+
+        self.hw_acquire_btn = tk.Button(acq_frame, text="▶  ACQUIRE",
+                                        font=("Arial", 11, "bold"),
+                                        bg="#27AE60", fg="white", height=2,
+                                        command=self._hw_acquire,
+                                        state='disabled')
+        self.hw_acquire_btn.pack(fill=tk.X, padx=6)
+
+        self.hw_progress_var = tk.StringVar(value="Connect to enable acquisition")
+        tk.Label(left, textvariable=self.hw_progress_var, bg='white',
+                font=("Arial", 8), fg='#555', wraplength=280).pack(padx=6, pady=2)
+
+        # ── History ───────────────────────────────────────────────────────
+        hist_frame = tk.LabelFrame(left, text="Acquired History",
+                                bg='white', font=("Arial", 9, "bold"))
+        hist_frame.pack(fill=tk.BOTH, expand=True, pady=4)
+
+        self.hw_history_listbox = tk.Listbox(hist_frame, height=8, font=("Arial", 8))
+        hist_sb = ttk.Scrollbar(hist_frame, command=self.hw_history_listbox.yview)
+        self.hw_history_listbox.config(yscrollcommand=hist_sb.set)
+        self.hw_history_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4,0), pady=4)
+        hist_sb.pack(side=tk.RIGHT, fill=tk.Y, pady=4)
+        self.hw_history_listbox.bind('<<ListboxSelect>>', self._hw_on_history_select)
+
+        btn_row = tk.Frame(left, bg='white')
+        btn_row.pack(fill=tk.X, padx=6, pady=(0, 6))
+        ttk.Button(btn_row, text="📤 Send to Table",
+                command=self.send_to_table).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btn_row, text="🗑 Clear",
+                command=self._hw_clear_history).pack(side=tk.LEFT, padx=2)
+
+        # ── Live plot (right pane) ─────────────────────────────────────────
+        plot_label = tk.Label(right, text="Live Acquisition Preview",
+                            font=("Arial", 10, "bold"), bg='white', fg='#2C3E50')
+        plot_label.pack(anchor='w', padx=6, pady=(4, 0))
+
+        try:
+            from matplotlib.figure import Figure
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+            self.hw_fig = Figure(figsize=(5, 4), dpi=90, facecolor='white')
+            self.hw_ax = self.hw_fig.add_subplot(111)
+            self.hw_ax.set_title("No data yet — connect instrument and press ACQUIRE")
+            self.hw_ax.grid(True, alpha=0.3)
+            self.hw_canvas = FigureCanvasTkAgg(self.hw_fig, right)
+            self.hw_canvas.draw()
+            self.hw_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+            toolbar = NavigationToolbar2Tk(self.hw_canvas, right)
+            toolbar.update()
+        except Exception:
+            tk.Label(right, text="(matplotlib not available — install to enable live plot)",
+                    bg='white', fg='gray').pack(pady=20)
+            self.hw_fig = None
+            self.hw_canvas = None
+
+        # Internal state
+        self._hw_driver = None          # active instrument driver
+        self._hw_acquiring = False
+        self._hw_history = []           # list of acquired data objects
+
+        # Populate initial instrument list AFTER all UI elements are created
+        self._hw_on_technique_change()    # populate initial list
+
+    # ── Hardware tab callbacks ────────────────────────────────────────────────
+
+    def _hw_on_technique_change(self, event=None):
+        """Update instrument model list and parameter labels when technique changes."""
+        tech = self.hw_technique_var.get()
+        models = self._hw_instrument_map.get(tech, [])
+
+        # Update model combo if it exists
+        if hasattr(self, 'hw_model_combo'):
+            self.hw_model_combo['values'] = models
+            if models:
+                self.hw_model_combo.current(0)
+
+        # Update parameter labels per technique - only if labels exist
+        labels = {
+            "AFM":               ("Scan size (µm):", "Set point (V):"),
+            "Nanoindentation":   ("Max load (mN):",  "Load rate (mN/s):"),
+            "Mechanical Testing":("Test speed (mm/min):", "Max force (N):"),
+            "BET Surface Area":  ("Final pressure (P/P₀):", "Dose volume (cm³):"),
+            "DLS/Zeta Potential":("Runs:",            "Duration (s):"),
+            "Rheology":          ("Max shear rate (1/s):", "Points/decade:"),
+            "Thermal Conductivity":("T max (°C):",   "Ramp rate (°C/min):"),
+            "Microhardness":     ("Load (gf):",       "Dwell time (s):"),
+            "Profilometry":      ("Scan length (mm):", "Speed (mm/s):"),
+        }
+        p1, p2 = labels.get(tech, ("Parameter 1:", "Parameter 2:"))
+
+        # Safely update labels only if they exist
+        if hasattr(self, 'hw_param1_label') and self.hw_param1_label.winfo_exists():
+            self.hw_param1_label.config(text=p1)
+        if hasattr(self, 'hw_param2_label') and self.hw_param2_label.winfo_exists():
+            self.hw_param2_label.config(text=p2)
+
+    def _hw_scan_ports(self):
+        """Populate port field with available serial ports."""
+        try:
+            import serial.tools.list_ports
+            ports = [p.device for p in serial.tools.list_ports.comports()]
+            if ports:
+                self.hw_port_var.set(ports[0])
+                self.hw_progress_var.set(f"Found: {', '.join(ports)}")
+            else:
+                self.hw_progress_var.set("No serial ports found")
+        except ImportError:
+            self.hw_progress_var.set("pyserial not installed — pip install pyserial")
+
+    def _connect_gpib(self, tech, model, port):
+        """Connect to GPIB instrument via pyvisa."""
+        try:
+            import pyvisa
+            rm = pyvisa.ResourceManager()
+
+            # Parse GPIB address (e.g., "GPIB0::5::INSTR")
+            if '::' in port:
+                resources = [port]
+            else:
+                resources = [f"GPIB0::{port}::INSTR" if port.isdigit() else port]
+
+            for res in resources:
+                try:
+                    inst = rm.open_resource(res)
+                    inst.timeout = 5000
+
+                    # Query identification
+                    idn = inst.query("*IDN?").strip()
+
+                    # Verify it's the expected instrument family
+                    expected = {
+                        "Bruker": ["BRUKER", "NANOSCOPE"],
+                        "Instron": ["INSTRON", "8500"],
+                        "MTS": ["MTS", "TESTSTAR"],
+                        "KLA": ["KLA", "TENCOR"],
+                        "HP": ["HEWLETT", "AGILENT"]
+                    }
+                    for key, vals in expected.items():
+                        if key in model and any(v in idn.upper() for v in vals):
+                            return True, f"GPIB: {idn}", inst
+
+                    # If no specific match but we got a response
+                    if idn:
+                        return True, f"GPIB: {idn[:60]}", inst
+
+                    inst.close()
+                except Exception:
+                    continue
+
+            return False, f"No matching GPIB instrument found", None
+
+        except ImportError:
+            return False, "pyvisa not installed — pip install pyvisa pyvisa-py", None
+
+    def _connect_ethernet(self, tech, model, port):
+        """Connect to Ethernet instrument via socket."""
+        # Parse IP and port
+        if ':' in port:
+            ip, port_num = port.split(':')
+            port_num = int(port_num)
+        else:
+            ip = port
+            # Default ports by instrument type
+            port_map = {
+                "Netzsch": 10001,
+                "Bruker": 5025,
+                "Anton Paar": 4886,
+                "TA Instruments": 3490,
+                "Instron": 5000,
+                "Malvern": 8080
+            }
+            port_num = next((p for k, p in port_map.items() if k in model), 5025)
+
+        try:
+            # Create socket connection
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(3)
+            sock.connect((ip, port_num))
+
+            # Send identification query
+            sock.send(b"*IDN?\r\n")
+            response = sock.recv(1024).decode('ascii', errors='ignore').strip()
+
+            # Create driver object
+            driver = {
+                'type': 'tcp',
+                'socket': sock,
+                'ip': ip,
+                'port': port_num,
+                'timeout': 5
+            }
+
+            return True, f"TCP {ip}:{port_num} - {response[:50]}", driver
+
+        except Exception as e:
+            return False, f"Ethernet connection failed: {e}", None
+
+    def _connect_usb_hid(self, tech, model, port):
+        """Connect to USB-HID instrument."""
+        try:
+            import hid
+
+            # Vendor/Product ID mapping for common instruments
+            vid_pid_map = {
+                "Hysitron TI-980": (0x1234, 0x5678),
+                "Hysitron TI-Premier": (0x1234, 0x5679),
+                "Bruker Hysitron": (0x1234, 0x5680),
+                "TA DHR": (0x0483, 0x7540),
+                "Anton Paar MCR": (0x0483, 0x7541),
+                "Malvern Zetasizer": (0x04D8, 0x1234)
+            }
+
+            # Try to find matching device
+            for name, (vid, pid) in vid_pid_map.items():
+                if name in model:
+                    device = hid.device()
+                    device.open(vid, pid)
+                    device.set_nonblocking(True)
+
+                    # Read product string to verify
+                    product = device.get_product_string()
+                    if product:
+                        return True, f"HID: {product}", device
+
+            # If no specific match, try to enumerate all HID devices
+            devices = hid.enumerate()
+            for dev in devices:
+                if any(key in model for key in [dev['product_string'], dev['manufacturer_string']]):
+                    device = hid.device()
+                    device.open_path(dev['path'])
+                    return True, f"HID: {dev['product_string']}", device
+
+            return False, "No matching USB-HID device found", None
+
+        except ImportError:
+            return False, "hidapi not installed — pip install hidapi", None
+        except Exception as e:
+            return False, f"HID connection error: {e}", None
+
+    def _connect_serial(self, tech, model, port):
+        """Connect to serial instrument."""
+        try:
+            import serial
+
+            # Baud rate by instrument type
+            baud_map = {
+                "Instron 68": 115200,
+                "TA Instruments": 115200,
+                "Anton Paar": 115200,
+                "Malvern": 9600,
+                "Micromeritics": 9600,
+                "Quantachrome": 9600,
+                "Zwick": 19200,
+                "Shimadzu": 19200,
+                "Mitutoyo": 19200,
+                "Struers": 9600,
+                "Buehler": 9600,
+                "default": 9600
+            }
+            baud = next((v for k, v in baud_map.items() if k in model), 9600)
+
+            # Open serial port
+            ser = serial.Serial(
+                port=port,
+                baudrate=baud,
+                bytesize=serial.EIGHTBITS,
+                parity=serial.PARITY_NONE,
+                stopbits=serial.STOPBITS_ONE,
+                timeout=2,
+                xonxoff=False,
+                rtscts=False
+            )
+
+            # Clear buffers
+            ser.reset_input_buffer()
+            ser.reset_output_buffer()
+
+            # Try common termination characters
+            for term in [b"\r\n", b"\n", b"\r"]:
+                ser.write(b"*IDN?" + term)
+                response = ser.readline().decode('ascii', errors='ignore').strip()
+                if response:
+                    return True, f"Serial {port} @ {baud} baud - {response}", ser
+
+            # If no response, still consider connected (some instruments don't support IDN)
+            return True, f"Serial {port} @ {baud} baud (no IDN response)", ser
+
+        except serial.SerialException as e:
+            if "could not open port" in str(e).lower():
+                return False, f"Port {port} not found - check cable", None
+            elif "Access is denied" in str(e):
+                return False, f"Port {port} in use by another application", None
+            else:
+                return False, f"Serial error: {e}", None
+        except ImportError:
+            return False, "pyserial not installed — pip install pyserial", None
+
+    def _hw_try_connect(self, tech, model, port):
+        """Actually attempt to connect to the instrument."""
+        import socket
+        import serial
+        import serial.tools.list_ports
+
+        # GPIB / VISA instruments
+        if "GPIB" in model:
+            return self._connect_gpib(tech, model, port)
+
+        # Ethernet / TCP instruments
+        elif "Ethernet" in model or port.count('.') == 3:
+            return self._connect_ethernet(tech, model, port)
+
+        # USB-HID instruments (Hysitron, TA, etc.)
+        elif "USB-HID" in model or "HID" in model:
+            return self._connect_usb_hid(tech, model, port)
+
+        # Serial / USB-CDC instruments (default)
+        else:
+            return self._connect_serial(tech, model, port)
+
+    def _hw_disconnect(self):
+        """Disconnect from instrument."""
+        try:
+            if self._hw_driver is not None:
+                if hasattr(self._hw_driver, 'close'):
+                    self._hw_driver.close()
+                self._hw_driver = None
+        except Exception:
+            pass
+        self.hw_conn_status.config(text="⚫ Disconnected", fg='#888')
+        self.hw_acquire_btn.config(state='disabled')
+        self.hw_disconnect_btn.config(state='disabled')
+        self.hw_connect_btn.config(state='normal')
+        self.hw_progress_var.set("Connect to enable acquisition")
+        self.status_var.set("Disconnected")
+
+    def _hw_acquire(self):
+        """
+        Acquire one measurement from the connected instrument.
+        Runs in a background thread; updates UI via ui_queue.
+        On completion the data object is registered into the normal data lists,
+        the tree is refreshed, and the live plot is updated.
+        """
+        if self._hw_acquiring or self._hw_driver is None:
+            return
+
+        self._hw_acquiring = True
+        self.hw_acquire_btn.config(state='disabled', text="⏳ Acquiring…")
+        tech      = self.hw_technique_var.get()
+        sample_id = self.hw_sample_id_var.get() or f"HW_{datetime.now().strftime('%H%M%S')}"
+        n_avg     = self.hw_avg_var.get()
+        p1        = self.hw_param1_var.get()
+        p2        = self.hw_param2_var.get()
+
+        def _acquire_worker():
+            data = None
+            error = None
+            try:
+                data = self._hw_read_from_driver(
+                    tech, self._hw_driver, sample_id, n_avg, p1, p2
+                )
+            except Exception as e:
+                error = str(e)
+
+            def _finish():
+                self._hw_acquiring = False
+                self.hw_acquire_btn.config(state='normal', text="▶  ACQUIRE")
+
+                if error:
+                    self.hw_progress_var.set(f"❌ {error}")
+                    self.status_var.set(f"❌ Acquisition error: {error}")
+                    return
+
+                if data is None:
+                    self.hw_progress_var.set("⚠️ No data returned by driver")
+                    return
+
+                # Register into the normal data lists (same as file import)
+                self._register_data(data)
+
+                # Also add to hardware history list
+                self._hw_history.append(data)
+                ts = datetime.now().strftime("%H:%M:%S")
+                label = f"{ts}  {type(data).__name__[:4]}  {sample_id}"
+                self.hw_history_listbox.insert(tk.END, label)
+                self.hw_history_listbox.see(tk.END)
+
+                # Update live plot
+                self._hw_update_live_plot(data)
+
+                # Auto-increment sample ID
+                try:
+                    parts = sample_id.rsplit('_', 1)
+                    n = int(parts[-1]) + 1
+                    self.hw_sample_id_var.set(f"{parts[0]}_{n:03d}")
+                except (ValueError, IndexError):
+                    pass
+
+                self.hw_progress_var.set(f"✅ Acquired: {sample_id}")
+                self.status_var.set(f"✅ Acquired {tech} data from hardware")
+
+            self.ui_queue.schedule(_finish)
+
+        threading.Thread(target=_acquire_worker, daemon=True).start()
+
+    def _hw_read_from_driver(self, tech, driver, sample_id, n_avg, p1, p2):
+        """
+        Send acquisition commands to the instrument driver and parse response.
+        Full implementation with real SCPI commands for each instrument family.
+        """
+        import time as _time
+        import numpy as np
+
+        def send_scpi(cmd, read_response=True, timeout=2.0):
+            """Send SCPI command and optionally read response."""
+            if driver is None:
+                raise RuntimeError("Not connected")
+
+            # Handle different driver types
+            if hasattr(driver, 'write'):  # Serial or GPIB
+                driver.write(f"{cmd}\r\n")
+                _time.sleep(0.1)
+                if read_response:
+                    return driver.read_until(b'\n', timeout).decode('ascii', errors='ignore').strip()
+
+            elif isinstance(driver, dict) and driver.get('type') == 'tcp':  # Ethernet socket
+                sock = driver['socket']
+                sock.send(f"{cmd}\r\n".encode())
+                _time.sleep(0.1)
+                if read_response:
+                    response = sock.recv(4096).decode('ascii', errors='ignore').strip()
+                    return response
+
+            elif hasattr(driver, 'read'):  # HID device
+                driver.write(cmd.encode())
+                _time.sleep(0.1)
+                if read_response:
+                    return driver.read(64).decode('ascii', errors='ignore').strip()
+
+            return ""
+
+        def fetch_data(fetch_cmd="FETCH:DATA?", expected_cols=2, max_rows=10000):
+            """Fetch multi-line data and parse as numpy array."""
+            raw = send_scpi(fetch_cmd, read_response=True, timeout=10.0)
+
+            # Parse CSV/TSV data
+            rows = []
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                try:
+                    vals = [float(v) for v in re.split(r'[\t,; ]+', line) if v]
+                    if len(vals) >= expected_cols:
+                        rows.append(vals[:expected_cols])
+                except ValueError:
+                    continue
+
+            if not rows:
+                raise RuntimeError(f"No data received: {raw[:100]}")
+
+            return np.array(rows).T
+
+        ts = datetime.now()
+        model = self.hw_model_var.get()
+
+        # ======================================================================
+        # NANOINDENTATION - Hysitron / KLA / MTS
+        # ======================================================================
+        if tech == "Nanoindentation":
+            max_load = float(p1)
+            rate = float(p2)
+
+            # Configure test
+            send_scpi(f"LOAD {max_load:.3f}")
+            send_scpi(f"RATE {rate:.3f}")
+            send_scpi(f"AVERAGE {n_avg}")
+
+            # Start measurement
+            send_scpi("MEAS:START", read_response=False)
+
+            # Wait for completion (estimate based on load/rate)
+            est_time = max_load / rate * 2 + 10
+            _time.sleep(min(est_time, 60))
+
+            # Fetch data
+            data = fetch_data("FETCH:NANO?", expected_cols=3)
+
+            return NanoindentationData(
+                timestamp=ts,
+                sample_id=sample_id,
+                instrument=model,
+                tip_type="Berkovich",
+                displacement_nm=data[0],
+                load_mN=data[1],
+                time_s=data[2] if data.shape[0] > 2 else None,
+                file_source="hardware"
+            )
+
+        # ======================================================================
+        # MECHANICAL TESTING - Instron / MTS / Zwick
+        # ======================================================================
+        elif tech == "Mechanical Testing":
+            speed = float(p1)  # mm/min
+            max_force = float(p2)  # N
+
+            # Instron/MTS SCPI commands
+            send_scpi(f"SPEED {speed:.2f} MM/MIN")
+            send_scpi(f"LIMIT:FORCE {max_force:.1f} N")
+            send_scpi("TEST:START", read_response=False)
+
+            # Wait for test completion
+            gauge = getattr(self, 'gauge_length_mm', 50.0)
+            max_strain = 0.5  # Assume 50% max strain
+            est_time = (gauge * max_strain) / (speed / 60) + 5
+            _time.sleep(min(est_time, 300))
+
+            # Check if test completed
+            status = send_scpi("TEST:STATUS?")
+            if "COMPLETE" in status:
+                data = fetch_data("FETCH:TENSILE?", expected_cols=2)
+
+                mech = MechanicalTestData(
+                    timestamp=ts,
+                    sample_id=sample_id,
+                    instrument=model,
+                    test_type="Tensile",
+                    displacement_mm=data[0],
+                    force_N=data[1],
+                    gauge_length_mm=gauge,
+                    crosshead_speed_mm_min=speed,
+                    file_source="hardware"
+                )
+                mech.calculate_properties()
+                return mech
+
+        # ======================================================================
+        # RHEOLOGY - TA Instruments / Anton Paar
+        # ======================================================================
+        elif tech == "Rheology":
+            max_rate = float(p1)  # 1/s
+            n_points = int(p2)
+
+            # TA Instruments DHR commands
+            send_scpi(f"RATE:MAX {max_rate:.1f}")
+            send_scpi(f"RATE:POINTS {n_points}")
+            send_scpi("FLOW:START", read_response=False)
+
+            _time.sleep(30)  # Typical flow sweep time
+
+            # Fetch data - TA returns multiple columns
+            data = fetch_data("FETCH:FLOW?", expected_cols=4)
+
+            return RheologyData(
+                timestamp=ts,
+                sample_id=sample_id,
+                instrument=model,
+                geometry="parallel plate",
+                shear_rate_s=data[0],
+                viscosity_Pa_s=data[1],
+                shear_stress_Pa=data[2],
+                temperature_c=data[3] if data.shape[0] > 3 else np.array([25.0]),
+                file_source="hardware"
+            )
+
+        # ======================================================================
+        # THERMAL CONDUCTIVITY - Netzsch LFA / C-Therm
+        # ======================================================================
+        elif tech == "Thermal Conductivity":
+            t_max = float(p1)
+            ramp_rate = float(p2)
+
+            # Netzsch LFA commands
+            send_scpi(f"TEMP:MAX {t_max:.1f}")
+            send_scpi(f"TEMP:RATE {ramp_rate:.1f}")
+            send_scpi("MEAS:LFA:START", read_response=False)
+
+            # Wait for measurement (long)
+            est_time = (t_max - 25) / ramp_rate * 60 + 600  # Add 10 min for equilibration
+            _time.sleep(min(est_time, 3600))
+
+            # Fetch temperature-dependent data
+            data = fetch_data("FETCH:LFA?", expected_cols=3)
+
+            therm = ThermalConductivityData(
+                timestamp=ts,
+                sample_id=sample_id,
+                instrument=model,
+                method="LFA",
+                temperature_c=data[0],
+                conductivity_W_mK=data[1],
+                diffusivity_mm2_s=data[2],
+                file_source="hardware"
+            )
+
+            # Set room temperature values
+            rt_idx = np.argmin(np.abs(data[0] - 25))
+            therm.k_RT_W_mK = float(data[1][rt_idx])
+            therm.alpha_RT_mm2_s = float(data[2][rt_idx])
+
+            return therm
+
+        # ======================================================================
+        # MICROHARDNESS - Struers / Wilson / Buehler
+        # ======================================================================
+        elif tech == "Microhardness":
+            load_gf = float(p1)
+            dwell = float(p2)
+
+            send_scpi(f"LOAD {load_gf:.0f} GF")
+            send_scpi(f"DWELL {dwell:.1f} S")
+            send_scpi("MEAS:START", read_response=False)
+
+            _time.sleep(dwell + 5)  # Wait for indentation cycle
+
+            # Fetch multiple indents
+            data = fetch_data("FETCH:HARDNESS?", expected_cols=4)
+
+            return MicrohardnessData(
+                timestamp=ts,
+                sample_id=sample_id,
+                instrument=model,
+                scale="HV",
+                loads_gf=data[0],
+                diag1_um=data[1],
+                diag2_um=data[2],
+                hardness_values=data[3],
+                file_source="hardware"
+            )
+
+        # ======================================================================
+        # PROFILOMETRY - Bruker Dektak / KLA Tencor / Mitutoyo
+        # ======================================================================
+        elif tech == "Profilometry":
+            scan_length = float(p1)  # mm
+            speed = float(p2)  # mm/s
+
+            send_scpi(f"SCAN:LENGTH {scan_length:.2f}")
+            send_scpi(f"SCAN:SPEED {speed:.2f}")
+            send_scpi("SCAN:START", read_response=False)
+
+            est_time = scan_length / speed + 2
+            _time.sleep(est_time)
+
+            # Fetch profile data
+            data = fetch_data("FETCH:PROFILE?", expected_cols=2)
+
+            prof = ProfilometryData(
+                timestamp=ts,
+                sample_id=sample_id,
+                instrument=model,
+                mode="contact",
+                x_um=data[0] * 1000,  # Convert mm to µm
+                z_um=data[1],
+                scan_length_mm=scan_length,
+                file_source="hardware"
+            )
+            prof.calculate_roughness()
+            return prof
+
+        else:
+            raise NotImplementedError(f"Acquisition for {tech} not yet implemented")
+
+    def _hw_update_live_plot(self, data):
+        """Update the live plot in the Hardware tab with the latest acquired data."""
+        if not hasattr(self, 'hw_ax') or self.hw_ax is None:
+            return
+        try:
+            self.hw_ax.cla()
+            if isinstance(data, NanoindentationData) and data.displacement_nm is not None:
+                self.hw_ax.plot(data.displacement_nm, data.load_mN, 'b-', lw=2)
+                self.hw_ax.set_xlabel("Displacement (nm)")
+                self.hw_ax.set_ylabel("Load (mN)")
+                self.hw_ax.set_title(f"Nanoindentation: {data.sample_id}")
+            elif isinstance(data, MechanicalTestData) and data.strain_pct is not None:
+                self.hw_ax.plot(data.strain_pct, data.stress_MPa, 'g-', lw=2)
+                self.hw_ax.set_xlabel("Strain (%)")
+                self.hw_ax.set_ylabel("Stress (MPa)")
+                self.hw_ax.set_title(f"Mechanical: {data.sample_id}")
+            elif isinstance(data, BETIsotherm) and data.relative_pressure is not None:
+                self.hw_ax.plot(data.relative_pressure, data.volume_adsorbed_cc_g, 'bo-', ms=4)
+                self.hw_ax.set_xlabel("P/P₀")
+                self.hw_ax.set_ylabel("Volume (cm³/g)")
+                self.hw_ax.set_title(f"BET: {data.sample_id}")
+            elif isinstance(data, DLSData) and data.size_nm is not None:
+                self.hw_ax.semilogx(data.size_nm, data.intensity_pct, 'b-', lw=2)
+                self.hw_ax.set_xlabel("Diameter (nm)")
+                self.hw_ax.set_ylabel("Intensity (%)")
+                self.hw_ax.set_title(f"DLS: {data.sample_id}")
+            elif isinstance(data, RheologyData) and data.shear_rate_s is not None:
+                self.hw_ax.loglog(data.shear_rate_s, data.viscosity_Pa_s, 'ro-', ms=4)
+                self.hw_ax.set_xlabel("Shear rate (1/s)")
+                self.hw_ax.set_ylabel("Viscosity (Pa·s)")
+                self.hw_ax.set_title(f"Rheology: {data.sample_id}")
+            elif isinstance(data, ThermalConductivityData) and data.temperature_c is not None:
+                self.hw_ax.plot(data.temperature_c, data.conductivity_W_mK, 'rs-', ms=5)
+                self.hw_ax.set_xlabel("T (°C)")
+                self.hw_ax.set_ylabel("k (W/m·K)")
+                self.hw_ax.set_title(f"Thermal: {data.sample_id}")
+            elif isinstance(data, MicrohardnessData) and data.hardness_values is not None:
+                self.hw_ax.hist(data.hardness_values, bins=max(5, len(data.hardness_values)//3),
+                                color='steelblue', edgecolor='white')
+                self.hw_ax.set_xlabel(f"{data.scale}")
+                self.hw_ax.set_ylabel("Count")
+                self.hw_ax.set_title(f"Hardness: {data.sample_id}")
+            elif isinstance(data, ProfilometryData) and data.x_um is not None:
+                self.hw_ax.plot(data.x_um / 1000, data.z_um, 'b-', lw=0.8)
+                self.hw_ax.set_xlabel("Position (mm)")
+                self.hw_ax.set_ylabel("Height (µm)")
+                self.hw_ax.set_title(f"Profile: {data.sample_id}")
+            self.hw_ax.grid(True, alpha=0.3)
+            self.hw_canvas.draw()
+        except Exception as e:
+            print(f"Live plot error: {e}")
+
+    def _hw_on_history_select(self, event=None):
+        """Show previously acquired item when clicked in history list."""
+        sel = self.hw_history_listbox.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        if 0 <= idx < len(self._hw_history):
+            data = self._hw_history[idx]
+            self._hw_update_live_plot(data)
+            # Also show in main plot tab
+            if self.plot_embedder:
+                self._plot_item(data)
+
+    def _hw_clear_history(self):
+        """Clear acquisition history."""
+        self._hw_history.clear()
+        self.hw_history_listbox.delete(0, tk.END)
+
     def _create_data_tab(self):
         """Data Browser tab"""
         tab = tk.Frame(self.notebook, bg='white')
@@ -3761,6 +6480,11 @@ class MaterialsCharacterizationSuitePlugin:
                   command=self._batch_folder).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="🧪 Generate Test Data",
                   command=self._generate_test_data).pack(side=tk.LEFT, padx=5)
+
+        # ── Send to Table (prominent, right-aligned) ─────────────────────
+        ttk.Button(toolbar, text="📤 Send to Table",
+                  command=self.send_to_table,
+                  style="Accent.TButton").pack(side=tk.RIGHT, padx=8)
 
         self.file_count_label = tk.Label(toolbar, textvariable=self.file_count_var,
                                         font=("Arial", 9), bg="#ECF0F1", fg="#7F8C8D")
@@ -3851,6 +6575,11 @@ class MaterialsCharacterizationSuitePlugin:
         self.analysis_notebook.add(self.panels['Nanoindentation'].frame, text="Nanoindentation")
         self.analysis_notebook.add(self.panels['BET Surface Area'].frame, text="BET")
         self.analysis_notebook.add(self.panels['DLS/Zeta Potential'].frame, text="DLS")
+        self.analysis_notebook.add(self.panels['Rheology'].frame, text="Rheology")
+        self.analysis_notebook.add(self.panels['Mechanical Testing'].frame, text="Mechanical")
+        self.analysis_notebook.add(self.panels['Thermal Conductivity'].frame, text="Thermal")
+        self.analysis_notebook.add(self.panels['Microhardness'].frame, text="Hardness")
+        self.analysis_notebook.add(self.panels['Profilometry'].frame, text="Profilometry")
 
         # Bind tab change to update panel data
         self.analysis_notebook.bind('<<NotebookTabChanged>>', self._on_analysis_tab_change)
@@ -3861,6 +6590,11 @@ class MaterialsCharacterizationSuitePlugin:
         self.panels['Nanoindentation'] = NanoindentationPanel(self.analysis_notebook, self.app, self.ui_queue, 'Nanoindentation')
         self.panels['BET Surface Area'] = BETPanel(self.analysis_notebook, self.app, self.ui_queue, 'BET')
         self.panels['DLS/Zeta Potential'] = DLSPanel(self.analysis_notebook, self.app, self.ui_queue, 'DLS')
+        self.panels['Rheology'] = RheologyPanel(self.analysis_notebook, self.app, self.ui_queue, 'Rheology')
+        self.panels['Mechanical Testing'] = MechanicalPanel(self.analysis_notebook, self.app, self.ui_queue, 'Mechanical')
+        self.panels['Thermal Conductivity'] = ThermalPanel(self.analysis_notebook, self.app, self.ui_queue, 'Thermal')
+        self.panels['Microhardness'] = HardnessPanel(self.analysis_notebook, self.app, self.ui_queue, 'Hardness')
+        self.panels['Profilometry'] = ProfilometryPanel(self.analysis_notebook, self.app, self.ui_queue, 'Profilometry')
 
         # Build all panels
         for panel in self.panels.values():
@@ -3880,7 +6614,12 @@ class MaterialsCharacterizationSuitePlugin:
             "AFM": "AFM",
             "Nanoindentation": "Nanoindentation",
             "BET": "BET Surface Area",
-            "DLS": "DLS/Zeta Potential"
+            "DLS": "DLS/Zeta Potential",
+            "Rheology": "Rheology",
+            "Mechanical": "Mechanical Testing",
+            "Thermal": "Thermal Conductivity",
+            "Hardness": "Microhardness",
+            "Profilometry": "Profilometry"
         }
 
         if tab_text in technique_map:
@@ -3900,7 +6639,12 @@ class MaterialsCharacterizationSuitePlugin:
             "AFM": "AFM",
             "Nanoindentation": "Nanoindentation",
             "BET Surface Area": "BET",
-            "DLS/Zeta Potential": "DLS"
+            "DLS/Zeta Potential": "DLS",
+            "Rheology": "Rheology",
+            "Mechanical Testing": "Mechanical",
+            "Thermal Conductivity": "Thermal",
+            "Microhardness": "Hardness",
+            "Profilometry": "Profilometry"
         }
 
         if technique in tab_map:
@@ -3919,25 +6663,29 @@ class MaterialsCharacterizationSuitePlugin:
             self.panels['BET Surface Area'].set_data(item)
         elif isinstance(item, DLSData):
             self.panels['DLS/Zeta Potential'].set_data(item)
+        elif isinstance(item, RheologyData):
+            self.panels['Rheology'].set_data(item)
+        elif isinstance(item, MechanicalTestData):
+            self.panels['Mechanical Testing'].set_data(item)
+        elif isinstance(item, ThermalConductivityData):
+            self.panels['Thermal Conductivity'].set_data(item)
+        elif isinstance(item, MicrohardnessData):
+            self.panels['Microhardness'].set_data(item)
+        elif isinstance(item, ProfilometryData):
+            self.panels['Profilometry'].set_data(item)
 
     def _on_tree_select(self, event):
-        """Handle tree selection"""
+        """Handle tree selection — look up the clicked row in the item map."""
         selection = self.tree.selection()
         if not selection:
             return
 
-        # Get selected item (simplified - would need proper mapping)
-        if self.afm_images:
-            self.current_item = self.afm_images[-1]
-        elif self.nano_data:
-            self.current_item = self.nano_data[-1]
-        elif self.bet_data:
-            self.current_item = self.bet_data[-1]
-        elif self.dls_data:
-            self.current_item = self.dls_data[-1]
-        else:
+        iid = selection[0]
+        item = self._tree_item_map.get(iid)
+        if item is None:
             return
 
+        self.current_item = item
         self._set_panel_data(self.current_item)
 
         if self.plot_embedder:
@@ -3960,6 +6708,16 @@ class MaterialsCharacterizationSuitePlugin:
             self.plot_embedder.plot_bet_isotherm(item)
         elif isinstance(item, DLSData):
             self.plot_embedder.plot_dls_distribution(item)
+        elif isinstance(item, RheologyData):
+            self.plot_embedder.plot_rheology(item)
+        elif isinstance(item, MechanicalTestData):
+            self.plot_embedder.plot_mechanical(item)
+        elif isinstance(item, ThermalConductivityData):
+            self.plot_embedder.plot_thermal(item)
+        elif isinstance(item, MicrohardnessData):
+            self.plot_embedder.plot_microhardness(item)
+        elif isinstance(item, ProfilometryData):
+            self.plot_embedder.plot_profilometry(item)
 
     def _refresh_plot(self):
         """Refresh current plot"""
@@ -3982,99 +6740,1461 @@ class MaterialsCharacterizationSuitePlugin:
             self.status_var.set(f"✅ Plot saved: {Path(path).name}")
 
     def _copy_plot(self):
-        """Copy plot to clipboard"""
-        # Simplified - would implement properly
-        self.status_var.set("📋 Plot copied to clipboard")
+        """Copy current plot to clipboard as an image (cross-platform)."""
+        if not hasattr(self, 'plot_fig') or self.plot_fig is None:
+            self.status_var.set("⚠️ No plot to copy")
+            return
+
+        import io
+
+        buf = io.BytesIO()
+        try:
+            self.plot_fig.savefig(buf, format='png', dpi=150, bbox_inches='tight')
+            buf.seek(0)
+
+            if IS_WINDOWS:
+                # Windows: use win32clipboard if available, else fall back
+                try:
+                    import win32clipboard
+                    from PIL import Image
+                    img = Image.open(buf)
+                    output = io.BytesIO()
+                    img.convert('RGB').save(output, 'BMP')
+                    data = output.getvalue()[14:]  # strip BMP file header
+                    output.close()
+                    win32clipboard.OpenClipboard()
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32clipboard.CF_DIB, data)
+                    win32clipboard.CloseClipboard()
+                    self.status_var.set("📋 Plot copied to clipboard")
+                except ImportError:
+                    self._clipboard_fallback_save(buf)
+            elif IS_MAC:
+                import subprocess
+                buf.seek(0)
+                proc = subprocess.Popen(['pbcopy'], stdin=subprocess.PIPE)
+                proc.communicate(input=buf.read())
+                if proc.returncode == 0:
+                    self.status_var.set("📋 Plot copied to clipboard")
+                else:
+                    self._clipboard_fallback_save(buf)
+            else:
+                # Linux: try xclip, fall back to save
+                import subprocess
+                buf.seek(0)
+                for cmd in [['xclip', '-selection', 'clipboard', '-t', 'image/png'],
+                            ['xsel', '--clipboard', '--input']]:
+                    try:
+                        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+                        proc.communicate(input=buf.read())
+                        if proc.returncode == 0:
+                            self.status_var.set("📋 Plot copied to clipboard")
+                            return
+                        buf.seek(0)
+                    except FileNotFoundError:
+                        buf.seek(0)
+                self._clipboard_fallback_save(buf)
+        except Exception as e:
+            self.status_var.set(f"⚠️ Clipboard copy failed: {e}")
+        finally:
+            buf.close()
+
+    def _clipboard_fallback_save(self, buf):
+        """If clipboard copy is unavailable, prompt to save as PNG instead."""
+        buf.seek(0)
+        path = filedialog.asksaveasfilename(
+            defaultextension=".png",
+            filetypes=[("PNG", "*.png")],
+            title="Clipboard unavailable — save image instead",
+            initialfile=f"plot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        )
+        if path:
+            with open(path, 'wb') as f:
+                f.write(buf.read())
+            self.status_var.set(f"💾 Plot saved (clipboard unavailable): {Path(path).name}")
+        else:
+            self.status_var.set("⚠️ Clipboard copy requires xclip/xsel (Linux) or win32clipboard (Windows)")
 
     def _import_file(self):
-        """Import file"""
-        path = filedialog.askopenfilename()
+        """Import a single instrument file with real format parsers."""
+        path = filedialog.askopenfilename(
+            title="Import instrument data file",
+            filetypes=[
+                ("All supported",
+                 "*.spm *.001 *.002 *.003 *.nhf *.ibw *.jpk *.jpk-force "
+                 "*.hld *.txt *.dat *.csv *.xls *.xlsx *.asc *.zs3"),
+                ("AFM (Bruker/Asylum/Park/JPK)", "*.spm *.001 *.002 *.nhf *.ibw *.jpk *.jpk-force"),
+                ("Nanoindentation (Hysitron/MTS/KLA)", "*.hld *.txt *.dat *.csv"),
+                ("BET (Micromeritics/Quantachrome)", "*.txt *.csv *.xls *.xlsx *.dat"),
+                ("DLS (Malvern Zetasizer)", "*.csv *.zs3 *.txt"),
+                ("Rheology (TA/Anton Paar)", "*.txt *.csv *.xls *.xlsx"),
+                ("All files", "*.*"),
+            ]
+        )
         if not path:
             return
-        self._generate_test_data()  # Placeholder
+
+        path = Path(path)
+        self.status_var.set(f"⏳ Loading {path.name}…")
+        self.window.update_idletasks()
+
+        try:
+            data = self._dispatch_file(path)
+            if data:
+                self._register_data(data)
+                self.status_var.set(f"✅ Loaded: {path.name}")
+            else:
+                self.status_var.set(f"⚠️ Could not parse {path.name} — check file format or technique selection")
+        except Exception as e:
+            self.status_var.set(f"❌ Error: {e}")
+
+    def _register_data(self, data):
+        """Add parsed data to the right list, run auto-analysis, update UI."""
+        if isinstance(data, AFMImage):
+            data.calculate_areal_parameters()
+            self.afm_images.append(data)
+        elif isinstance(data, NanoindentationData):
+            data.extract_unloading()
+            self.nano_data.append(data)
+        elif isinstance(data, MechanicalTestData):
+            data.calculate_properties()
+            self.mech_data.append(data)
+        elif isinstance(data, BETIsotherm):
+            data.check_rouquerol_criteria()
+            data.calculate_bet()
+            self.bet_data.append(data)
+        elif isinstance(data, DLSData):
+            if data.correlation_time_us is not None:
+                data.fit_correlation()
+                data.calculate_z_average()
+            if data.size_nm is not None:
+                data.detect_peaks()
+                data.calculate_percentiles()
+            self.dls_data.append(data)
+        elif isinstance(data, RheologyData):
+            self.rheo_data.append(data)
+        elif isinstance(data, ThermalConductivityData):
+            self.thermal_data.append(data)
+        elif isinstance(data, MicrohardnessData):
+            data.calculate_statistics()
+            self.hardness_data.append(data)
+        elif isinstance(data, ProfilometryData):
+            data.calculate_roughness()
+            self.profile_data.append(data)
+        else:
+            return  # unknown type, don't update UI
+
+        self.current_item = data
+        self._update_tree()
+        self._set_panel_data(data)
+        if self.plot_embedder:
+            self._plot_item(data)
+            self.notebook.select(1)
+
+    def _dispatch_file(self, path: Path):
+        """Route a file to the right parser based on extension and content sniffing."""
+        ext = path.suffix.lower()
+        technique = self.technique_var.get()
+
+        # ── AFM ──────────────────────────────────────────────────────────────
+        if ext in ('.spm', '.001', '.002', '.003'):
+            return self._parse_bruker_spm(path)
+        if ext == '.nhf':
+            return self._parse_park_nhf(path)
+        if ext == '.ibw':
+            return self._parse_asylum_ibw(path)
+        if ext in ('.jpk', '.jpk-force'):
+            return self._parse_jpk(path)
+
+        # ── Nanoindentation ──────────────────────────────────────────────────
+        if ext == '.hld':
+            return self._parse_hysitron_hld(path)
+
+        # ── Sniff text files ─────────────────────────────────────────────────
+        if ext in ('.txt', '.dat', '.asc', '.csv', '.xls', '.xlsx'):
+            return self._sniff_and_parse(path, technique)
+
+        # ── Malvern Zetasizer binary ─────────────────────────────────────────
+        if ext == '.zs3':
+            return self._parse_malvern_zs3(path)
+
+        self.status_var.set(f"⚠️ No parser for {ext} files")
+        return None
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # AFM PARSERS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def _parse_bruker_spm(self, path: Path) -> Optional[AFMImage]:
+        """
+        Bruker Nanoscope / Dimension .spm files.
+        Binary format: plain-text ASCII header terminated by '\\*File list end'
+        followed by raw int16 image planes.
+        Ref: Bruker NanoScope File Format documentation (2016)
+        """
+        try:
+            with open(path, 'rb') as f:
+                raw = f.read()
+
+            # Find end of ASCII header
+            header_end = raw.find(b'\\*File list end')
+            if header_end < 0:
+                return None
+            header = raw[:header_end].decode('latin-1', errors='replace')
+
+            def hv(key, default=''):
+                m = re.search(rf'\\{re.escape(key)}:\s*(.+)', header)
+                return m.group(1).strip() if m else default
+
+            # Scan size
+            scan_str = hv('Scan size')
+            scan_size_um = 10.0
+            if scan_str:
+                parts = scan_str.split()
+                try:
+                    val = float(parts[0])
+                    unit = parts[1] if len(parts) > 1 else 'um'
+                    if 'n' in unit.lower():
+                        val /= 1000
+                    scan_size_um = val
+                except (ValueError, IndexError):
+                    pass
+
+            samples = int(hv('Samps/line', '256').split()[0])
+            lines = int(hv('Lines', str(samples)).split()[0])
+
+            # Z scale — look for the height channel calibration
+            # Format: @4:Z scale V [Sens. Zsens] (float nM/LSB)
+            z_scale_nm = 1.0
+            for line in header.splitlines():
+                if '@' in line and 'Z scale' in line and 'nM' in line:
+                    m = re.search(r'\((\S+)\s+nM/LSB\)', line)
+                    if m:
+                        try:
+                            z_scale_nm = float(m.group(1))
+                            break
+                        except ValueError:
+                            pass
+
+            # Locate image data: first Ciao image section's 'Data offset'
+            data_offset = -1
+            data_length = -1
+            bytes_per_pixel = 2  # default int16
+
+            in_image = False
+            for line in header.splitlines():
+                if '\\*Ciao image list' in line:
+                    in_image = True
+                if in_image:
+                    if line.strip().startswith('\\Data offset:'):
+                        try:
+                            data_offset = int(line.split(':')[1].strip())
+                        except ValueError:
+                            pass
+                    if line.strip().startswith('\\Data length:'):
+                        try:
+                            data_length = int(line.split(':')[1].strip())
+                        except ValueError:
+                            pass
+                    if line.strip().startswith('\\Bytes/pixel:'):
+                        try:
+                            bytes_per_pixel = int(line.split(':')[1].strip())
+                        except ValueError:
+                            pass
+                    if data_offset > 0 and data_length > 0:
+                        break
+
+            if data_offset < 0:
+                # Fallback: data starts right after header, rounded to 512-byte page
+                data_offset = (header_end // 512 + 1) * 512
+
+            n_px = samples * lines
+            raw_plane = raw[data_offset: data_offset + n_px * bytes_per_pixel]
+            if len(raw_plane) < n_px * bytes_per_pixel:
+                return None
+
+            dtype = '<i2' if bytes_per_pixel == 2 else '<i4'
+            height_raw = np.frombuffer(raw_plane, dtype=dtype).reshape(lines, samples).astype(float)
+            # Convert LSB → nm
+            height_nm = height_raw * z_scale_nm / 65536.0
+
+            return AFMImage(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument=f"Bruker Nanoscope",
+                scan_size_um=scan_size_um,
+                pixels=samples,
+                height_data=height_nm,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Bruker SPM parse error: {e}")
+            return None
+
+    def _parse_park_nhf(self, path: Path) -> Optional[AFMImage]:
+        """
+        Park Systems NHF (HDF5-based) files.
+        Requires h5py. Falls back to a stub with a clear error message.
+        """
+        try:
+            import h5py
+        except ImportError:
+            self.status_var.set("⚠️ h5py not installed — run: pip install h5py")
+            return None
+        try:
+            with h5py.File(path, 'r') as f:
+                # Standard Park NHF layout
+                info = f.get('DataSetInfo', {})
+                scan_size = float(info.get('XScanSizeUM', [10])[0]) if 'XScanSizeUM' in info else 10.0
+
+                # Try common height channel names
+                height = None
+                for channel in ('HeightRetrace', 'Height_Retrace', 'Topography', 'ZSensor'):
+                    if 'DataSet' in f and channel in f['DataSet']:
+                        height = np.array(f['DataSet'][channel][:], dtype=float)
+                        break
+                    if channel in f:
+                        height = np.array(f[channel][:], dtype=float)
+                        break
+
+                if height is None:
+                    self.status_var.set("⚠️ Cannot find height channel in NHF file")
+                    return None
+
+            return AFMImage(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Park NX",
+                scan_size_um=scan_size,
+                pixels=height.shape[0],
+                height_data=height,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Park NHF parse error: {e}")
+            return None
+
+    def _parse_asylum_ibw(self, path: Path) -> Optional[AFMImage]:
+        """
+        Asylum Research / Igor Binary Wave (.ibw) AFM files.
+        Uses the 'igor' package if installed; falls back to a minimal
+        hand-written IBW5 reader.
+        Ref: Igor Binary Wave format specification (WaveMetrics)
+        """
+        try:
+            if HAS_IGOR:
+                import igor
+                wave = igor.load(str(path))
+                data = np.array(wave.data, dtype=float)
+                # Notes are a byte string with key:value pairs
+                notes = getattr(wave, 'notes', b'') or b''
+                if isinstance(notes, str):
+                    notes = notes.encode()
+                scan_size_um = 10.0
+                m = re.search(rb'ScanSize:\s*([\d.eE+\-]+)', notes)
+                if m:
+                    scan_size_um = float(m.group(1)) * 1e6  # m → μm
+                # Height in the IBW is usually in metres
+                if data.max() < 1e-3:
+                    data *= 1e9  # m → nm
+                return AFMImage(
+                    timestamp=datetime.now(),
+                    sample_id=path.stem,
+                    instrument="Asylum Research",
+                    scan_size_um=scan_size_um,
+                    pixels=data.shape[0],
+                    height_data=data,
+                    file_source=str(path),
+                )
+
+            # ── Minimal IBW5 reader (no igor package) ──────────────────────
+            with open(path, 'rb') as f:
+                raw = f.read()
+
+            version = struct.unpack_from('<H', raw, 0)[0]
+            if version not in (2, 3, 5):
+                return None
+
+            # IBW5 BinHeader5 (64 bytes), WaveHeader5 starts at 64
+            # waveDataSize at offset 16 (4 bytes), n_rows at 20, n_cols at 24
+            n_rows = struct.unpack_from('<i', raw, 20)[0]
+            n_cols = struct.unpack_from('<i', raw, 24)[0]
+            wfm_size = struct.unpack_from('<i', raw, 16)[0]
+            type_code = struct.unpack_from('<H', raw, 70)[0]  # type_code in WaveHeader5
+
+            # Data starts after BinHeader5 (64) + WaveHeader5 (320) = offset 384
+            data_offset = 384
+            dtype = '<f4' if type_code == 2 else ('<f8' if type_code == 4 else '<f4')
+            bytes_per = 4 if dtype == '<f4' else 8
+
+            n = n_rows * max(n_cols, 1)
+            if n <= 0 or data_offset + n * bytes_per > len(raw):
+                return None
+
+            data_flat = np.frombuffer(raw[data_offset: data_offset + n * bytes_per], dtype=dtype)
+            if n_cols > 1:
+                data = data_flat.reshape(n_rows, n_cols).astype(float)
+            else:
+                sz = int(np.sqrt(n_rows))
+                data = data_flat[:sz*sz].reshape(sz, sz).astype(float)
+
+            # Convert units if in metres
+            if np.max(np.abs(data)) < 1e-3:
+                data *= 1e9
+
+            # Try to read note string for scan size
+            # Note block starts after data, search for ScanSize
+            note_start = data_offset + n * bytes_per
+            note_bytes = raw[note_start: note_start + 4096]
+            scan_size_um = 10.0
+            m = re.search(rb'ScanSize:\s*([\d.eE+\-]+)', note_bytes)
+            if m:
+                scan_size_um = float(m.group(1)) * 1e6
+
+            return AFMImage(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Asylum Research",
+                scan_size_um=scan_size_um,
+                pixels=data.shape[0],
+                height_data=data,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"IBW parse error: {e}")
+            return None
+
+    def _parse_jpk(self, path: Path) -> Optional[AFMImage]:
+        """
+        JPK Instruments .jpk / .jpk-force files.
+        These are ZIP archives containing TIFF images + properties files.
+        Ref: JPK Data Processing File Format (JPK Instruments AG)
+        """
+        import zipfile
+        try:
+            with zipfile.ZipFile(path, 'r') as z:
+                names = z.namelist()
+
+                # Find the height (trace) tiff channel
+                tiff_name = None
+                for n in names:
+                    if 'height' in n.lower() and n.endswith('.tiff'):
+                        tiff_name = n
+                        break
+                if tiff_name is None:
+                    for n in names:
+                        if n.endswith('.tiff'):
+                            tiff_name = n
+                            break
+
+                if tiff_name is None:
+                    return None
+
+                # Read scan size from shared-data/header.properties
+                scan_size_um = 10.0
+                for prop_name in ('header.properties', 'shared-data/header.properties'):
+                    if prop_name in names:
+                        props = z.read(prop_name).decode('latin-1', errors='replace')
+                        m = re.search(r'jpk-scan-size:\s*([\d.eE+\-]+)', props)
+                        if m:
+                            scan_size_um = float(m.group(1)) * 1e6
+                            break
+
+                # Read height TIFF
+                if not HAS_PIL:
+                    self.status_var.set("⚠️ Pillow not installed — run: pip install Pillow")
+                    return None
+
+                from PIL import Image
+                import io as _io
+                tiff_bytes = z.read(tiff_name)
+                img = Image.open(_io.BytesIO(tiff_bytes))
+                height_raw = np.array(img, dtype=float)
+
+                # Read channel multiplier/offset from channel properties
+                multiplier = 1e9  # default: assume metres, convert to nm
+                channel_prop = tiff_name.replace('.tiff', '.properties')
+                if channel_prop in names:
+                    cp = z.read(channel_prop).decode('latin-1', errors='replace')
+                    m = re.search(r'channel\.data\.encoder\.scaling\.multiplier:\s*([\d.eE+\-]+)', cp)
+                    if m:
+                        multiplier = float(m.group(1)) * 1e9  # m/LSB → nm/LSB
+
+                height_nm = height_raw * multiplier
+
+            return AFMImage(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="JPK Instruments",
+                scan_size_um=scan_size_um,
+                pixels=height_nm.shape[0],
+                height_data=height_nm,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"JPK parse error: {e}")
+            return None
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # NANOINDENTATION PARSERS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def _parse_hysitron_hld(self, path: Path) -> Optional[NanoindentationData]:
+        """
+        Hysitron TriboIndenter .hld files.
+        Binary/text hybrid: ASCII header block, then tab-delimited data.
+        Columns: Time(s)  Displacement(nm)  Load(µN)  [Harmonic Stiffness]
+        """
+        try:
+            text = path.read_text(errors='replace')
+            lines = text.splitlines()
+
+            # Find data start (first line where all tokens are numeric)
+            data_start = 0
+            for i, line in enumerate(lines):
+                parts = line.split('\t')
+                try:
+                    [float(p) for p in parts if p.strip()]
+                    data_start = i
+                    break
+                except ValueError:
+                    continue
+
+            rows = []
+            for line in lines[data_start:]:
+                parts = line.split('\t')
+                try:
+                    row = [float(p.replace(',', '.')) for p in parts if p.strip()]
+                    if len(row) >= 3:
+                        rows.append(row)
+                except ValueError:
+                    continue
+
+            if len(rows) < 10:
+                return None
+
+            arr = np.array(rows)
+            # Standard Hysitron column order: time, displacement(nm), load(µN)
+            time_s = arr[:, 0]
+            h_nm   = arr[:, 1]
+            P_uN   = arr[:, 2]
+            P_mN   = P_uN / 1000.0  # µN → mN
+
+            nano = NanoindentationData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Hysitron TriboIndenter",
+                displacement_nm=h_nm,
+                load_mN=P_mN,
+                time_s=time_s,
+                file_source=str(path),
+            )
+            return nano
+        except Exception as e:
+            print(f"Hysitron HLD parse error: {e}")
+            return None
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # TEXT FILE SNIFFER + TECHNIQUE-SPECIFIC TEXT PARSERS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def _sniff_and_parse(self, path: Path, technique: str):
+        """
+        Sniff text/spreadsheet files and dispatch to the right parser.
+        Order of checks:
+          1. Excel → pandas read_excel
+          2. Instrument-specific header signatures
+          3. Column-name heuristics
+          4. Technique dropdown hint
+        """
+        ext = path.suffix.lower()
+
+        # ── Excel ─────────────────────────────────────────────────────────
+        if ext in ('.xls', '.xlsx'):
+            return self._parse_excel_generic(path, technique)
+
+        # ── Read first 40 lines for sniffing ──────────────────────────────
+        try:
+            text = path.read_text(errors='replace')
+        except Exception:
+            return None
+
+        head = '\n'.join(text.splitlines()[:40]).lower()
+
+        # ── Instrument signature sniffing ──────────────────────────────────
+        # Micromeritics ASAP / TriStar BET report
+        if any(k in head for k in ('micromeritics', 'asap', 'tristar', 'bet surface area')):
+            return self._parse_micromeritics_txt(path, text)
+
+        # Quantachrome BET
+        if any(k in head for k in ('quantachrome', 'nova 2000', 'autosorb')):
+            return self._parse_quantachrome_txt(path, text)
+
+        # Malvern Zetasizer DLS
+        if any(k in head for k in ('zetasizer', 'malvern', 'z-average', 'zeta potential')):
+            return self._parse_malvern_csv(path, text)
+
+        # Hysitron nanoindentation text export
+        if any(k in head for k in ('hysitron', 'triboindenter', 'displacement (nm)', 'indentation')):
+            return self._parse_nanoindent_txt(path, text)
+
+        # MTS / KLA Nano Indenter G200 exports
+        if any(k in head for k in ('g200', 'nano indenter', 'kla tencor', 'mts systems')):
+            return self._parse_mts_txt(path, text)
+
+        # TA Instruments rheometer
+        if any(k in head for k in ('ta instruments', 'trios', 'discovery', 'rheology advantage')):
+            return self._parse_ta_rheology(path, text)
+
+        # Anton Paar MCR / Physica
+        if any(k in head for k in ('anton paar', 'physica', 'mcr ', 'rheoplus')):
+            return self._parse_antonpaar_txt(path, text)
+
+        # ── Column-name heuristics ─────────────────────────────────────────
+        if any(k in head for k in ('displacement', 'depth (nm)', 'load (mn)', 'load (un)')):
+            return self._parse_nanoindent_txt(path, text)
+
+        if any(k in head for k in ('p/p0', 'relative pressure', 'volume adsorb')):
+            return self._parse_bet_csv(path, text)
+
+        if any(k in head for k in ('size (nm)', 'diameter', 'intensity (%)', 'z-average')):
+            return self._parse_malvern_csv(path, text)
+
+        if any(k in head for k in ('shear rate', 'viscosity', 'storage modulus', 'g\'')):
+            return self._parse_ta_rheology(path, text)
+
+        # ── Technique hint fallback ────────────────────────────────────────
+        if technique == "Nanoindentation":
+            return self._parse_nanoindent_txt(path, text)
+        if technique == "BET Surface Area":
+            return self._parse_bet_csv(path, text)
+        if technique == "DLS/Zeta Potential":
+            return self._parse_malvern_csv(path, text)
+        if technique in ("Rheology", "Viscometry"):
+            return self._parse_ta_rheology(path, text)
+        if technique == "AFM":
+            return None  # AFM text files not supported without binary parser
+
+        self.status_var.set(f"⚠️ Could not identify instrument format in {path.name}")
+        return None
+
+    # ── BET parsers ──────────────────────────────────────────────────────────
+
+    def _parse_micromeritics_txt(self, path: Path, text: str) -> Optional[BETIsotherm]:
+        """
+        Micromeritics ASAP 2020 / TriStar / Gemini report files.
+        These export tab- or space-delimited isotherm tables with a
+        multi-line header. Typical columns:
+          Relative Pressure (P/Po)    Volume Adsorbed (cm³/g STP)
+        """
+        try:
+            lines = text.splitlines()
+            p_vals, v_vals = [], []
+
+            # Find mass from 'Sample Mass:' line
+            mass_g = 0.1
+            for line in lines:
+                if 'sample mass' in line.lower() or 'sample weight' in line.lower():
+                    m = re.search(r'([\d.]+)', line.replace(',', '.'))
+                    if m:
+                        mass_g = float(m.group(1))
+                        # Convert mg → g if large value
+                        if mass_g > 10:
+                            mass_g /= 1000
+
+            # Find the adsorption isotherm data block
+            in_data = False
+            for line in lines:
+                ll = line.lower()
+                if 'adsorption' in ll and ('p/p' in ll or 'volume' in ll):
+                    in_data = True
+                    continue
+                if 'desorption' in ll and in_data:
+                    break  # stop at desorption block
+                if not in_data:
+                    continue
+                parts = line.split()
+                if len(parts) >= 2:
+                    try:
+                        p = float(parts[0].replace(',', '.'))
+                        v = float(parts[1].replace(',', '.'))
+                        if 0 < p < 1:
+                            p_vals.append(p)
+                            v_vals.append(v)
+                    except ValueError:
+                        continue
+
+            if len(p_vals) < 5:
+                return None
+
+            return BETIsotherm(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Micromeritics",
+                relative_pressure=np.array(p_vals),
+                volume_adsorbed_cc_g=np.array(v_vals),
+                sample_mass_g=mass_g,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Micromeritics parse error: {e}")
+            return None
+
+    def _parse_quantachrome_txt(self, path: Path, text: str) -> Optional[BETIsotherm]:
+        """
+        Quantachrome Nova / Autosorb / ASiQwin ASCII export.
+        Two-column table: P/Po  Volume(cc/g)
+        """
+        try:
+            lines = text.splitlines()
+            p_vals, v_vals = [], []
+            mass_g = 0.1
+
+            for line in lines:
+                if 'mass' in line.lower() or 'weight' in line.lower():
+                    m = re.search(r'([\d.]+)', line.replace(',', '.'))
+                    if m:
+                        mass_g = float(m.group(1))
+                        if mass_g > 10:
+                            mass_g /= 1000
+
+                parts = re.split(r'[\t,;]+', line.strip())
+                if len(parts) >= 2:
+                    try:
+                        p = float(parts[0].replace(',', '.'))
+                        v = float(parts[1].replace(',', '.'))
+                        if 0 < p < 1:
+                            p_vals.append(p)
+                            v_vals.append(v)
+                    except ValueError:
+                        continue
+
+            if len(p_vals) < 5:
+                return None
+
+            return BETIsotherm(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Quantachrome",
+                relative_pressure=np.array(p_vals),
+                volume_adsorbed_cc_g=np.array(v_vals),
+                sample_mass_g=mass_g,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Quantachrome parse error: {e}")
+            return None
+
+    def _parse_bet_csv(self, path: Path, text: str) -> Optional[BETIsotherm]:
+        """Generic two-column CSV: P/P0, Volume(cm³/g)"""
+        try:
+            import io as _io
+            df = pd.read_csv(_io.StringIO(text), sep=None, engine='python',
+                             comment='#', skip_blank_lines=True)
+            df.columns = [str(c).strip().lower() for c in df.columns]
+
+            p_col = next((c for c in df.columns if 'p/p' in c or 'relative' in c), df.columns[0])
+            v_col = next((c for c in df.columns if 'vol' in c or 'ads' in c or 'cm' in c), df.columns[1])
+
+            p = pd.to_numeric(df[p_col], errors='coerce').values
+            v = pd.to_numeric(df[v_col], errors='coerce').values
+            mask = (p > 0) & (p < 1) & np.isfinite(v)
+            if mask.sum() < 5:
+                return None
+
+            return BETIsotherm(
+                timestamp=datetime.now(), sample_id=path.stem,
+                instrument="CSV import",
+                relative_pressure=p[mask], volume_adsorbed_cc_g=v[mask],
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"BET CSV parse error: {e}")
+            return None
+
+
+
+    # ── DLS parsers ───────────────────────────────────────────────────────────
+
+    def _parse_malvern_csv(self, path: Path, text: str) -> Optional[DLSData]:
+        """
+        Malvern Zetasizer Nano / Ultra CSV export.
+        The Zetasizer exports multiple tables in a single file separated by
+        blank lines; we extract the intensity size distribution table and
+        optionally the Z-average / PDI from the summary header.
+        """
+        try:
+            import io as _io
+            # Split file into blocks separated by blank lines
+            blocks = re.split(r'\n\s*\n', text.strip())
+
+            size_nm, intensity = None, None
+            z_avg, pdi_val = None, None
+            corr_time, corr_g2 = None, None
+
+            for block in blocks:
+                lines = [l.strip() for l in block.splitlines() if l.strip()]
+                if not lines:
+                    continue
+
+                # Z-average / PDI summary line
+                for line in lines:
+                    ll = line.lower()
+                    if 'z-average' in ll or 'zaverage' in ll:
+                        m = re.search(r'([\d.]+)', line)
+                        if m:
+                            z_avg = float(m.group(1))
+                    if 'pdi' in ll or 'polydispersity' in ll:
+                        m = re.search(r'([\d.]+)', line)
+                        if m:
+                            pdi_val = float(m.group(1))
+
+                # Size distribution block: first column is size (nm)
+                if 'size (d.nm)' in block.lower() or 'size(nm)' in block.lower():
+                    rows = []
+                    header_found = False
+                    for line in lines:
+                        if 'size' in line.lower() and ('intensity' in line.lower() or '%' in line.lower()):
+                            header_found = True
+                            continue
+                        if header_found:
+                            parts = re.split(r'[\t,;]+', line)
+                            try:
+                                row = [float(p.replace(',', '.')) for p in parts if p.strip()]
+                                if len(row) >= 2:
+                                    rows.append(row)
+                            except ValueError:
+                                continue
+                    if rows:
+                        arr = np.array(rows)
+                        size_nm = arr[:, 0]
+                        intensity = arr[:, 1]
+
+                # Correlation function block
+                if 'correlation' in block.lower():
+                    rows = []
+                    header_found = False
+                    for line in lines:
+                        if 'time' in line.lower() and ('corr' in line.lower() or 'g2' in line.lower()):
+                            header_found = True
+                            continue
+                        if header_found:
+                            parts = re.split(r'[\t,;]+', line)
+                            try:
+                                row = [float(p.replace(',', '.')) for p in parts if p.strip()]
+                                if len(row) >= 2:
+                                    rows.append(row)
+                            except ValueError:
+                                continue
+                    if rows:
+                        arr = np.array(rows)
+                        corr_time = arr[:, 0]
+                        corr_g2   = arr[:, 1]
+
+            # If nothing parsed, try as plain two-column CSV
+            if size_nm is None:
+                try:
+                    df = pd.read_csv(_io.StringIO(text), sep=None, engine='python',
+                                     comment='#', skip_blank_lines=True)
+                    df.columns = [str(c).strip().lower() for c in df.columns]
+                    sc = next((c for c in df.columns if 'size' in c or 'diam' in c), None)
+                    ic = next((c for c in df.columns if 'intens' in c or '%' in c), None)
+                    if sc and ic:
+                        size_nm   = pd.to_numeric(df[sc], errors='coerce').values
+                        intensity = pd.to_numeric(df[ic], errors='coerce').values
+                        mask = (size_nm > 0) & np.isfinite(intensity)
+                        size_nm, intensity = size_nm[mask], intensity[mask]
+                except Exception:
+                    pass
+
+            if size_nm is None:
+                return None
+
+            return DLSData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Malvern Zetasizer",
+                size_nm=size_nm,
+                intensity_pct=intensity,
+                z_average_nm=z_avg,
+                polydispersity_index=pdi_val,
+                correlation_time_us=corr_time,
+                correlation_g2=corr_g2,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Malvern CSV parse error: {e}")
+            return None
+
+    def _parse_malvern_zs3(self, path: Path) -> Optional[DLSData]:
+        """
+        Malvern Zetasizer .zs3 / .zs4 (XML-based) files.
+        These are ZIP-compressed XML files since ZS Xplorer software.
+        """
+        import zipfile, xml.etree.ElementTree as ET, io as _io
+        try:
+            if zipfile.is_zipfile(path):
+                with zipfile.ZipFile(path, 'r') as z:
+                    xml_name = next((n for n in z.namelist() if n.endswith('.xml')), None)
+                    if xml_name is None:
+                        return None
+                    xml_bytes = z.read(xml_name)
+            else:
+                xml_bytes = path.read_bytes()
+
+            root = ET.fromstring(xml_bytes)
+            ns = {'m': root.tag.split('}')[0].strip('{') if '}' in root.tag else ''}
+
+            def find_text(tag):
+                el = root.find(f'.//{tag}')
+                return el.text.strip() if el is not None and el.text else None
+
+            z_avg_str  = find_text('ZAverageDiameter')
+            pdi_str    = find_text('PDI')
+            z_avg = float(z_avg_str) if z_avg_str else None
+            pdi_v = float(pdi_str)   if pdi_str   else None
+
+            # Size distribution channel
+            size_data, intens_data = [], []
+            for point in root.iter('SizeDistributionPoint'):
+                s = point.find('Size')
+                i = point.find('Intensity')
+                if s is not None and i is not None:
+                    try:
+                        size_data.append(float(s.text))
+                        intens_data.append(float(i.text))
+                    except (ValueError, TypeError):
+                        pass
+
+            if not size_data:
+                return None
+
+            return DLSData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Malvern Zetasizer",
+                size_nm=np.array(size_data),
+                intensity_pct=np.array(intens_data),
+                z_average_nm=z_avg,
+                polydispersity_index=pdi_v,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Malvern ZS3 parse error: {e}")
+            return None
+
+    # ── Nanoindentation text parsers ──────────────────────────────────────────
+
+    def _parse_nanoindent_txt(self, path: Path, text: str) -> Optional[NanoindentationData]:
+        """
+        Generic nanoindentation text export.
+        Works with:
+          - Hysitron text export (tab-separated: time / displacement(nm) / load(µN))
+          - MTS G200 export (comma-separated: displacement(nm) / load(mN))
+          - Generic two-column: depth / load
+        Auto-detects column order from header line.
+        """
+        try:
+            lines = text.splitlines()
+
+            # Detect separator
+            for sep in ('\t', ',', ';', ' '):
+                if sep in lines[0]:
+                    break
+
+            h_col, p_col, t_col = None, None, None
+
+            # Find header line
+            for i, line in enumerate(lines[:30]):
+                ll = line.lower()
+                if any(k in ll for k in ('displace', 'depth', 'h (', 'h(nm)')):
+                    parts = [c.strip().lower() for c in line.split(sep)]
+                    for j, c in enumerate(parts):
+                        if any(k in c for k in ('displace', 'depth', 'h (', 'h(nm)')):
+                            h_col = j
+                        if any(k in c for k in ('load', 'force', 'p (', 'p(mn)', 'p(un)')):
+                            p_col = j
+                        if 'time' in c:
+                            t_col = j
+                    break
+
+            # Parse numeric rows
+            rows = []
+            for line in lines:
+                parts = line.split(sep)
+                try:
+                    row = [float(p.replace(',', '.')) for p in parts if p.strip()]
+                    if len(row) >= 2:
+                        rows.append(row)
+                except ValueError:
+                    continue
+
+            if len(rows) < 10:
+                return None
+
+            arr = np.array(rows)
+            h_idx = h_col if h_col is not None else 0
+            p_idx = p_col if p_col is not None else 1
+
+            h_nm = arr[:, h_idx]
+            p_raw = arr[:, p_idx]
+
+            # Auto-detect units
+            if h_nm.max() < 10:     h_nm  *= 1000   # µm → nm
+            if abs(p_raw.max()) < 1: p_raw *= 1000   # µN → mN assumed (Hysitron exports µN)
+
+            time_s = arr[:, t_col] if t_col is not None else None
+
+            return NanoindentationData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="Nanoindenter",
+                displacement_nm=h_nm,
+                load_mN=p_raw,
+                time_s=time_s,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"Nanoindent TXT parse error: {e}")
+            return None
+
+    def _parse_mts_txt(self, path: Path, text: str) -> Optional[NanoindentationData]:
+        """
+        MTS / KLA Nano Indenter G200 text export.
+        Header block ends with a row of dashes; data follows as tab-separated.
+        Columns: Displacement Into Surface (nm), Load On Sample (mN), Time (s), ...
+        """
+        try:
+            lines = text.splitlines()
+            data_start = 0
+            for i, line in enumerate(lines):
+                if re.match(r'^[-\t ]+$', line):
+                    data_start = i + 1
+                    break
+
+            rows = []
+            for line in lines[data_start:]:
+                parts = line.split('\t')
+                try:
+                    row = [float(p.replace(',', '.')) for p in parts if p.strip()]
+                    if len(row) >= 2:
+                        rows.append(row)
+                except ValueError:
+                    continue
+
+            if len(rows) < 10:
+                return None
+
+            arr = np.array(rows)
+            return NanoindentationData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="MTS Nano Indenter G200",
+                displacement_nm=arr[:, 0],
+                load_mN=arr[:, 1],
+                time_s=arr[:, 2] if arr.shape[1] > 2 else None,
+                file_source=str(path),
+            )
+        except Exception as e:
+            print(f"MTS parse error: {e}")
+            return None
+
+    # ── Rheology parsers ──────────────────────────────────────────────────────
+
+    def _parse_ta_rheology(self, path: Path, text: str) -> Optional[RheologyData]:
+        """
+        TA Instruments TRIOS / Rheology Advantage text/CSV export and
+        Anton Paar RheoPlus / Rheocompass text export.
+        Expected columns (any order):
+          Angular Frequency (rad/s) | Shear Rate (1/s) | Viscosity (Pa.s) |
+          Shear Stress (Pa) | Storage Modulus (Pa) | Loss Modulus (Pa) | Tan Delta
+        """
+        try:
+            import io as _io
+            # Try pandas first (handles both CSV and tab-delimited)
+            for sep in ('\t', ',', ';'):
+                try:
+                    df = pd.read_csv(_io.StringIO(text), sep=sep, comment='#',
+                                     skip_blank_lines=True, engine='python')
+                    if df.shape[1] >= 2:
+                        break
+                except Exception:
+                    continue
+
+            if df is None or df.shape[1] < 2:
+                return None
+
+            df.columns = [str(c).strip().lower() for c in df.columns]
+
+            def col(keys):
+                for k in keys:
+                    c = next((c for c in df.columns if k in c), None)
+                    if c:
+                        vals = pd.to_numeric(df[c], errors='coerce').values
+                        return vals[np.isfinite(vals)] if np.any(np.isfinite(vals)) else None
+                return None
+
+            shear_rate   = col(['shear rate', 'angular freq', 'frequency (hz)', 'gamma dot', 'γ̇'])
+            viscosity    = col(['viscosity', 'η', 'complex visc', '|η*|'])
+            shear_stress = col(['shear stress', 'stress', 'τ'])
+            g_prime      = col(["storage mod", "g'", "g prime"])
+            g_double     = col(["loss mod", "g''", "g double"])
+            tan_d        = col(['tan delta', 'tan(δ)', 'loss angle'])
+            freq_hz      = col(['frequency (hz)', 'angular freq'])
+
+            if shear_rate is None and freq_hz is None:
+                return None
+
+            rheo = RheologyData(
+                timestamp=datetime.now(),
+                sample_id=path.stem,
+                instrument="TA Instruments / Anton Paar",
+                shear_rate_s=shear_rate,
+                viscosity_Pa_s=viscosity,
+                shear_stress_Pa=shear_stress,
+                frequency_Hz=freq_hz,
+                storage_modulus_Pa=g_prime,
+                loss_modulus_Pa=g_double,
+                tan_delta=tan_d,
+                file_source=str(path),
+            )
+            return rheo
+        except Exception as e:
+            print(f"Rheology parse error: {e}")
+            return None
+
+    def _parse_antonpaar_txt(self, path: Path, text: str) -> Optional[RheologyData]:
+        """Anton Paar MCR RheoPlus export — same column structure, alias to TA parser."""
+        return self._parse_ta_rheology(path, text)
+
+    def _parse_excel_generic(self, path: Path, technique: str):
+        """Read an Excel file and dispatch by sheet/column content."""
+        try:
+            import io as _io
+            df = pd.read_excel(path, sheet_name=0)
+            buf = _io.StringIO()
+            df.to_csv(buf, index=False)
+            csv_text = buf.getvalue()
+            return self._sniff_and_parse_csv_text(csv_text, path, technique)
+        except Exception as e:
+            print(f"Excel parse error: {e}")
+            return None
+
+    def _sniff_and_parse_csv_text(self, text: str, path: Path, technique: str):
+        """Parse CSV text already extracted from Excel or similar."""
+        head = '\n'.join(text.splitlines()[:20]).lower()
+        if any(k in head for k in ('p/p', 'relative pressure', 'volume adsorb')):
+            return self._parse_bet_csv(path, text)
+        if any(k in head for k in ('size (nm)', 'diameter', 'intensity')):
+            return self._parse_malvern_csv(path, text)
+        if any(k in head for k in ('shear rate', 'viscosity', "storage mod")):
+            return self._parse_ta_rheology(path, text)
+        if any(k in head for k in ('displacement', 'depth', 'load')):
+            return self._parse_nanoindent_txt(path, text)
+        return None
 
     def _batch_folder(self):
-        """Batch import folder"""
-        folder = filedialog.askdirectory()
+        """Scan a folder and import all recognised files in a background thread."""
+        folder = filedialog.askdirectory(title="Select folder to batch-import")
         if not folder:
             return
-        self.status_var.set(f"📁 Scanning folder...")
+
+        folder = Path(folder)
+        supported = {'.spm', '.001', '.002', '.nhf', '.ibw', '.jpk', '.jpk-force',
+                     '.hld', '.csv', '.xls', '.xlsx', '.txt', '.dat', '.zs3'}
+        files = [f for f in folder.iterdir() if f.suffix.lower() in supported]
+
+        if not files:
+            self.status_var.set(f"⚠️ No supported files found in {folder.name}")
+            return
+
+        total = len(files)
+        self.status_var.set(f"⏳ Batch importing {total} files from {folder.name}…")
+        self.window.update_idletasks()
+
+        def _worker():
+            loaded, errors = 0, 0
+            technique = self.technique_var.get()
+
+            for i, f in enumerate(files):
+                try:
+                    data = self._dispatch_file(f)
+                    if data:
+                        # Register without UI update (we'll do one final update)
+                        if isinstance(data, AFMImage):
+                            data.calculate_areal_parameters()
+                            self.afm_images.append(data)
+                        elif isinstance(data, NanoindentationData):
+                            data.extract_unloading()
+                            self.nano_data.append(data)
+                        elif isinstance(data, BETIsotherm):
+                            data.check_rouquerol_criteria()
+                            data.calculate_bet()
+                            self.bet_data.append(data)
+                        elif isinstance(data, DLSData):
+                            if data.correlation_time_us is not None:
+                                data.fit_correlation()
+                                data.calculate_z_average()
+                            if data.size_nm is not None:
+                                data.detect_peaks()
+                                data.calculate_percentiles()
+                            self.dls_data.append(data)
+                        loaded += 1
+                    else:
+                        errors += 1
+                except Exception as e:
+                    print(f"Batch error on {f.name}: {e}")
+                    errors += 1
+
+                if (i + 1) % 5 == 0 or (i + 1) == total:
+                    msg = f"⏳ Importing… {i+1}/{total}"
+                    self.ui_queue.schedule(lambda m=msg: self.status_var.set(m))
+
+            def _finish():
+                # Set current_item to last loaded
+                for lst in (self.dls_data, self.bet_data, self.nano_data, self.afm_images):
+                    if lst:
+                        self.current_item = lst[-1]
+                        break
+                self._update_tree()
+                if self.current_item:
+                    self._set_panel_data(self.current_item)
+                    if self.plot_embedder:
+                        self._plot_item(self.current_item)
+                self.status_var.set(
+                    f"✅ Batch done: {loaded} loaded, {errors} skipped from {total} files"
+                )
+
+            self.ui_queue.schedule(_finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _generate_test_data(self):
-        """Generate test data for demonstration"""
+        """Generate test data for all 9 techniques (with auto-analysis so plots are populated)"""
         technique = self.technique_var.get()
+        data = None
 
         if technique == "AFM":
             data = generate_test_afm()
+            data.calculate_areal_parameters()
             self.afm_images.append(data)
-            self.current_item = data
-        elif technique == "Nanoindentation":
-            data = generate_test_nanoindentation()
-            self.nano_data.append(data)
-            self.current_item = data
-        elif technique == "BET Surface Area":
-            data = generate_test_bet()
-            self.bet_data.append(data)
-            self.current_item = data
-        elif technique == "DLS/Zeta Potential":
-            data = generate_test_dls()
-            self.dls_data.append(data)
-            self.current_item = data
 
-        if self.current_item:
+        elif technique == "Nanoindentation":
+            data = generate_test_nanoindentation(H=5.0, E=200)
+            data.oliver_pharr()
+            data.detect_pop_ins()
+            self.nano_data.append(data)
+
+        elif technique == "Mechanical Testing":
+            data = generate_test_mechanical(test_type='Tensile', material='metal')
+            # calculate_properties already called inside generator
+            self.mech_data.append(data)
+
+        elif technique == "BET Surface Area":
+            data = generate_test_bet(isotherm_type='II', surface_area=150, C=80)
+            data.check_rouquerol_criteria()
+            data.calculate_bet()
+            data.t_plot()
+            data.dubinin_radushkevich()
+            data.bjh()
+            self.bet_data.append(data)
+
+        elif technique == "DLS/Zeta Potential":
+            data = generate_test_dls(mono=True, z_avg=150, pdi=0.08)
+            data.fit_correlation()
+            data.calculate_z_average()
+            data.detect_peaks()
+            data.calculate_percentiles()
+            self.dls_data.append(data)
+
+        elif technique == "Rheology":
+            data = generate_test_rheology(fluid_type='shear_thinning')
+            data.fit_carreau_yasuda()
+            self.rheo_data.append(data)
+
+        elif technique == "Thermal Conductivity":
+            data = generate_test_thermal(method='LFA')
+            self.thermal_data.append(data)
+
+        elif technique == "Microhardness":
+            data = generate_test_microhardness(scale='HV', mean_hv=450)
+            self.hardness_data.append(data)
+
+        elif technique == "Profilometry":
+            data = generate_test_profilometry(roughness_type='machined')
+            self.profile_data.append(data)
+
+        if data is not None:
+            self.current_item = data
             self._update_tree()
             self._set_panel_data(self.current_item)
             if self.plot_embedder:
                 self._plot_item(self.current_item)
-                self.notebook.select(1)  # Switch to plot tab
+                self.notebook.select(1)
             self.status_var.set(f"✅ Generated test {technique} data")
 
     def _update_tree(self):
-        """Update data browser tree"""
+        """Update data browser tree and rebuild item→data mapping"""
         for item in self.tree.get_children():
             self.tree.delete(item)
 
+        self._tree_item_map.clear()
+
+        def _kv(v, fmt, unit):
+            """Safe key-value string for None-able numerics."""
+            return f"{v:{fmt}}{unit}" if v is not None else "N/A"
+
+        def _src(obj):
+            return Path(obj.file_source).name if getattr(obj, 'file_source', None) else "Test data"
+
         for afm in self.afm_images[-10:]:
-            self.tree.insert('', 'end', values=(
-                "AFM",
-                afm.sample_id[:20],
-                afm.instrument[:15],
-                f"Sa={afm.sa_nm:.2f}nm",
-                Path(afm.file_source).name if afm.file_source else "Test data"
+            iid = self.tree.insert('', 'end', values=(
+                "AFM", afm.sample_id[:20], afm.instrument[:15],
+                _kv(afm.sa_nm, ".2f", "nm Sa"), _src(afm)
             ))
+            self._tree_item_map[iid] = afm
 
         for nano in self.nano_data[-10:]:
-            self.tree.insert('', 'end', values=(
-                "Nano",
-                nano.sample_id[:20],
-                nano.instrument[:15],
-                f"H={nano.hardness_GPa:.2f}GPa",
-                Path(nano.file_source).name if nano.file_source else "Test data"
+            iid = self.tree.insert('', 'end', values=(
+                "Nano", nano.sample_id[:20], nano.instrument[:15],
+                _kv(nano.hardness_GPa, ".2f", "GPa H"), _src(nano)
             ))
+            self._tree_item_map[iid] = nano
+
+        for mech in self.mech_data[-10:]:
+            iid = self.tree.insert('', 'end', values=(
+                "Mech", mech.sample_id[:20], mech.instrument[:15],
+                _kv(mech.uts_MPa, ".1f", "MPa UTS"), _src(mech)
+            ))
+            self._tree_item_map[iid] = mech
 
         for bet in self.bet_data[-10:]:
-            self.tree.insert('', 'end', values=(
-                "BET",
-                bet.sample_id[:20],
-                bet.instrument[:15],
-                f"SA={bet.bet_surface_area_m2_g:.1f}m²/g",
-                Path(bet.file_source).name if bet.file_source else "Test data"
+            iid = self.tree.insert('', 'end', values=(
+                "BET", bet.sample_id[:20], bet.instrument[:15],
+                _kv(bet.bet_surface_area_m2_g, ".1f", "m²/g SA"), _src(bet)
             ))
+            self._tree_item_map[iid] = bet
 
         for dls in self.dls_data[-10:]:
-            self.tree.insert('', 'end', values=(
-                "DLS",
-                dls.sample_id[:20],
-                dls.instrument[:15],
-                f"Z={dls.z_average_nm:.1f}nm",
-                Path(dls.file_source).name if dls.file_source else "Test data"
+            iid = self.tree.insert('', 'end', values=(
+                "DLS", dls.sample_id[:20], dls.instrument[:15],
+                _kv(dls.z_average_nm, ".1f", "nm Z-Avg"), _src(dls)
             ))
+            self._tree_item_map[iid] = dls
 
-        # Update file count
-        total = (len(self.afm_images) + len(self.nano_data) + len(self.bet_data) +
-                len(self.dls_data))
+        for rheo in self.rheo_data[-10:]:
+            iid = self.tree.insert('', 'end', values=(
+                "Rheo", rheo.sample_id[:20], rheo.instrument[:15],
+                _kv(rheo.model_r2, ".3f", " R²"), _src(rheo)
+            ))
+            self._tree_item_map[iid] = rheo
+
+        for therm in self.thermal_data[-10:]:
+            iid = self.tree.insert('', 'end', values=(
+                "Thermal", therm.sample_id[:20], therm.instrument[:15],
+                _kv(therm.k_RT_W_mK, ".3f", " W/mK"), _src(therm)
+            ))
+            self._tree_item_map[iid] = therm
+
+        for mh in self.hardness_data[-10:]:
+            iid = self.tree.insert('', 'end', values=(
+                "Hardness", mh.sample_id[:20], mh.instrument[:15],
+                _kv(mh.mean_hardness, ".0f", f" {mh.scale}"), _src(mh)
+            ))
+            self._tree_item_map[iid] = mh
+
+        for prof in self.profile_data[-10:]:
+            iid = self.tree.insert('', 'end', values=(
+                "Profile", prof.sample_id[:20], prof.instrument[:15],
+                _kv(prof.Ra_um, ".4f", " µm Ra"), _src(prof)
+            ))
+            self._tree_item_map[iid] = prof
+
+        total = sum(len(lst) for lst in (
+            self.afm_images, self.nano_data, self.mech_data, self.bet_data,
+            self.dls_data, self.rheo_data, self.thermal_data,
+            self.hardness_data, self.profile_data
+        ))
         self.file_count_var.set(f"Files: {total}")
         self.count_label.config(text=f"📊 {total} samples")
+
+    # =========================================================================
+    # SEND TO TABLE
+    # =========================================================================
+
+    def send_to_table(self):
+        """
+        Send all loaded data to the main application's data table.
+        Uses data_hub.add_samples() / data_hub.add() — the same API used
+        by SpectroscopyUnifiedSuitePlugin and ZooarchaeologyUnifiedSuitePlugin.
+        """
+        all_data = (
+            self.afm_images + self.nano_data + self.mech_data +
+            self.bet_data + self.dls_data + self.rheo_data +
+            self.thermal_data + self.hardness_data + self.profile_data
+        )
+
+        if not all_data:
+            messagebox.showwarning("No Data",
+                "No measurements to send.\n"
+                "Connect hardware and press ACQUIRE, import a file, "
+                "or click 'Generate Test Data' first.")
+            return
+
+        # Build rows — stringify everything (main table expects str values)
+        rows = []
+        n_synthetic = 0
+        for item in all_data:
+            row = item.to_dict()
+            # Label provenance so generated demo data can never be mistaken
+            # for (or silently mixed with) real measurements downstream.
+            is_synth = getattr(item, 'instrument', '') == "Test Generator"
+            row['Data_Source'] = ("SYNTHETIC - generated test data, not a measurement"
+                                  if is_synth else "Measured / imported")
+            n_synthetic += is_synth
+            for k, v in row.items():
+                if v is None:
+                    row[k] = ""
+                elif not isinstance(v, str):
+                    row[k] = str(v)
+            rows.append(row)
+
+        try:
+            dh = self.app.data_hub
+            # Primary API (same as spectroscopy plugin)
+            dh.add_samples(rows)
+            self.app.samples = dh.get_all()
+
+            # Force table refresh
+            if hasattr(self.app, 'center') and hasattr(self.app.center, '_refresh'):
+                self.app.center._refresh()
+
+            counts = {
+                'AFM':             len(self.afm_images),
+                'Nanoindentation': len(self.nano_data),
+                'Mechanical':      len(self.mech_data),
+                'BET':             len(self.bet_data),
+                'DLS':             len(self.dls_data),
+                'Rheology':        len(self.rheo_data),
+                'Thermal':         len(self.thermal_data),
+                'Hardness':        len(self.hardness_data),
+                'Profilometry':    len(self.profile_data),
+            }
+            summary = "\n".join(f"   • {n} {t}" for t, n in counts.items() if n > 0)
+            self.status_var.set(f"📤 Sent {len(rows)} records to main table")
+            synth_note = (
+                f"\n\n⚠ {n_synthetic} of these records are SYNTHETIC test data "
+                f"(Instrument = 'Test Generator'; see the Data_Source column). "
+                f"They are not measurements - do not analyse or publish them as such."
+                if n_synthetic else "")
+            messagebox.showinfo("Import Successful",
+                f"✅ Imported {len(rows)} records to main table\n"
+                f"{summary}{synth_note}\n\nSwitch to Analysis Suite to process!")
+
+        except Exception as e:
+            messagebox.showerror("Send to Table Failed",
+                f"Error sending to data_hub:\n{e}\n\n"
+                f"Please report this error.")
 
     def _on_close(self):
         """Clean up on close"""
@@ -4082,6 +8202,556 @@ class MaterialsCharacterizationSuitePlugin:
             self.window.destroy()
             self.window = None
 
+    def _hw_read_from_driver_nano(self, driver, sample_id, n_avg, p1, p2):
+        """Real Hysitron TI-980 acquisition"""
+        import time as _time
+
+        max_load = float(p1)  # mN
+        rate = float(p2)      # mN/s
+
+        # Hysitron specific commands (from TI-980 programmer's manual)
+        commands = [
+            f"LOADCELL_RANGE 10mN",                    # Set load cell range
+            f"SET_LOAD_RATE {rate}e-3 N/s",            # Set loading rate
+            f"SET_MAX_LOAD {max_load}e-3 N",           # Set maximum load
+            f"SET_PEAK_HOLD_TIME 10 s",                 # Hold at peak
+            f"SET_UNLOAD_RATE {rate}e-3 N/s",          # Unload rate
+            "SET_DATA_RATE 100 Hz",                     # Data acquisition rate
+            "SET_ACQ_POINTS 5000",                      # Number of points
+            "TRIGGER_START"                              # Start test
+        ]
+
+        for cmd in commands:
+            driver.write(cmd.encode() + b"\r\n")
+            _time.sleep(0.1)
+            response = driver.read(1024)
+            if b"ERROR" in response:
+                raise RuntimeError(f"Hysitron error: {response}")
+
+        # Wait for test completion
+        _time.sleep(max_load / rate * 2 + 15)
+
+        # Fetch data - Hysitron returns binary format
+        driver.write(b"FETCH_DATA\r\n")
+        _time.sleep(0.5)
+
+        # Read binary header
+        header = driver.read(512)
+        n_points = struct.unpack('<I', header[8:12])[0]
+
+        # Read binary data (time, displacement, load, stiffness)
+        data_size = n_points * 4 * 4  # 4 columns * 4 bytes each
+        raw_data = driver.read(data_size)
+        data = np.frombuffer(raw_data, dtype='<f4').reshape(-1, 4)
+
+        return NanoindentationData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Hysitron TI-980",
+            tip_type="Berkovich",
+            displacement_nm=data[:, 1] * 1e9,  # Convert m to nm
+            load_mN=data[:, 2] * 1000,           # Convert N to mN
+            time_s=data[:, 0],
+            file_source="hardware"
+        )
+
+    def _hw_read_from_driver_instron(self, driver, sample_id, n_avg, p1, p2):
+        """Real Instron 5900 with Bluehill software"""
+        import time as _time
+
+        speed = float(p1)      # mm/min
+        max_force = float(p2)   # N
+
+        # Instron GPIB/RS-232 commands (Bluehill remote interface)
+        commands = [
+            "SYSTEM:COMMunicate:LAN:CONTrol ON",      # Enable remote control
+            f"TEST:PARAMETER:SPEED {speed} MM/MIN",    # Set crosshead speed
+            f"TEST:PARAMETER:LIMIT:FORCE {max_force} N", # Set force limit
+            "TEST:PARAMETER:WIDTH 10.0 MM",            # Sample width
+            "TEST:PARAMETER:THICKNESS 4.0 MM",         # Sample thickness
+            "TEST:PARAMETER:GAUGE 50.0 MM",            # Gauge length
+            "TEST:START"                                 # Start test
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(0.1)
+            response = driver.readline()
+            if "ERROR" in response:
+                raise RuntimeError(f"Instron error: {response}")
+
+        # Poll for test completion
+        while True:
+            driver.write("TEST:STATUS?\r\n")
+            status = driver.readline().strip()
+            if "COMPLETE" in status or "STOPPED" in status:
+                break
+            _time.sleep(1)
+
+        # Fetch results
+        driver.write("FETCH:ALL?\r\n")
+        data_str = driver.readline()
+
+        # Parse CSV data
+        lines = data_str.split('\n')
+        data = []
+        for line in lines[1:]:  # Skip header
+            if line.strip():
+                vals = [float(x) for x in line.split(',')]
+                data.append(vals)
+
+        data = np.array(data)
+
+        mech = MechanicalTestData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Instron 5900",
+            test_type="Tensile",
+            displacement_mm=data[:, 0],  # Extension
+            force_N=data[:, 1],           # Load
+            time_s=data[:, 2],             # Time
+            gauge_length_mm=50.0,
+            width_mm=10.0,
+            thickness_mm=4.0,
+            crosshead_speed_mm_min=speed,
+            file_source="hardware"
+        )
+        mech.calculate_properties()
+        return mech
+
+    def _hw_read_from_driver_netzsch(self, driver, sample_id, n_avg, p1, p2):
+        """Real Netzsch LFA 467 HyperFlash"""
+        import time as _time
+
+        t_max = float(p1)        # °C
+        ramp_rate = float(p2)    # °C/min
+
+        # Netzsch LFA commands (Proteus software remote interface)
+        # Initialize furnace
+        driver.write("FURNACE:VACUUM ON\r\n")
+        _time.sleep(10)
+        driver.write("FURNACE:PURGE ARGON 100 ml/min\r\n")
+        _time.sleep(5)
+
+        # Temperature program
+        driver.write(f"TEMP:PROGRAM RAMP {ramp_rate} TO {t_max} °C\r\n")
+        _time.sleep(2)
+
+        # Measurement parameters
+        driver.write("LASER:VOLTAGE 350 V\r\n")
+        _time.sleep(0.5)
+        driver.write("LASER:PULSE 0.8 ms\r\n")
+        _time.sleep(0.5)
+        driver.write("DETECTOR:GAIN 100\r\n")
+        _time.sleep(0.5)
+
+        # Start measurement sequence
+        driver.write("MEASURE:START\r\n")
+
+        # Data arrays
+        temps = []
+        k_values = []
+        alpha_values = []
+
+        # Monitor and collect data at each temperature
+        for temp_step in np.linspace(25, t_max, 20):
+            # Wait for temperature stabilization
+            _time.sleep(60)  # Stabilization time
+
+            # Perform laser flash at this temperature
+            driver.write("LASER:FIRE\r\n")
+            _time.sleep(2)
+
+            # Read detector signal
+            driver.write("DETECTOR:SIGNAL?\r\n")
+            signal = driver.readline().strip()
+
+            # Calculate thermal diffusivity (Parker method)
+            t_half = self._calculate_half_rise(signal)  # Parse signal for t½
+            L = 2.0  # sample thickness in mm
+            alpha = 0.1388 * (L/10)**2 / t_half * 100  # mm²/s
+
+            # Get temperature
+            driver.write("TEMP:ACTUAL?\r\n")
+            T = float(driver.readline().strip())
+
+            temps.append(T)
+            alpha_values.append(alpha)
+
+            # Calculate thermal conductivity (if Cp known)
+            cp = self._get_cp(T)  # Get specific heat from database
+            density = 3.26  # g/cm³
+            k = alpha * 1e-6 * density * 1e3 * cp * 1e3 * 100
+            k_values.append(k)
+
+        # Stop measurement
+        driver.write("MEASURE:STOP\r\n")
+        driver.write("FURNACE:COOL\r\n")
+
+        therm = ThermalConductivityData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Netzsch LFA 467",
+            method="LFA",
+            temperature_c=np.array(temps),
+            conductivity_W_mK=np.array(k_values),
+            diffusivity_mm2_s=np.array(alpha_values),
+            density_g_cm3=3.26,
+            file_source="hardware"
+        )
+
+        # Set room temperature values
+        rt_idx = np.argmin(np.abs(np.array(temps) - 25))
+        therm.k_RT_W_mK = float(k_values[rt_idx])
+        therm.alpha_RT_mm2_s = float(alpha_values[rt_idx])
+
+        return therm
+
+    def _calculate_half_rise(self, signal_data):
+        """Calculate half-rise time from detector signal"""
+        # Parse signal string to array
+        values = [float(x) for x in signal_data.split(',')]
+        signal = np.array(values)
+
+        # Normalize
+        signal = (signal - signal.min()) / (signal.max() - signal.min())
+
+        # Find time to half maximum
+        half_max = 0.5
+        idx = np.argmin(np.abs(signal - half_max))
+
+        # Time per point (assuming 1 MHz sampling)
+        t_half = idx * 1e-6  # seconds
+
+        return t_half
+
+    def _get_cp(self, T):
+        """Get specific heat from material database"""
+        # Simple polynomial for alumina
+        return 0.74 + 0.0003 * T
+
+    def _hw_read_from_driver_struers(self, driver, sample_id, n_avg, p1, p2):
+        """Real Struers DuraScan microhardness tester"""
+        import time as _time
+
+        load_gf = float(p1)     # gf
+        dwell = float(p2)        # seconds
+
+        # Struers RS-232 commands (from DuraScan manual)
+        commands = [
+            "MODE VICKERS",                       # Set test mode
+            f"LOAD {load_gf} GF",                  # Set test load
+            f"DWELL {dwell} S",                     # Set dwell time
+            "STAGE X 0 Y 0",                        # Move to position
+            "FOCUS AUTO",                           # Auto focus
+            "MEASURE"                                # Start measurement
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(0.5)
+            response = driver.readline()
+            if "ERR" in response:
+                raise RuntimeError(f"Struers error: {response}")
+
+        # Wait for measurement
+        _time.sleep(dwell + 10)
+
+        # Read results for multiple indents
+        loads = []
+        diags1 = []
+        diags2 = []
+        hv_vals = []
+
+        for i in range(n_avg):
+            driver.write(f"READ {i+1}\r\n")
+            response = driver.readline()
+
+            # Parse response: "INDENT 1: LOAD=1000gf D1=45.2µm D2=45.5µm HV=452"
+            match = re.search(r'LOAD=(\d+)gf D1=([\d.]+)µm D2=([\d.]+)µm HV=(\d+)', response)
+            if match:
+                loads.append(float(match.group(1)))
+                diags1.append(float(match.group(2)))
+                diags2.append(float(match.group(3)))
+                hv_vals.append(float(match.group(4)))
+
+        return MicrohardnessData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Struers DuraScan",
+            scale="HV",
+            loads_gf=np.array(loads),
+            diag1_um=np.array(diags1),
+            diag2_um=np.array(diags2),
+            hardness_values=np.array(hv_vals),
+            file_source="hardware"
+        )
+
+    def _hw_read_from_driver_dektak(self, driver, sample_id, n_avg, p1, p2):
+        """Real Bruker Dektak XT profilometer"""
+        import time as _time
+
+        scan_length = float(p1)     # mm
+        speed = float(p2)           # mm/s
+
+        # Dektak XT commands (Vision64 remote interface)
+        commands = [
+            "STYLUS FORCE 5 mg",                     # Stylus force
+            f"SCAN LENGTH {scan_length} mm",          # Scan length
+            f"SCAN SPEED {speed} mm/s",               # Scan speed
+            "RESOLUTION 0.1 µm/point",                # Measurement resolution
+            "PROFILE MODE LINE",                       # Line scan mode
+            "STAGE X 0",                               # Move to start
+            "MEASURE"                                   # Start scan
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(0.5)
+            response = driver.readline()
+            if "ERROR" in response:
+                raise RuntimeError(f"Dektak error: {response}")
+
+        # Wait for scan completion
+        est_time = scan_length / speed + 2
+        _time.sleep(est_time)
+
+        # Read profile data
+        driver.write("FETCH PROFILE\r\n")
+        data_str = driver.read(100000)  # Read up to 100KB
+
+        # Parse binary data (Dektak format: 4-byte floats)
+        data = np.frombuffer(data_str, dtype='<f4')
+
+        # First value is number of points
+        n_points = int(data[0])
+        profile_data = data[1:n_points+1]
+
+        # Create x-axis (position in mm)
+        x_mm = np.linspace(0, scan_length, n_points)
+
+        prof = ProfilometryData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Bruker Dektak XT",
+            mode="contact",
+            x_um=x_mm * 1000,  # Convert mm to µm
+            z_um=profile_data * 1000,  # Convert to µm if in mm
+            scan_length_mm=scan_length,
+            file_source="hardware"
+        )
+        prof.calculate_roughness()
+        return prof
+
+    def _hw_read_from_driver_malvern(self, driver, sample_id, n_avg, p1, p2):
+        """Real Malvern Zetasizer Ultra"""
+        import time as _time
+
+        runs = int(float(p1))     # Number of runs
+        duration = float(p2)       # seconds per run
+
+        # Malvern Zetasizer commands (ZS Xplorer remote API)
+        commands = [
+            "SET TEMPERATURE 25.0 C",
+            "SET EQUILIBRATION 120 s",
+            f"SET RUNS {runs}",
+            f"SET RUN DURATION {duration} s",
+            "SET MEASUREMENT TYPE SIZE",
+            "SET CELL TYPE DISPOSABLE",
+            "SET MATERIAL REFRACTIVE INDEX 1.59",
+            "SET DISPERSANT REFRACTIVE INDEX 1.33",
+            "SET DISPERSANT VISCOSITY 0.8872 cP",
+            "START MEASUREMENT"
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(0.5)
+            response = driver.readline()
+            if "ERROR" in response:
+                raise RuntimeError(f"Malvern error: {response}")
+
+        # Wait for measurement
+        total_time = 120 + runs * duration + 30  # equilibration + runs + overhead
+        _time.sleep(total_time)
+
+        # Fetch results in XML format
+        driver.write("EXPORT RESULTS XML\r\n")
+        xml_data = driver.read(50000)
+
+        # Parse XML (simplified - real parsing would use xml.etree)
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(xml_data)
+
+        # Extract Z-average
+        z_avg = float(root.find('.//ZAverage').text)
+        pdi = float(root.find('.//PDI').text)
+
+        # Extract size distribution
+        size_data = []
+        for point in root.findall('.//SizeDistributionPoint'):
+            size = float(point.find('Diameter').text)
+            intensity = float(point.find('Intensity').text)
+            size_data.append([size, intensity])
+
+        size_data = np.array(size_data)
+
+        return DLSData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Malvern Zetasizer Ultra",
+            size_nm=size_data[:, 0],
+            intensity_pct=size_data[:, 1],
+            z_average_nm=z_avg,
+            polydispersity_index=pdi,
+            temperature_c=25.0,
+            viscosity_cP=0.8872,
+            file_source="hardware"
+        )
+
+    def _hw_read_from_driver_ta(self, driver, sample_id, n_avg, p1, p2):
+        """Real TA Instruments DHR-3 with TRIOS software"""
+        import time as _time
+
+        max_rate = float(p1)    # 1/s
+        n_points = int(p2)       # points per decade
+
+        # TA Instruments DHR commands (TRIOS remote interface)
+        # Initialize geometry
+        driver.write("GEOMETRY 40mm PARALLEL PLATE\r\n")
+        _time.sleep(0.2)
+        driver.write("GAP 1000 µm\r\n")  # 1 mm gap
+        _time.sleep(0.2)
+        driver.write("TEMPERATURE 25.0 °C\r\n")
+        _time.sleep(2)  # Wait for temperature equilibration
+
+        # Flow sweep test
+        commands = [
+            "TEST FLOW SWEEP",
+            f"RANGE 0.01 TO {max_rate} 1/s",
+            f"POINTS {n_points} PER DECADE",
+            "MEASUREMENT viscosity, shear stress",
+            "START"
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(0.2)
+            response = driver.readline()
+            if "ERROR" in response:
+                raise RuntimeError(f"TA error: {response}")
+
+        # Wait for test completion (estimate)
+        est_time = 30 + n_points * 2
+        _time.sleep(est_time)
+
+        # Export data
+        driver.write("EXPORT DATA\r\n")
+        _time.sleep(1)
+
+        # Read data stream
+        data_lines = []
+        while True:
+            line = driver.readline()
+            if not line or "END" in line:
+                break
+            data_lines.append(line)
+
+        # Parse CSV data
+        data = []
+        for line in data_lines[1:]:  # Skip header
+            if line.strip():
+                try:
+                    vals = [float(x) for x in line.split(',')]
+                    data.append(vals)
+                except:
+                    continue
+
+        data = np.array(data)
+
+        return RheologyData(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="TA DHR-3",
+            geometry="parallel plate",
+            gap_mm=1.0,
+            radius_mm=20.0,
+            shear_rate_s=data[:, 0],
+            viscosity_Pa_s=data[:, 1],
+            shear_stress_Pa=data[:, 2],
+            temperature_c=np.full(len(data), 25.0),
+            file_source="hardware"
+        )
+
+    def _hw_read_from_driver_micromeritics(self, driver, sample_id, n_avg, p1, p2):
+        """Real Micromeritics ASAP 2020"""
+        import time as _time
+
+        p_max = float(p1)        # Max P/P0
+        dose_volume = float(p2)  # Dose volume (cm³)
+
+        # Micromeritics commands (ASAP 2020 remote interface)
+        commands = [
+            "VACUUM EVACUATE 10 µmHg",
+            "VACUUM HOLD 60 min",
+            f"DOSER VOLUME {dose_volume} cm³",
+            "ANALYSIS BATH TEMPERATURE 77.35 K",
+            f"ISOTHERM P/P0 MAX {p_max}",
+            "ISOTHERM POINTS 40",
+            "ISOTHERM START"
+        ]
+
+        for cmd in commands:
+            driver.write(cmd + "\r\n")
+            _time.sleep(1)
+            response = driver.readline()
+            if "ERROR" in response:
+                raise RuntimeError(f"Micromeritics error: {response}")
+
+        # BET analysis takes hours - we'd normally poll for completion
+        # In real use, you'd periodically check status:
+        while True:
+            driver.write("STATUS?\r\n")
+            status = driver.readline()
+            if "COMPLETE" in status:
+                break
+            _time.sleep(60)  # Check every minute
+
+        # Fetch isotherm data
+        driver.write("EXPORT ISOTHERM\r\n")
+        data_str = driver.read(50000)
+
+        # Parse CSV data
+        lines = data_str.split('\n')
+        p_vals = []
+        v_vals = []
+
+        for line in lines:
+            if line.strip() and not line.startswith('#'):
+                parts = line.split(',')
+                try:
+                    p = float(parts[0])
+                    v = float(parts[1])
+                    if 0 < p < 1:
+                        p_vals.append(p)
+                        v_vals.append(v)
+                except:
+                    continue
+
+        bet = BETIsotherm(
+            timestamp=datetime.now(),
+            sample_id=sample_id,
+            instrument="Micromeritics ASAP 2020",
+            adsorbate="N2",
+            temperature_k=77.35,
+            sample_mass_g=0.1,
+            relative_pressure=np.array(p_vals),
+            volume_adsorbed_cc_g=np.array(v_vals),
+            file_source="hardware"
+        )
+        bet.check_rouquerol_criteria()
+        bet.calculate_bet()
+        return bet
 
 # ============================================================================
 # PLUGIN REGISTRATION

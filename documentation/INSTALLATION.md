@@ -1,7 +1,7 @@
 Installation Guide
 
 Complete installation instructions for Windows, macOS, and Linux.
-Scientific Toolkit v2.0
+Scientific Toolkit v2.5
 
 Disclaimer
 
@@ -137,7 +137,7 @@ After installation, test that everything works:
     python Scientific-Toolkit.py
 
 You should see:
-    Splash screen with "Scientific Toolkit v2.0"
+    Splash screen with "Scientific Toolkit v2.5"
     Main window loads with three-panel ttkbootstrap layout
     Menu bar shows: File, Classify, Protocols, Visualize, Hardware, Advanced, Help
 
@@ -155,7 +155,7 @@ Test Field Panels:
     Each should trigger the corresponding field panel offer.
 
 Test Toolkit AI:
-    Advanced → Plugin Manager → Add-ons → Toolkit AI → Enable
+    Tools → Plugin Manager → Add-ons → Toolkit AI → Enable
     Open Toolkit AI tab → ask "What plugins do I have installed?"
     Should list plugins scanned from the codebase
 
@@ -172,8 +172,8 @@ Test Macro Recorder:
     Ctrl+M → verify all actions were captured (should show 5+ action types)
 
 Test Plugin Manager:
-    Advanced → Plugin Manager
-    Should show 37 software + 25 add-on + 16 hardware suites listed
+    Tools → Plugin Manager
+    Should show 50 software + 26 add-on + 16 hardware suites listed
 
 Complete Dependency List
 
@@ -235,9 +235,9 @@ Using the Plugin Manager
 
 The Plugin Manager makes dependency management easy:
 
-    Launch: Advanced → Plugin Manager
+    Launch: Tools → Plugin Manager
     Browse available plugins by category:
-        Software (37 plugins): Advanced analysis tools
+        Software (50 plugins): Advanced analysis tools
         Add-ons (25 plugins): Plotting, consoles, AI assistants
         Hardware (16 suites): Device drivers
     For each plugin, the manager shows:
@@ -368,9 +368,9 @@ After installation, verify:
     Field panel auto-offer appears for geochemistry data
     Classification works: right panel → TAS → Apply
     Protocols work: Protocols → Behrensmeyer Weathering Protocol
-    Plugin Manager loads: Advanced → Plugin Manager (37 sw + 25 add-ons + 16 hw)
-    Toolkit AI listed: Advanced → Plugin Manager → Add-ons → Toolkit AI
-    Statistical Console listed: Advanced → Plugin Manager → Add-ons
+    Plugin Manager loads: Tools → Plugin Manager (50 sw + 26 add-ons + 16 hw)
+    Toolkit AI listed: Tools → Plugin Manager → Add-ons → Toolkit AI
+    Statistical Console listed: Tools → Plugin Manager → Add-ons
     Auto-save folder created: auto_save/ appears after first data import
     At least one plot generates: Visualize → Scatter Plot
 

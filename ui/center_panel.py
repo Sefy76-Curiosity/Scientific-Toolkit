@@ -1070,7 +1070,11 @@ class CenterPanel:
             self.tree._columns_manually_sized = True
 
     def _toggle_row(self, item_id):
-        """Toggle selection for a row identified by its tree item id (iid)"""
+        """Select a single row (replace semantics), keeping center and right in sync.
+
+        Clicking a row selects only that row — previous selections are cleared.
+        This ensures bi-directional sync with the right panel HUD.
+        """
         if item_id and item_id.startswith('row_'):
             try:
                 actual_idx = int(item_id.split('_')[1])
@@ -1079,17 +1083,22 @@ class CenterPanel:
         else:
             return
 
-        if actual_idx in self.selected_rows:
-            self.selected_rows.remove(actual_idx)
-            checkbox = "☐"
-        else:
-            self.selected_rows.add(actual_idx)
-            checkbox = "☑"
+        # Replace selection with just this row
+        self.selected_rows = {actual_idx}
 
-        values = list(self.tree.item(item_id, "values"))
-        if values:
-            values[0] = checkbox
-            self.tree.item(item_id, values=tuple(values))
+        # Update all checkboxes to reflect the new single selection
+        for child in self.tree.get_children():
+            if not child.startswith('row_'):
+                continue
+            try:
+                idx = int(child.split('_')[1])
+            except (ValueError, IndexError):
+                continue
+            checkbox = "☑" if idx == actual_idx else "☐"
+            values = list(self.tree.item(child, "values"))
+            if values:
+                values[0] = checkbox
+                self.tree.item(child, values=tuple(values))
 
         self.sel_label.config(text=f"Selected: {len(self.selected_rows)}")
         self._notify_selection_changed()
@@ -1360,10 +1369,14 @@ class CenterPanel:
         win.title(f"Classification: {sample.get('Sample_ID', 'Unknown')}")
         win.geometry("700x600")
         win.transient(self.app.root)
+        win.deiconify()
 
         def set_grab():
-            win.grab_set()
-            win.focus_force()
+            try:
+                win.grab_set()
+                win.focus_force()
+            except tk.TclError:
+                pass
         win.after(100, set_grab)
 
         main = ttk.Frame(win, padding=10)

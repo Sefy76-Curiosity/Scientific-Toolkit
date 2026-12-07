@@ -14,10 +14,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'pillow_plotter',
-    'name': 'Pillow Plotter (Basic)',
+        "name": "Pillow Plotter (Basic)",
+    "field": "General",
     'category': 'add-ons',
     'icon': '📈',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['pillow'],
     'description': 'Basic plots with PIL/Pillow'
 }
@@ -54,7 +55,7 @@ def plot_pillow(frame, samples):
             nb = float(s.get('Nb_ppm', 1))
             if zr > 0 and nb > 0:
                 ratios.append(zr/nb)
-        except:
+        except Exception as e:
             pass
 
     if not ratios:
@@ -91,9 +92,14 @@ def plot_pillow(frame, samples):
     canvas.photo = photo
     canvas.create_image(0, 0, anchor=tk.NW, image=photo)
 
+class PillowPlotterPlugin:
+    """Pillow Plotter add-on plugin"""
+    def __init__(self, parent_app):
+        self.app = parent_app
+
 PLOT_TYPES = {
     "Pillow Histogram": plot_pillow
 }
 
 def register_plugin(main_app):
-    return None
+    return PillowPlotterPlugin(main_app)

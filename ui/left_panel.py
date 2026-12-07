@@ -121,10 +121,10 @@ class LeftPanel:
                             with open(filepath, 'r', encoding=enc) as test_f:
                                 test_f.read(1000)
                             return enc
-                        except:
+                        except Exception:
                             continue
                     return 'utf-8'  # Default fallback
-        except:
+        except Exception:
             return 'utf-8'  # Default fallback
 
     def _build_ui(self):
@@ -776,15 +776,12 @@ class LeftPanel:
                 _cmd()
 
         # Create button in scrollable frame
-        btn = tk.Button(self.hw_button_frame,
-                       text=button_text,
-                       command=command,
-                       anchor='w',
-                       justify='left',
-                       relief=tk.RAISED,
-                       bd=1,
-                       padx=4)
-        btn.pack(fill=tk.X, pady=1, padx=2)
+        btn = ttk.Button(self.hw_button_frame,
+                         text=button_text,
+                         command=command,
+                         bootstyle="secondary",
+                         width=22)
+        btn.pack(fill=tk.X, pady=3, padx=4)
         self.hw_buttons.append(btn)
 
         # Update scroll region

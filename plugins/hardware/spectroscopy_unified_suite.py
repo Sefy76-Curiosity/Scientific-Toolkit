@@ -1,5 +1,5 @@
 """
-SPECTROSCOPY UNIFIED SUITE v5.0 - COMPLETE PRODUCTION RELEASE
+SPECTROSCOPY UNIFIED SUITE v5.5 - COMPLETE PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ FTIR: Thermo · PerkinElmer · Bruker · Agilent · Shimadzu — REAL drivers
 ✓ RAMAN: B&W Tek · Ocean · Horiba · Renishaw · Metrohm — Full protocols
@@ -15,9 +15,10 @@ SPECTROSCOPY UNIFIED SUITE v5.0 - COMPLETE PRODUCTION RELEASE
 PLUGIN_INFO = {
     "id": "spectroscopy_unified_suite",
     "name": "Spectroscopy Suite",
+    "field": "Spectroscopy",
     "category": "hardware",
     "icon": "🧪",
-    "version": "5.0.0",
+    "version": "5.5.0",
     "author": "Spectroscopy Team",
     "description": "FTIR · RAMAN · UV-VIS-NIR · 52+ instruments · Real drivers",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyserial"],

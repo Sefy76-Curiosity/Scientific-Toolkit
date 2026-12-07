@@ -1,5 +1,5 @@
 """
-Isotope Mixing Models Plugin v3.0 - Integrated with Scientific Toolkit
+Isotope Mixing Models Plugin v3.5 - Integrated with Scientific Toolkit
 BINARY & TERNARY MIXING - END-MEMBER ESTIMATION - MONTE CARLO SIMULATIONS
 ADVANCED INVERSION: Least-squares, Bayesian MCMC, REE pattern inversion
 
@@ -22,9 +22,10 @@ PLUGIN_INFO = {
     "category": "software",
     "id": "isotope_mixing_models",
     "name": "Isotope Mixing Models",
+    "field": "Geochemistry & Geochemistry",
     "icon": "🧪",
     "description": "Binary/ternary mixing, end-member estimation, Monte Carlo, Bayesian inversion, REE inversion",
-    "version": "3.0.0",
+    "version": "3.5.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "emcee"],
     "author": "Sefy Levy"
 }

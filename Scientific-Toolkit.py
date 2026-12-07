@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Scientific Toolkit v2.0 - ttkbootstrap Edition
+Scientific Toolkit v2.5 - ttkbootstrap Edition
 Fully converted to use ttkbootstrap for consistent theming
 """
 APP_INFO = {
     "id": "scientific_toolkit",
     "name": "Scientific Toolkit",
-    "version": "2.0.0",
+    "version": "2.5.0",
     "author": "Sefy Levy",
     "description": "Scientific data analysis platform",
     "min_plugins_version": "2.0",
@@ -22,6 +22,7 @@ import threading
 import os
 from pathlib import Path
 import ast
+
 
 def scan_plugin_imports(plugin_dir):
     """Scan a plugin directory for imports and return detected dependencies"""
@@ -59,6 +60,25 @@ def scan_plugin_imports(plugin_dir):
         'pdfkit': 'pdfkit',
         'markdown': 'markdown',
         'jinja2': 'jinja2',
+        # Optional scientific dependencies (auto-detected and offered for install)
+        'emcee': 'emcee',
+        'corner': 'corner',
+        'pygimli': 'pygimli',
+        'petthermotools': 'petthermotools',
+        'nistchempy': 'nistchempy',
+        'trimesh': 'trimesh',
+        'pyvista': 'pyvista',
+        'trame': 'trame',
+        # Electrochemistry vendor drivers / file parsers (optional)
+        'pypalmsens': 'pypalmsens',
+        'easy_biologic': 'easy-biologic',
+        'zahner_potentiostat': 'zahner-potentiostat',
+        'pyctiarbin': 'pycti-arbin',
+        'pyvium': 'pyvium',
+        'gamry_parser': 'gamry-parser',
+        'galvani': 'galvani',
+        'NewareNDA': 'NewareNDA',
+        'polars': 'polars',
     }
 
     # Scan each Python file in the plugin directory
@@ -249,6 +269,171 @@ def install_packages(missing_packages, title="Installing Dependencies", auto_con
 
     return all_success
 
+
+def _ask_install_plugins(all_plugin_deps: dict, unique_needed: list) -> bool:
+    """Show a clean, scrollable dialog asking the user to install plugin dependencies.
+
+    Returns True if the user clicks Yes, False otherwise.
+    """
+    # Create a hidden root window so Toplevel doesn't auto-create a blank "tk" window
+    root = tk.Tk()
+    root.withdraw()
+
+    dialog = tk.Toplevel(root)
+    dialog.title("Plugin Dependencies Found")
+    dialog.resizable(False, False)
+    dialog.grab_set()
+
+    # Center the dialog on screen
+    dialog.update_idletasks()
+    w, h = 640, 430
+    ws = dialog.winfo_screenwidth()
+    hs = dialog.winfo_screenheight()
+    x = (ws // 2) - (w // 2)
+    y = (hs // 2) - (h // 2)
+    dialog.geometry(f"{w}x{h}+{x}+{y}")
+
+    # Header
+    header = tk.Frame(dialog, bg="#2563eb")
+    header.pack(fill=tk.X, padx=0, pady=0)
+    ttk.Label(
+        header,
+        text="⚙️  Additional Packages Needed",
+        font=("Segoe UI", 12, "bold"),
+    ).pack(pady=14, padx=16)
+
+    # Intro text
+    intro = tk.Frame(dialog, bg="#f8fafc")
+    intro.pack(fill=tk.X, padx=16, pady=(10, 6))
+    ttk.Label(
+        intro,
+        text="The following plugins require additional packages to work properly:",
+        wraplength=520,
+        font=("Segoe UI", 10),
+    ).pack(anchor=tk.W)
+
+    # Scrollable list area
+    list_frame = ttk.Frame(dialog)
+    list_frame.pack(fill=tk.BOTH, expand=False, padx=16, pady=(6, 0))
+
+    canvas = tk.Canvas(list_frame, highlightthickness=0, bg="#ffffff", height=180)
+    scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=canvas.yview)
+    scrollable = ttk.Frame(canvas)
+
+    scrollable.bind(
+        "<Configure>",
+        lambda e: canvas.configure(scrollregion=canvas.bbox("all")),
+    )
+    canvas.create_window((0, 0), window=scrollable, anchor="nw")
+    canvas.configure(yscrollcommand=scrollbar.set)
+
+    canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+    # Count total plugins
+    total_plugins = sum(len(plugins) for plugins in all_plugin_deps.values())
+
+    # Build the list grouped by type
+    row = 0
+    for plugin_type in sorted(all_plugin_deps.keys()):
+        plugins = all_plugin_deps[plugin_type]
+
+        # Type header
+        ttk.Label(
+            scrollable,
+            text=f"📁  {plugin_type.upper()}",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=row, column=0, sticky="w", pady=(8, 2), padx=4)
+        row += 1
+
+        for plugin_name, deps in sorted(plugins.items()):
+            packages = ", ".join(d['pip_name'] for d in deps)
+            line = f"  • {plugin_name}  →  {packages}"
+            ttk.Label(
+                scrollable,
+                text=line,
+                font=("Segoe UI", 9),
+                wraplength=500,
+            ).grid(row=row, column=0, sticky="w", padx=20, pady=1)
+            row += 1
+
+    # Summary line
+    summary_frame = tk.Frame(dialog, bg="#f8fafc")
+    summary_frame.pack(fill=tk.X, padx=16, pady=(10, 2))
+    ttk.Label(
+        summary_frame,
+        text=f"Total: {total_plugins} plugins need {len(unique_needed)} additional package(s).",
+        font=("Segoe UI", 10, "bold"),
+    ).pack(anchor=tk.W)
+
+    # Question
+    question_frame = tk.Frame(dialog, bg="#f8fafc")
+    question_frame.pack(fill=tk.X, padx=16, pady=(2, 8))
+    ttk.Label(
+        question_frame,
+        text="Would you like to install these packages now?",
+        font=("Segoe UI", 10, "bold"),
+    ).pack(anchor=tk.W)
+
+    # Separator
+    sep = ttk.Separator(dialog, orient="horizontal")
+    sep.pack(fill=tk.X, padx=16, pady=(0, 8))
+
+    # Buttons
+    btn_frame = tk.Frame(dialog, bg="#f8fafc")
+    btn_frame.pack(fill=tk.X, padx=16, pady=(0, 16))
+
+    result = {"value": False}
+
+    def on_yes():
+        result["value"] = True
+        dialog.destroy()
+
+    def on_no():
+        result["value"] = False
+        dialog.destroy()
+
+    btn_yes = tk.Button(
+        btn_frame,
+        text="✅ Yes — Install Now",
+        command=on_yes,
+        bg="#2563eb",
+        fg="white",
+        font=("Segoe UI", 10, "bold"),
+        relief=tk.RAISED,
+        bd=2,
+        padx=20,
+        pady=6,
+        cursor="hand2",
+    )
+    btn_yes.pack(side=tk.LEFT, padx=(0, 12))
+
+    btn_no = tk.Button(
+        btn_frame,
+        text="❌ No — Skip",
+        command=on_no,
+        bg="#e5e7eb",
+        fg="#374151",
+        font=("Segoe UI", 10),
+        relief=tk.RAISED,
+        bd=2,
+        padx=20,
+        pady=6,
+        cursor="hand2",
+    )
+    btn_no.pack(side=tk.LEFT)
+
+    # Handle window close as "No"
+    dialog.protocol("WM_DELETE_WINDOW", on_no)
+
+    # Focus the Yes button
+    dialog.after(100, lambda: btn_yes.focus_set())
+
+    dialog.wait_window()
+    root.destroy()
+    return result["value"]
+
+
 def check_and_install_all_dependencies():
     """Main dependency checker - handles main app and plugins"""
     # Step 1: Check main app dependencies
@@ -283,34 +468,57 @@ def check_and_install_all_dependencies():
 
     # Step 3: If plugins need dependencies, ask user
     if all_plugin_deps:
-        # Build summary message
-        summary = "The following plugins require additional packages:\n\n"
-        total_plugins = 0
+        # Build the list of unique packages needed
         all_needed_packages = []
-
-        for plugin_type, plugins in all_plugin_deps.items():
-            summary += f"\n📁 {plugin_type.upper()}:\n"
-            for plugin_name, deps in plugins.items():
-                total_plugins += 1
-                packages = [d['pip_name'] for d in deps]
-                summary += f"  • {plugin_name} needs: {', '.join(packages)}\n"
+        for plugins in all_plugin_deps.values():
+            for deps in plugins.values():
                 all_needed_packages.extend(deps)
+        # Remove duplicates (preserve order)
+        seen = set()
+        unique_needed = []
+        for p in all_needed_packages:
+            if p['pip_name'] not in seen:
+                seen.add(p['pip_name'])
+                unique_needed.append(p)
 
-        # Remove duplicates
-        unique_needed = list({p['pip_name']: p for p in all_needed_packages}.values())
+        # Check packages that are known dependencies of other packages
+        # but may not be directly imported in plugin source code.
+        # pyvista (used by gis_3d_viewer_pro and geophysics_analysis_suite)
+        # requires trame for interactive 3D visualizations.
+        for dep_name in ['trame']:
+            if importlib.util.find_spec(dep_name) is None and dep_name not in seen:
+                unique_needed.append({
+                    'import_name': dep_name,
+                    'pip_name': dep_name,
+                    'reason': 'Required dependency of pyvista',
+                })
+                seen.add(dep_name)
 
-        summary += f"\nTotal: {total_plugins} plugins need {len(unique_needed)} additional packages"
-
-        # Ask user
-        response = messagebox.askyesno(
-            "Plugin Dependencies Found",
-            summary + "\n\nWould you like to install these packages now?\n\n"
-            "Yes: Install now\n"
-            "No: Continue without installing (plugins may not work properly)"
-        )
+        response = _ask_install_plugins(all_plugin_deps, unique_needed)
 
         if response:
             install_packages(unique_needed, "Installing Plugin Dependencies")
+
+    # Check packages that are known dependencies of other packages
+    # but may not be directly imported in plugin source code.
+    # pyvista (used by gis_3d_viewer_pro and geophysics_analysis_suite)
+    # requires trame for interactive 3D visualizations.
+    transitive_missing = []
+    for dep_name in ['trame']:
+        if importlib.util.find_spec(dep_name) is None:
+            transitive_missing.append({
+                'import_name': dep_name,
+                'pip_name': dep_name,
+                'reason': 'Required dependency of pyvista',
+            })
+
+    if transitive_missing:
+        response = _ask_install_plugins(
+            {'transitive': {'transitive': transitive_missing}},
+            transitive_missing,
+        )
+        if response:
+            install_packages(transitive_missing, "Installing Plugin Dependencies")
 
     # Step 4: Final verification and cleanup
     importlib.invalidate_caches()
@@ -347,6 +555,7 @@ from ttkbootstrap.constants import *
 import sys, traceback
 
 
+
 def excepthook(exc_type, exc_value, exc_traceback):
     with open('error.log', 'a') as f:
         traceback.print_exception(exc_type, exc_value, exc_traceback, file=f)
@@ -364,6 +573,7 @@ from data_hub import DataHub
 from ui.left_panel import LeftPanel
 from ui.center_panel import CenterPanel
 from ui.right_panel import RightPanel
+from ui.plugin_registry import PluginRegistry
 
 from features.tooltip_manager import ToolTipManager
 from features.recent_files_manager import RecentFilesManager
@@ -433,6 +643,14 @@ messagebox.askyesnocancel = patched_askyesnocancel
 
 # ============ ENGINE MANAGER ============
 class EngineManager:
+    # Explicit mapping engine_name -> class name. Used so that engine discovery
+    # does not depend on the (fragile) str.capitalize() convention, which breaks
+    # for engines whose class name is not a simple capitalization of the file stem.
+    ENGINE_CLASS_NAMES = {
+        'classification': 'ClassificationEngine',
+        'protocol': 'ProtocolEngine',
+    }
+
     def __init__(self):
         self.engines_dir = Path("engines")
         self.available_engines = {}
@@ -463,14 +681,18 @@ class EngineManager:
             spec = importlib.util.spec_from_file_location(engine_name, info['path'])
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            cls = getattr(module, f"{engine_name.capitalize()}Engine", None)
+            cls = getattr(
+                module,
+                self.ENGINE_CLASS_NAMES.get(engine_name, f"{engine_name.capitalize()}Engine"),
+                None,
+            )
             if cls:
                 inst = cls(str(info['data_folder']))
                 info['loaded'] = True
                 info['instance'] = inst
                 return inst
         except Exception as e:
-            pass
+            print(f"⚠️ Failed to load engine '{engine_name}': {e}")
         return None
 
     def get_available_engines(self):
@@ -518,10 +740,25 @@ class ScientificToolkit:
 
         # Apply theme: ui.theme takes priority; fall back to theme.name
         saved_theme = self.settings.get('ui', 'theme') or self.settings.get('theme', 'name')
+        # Map legacy ttkbootstrap 1.x theme names to 2.x equivalents BEFORE calling theme_use
+        # (ttkbootstrap emits a DeprecationWarning for legacy names inside theme_use)
+        LEGACY_THEME_MAP = {
+            'superhero': 'darkly',
+            'cyborg': 'bootstrap-dark',
+            'solar': 'solarized-dark',
+            'flatly': 'bootstrap-light',
+            'journal': 'united',
+            'lumen': 'minty',
+            'yeti': 'sandstone',
+        }
+        effective_theme = LEGACY_THEME_MAP.get(saved_theme, saved_theme)
         try:
-            self.root.style.theme_use(saved_theme)
+            self.root.style.theme_use(effective_theme)
         except Exception:
-            pass
+            try:
+                self.root.style.theme_use('darkly')
+            except Exception:
+                pass
 
         self.engine_manager = EngineManager()
         self.classification_engine = None
@@ -534,6 +771,8 @@ class ScientificToolkit:
 
         self.data_hub = DataHub()
         self.samples = self.data_hub.get_all()
+        self.plugin_registry = PluginRegistry(self)
+        self._register_right_panels()
         self.menu_bar = None
         self.current_engine_name = 'classification'
         self.current_engine = None
@@ -584,7 +823,7 @@ class ScientificToolkit:
             try:
                 self.bottom_frame.winfo_exists()
                 self.bottom_frame.pack_forget()
-                self.bottom_frame.pack(fill=tk.X, side=tk.BOTTOM, padx=5, pady=(0, 5))
+                self.bottom_frame.pack(fill=tk.X, side=tk.BOTTOM, padx=8, pady=(0, 8))
                 self.bottom_frame.lift()
                 self.bottom_frame.update_idletasks()
                 return
@@ -637,47 +876,6 @@ class ScientificToolkit:
     def _apply_ui_settings(self):
         if hasattr(self, 'unsaved_indicator') and not self.settings.get('ui', 'show_unsaved_indicator'):
             self.unsaved_indicator.configure(text="")
-
-    def _on_closing(self):
-        """Handle application closing"""
-        self._is_closing = True
-
-        # Stop plugins first
-        if hasattr(self, 'plugins'):
-            for plugin_name, plugin in self.plugins.items():
-                if hasattr(plugin, 'stop'):
-                    try:
-                        plugin.stop()
-                        print(f"✅ Stopped plugin: {plugin_name}")
-                    except Exception as e:
-                        print(f"⚠️ Error stopping plugin {plugin_name}: {e}")
-
-        # Stop auto-save
-        if hasattr(self, 'auto_save') and self.auto_save:
-            self.auto_save.stop()
-
-        # Cancel ALL pending after callbacks
-        self._cancel_all_tk_callbacks()
-
-        # Check for unsaved changes
-        if hasattr(self, 'data_hub') and self.data_hub.has_unsaved_changes():
-            response = messagebox.askyesnocancel(
-                "Unsaved Changes",
-                "You have unsaved changes.\n\nYes: Save now\nNo: Exit without saving\nCancel: Stay"
-            )
-            if response is None:
-                self._is_closing = False
-                return
-            elif response:
-                if not self.project_manager.save_project():
-                    self._is_closing = False
-                    return
-
-        # Final callback cleanup
-        self._cancel_all_tk_callbacks()
-
-        # Destroy root
-        self.root.destroy()
 
     def _cancel_all_tk_callbacks(self):
         """Aggressively cancel all pending Tkinter after callbacks"""
@@ -808,8 +1006,8 @@ class ScientificToolkit:
             cmd = (self.script_exporter.export_current_workflow if self.script_exporter
                    else lambda: messagebox.showinfo("Feature Disabled", "Script Exporter is disabled in Settings"))
             self.file_menu.entryconfig("🐍 Export to Python/R Script", command=cmd)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"⚠️ Failed to update script-exporter menu entry: {e}")
 
         if self.settings.get('tooltips', 'enabled'):
             self.root.after(500, self._add_tooltips_to_panels)
@@ -826,8 +1024,8 @@ class ScientificToolkit:
             self.workflow_menu.entryconfig(0, state=state)
             self.workflow_menu.entryconfig(1, state=state)
             self.workflow_menu.entryconfig(3, state=state)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ Failed to update macro menu state: {e}")
 
     # ── FIELD ORDER AND ICONS ─────────────────────────────────────────
     _FIELD_ORDER = [
@@ -964,8 +1162,8 @@ class ScientificToolkit:
             try:
                 with open(dl_file) as f:
                     downloaded = set(json.load(f))
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"⚠️ Failed to read downloaded_plugins.json: {e}")
 
         by_field = defaultdict(list)
         for pid, info in self._loaded_plugin_info.items():
@@ -998,8 +1196,8 @@ class ScientificToolkit:
             try:
                 with open(f) as fh:
                     return json.load(fh)
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ Failed to read enabled_plugins.json: {e}")
         return {}
 
     def validate_plugin_data(self, data_rows):
@@ -1209,29 +1407,29 @@ class ScientificToolkit:
         self.center are wired up later in _wire_bottom_controls().
         """
         bottom = ttk.Frame(self.root, bootstyle="dark")
-        bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=5, pady=(0, 5))
+        bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=8, pady=(0, 8))
         self.bottom_frame = bottom
 
         nav = ttk.Frame(bottom, bootstyle="dark")
-        nav.pack(side=tk.LEFT, padx=6, pady=4)
+        nav.pack(side=tk.LEFT, padx=10, pady=6)
 
         # Commands are placeholders; wired to center panel in _wire_bottom_controls()
         self.prev_btn = ttk.Button(nav, text="◀ Prev", command=lambda: None,
-                                   bootstyle="secondary-outline", width=8)
-        self.prev_btn.pack(side=tk.LEFT, padx=2)
+                                   bootstyle="secondary-outline", width=10)
+        self.prev_btn.pack(side=tk.LEFT, padx=5, pady=2)
 
-        self.page_label = ttk.Label(nav, text="Page 1 of 1", bootstyle="light", width=12)
-        self.page_label.pack(side=tk.LEFT, padx=8)
+        self.page_label = ttk.Label(nav, text="Page 1 of 1", bootstyle="light", width=14)
+        self.page_label.pack(side=tk.LEFT, padx=12, pady=2)
 
         self.next_btn = ttk.Button(nav, text="Next ▶", command=lambda: None,
-                                   bootstyle="secondary-outline", width=8)
-        self.next_btn.pack(side=tk.LEFT, padx=2)
+                                   bootstyle="secondary-outline", width=10)
+        self.next_btn.pack(side=tk.LEFT, padx=5, pady=2)
 
-        self.total_label = ttk.Label(nav, text="Total: 0 rows", bootstyle="light", width=14)
-        self.total_label.pack(side=tk.LEFT, padx=10)
+        self.total_label = ttk.Label(nav, text="Total: 0 rows", bootstyle="light", width=16)
+        self.total_label.pack(side=tk.LEFT, padx=12, pady=2)
 
         status_frame = ttk.Frame(bottom, bootstyle="dark")
-        status_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=4)
+        status_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=6)
 
         # textvariable is wired to center.status_var in _wire_bottom_controls()
         self._bottom_status_var = tk.StringVar(value="Starting...")
@@ -1239,27 +1437,27 @@ class ScientificToolkit:
             status_frame, textvariable=self._bottom_status_var,
             anchor=tk.W, cursor="hand2", bootstyle="light"
         )
-        self.status_label.pack(fill=tk.X, padx=4, pady=2)
+        self.status_label.pack(fill=tk.X, padx=6, pady=2)
 
         sel = ttk.Frame(bottom, bootstyle="dark")
-        sel.pack(side=tk.RIGHT, padx=6, pady=4)
+        sel.pack(side=tk.RIGHT, padx=10, pady=6)
 
         self.unsaved_indicator = ttk.Label(sel, text="", bootstyle="danger", width=2)
-        self.unsaved_indicator.pack(side=tk.LEFT, padx=2)
+        self.unsaved_indicator.pack(side=tk.LEFT, padx=6, pady=2)
 
         self.select_toggle_btn = ttk.Button(
             sel, text="Select All", command=self._toggle_select_all,
-            bootstyle="primary", width=10
+            bootstyle="primary", width=12
         )
-        self.select_toggle_btn.pack(side=tk.LEFT, padx=3)
+        self.select_toggle_btn.pack(side=tk.LEFT, padx=6, pady=2)
 
         ttk.Button(
             sel, text="🗑️ Delete", command=self._delete_selected,
-            bootstyle="danger", width=8
-        ).pack(side=tk.LEFT, padx=3)
+            bootstyle="danger", width=10
+        ).pack(side=tk.LEFT, padx=6, pady=2)
 
-        self.sel_label = ttk.Label(sel, text="Selected: 0", bootstyle="light", width=12)
-        self.sel_label.pack(side=tk.LEFT, padx=8)
+        self.sel_label = ttk.Label(sel, text="Selected: 0", bootstyle="light", width=14)
+        self.sel_label.pack(side=tk.LEFT, padx=10, pady=2)
 
         self._check_unsaved_changes()
 
@@ -1363,6 +1561,10 @@ class ScientificToolkit:
                 self.left.remove_hardware_button(name=info.get('name', pid), icon=info.get('icon', '🔌'))
         self.hardware_plugins = {}
 
+        # Track which plugin IDs already had buttons added by setup_plugin()
+        # to avoid duplicate button creation
+        buttons_added_by_setup = set()
+
         if hw_dir.exists():
             for py_file in hw_dir.glob("*.py"):
                 if py_file.stem in ["__init__", "plugin_manager"]:
@@ -1386,19 +1588,36 @@ class ScientificToolkit:
                             if not hasattr(self, '_plugin_instances'):
                                 self._plugin_instances = {}
                             self._plugin_instances[plugin_id] = inst
-
-                            # Also store on the instance for menu cleanup
                             inst._plugin_id = plugin_id
-                        if inst:
+
+                            # Only add hardware button if setup_plugin() didn't already do it
+                            # (setup_plugin functions call add_hardware_button internally)
+                            if inst and hasattr(self, 'left'):
+                                button_added = getattr(inst, '_button_added', False)
+                                if not button_added:
+                                    # Enhancement 5: Wrap command to set _active_hw_plugin
+                                    # when hardware plugin is activated
+                                    base_cmd = getattr(inst, 'open_window', None) or getattr(inst, 'show_interface', None)
+                                    if base_cmd:
+                                        def make_cmd(pid=plugin_id, cmd=base_cmd):
+                                            def wrapped():
+                                                self._active_hw_plugin = pid
+                                                cmd()
+                                            return wrapped
+                                    else:
+                                        make_cmd = None
+                                    self.left.add_hardware_button(
+                                        name=info.get('name', plugin_id),
+                                        icon=info.get('icon', '🔌'),
+                                        command=make_cmd() if make_cmd else None,
+                                    )
+                                    inst._button_added = True
+                                    buttons_added_by_setup.add(plugin_id)
                             self.hardware_plugins[plugin_id] = {'instance': inst, 'info': info, 'file': py_file}
-                            if hasattr(self, 'left'):
-                                self.left.add_hardware_button(
-                                    name=info.get('name', plugin_id),
-                                    icon=info.get('icon', '🔌'),
-                                    command=inst.open_window
-                                )
+                            # Register with plugin registry for cross-layer lookup
+                            self.plugin_registry.register_hardware_plugin(plugin_id, info, inst)
                 except Exception as e:
-                    pass
+                    print(f"⚠️ Failed to load hardware plugin '{plugin_id}': {e}")
 
         software_dirs = [Path("plugins/software"), Path("plugins/add-ons")]
         software_loaded = False
@@ -1437,6 +1656,8 @@ class ScientificToolkit:
                             if plugin_id not in self._added_plugins:
                                 self._add_to_advanced_menu(info, inst)
                                 self._added_plugins.add(plugin_id)
+                            # Register with plugin registry for cross-layer lookup
+                            self.plugin_registry.register_software_plugin(plugin_id, info, inst)
                             plugin_name = info.get('name', '').lower()
                             plugin_desc = info.get('description', '').lower()
                             ai_kw = ['ai','assistant','chat','gemini','claude','grok','deepseek','ollama','copilot','chatgpt']
@@ -1446,7 +1667,7 @@ class ScientificToolkit:
                                                                plugin_icon=info.get('icon', '🤖'),
                                                                plugin_instance=inst)
                 except Exception as e:
-                    pass
+                    print(f"⚠️ Failed to load software plugin '{plugin_id}': {e}")
 
         if self.plot_plugin_types:
             self.center.update_plot_types(self.plot_plugin_types)
@@ -1475,6 +1696,50 @@ class ScientificToolkit:
 
         if not help_exists:
             self.menu_bar.add_cascade(label="Help", menu=self.help_menu)
+
+    def _register_right_panels(self):
+        """Pre-scan all ui/right_panel_*.py files and register panel classes
+        with the plugin registry so hardware/software plugins can find them."""
+        import sys as _sys
+        from pathlib import Path
+        import importlib
+
+        ui_dir = Path("ui").resolve()
+        if not ui_dir.exists():
+            return
+
+        # Ensure ui package is importable
+        ui_parent = str(ui_dir.parent)
+        if ui_parent not in _sys.path:
+            _sys.path.insert(0, ui_parent)
+
+        import ui as ui_pkg
+        if not hasattr(ui_pkg, '__path__'):
+            ui_pkg.__path__ = [str(ui_dir)]
+
+        for py_file in sorted(ui_dir.glob("right_panel_*.py")):
+            if py_file.stem in ["__init__", "right_panel", "right_panel_patch"]:
+                continue
+            try:
+                field_id = py_file.stem.replace("right_panel_", "")
+                module_name = f"ui.{py_file.stem}"
+                # Import normally so relative imports (from .right_panel import ...) work
+                module = importlib.import_module(module_name)
+
+                # Find the panel class (subclass of FieldPanelBase with is_right_panel=True)
+                from ui.right_panel import FieldPanelBase
+                for attr_name in dir(module):
+                    attr = getattr(module, attr_name)
+                    if (isinstance(attr, type) and
+                        issubclass(attr, FieldPanelBase) and
+                        attr != FieldPanelBase and
+                        getattr(attr, 'is_right_panel', False)):
+                        panel_id = getattr(attr, 'PANEL_ID', None)
+                        if panel_id:
+                            self.plugin_registry.register_right_panel_class(panel_id, attr)
+                            break
+            except Exception as e:
+                print(f"⚠️ Failed to register right panel {py_file.stem}: {e}")
 
     def _add_to_advanced_menu(self, info, inst):
         plugin_id = info.get('id', '')
@@ -1718,7 +1983,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
         header_frame = ttk.Frame(frm)
         header_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(header_frame, text="Scientific Toolkit v2.0",
+        ttk.Label(header_frame, text="Scientific Toolkit v2.5",
                 font=("Segoe UI", 16, "bold")).pack()
         ttk.Label(header_frame, text="(Based on Basalt Provenance Triage Toolkit v10.2)",
                 font=("Segoe UI", 9, "italic")).pack()
@@ -1788,7 +2053,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
 
         ttk.Label(frm, text="Support the Project",
                 font=("Segoe UI", 16, "bold")).pack(pady=(0, 6))
-        ttk.Label(frm, text="Scientific Toolkit v2.0").pack()
+        ttk.Label(frm, text="Scientific Toolkit v2.5").pack()
         ttk.Label(frm, text="Based on Basalt Provenance Triage Toolkit v10.2",
                 font=("Segoe UI", 9, "italic")).pack(pady=2)
         ttk.Label(frm, text="Created by Sefy Levy • 2026").pack(pady=4)
@@ -1863,7 +2128,7 @@ def main():
              font=("Segoe UI", 10, "bold"),
              bg='#2c3e50', fg='#3498db').pack()
 
-    tk.Label(main_frame, text="v2.0",
+    tk.Label(main_frame, text="v2.5",
              font=("Segoe UI", 8),
              bg='#2c3e50', fg='#7f8c8d').pack(side=tk.BOTTOM, pady=(20, 0))
 

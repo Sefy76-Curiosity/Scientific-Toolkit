@@ -64,3 +64,15 @@ ENV/
 env/
 venv/
 virtualenv/
+*.pyc
+enabled_plugins.json
+backups/
+.fuse_hidden*
+tests/test_reports/
+test_reports/
+config/ai_knowledge_cache.json
+config/ai_learning/
+config/recent_files.json
+config/panel_preferences.json
+config/publication_layouts/
+*.org

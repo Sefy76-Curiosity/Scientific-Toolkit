@@ -305,7 +305,8 @@ class ClassificationEngine:
             return {"fields": []}
 
     def load_all_schemes(self):
-        """Auto-discover and load all JSON classification schemes"""
+        """Auto-discover and load all JSON classification schemes from
+        the classification/ directory."""
         self.schemes = {}
 
         if not self.schemes_dir.exists():
@@ -482,6 +483,30 @@ class ClassificationEngine:
                     return cleaned_errors[field], True
                 if field in derived:
                     return derived[field], True
+                
+                # Try evaluating as a formula (e.g., "Zr_ppm/Y_ppm", "Na2O_wt+K2O_wt",
+                # "Al2O3_wt/(CaO_wt+Na2O_wt+K2O_wt)") when the field name contains
+                # operators that can't be a literal variable name.
+                if field and any(op in field for op in '+-*/()'):
+                    try:
+                        # Build eval context from available numeric values
+                        eval_context = {}
+                        for k, v in sample_norm.items():
+                            try:
+                                eval_context[k] = float(v)
+                            except (ValueError, TypeError):
+                                pass
+                        for k, v in derived.items():
+                            if v is not None:
+                                try:
+                                    eval_context[k] = float(v)
+                                except (ValueError, TypeError):
+                                    pass
+                        result = SafeFormulaEvaluator.evaluate(field, eval_context)
+                        return result, True
+                    except Exception:
+                        pass
+                
                 return None, False
 
             if logic == 'OR':

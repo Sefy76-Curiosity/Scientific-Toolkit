@@ -10,10 +10,11 @@ from collections import Counter
 
 PLUGIN_INFO = {
     'id': 'statistical_console',
-    'name': 'Statistical Console',
+        "name": "Statistical Console",
+    "field": "General",
     'category': 'console',
     'icon': '📊',
-    'version': '1.0',
+    'version': '1.5',
     'description': 'Simple statistical commands for data analysis'
 }
 
@@ -654,7 +655,7 @@ Correlation: {col1} vs {col2}
         from scipy.stats import t as t_dist
         try:
             p = 2 * t_dist.cdf(-abs(t), df)
-        except:
+        except Exception as e:
             p = "N/A"
 
         return f"""
@@ -757,7 +758,7 @@ T-Test: {col}
             q = float(parts[2])
             if q < 0 or q > 1:
                 return "Quantile must be between 0 and 1"
-        except:
+        except Exception as e:
             return "Quantile must be a number"
 
         values = self._get_values(col)

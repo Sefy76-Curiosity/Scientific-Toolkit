@@ -1,5 +1,5 @@
 """
-MOLECULAR BIOLOGY & LAB AUTOMATION UNIFIED SUITE v1.0 - PRODUCTION RELEASE
+MOLECULAR BIOLOGY & LAB AUTOMATION UNIFIED SUITE v1.5 - PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ LIQUID HANDLING: Opentrons · Hamilton · Tecan — FULL Python API
 ✓ PERIPHERALS: Masterflex pumps · Agrowtek arrays · Agilent centrifuges · Brooks PF400
@@ -14,9 +14,10 @@ MOLECULAR BIOLOGY & LAB AUTOMATION UNIFIED SUITE v1.0 - PRODUCTION RELEASE
 PLUGIN_INFO = {
     "id": "molecular_biology_unified_suite",
     "name": "Molecular Biology & Lab",
+    "field": "Molecular Biology & Clinical Diagnostics",
     "category": "hardware",
     "icon": "🧬",
-    "version": "1.0.0",
+    "version": "1.5.0",
     "author": "Lab Automation Team",
     "description": "Opentrons · Hamilton · Tecan · Masterflex · ASI · Andor · Nikon · 30+ devices",
     "requires": ["numpy", "pandas", "pyserial", "pyvisa", "opencv-python"],

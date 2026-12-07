@@ -18,7 +18,7 @@ from ttkbootstrap.constants import *
 
 
 class HTTPUpdateChecker:
-    def __init__(self, app, local_version, owner="Sefy76-Curiosity", repo="Basalt-Provenance-Triage-Toolkit", branch="main"):
+    def __init__(self, app, local_version, owner="Sefy76-Curiosity", repo="Scientific-Toolkit", branch="main"):
         self.app = app
         self.local_version = local_version
         self.owner = owner

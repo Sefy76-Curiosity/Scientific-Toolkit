@@ -1,21 +1,201 @@
 StationID,Location,Date,Geologist,FeatureType,Strike_deg,Dip_deg,DipDirection_deg,Trend_deg,Plunge_deg,Rake_deg,Pitch_deg,FoldAxis_deg,FoldPlunge_deg,LineationType,FractureType,VeinType,FaultType,ShearSense,RockType,Comments
-STR-001,Outcrop A,2024-01-10,JSmith,Bedding,045,35,135,,,,,,,,,,,Sandstone,Well-bedded
-STR-002,Outcrop A,2024-01-10,JSmith,Joint,090,45,180,,,,,,,,,Extension,,,,Sandstone,Vertical joint set
-STR-003,Outcrop A,2024-01-10,JSmith,Fault,120,60,210,210,45,30,30,,,,,Normal,SE,Granite,Brecciated zone
-STR-004,Outcrop B,2024-01-11,RJones,Bedding,010,25,100,,,,,,,,,,,Limestone,Thin-bedded
-STR-005,Outcrop B,2024-01-11,RJones,FoldAxis,,,,,,,055,15,F1,,,,,,Limestone,Asymmetric fold
-STR-006,Outcrop B,2024-01-11,RJones,Cleavage,355,40,085,,,,,,,,,,,Limestone,Axial planar
-STR-007,Outcrop C,2024-01-12,MJohnson,Bedding,078,42,168,,,,,,,,,,,Shale,Fissile
-STR-008,Outcrop C,2024-01-12,MJohnson,Lineation,,,,078,12,,,Stretching,,,,,,Shale,Mineral lineation
-STR-009,Outcrop C,2024-01-12,MJohnson,Fault,140,55,230,230,52,38,38,,,,,Reverse,W,Shale,Gouge zone
-STR-010,Outcrop D,2024-01-13,SWilson,Bedding,120,15,210,,,,,,,,,,,Conglomerate,Imbricated
-STR-011,Outcrop D,2024-01-13,SWilson,Joint,030,85,120,,,,,,,,,Shear,,,,Conglomerate,Shear joint
-STR-012,Outcrop D,2024-01-13,SWilson,Vein,095,70,185,,,,,090,30,Quartz,Extension,,,,Conglomerate,En echelon veins
-STR-013,Outcrop E,2024-01-14,TBrown,Bedding,165,28,255,,,,,,,,,,,Gneiss,Migmatitic
-STR-014,Outcrop E,2024-01-14,TBrown,Foliation,160,45,250,,,,,,,,,,,Gneiss,Compositional banding
-STR-015,Outcrop E,2024-01-14,TBrown,Lineation,,,,160,38,,,Mineral,,,,,,Gneiss,Hornblende lineation
-STR-016,Outcrop F,2024-01-15,LDavis,Fault,025,65,115,115,58,42,42,,,,,Strike-slip,Left,Basalt,Slickensides
-STR-017,Outcrop F,2024-01-15,LDavis,Joint,310,50,220,,,,,,,,,Extension,,,,Basalt,Columnar joint
-STR-018,Outcrop F,2024-01-15,LDavis,Bedding,340,22,070,,,,,,,,,,,Basalt,Pillow lava
-STR-019,Outcrop G,2024-01-16,KWilson,FoldAxis,,,,,,,045,20,F2,,,,,,Schist,Crenulation cleavage
-STR-020,Outcrop G,2024-01-16,KWilson,Lineation,,,,045,20,,,Crenulation,,,,,,Schist,Intersection lineation
+STR-001,Roadcut C,2024-01-15,DWilson,Bedding,220.3,25.1,218.4,,,,,,,,,Calcite,,,Basalt,Intense
+STR-002,Roadcut C,2024-01-16,DWilson,Fault,18.1,33.2,108.1,,,39.8,25.3,,,,,,Oblique,Sinistral,Marble,Intense
+STR-003,Outcrop A,2024-12-28,DWilson,Fault,214.7,31.0,304.7,,,65.2,74.3,,,,,Quartz,Reverse,Oblique,Limestone,Moderate
+STR-004,Outcrop A,2024-04-07,RJones,Bedding,143.0,47.2,233.0,,,,,,,,,,,,Limestone,Poorly preserved
+STR-005,Cliff D,2024-02-15,AKim,Lineation,128.8,83.8,329.7,333.8,41.8,,,,,Intersection,,Calcite,,,Limestone,Well-developed
+STR-006,Outcrop B,2024-09-22,MBrown,Fault,0.2,10.1,90.2,,,11.9,44.6,,,,,,Strike-slip,Reverse,Limestone,Poorly preserved
+STR-007,Roadcut C,2024-05-19,JSmith,Foliation,161.1,80.2,251.1,,,,,,,,,Calcite,,,Gneiss,Well-developed
+STR-008,Cliff D,2024-05-10,JSmith,Fault,311.1,26.5,294.3,,,21.3,18.4,,,,,,Normal,Reverse,Basalt,Weak
+STR-009,Cliff D,2024-11-17,RJones,Joint,334.0,81.5,64.0,,,,,,,,Shear,,,,Shale,Well-developed
+STR-010,Outcrop A,2024-11-07,MBrown,ShearZone,321.9,53.0,51.9,187.0,,87.6,,,,,,,,Oblique,Gneiss,Intense
+STR-011,Quarry E,2024-04-04,AKim,ShearZone,84.2,38.3,174.2,63.8,,61.3,,,,,,,,Dextral,Gneiss,Poorly preserved
+STR-012,Quarry E,2024-09-24,DWilson,ShearZone,345.5,2.1,75.5,145.0,,83.4,,,,,,,,Reverse,Sandstone,Intense
+STR-013,Outcrop B,2024-01-12,JSmith,ShearZone,84.9,36.5,174.9,135.4,,12.9,,,,,,,,Sinistral,Shale,Poorly preserved
+STR-014,Roadcut C,2024-01-25,MBrown,Lineation,118.0,14.3,208.0,194.1,40.3,,,,,Mineral,,,,,Marble,Weak
+STR-015,Outcrop B,2024-02-19,RJones,Fault,263.7,47.1,353.7,,,29.5,35.8,,,,,,Normal,Oblique,Schist,Poorly preserved
+STR-016,Outcrop A,2024-03-05,JSmith,FoldAxis,224.4,48.8,314.4,306.3,71.9,,,342.5,62.3,,,,,,Marble,Weak
+STR-017,Roadcut C,2024-12-20,AKim,Cleavage,182.7,26.3,317.7,,,,,,,,,,,,Limestone,Well-developed
+STR-018,Outcrop A,2024-12-21,DWilson,Cleavage,124.8,56.3,214.8,,,,,,,,,,,,Shale,Poorly preserved
+STR-019,Outcrop B,2024-01-20,DWilson,FoldAxis,161.1,43.0,251.1,99.0,70.2,,,346.9,5.7,,,,,,Basalt,Intense
+STR-020,Cliff D,2024-09-16,RJones,ShearZone,138.4,13.5,228.4,301.3,,11.7,,,,,,,,Sinistral,Basalt,Well-developed
+STR-021,Outcrop B,2024-06-02,MBrown,Lineation,245.4,0.1,335.4,317.9,59.7,,,,,Crenulation,,Hydrothermal,,,Marble,Weak
+STR-022,Roadcut C,2024-09-06,MBrown,Lineation,246.8,51.2,44.9,306.9,24.1,,,,,Intersection,,Hydrothermal,,,Basalt,Weak
+STR-023,Roadcut C,2024-03-21,RJones,FoldAxis,70.6,31.8,160.6,228.2,12.0,,,191.8,51.8,,,,,,Marble,Poorly preserved
+STR-024,Outcrop A,2024-06-13,RJones,Foliation,196.6,81.1,286.6,,,,,,,,,,,,Gneiss,Poorly preserved
+STR-025,Cliff D,2024-03-19,RJones,Lineation,260.1,83.9,340.2,145.3,53.0,,,,,Intersection,,,,,Gneiss,Well-developed
+STR-026,Roadcut C,2024-06-01,DWilson,Foliation,309.8,84.6,255.8,,,,,,,,,,,,Marble,Weak
+STR-027,Roadcut C,2024-04-01,RJones,Lineation,5.6,28.8,244.8,110.4,56.1,,,,,Mineral,,Quartz,,,Basalt,Weak
+STR-028,Roadcut C,2024-10-08,MBrown,ShearZone,59.3,17.9,149.3,285.6,,7.7,,,,,,,,Reverse,Schist,Well-developed
+STR-029,Outcrop B,2024-02-07,RJones,Lineation,105.7,9.7,195.7,131.8,79.7,,,,,Stretching,,,,,Limestone,Poorly preserved
+STR-030,Outcrop B,2024-12-28,JSmith,FoldAxis,161.0,28.6,223.5,102.1,69.3,,,31.4,69.9,,,,,,Marble,Weak
+STR-031,Quarry E,2024-12-27,RJones,Joint,250.6,47.1,340.6,,,,,,,,Composite,,,,Gneiss,Poorly preserved
+STR-032,Roadcut C,2024-07-06,RJones,Foliation,304.1,47.4,34.1,,,,,,,,,Hydrothermal,,,Marble,Well-developed
+STR-033,Quarry E,2024-08-09,MBrown,Lineation,311.1,52.5,271.5,310.5,12.4,,,,,Crenulation,,,,,Schist,Weak
+STR-034,Quarry E,2024-05-06,AKim,Lineation,263.8,38.0,312.0,46.4,86.2,,,,,Mineral,,Hydrothermal,,,Gneiss,Well-developed
+STR-035,Roadcut C,2024-06-21,RJones,Fault,335.7,0.6,56.1,,,52.8,79.1,,,,,,Reverse,Sinistral,Limestone,Moderate
+STR-036,Outcrop B,2024-11-21,DWilson,Lineation,24.9,0.5,12.2,200.0,16.4,,,,,Mineral,,,,,Schist,Weak
+STR-037,Outcrop B,2024-08-28,RJones,FoldAxis,138.9,55.8,228.9,152.3,80.9,,,284.0,64.7,,,,,,Marble,Poorly preserved
+STR-038,Outcrop B,2024-06-10,RJones,Bedding,46.7,76.1,136.7,,,,,,,,,Quartz,,,Granite,Poorly preserved
+STR-039,Outcrop B,2024-11-01,MBrown,Joint,265.3,17.1,72.1,,,,,,,,Extension,,,,Sandstone,Well-developed
+STR-040,Roadcut C,2024-01-18,RJones,Foliation,149.5,44.1,199.0,,,,,,,,,Hydrothermal,,,Limestone,Intense
+STR-041,Roadcut C,2024-09-21,MBrown,Fault,283.3,81.0,115.5,,,43.5,34.1,,,,,Quartz,Strike-slip,Sinistral,Limestone,Weak
+STR-042,Outcrop A,2024-09-28,RJones,ShearZone,137.7,59.2,36.8,258.6,,86.4,,,,,,,,Sinistral,Limestone,Intense
+STR-043,Quarry E,2024-11-19,RJones,Foliation,71.4,70.8,161.4,,,,,,,,,Quartz,,,Gneiss,Poorly preserved
+STR-044,Outcrop B,2024-12-14,RJones,Fault,55.9,86.0,145.9,,,86.0,66.0,,,,,Quartz,Strike-slip,Sinistral,Shale,Poorly preserved
+STR-045,Quarry E,2024-09-07,MBrown,Fault,117.0,32.7,207.0,,,50.0,27.7,,,,,,Oblique,Reverse,Basalt,Poorly preserved
+STR-046,Quarry E,2024-06-09,MBrown,Fault,291.0,26.1,21.0,,,52.0,85.8,,,,,,Normal,Sinistral,Basalt,Weak
+STR-047,Roadcut C,2024-04-22,AKim,ShearZone,1.0,51.4,58.4,168.7,,47.4,,,,,,,,Dextral,Granite,Intense
+STR-048,Quarry E,2024-04-05,RJones,Lineation,49.8,85.6,139.8,10.1,60.8,,,,,Mineral,,,,,Gneiss,Intense
+STR-049,Roadcut C,2024-09-16,AKim,Bedding,197.3,15.6,287.3,,,,,,,,,Hydrothermal,,,Basalt,Moderate
+STR-050,Quarry E,2024-06-06,RJones,Foliation,249.6,65.0,339.6,,,,,,,,,,,,Marble,Well-developed
+STR-051,Outcrop A,2024-10-28,AKim,Bedding,72.7,25.0,332.1,,,,,,,,,,,,Basalt,Well-developed
+STR-052,Outcrop A,2024-01-25,RJones,Lineation,300.7,14.7,262.1,231.4,15.1,,,,,Crenulation,,,,,Limestone,Moderate
+STR-053,Outcrop B,2024-01-20,RJones,Foliation,172.1,58.8,262.1,,,,,,,,,Hydrothermal,,,Basalt,Well-developed
+STR-054,Outcrop A,2024-03-13,JSmith,Foliation,247.2,45.0,337.2,,,,,,,,,,,,Shale,Well-developed
+STR-055,Cliff D,2024-07-15,RJones,Foliation,56.7,78.0,146.7,,,,,,,,,,,,Limestone,Well-developed
+STR-056,Outcrop A,2024-02-20,JSmith,Joint,137.7,9.4,227.7,,,,,,,,Composite,,,,Gneiss,Weak
+STR-057,Outcrop B,2024-01-10,AKim,ShearZone,335.7,17.8,65.7,69.3,,34.2,,,,,,,,Dextral,Shale,Intense
+STR-058,Roadcut C,2024-03-04,JSmith,Cleavage,279.6,9.3,9.6,,,,,,,,,,,,Marble,Weak
+STR-059,Roadcut C,2024-03-05,AKim,Fault,331.9,77.4,61.9,,,25.8,11.6,,,,,Calcite,Strike-slip,Normal,Marble,Well-developed
+STR-060,Quarry E,2024-06-05,AKim,Bedding,289.9,19.3,19.9,,,,,,,,,,,,Sandstone,Well-developed
+STR-061,Roadcut C,2024-09-11,AKim,Foliation,348.8,10.7,152.6,,,,,,,,,,,,Schist,Poorly preserved
+STR-062,Outcrop B,2024-01-05,DWilson,Foliation,304.7,23.3,267.4,,,,,,,,,Hydrothermal,,,Limestone,Moderate
+STR-063,Quarry E,2024-01-15,JSmith,Fault,172.6,50.2,59.9,,,38.8,77.6,,,,,,Reverse,Sinistral,Shale,Moderate
+STR-064,Outcrop A,2024-04-23,MBrown,Joint,123.3,23.5,213.3,,,,,,,,Extension,,,,Limestone,Well-developed
+STR-065,Cliff D,2024-06-14,MBrown,Lineation,326.9,36.5,329.1,224.2,33.4,,,,,Crenulation,,,,,Marble,Poorly preserved
+STR-066,Cliff D,2024-07-01,JSmith,Foliation,90.5,75.7,291.6,,,,,,,,,,,,Sandstone,Well-developed
+STR-067,Cliff D,2024-09-08,JSmith,Joint,13.9,2.4,103.9,,,,,,,,Composite,,,,Limestone,Intense
+STR-068,Roadcut C,2024-08-04,RJones,Fault,152.6,3.8,35.1,,,53.3,78.2,,,,,,Strike-slip,Dextral,Basalt,Well-developed
+STR-069,Outcrop B,2024-06-03,JSmith,Foliation,183.0,36.8,19.4,,,,,,,,,Sulfide,,,Gneiss,Weak
+STR-070,Outcrop B,2024-01-01,AKim,Cleavage,177.1,18.0,41.1,,,,,,,,,,,,Gneiss,Weak
+STR-071,Cliff D,2024-01-07,JSmith,Lineation,160.9,63.3,250.9,202.1,30.0,,,,,Intersection,,,,,Shale,Intense
+STR-072,Roadcut C,2024-10-03,AKim,Cleavage,301.8,80.1,53.6,,,,,,,,,,,,Shale,Intense
+STR-073,Roadcut C,2024-06-21,AKim,Bedding,11.6,88.2,153.2,,,,,,,,,,,,Limestone,Well-developed
+STR-074,Outcrop A,2024-01-24,MBrown,Bedding,160.9,43.7,329.0,,,,,,,,,,,,Limestone,Weak
+STR-075,Outcrop A,2024-06-26,RJones,Cleavage,206.7,28.4,296.7,,,,,,,,,,,,Sandstone,Weak
+STR-076,Quarry E,2024-09-16,RJones,Cleavage,232.8,53.8,328.5,,,,,,,,,,,,Granite,Intense
+STR-077,Roadcut C,2024-02-14,DWilson,ShearZone,246.7,73.2,200.4,344.0,,13.4,,,,,,,,Dextral,Basalt,Intense
+STR-078,Cliff D,2024-03-07,AKim,Cleavage,89.4,74.8,179.4,,,,,,,,,,,,Schist,Weak
+STR-079,Roadcut C,2024-03-14,RJones,Joint,358.4,40.1,256.1,,,,,,,,Extension,,,,Sandstone,Weak
+STR-080,Outcrop A,2024-03-22,JSmith,ShearZone,295.1,48.6,32.0,227.1,,59.4,,,,,,,,Oblique,Limestone,Poorly preserved
+STR-081,Quarry E,2024-09-25,AKim,Lineation,246.4,67.6,336.4,161.5,13.2,,,,,Mineral,,,,,Basalt,Well-developed
+STR-082,Outcrop A,2024-09-13,MBrown,Cleavage,334.0,45.7,64.0,,,,,,,,,,,,Shale,Poorly preserved
+STR-083,Outcrop B,2024-10-15,AKim,Joint,162.5,79.2,184.7,,,,,,,,Tension,,,,Sandstone,Weak
+STR-084,Cliff D,2024-08-11,DWilson,Fault,22.2,2.3,112.2,,,60.0,74.6,,,,,,Reverse,Reverse,Limestone,Moderate
+STR-085,Cliff D,2024-11-27,AKim,FoldAxis,32.9,58.3,56.8,97.3,14.9,,,241.3,50.4,,,,,,Basalt,Intense
+STR-086,Outcrop A,2024-05-26,JSmith,ShearZone,239.3,4.5,127.7,284.4,,38.1,,,,,,,,Dextral,Basalt,Weak
+STR-087,Quarry E,2024-09-08,MBrown,Foliation,63.7,25.6,153.7,,,,,,,,,Sulfide,,,Limestone,Intense
+STR-088,Cliff D,2024-12-21,MBrown,FoldAxis,65.4,57.6,155.4,300.6,33.9,,,196.8,64.8,,,Hydrothermal,,,Sandstone,Moderate
+STR-089,Roadcut C,2024-02-13,RJones,ShearZone,184.2,13.7,55.1,57.5,,84.0,,,,,,,,Sinistral,Marble,Moderate
+STR-090,Outcrop B,2024-05-18,DWilson,Fault,0.1,87.1,90.1,,,47.9,45.2,,,,,,Oblique,Sinistral,Schist,Intense
+STR-091,Quarry E,2024-10-03,DWilson,ShearZone,54.5,88.9,144.5,7.9,,75.0,,,,,,,,Dextral,Granite,Well-developed
+STR-092,Outcrop B,2024-04-23,DWilson,Foliation,128.8,68.0,218.8,,,,,,,,,,,,Granite,Intense
+STR-093,Outcrop A,2024-05-11,AKim,FoldAxis,322.0,30.8,52.0,184.0,36.1,,,280.7,63.0,,,Sulfide,,,Schist,Moderate
+STR-094,Outcrop A,2024-04-23,MBrown,ShearZone,52.1,11.2,114.4,98.5,,70.9,,,,,,,,Dextral,Basalt,Intense
+STR-095,Quarry E,2024-11-02,AKim,Joint,278.1,11.4,193.8,,,,,,,,Extension,Hydrothermal,,,Shale,Well-developed
+STR-096,Outcrop A,2024-04-27,MBrown,Cleavage,28.7,24.4,118.7,,,,,,,,,,,,Marble,Intense
+STR-097,Outcrop B,2024-12-19,DWilson,Cleavage,196.5,55.5,286.5,,,,,,,,,,,,Basalt,Moderate
+STR-098,Roadcut C,2024-06-19,MBrown,FoldAxis,204.2,62.0,294.2,352.4,72.3,,,17.7,11.2,,,,,,Shale,Well-developed
+STR-099,Outcrop A,2024-06-04,JSmith,ShearZone,358.1,22.2,88.1,170.8,,38.0,,,,,,Calcite,,Oblique,Marble,Poorly preserved
+STR-100,Outcrop B,2024-02-17,AKim,FoldAxis,113.2,37.0,203.2,93.6,33.5,,,20.1,43.7,,,,,,Schist,Poorly preserved
+STR-101,Cliff D,2024-07-22,MBrown,Cleavage,190.9,52.2,105.6,,,,,,,,,Hydrothermal,,,Marble,Intense
+STR-102,Roadcut C,2024-06-14,MBrown,FoldAxis,18.0,71.0,5.2,176.4,39.9,,,193.5,2.6,,,,,,Schist,Moderate
+STR-103,Cliff D,2024-03-08,MBrown,Foliation,69.2,45.6,159.2,,,,,,,,,,,,Marble,Intense
+STR-104,Outcrop A,2024-02-13,MBrown,Fault,307.5,16.6,252.2,,,54.3,31.2,,,,,Quartz,Oblique,Sinistral,Shale,Well-developed
+STR-105,Cliff D,2024-07-16,DWilson,Fault,54.8,16.3,144.8,,,28.0,12.1,,,,,,Normal,Reverse,Sandstone,Well-developed
+STR-106,Quarry E,2024-05-18,AKim,Joint,63.7,63.8,134.1,,,,,,,,Composite,Quartz,,,Sandstone,Well-developed
+STR-107,Quarry E,2024-03-07,JSmith,ShearZone,212.0,88.4,178.0,62.2,,53.6,,,,,,Hydrothermal,,Dextral,Schist,Intense
+STR-108,Cliff D,2024-02-05,JSmith,Fault,357.9,36.8,59.1,,,82.8,4.8,,,,,,Reverse,Reverse,Gneiss,Poorly preserved
+STR-109,Outcrop A,2024-08-18,MBrown,FoldAxis,124.5,53.0,270.9,350.5,57.2,,,132.7,23.8,,,,,,Schist,Poorly preserved
+STR-110,Roadcut C,2024-06-26,MBrown,Joint,241.8,62.5,116.7,,,,,,,,Extension,,,,Marble,Moderate
+STR-111,Outcrop B,2024-02-04,RJones,Cleavage,235.0,25.7,266.3,,,,,,,,,Calcite,,,Basalt,Moderate
+STR-112,Outcrop A,2024-08-15,DWilson,ShearZone,245.6,55.9,335.6,275.1,,21.9,,,,,,,,Sinistral,Basalt,Poorly preserved
+STR-113,Outcrop B,2024-02-16,MBrown,Bedding,69.0,74.9,159.0,,,,,,,,,Quartz,,,Limestone,Weak
+STR-114,Outcrop B,2024-01-13,AKim,FoldAxis,346.4,74.4,257.3,358.0,88.1,,,117.0,49.1,,,Sulfide,,,Granite,Moderate
+STR-115,Outcrop A,2024-09-03,DWilson,Foliation,317.2,1.1,47.2,,,,,,,,,,,,Schist,Weak
+STR-116,Roadcut C,2024-05-09,DWilson,Joint,303.3,31.1,91.5,,,,,,,,Extension,Calcite,,,Gneiss,Well-developed
+STR-117,Quarry E,2024-02-01,MBrown,ShearZone,217.0,19.6,307.0,86.7,,53.6,,,,,,,,Reverse,Schist,Weak
+STR-118,Quarry E,2024-03-25,AKim,FoldAxis,289.4,51.1,211.1,21.9,89.4,,,113.2,52.1,,,,,,Basalt,Well-developed
+STR-119,Outcrop A,2024-12-20,AKim,Cleavage,302.3,61.3,83.7,,,,,,,,,Hydrothermal,,,Schist,Poorly preserved
+STR-120,Outcrop B,2024-10-15,RJones,Cleavage,47.6,18.3,137.6,,,,,,,,,,,,Granite,Weak
+STR-121,Quarry E,2024-08-01,DWilson,Joint,54.3,10.1,144.3,,,,,,,,Shear,Calcite,,,Shale,Weak
+STR-122,Outcrop A,2024-02-01,RJones,Bedding,256.2,50.1,52.5,,,,,,,,,,,,Sandstone,Well-developed
+STR-123,Outcrop A,2024-09-27,AKim,Joint,249.0,34.7,41.3,,,,,,,,Composite,Quartz,,,Sandstone,Weak
+STR-124,Outcrop A,2024-12-08,AKim,Joint,294.4,17.0,33.5,,,,,,,,Tension,Calcite,,,Limestone,Weak
+STR-125,Quarry E,2024-11-05,RJones,Bedding,283.0,24.9,13.0,,,,,,,,,,,,Marble,Weak
+STR-126,Outcrop A,2024-08-27,DWilson,Lineation,299.5,71.1,71.5,329.8,0.3,,,,,Crenulation,,Hydrothermal,,,Basalt,Well-developed
+STR-127,Cliff D,2024-07-09,JSmith,Lineation,7.0,62.0,350.1,26.6,81.4,,,,,Stretching,,Sulfide,,,Limestone,Well-developed
+STR-128,Cliff D,2024-10-27,AKim,Foliation,355.2,0.1,116.6,,,,,,,,,,,,Basalt,Well-developed
+STR-129,Outcrop B,2024-05-18,RJones,Bedding,132.2,50.6,151.1,,,,,,,,,,,,Marble,Poorly preserved
+STR-130,Quarry E,2024-07-18,AKim,FoldAxis,218.5,70.6,308.5,187.2,57.2,,,42.6,47.6,,,,,,Basalt,Weak
+STR-131,Outcrop B,2024-06-15,JSmith,Joint,131.1,33.4,221.1,,,,,,,,Composite,Quartz,,,Granite,Poorly preserved
+STR-132,Roadcut C,2024-08-28,AKim,Bedding,339.6,11.9,69.6,,,,,,,,,,,,Shale,Intense
+STR-133,Quarry E,2024-06-05,JSmith,Bedding,109.0,7.1,199.0,,,,,,,,,Sulfide,,,Gneiss,Weak
+STR-134,Outcrop A,2024-11-24,RJones,Lineation,349.7,10.6,104.7,175.8,34.7,,,,,Intersection,,Quartz,,,Shale,Moderate
+STR-135,Cliff D,2024-05-06,RJones,Joint,219.1,53.3,309.1,,,,,,,,Shear,,,,Basalt,Moderate
+STR-136,Roadcut C,2024-12-24,MBrown,Joint,161.7,73.0,251.7,,,,,,,,Tension,Quartz,,,Gneiss,Moderate
+STR-137,Outcrop B,2024-01-28,AKim,Lineation,175.0,75.2,280.6,51.0,76.0,,,,,Crenulation,,,,,Sandstone,Weak
+STR-138,Outcrop B,2024-12-11,DWilson,Bedding,337.7,4.5,67.7,,,,,,,,,,,,Sandstone,Intense
+STR-139,Cliff D,2024-03-17,RJones,Fault,76.1,12.2,166.1,,,82.8,55.0,,,,,Sulfide,Normal,Dextral,Limestone,Intense
+STR-140,Cliff D,2024-02-13,AKim,Fault,57.9,23.6,32.4,,,83.2,71.5,,,,,,Oblique,Dextral,Sandstone,Moderate
+STR-141,Quarry E,2024-03-28,DWilson,Bedding,32.9,51.7,122.9,,,,,,,,,Quartz,,,Limestone,Moderate
+STR-142,Cliff D,2024-01-27,AKim,Fault,153.9,67.3,130.6,,,12.3,3.9,,,,,,Oblique,Oblique,Gneiss,Well-developed
+STR-143,Outcrop A,2024-09-19,MBrown,Bedding,344.5,23.1,74.5,,,,,,,,,,,,Gneiss,Moderate
+STR-144,Cliff D,2024-07-19,AKim,Foliation,291.9,12.7,21.9,,,,,,,,,,,,Marble,Moderate
+STR-145,Outcrop A,2024-10-26,AKim,Fault,214.3,25.1,41.6,,,83.3,88.0,,,,,,Strike-slip,Oblique,Limestone,Poorly preserved
+STR-146,Quarry E,2024-07-08,RJones,Joint,12.8,29.9,278.9,,,,,,,,Extension,,,,Schist,Poorly preserved
+STR-147,Outcrop B,2024-06-28,RJones,Lineation,157.6,47.2,247.6,151.4,5.4,,,,,Crenulation,,Hydrothermal,,,Sandstone,Intense
+STR-148,Roadcut C,2024-05-18,AKim,ShearZone,69.8,49.3,159.8,70.3,,27.3,,,,,,,,Sinistral,Marble,Moderate
+STR-149,Cliff D,2024-05-23,JSmith,FoldAxis,329.4,48.6,19.1,141.7,40.4,,,120.8,7.2,,,Calcite,,,Granite,Weak
+STR-150,Roadcut C,2024-02-02,DWilson,Fault,262.5,0.9,337.3,,,56.6,27.9,,,,,,Normal,Sinistral,Limestone,Well-developed
+STR-151,Outcrop A,2024-03-11,MBrown,Joint,166.6,45.7,216.4,,,,,,,,Composite,,,,Sandstone,Poorly preserved
+STR-152,Outcrop B,2024-06-27,MBrown,Fault,228.2,36.6,318.2,,,62.9,7.5,,,,,,Normal,Dextral,Shale,Poorly preserved
+STR-153,Roadcut C,2024-01-01,RJones,ShearZone,324.4,70.6,54.4,309.6,,68.4,,,,,,,,Dextral,Limestone,Moderate
+STR-154,Roadcut C,2024-11-22,AKim,Joint,121.4,77.7,211.4,,,,,,,,Tension,,,,Gneiss,Well-developed
+STR-155,Outcrop B,2024-03-15,AKim,ShearZone,101.7,86.0,275.4,198.3,,83.8,,,,,,Sulfide,,Dextral,Granite,Well-developed
+STR-156,Quarry E,2024-04-10,JSmith,Bedding,3.5,35.3,93.5,,,,,,,,,,,,Limestone,Well-developed
+STR-157,Cliff D,2024-01-17,AKim,Cleavage,125.4,84.4,215.4,,,,,,,,,,,,Schist,Well-developed
+STR-158,Outcrop B,2024-11-11,AKim,Joint,195.4,56.4,285.4,,,,,,,,Shear,Sulfide,,,Gneiss,Poorly preserved
+STR-159,Outcrop A,2024-01-14,DWilson,Lineation,247.0,30.6,139.7,205.0,52.0,,,,,Mineral,,,,,Marble,Weak
+STR-160,Outcrop B,2024-08-17,MBrown,Bedding,26.5,34.8,94.6,,,,,,,,,,,,Shale,Poorly preserved
+STR-161,Roadcut C,2024-04-01,JSmith,Foliation,205.3,26.0,295.3,,,,,,,,,,,,Basalt,Intense
+STR-162,Outcrop A,2024-02-16,RJones,Fault,120.3,0.7,125.3,,,88.7,28.2,,,,,,Oblique,Sinistral,Schist,Well-developed
+STR-163,Quarry E,2024-12-25,RJones,ShearZone,193.4,16.5,67.2,78.8,,19.9,,,,,,,,Dextral,Limestone,Well-developed
+STR-164,Outcrop A,2024-06-08,JSmith,Bedding,205.7,57.9,295.7,,,,,,,,,,,,Marble,Weak
+STR-165,Outcrop A,2024-07-13,DWilson,Cleavage,87.5,13.6,177.5,,,,,,,,,,,,Shale,Weak
+STR-166,Cliff D,2024-06-25,AKim,Bedding,101.4,61.1,191.4,,,,,,,,,,,,Basalt,Moderate
+STR-167,Cliff D,2024-05-06,DWilson,Fault,31.6,53.4,121.6,,,4.2,85.8,,,,,,Reverse,Dextral,Shale,Intense
+STR-168,Outcrop A,2024-12-20,RJones,Lineation,127.3,16.8,354.0,0.4,40.0,,,,,Mineral,,Calcite,,,Granite,Weak
+STR-169,Outcrop A,2024-11-26,AKim,Bedding,65.1,38.8,155.1,,,,,,,,,Calcite,,,Limestone,Moderate
+STR-170,Roadcut C,2024-10-04,DWilson,Joint,188.0,81.9,278.0,,,,,,,,Extension,Hydrothermal,,,Granite,Weak
+STR-171,Roadcut C,2024-10-24,DWilson,Lineation,119.6,49.6,209.6,248.5,42.3,,,,,Mineral,,,,,Sandstone,Well-developed
+STR-172,Quarry E,2024-04-03,AKim,Lineation,330.2,43.1,60.2,352.5,54.8,,,,,Intersection,,,,,Basalt,Poorly preserved
+STR-173,Outcrop A,2024-09-05,RJones,Cleavage,119.4,79.4,209.4,,,,,,,,,Hydrothermal,,,Shale,Well-developed
+STR-174,Outcrop B,2024-03-22,RJones,Bedding,63.9,19.2,45.9,,,,,,,,,,,,Limestone,Moderate
+STR-175,Quarry E,2024-12-04,JSmith,Cleavage,175.4,25.1,47.4,,,,,,,,,,,,Gneiss,Weak
+STR-176,Outcrop A,2024-03-02,RJones,Foliation,252.4,60.6,342.4,,,,,,,,,Sulfide,,,Shale,Poorly preserved
+STR-177,Outcrop A,2024-04-12,RJones,Fault,47.0,39.5,334.9,,,3.7,69.9,,,,,,Normal,Reverse,Gneiss,Well-developed
+STR-178,Outcrop A,2024-06-23,AKim,FoldAxis,91.2,17.7,181.2,83.1,74.5,,,164.5,32.0,,,Quartz,,,Granite,Poorly preserved
+STR-179,Outcrop A,2024-07-22,JSmith,Joint,246.2,58.7,336.2,,,,,,,,Composite,,,,Sandstone,Poorly preserved
+STR-180,Quarry E,2024-05-03,AKim,Foliation,43.0,70.7,303.2,,,,,,,,,,,,Shale,Poorly preserved
+STR-181,Quarry E,2024-01-12,DWilson,Joint,288.5,18.3,175.3,,,,,,,,Tension,Hydrothermal,,,Marble,Intense
+STR-182,Outcrop A,2024-10-17,DWilson,Bedding,137.9,63.0,227.9,,,,,,,,,,,,Sandstone,Moderate
+STR-183,Cliff D,2024-07-07,MBrown,Cleavage,280.4,70.5,13.0,,,,,,,,,,,,Granite,Poorly preserved
+STR-184,Outcrop B,2024-08-07,RJones,FoldAxis,123.8,27.2,213.8,304.7,34.7,,,156.2,75.1,,,,,,Shale,Moderate
+STR-185,Roadcut C,2024-11-18,MBrown,Foliation,282.9,59.9,12.9,,,,,,,,,,,,Shale,Well-developed
+STR-186,Quarry E,2024-02-24,AKim,Bedding,192.2,44.4,282.2,,,,,,,,,Calcite,,,Granite,Moderate
+STR-187,Quarry E,2024-06-26,RJones,Joint,236.9,51.4,79.4,,,,,,,,Shear,Sulfide,,,Basalt,Poorly preserved
+STR-188,Outcrop B,2024-01-26,RJones,Lineation,240.0,32.8,88.4,27.9,63.6,,,,,Crenulation,,Hydrothermal,,,Marble,Well-developed
+STR-189,Cliff D,2024-12-19,MBrown,Lineation,352.8,24.0,82.8,179.8,71.6,,,,,Stretching,,,,,Schist,Moderate
+STR-190,Roadcut C,2024-07-13,AKim,Foliation,129.8,21.6,170.0,,,,,,,,,Hydrothermal,,,Limestone,Intense
+STR-191,Outcrop A,2024-09-23,JSmith,Foliation,326.1,11.4,102.8,,,,,,,,,,,,Schist,Weak
+STR-192,Roadcut C,2024-10-13,DWilson,Joint,293.3,16.7,51.3,,,,,,,,Tension,Calcite,,,Limestone,Poorly preserved
+STR-193,Quarry E,2024-02-09,RJones,Bedding,163.2,88.3,132.5,,,,,,,,,,,,Schist,Well-developed
+STR-194,Cliff D,2024-02-10,MBrown,Cleavage,234.2,52.5,323.0,,,,,,,,,Calcite,,,Sandstone,Intense
+STR-195,Outcrop A,2024-01-18,JSmith,FoldAxis,79.2,69.3,346.0,178.4,47.8,,,128.3,15.0,,,Quartz,,,Gneiss,Weak
+STR-196,Roadcut C,2024-11-09,RJones,ShearZone,33.3,83.9,56.3,155.9,,81.5,,,,,,Sulfide,,Normal,Basalt,Well-developed
+STR-197,Outcrop A,2024-12-17,DWilson,Joint,179.0,57.9,233.3,,,,,,,,Tension,Calcite,,,Granite,Intense
+STR-198,Outcrop B,2024-04-15,JSmith,ShearZone,163.1,52.0,116.6,40.1,,82.0,,,,,,,,Dextral,Gneiss,Poorly preserved
+STR-199,Roadcut C,2024-06-21,AKim,ShearZone,335.7,5.7,65.7,237.0,,4.1,,,,,,,,Sinistral,Basalt,Poorly preserved
+STR-200,Outcrop B,2024-02-14,JSmith,Fault,23.7,16.8,304.8,,,54.4,20.4,,,,,,Normal,Sinistral,Marble,Weak

@@ -10,10 +10,11 @@ from contextlib import redirect_stdout, redirect_stderr
 
 PLUGIN_INFO = {
     'id': 'sql_console',
-    'name': 'SQL Console',
+        "name": "SQL Console",
+    "field": "General",
     'category': 'console',
     'icon': '🗄️',
-    'version': '1.0',
+    'version': '1.5',
     'description': 'Query your samples using SQL (SQLite built-in)'
 }
 
@@ -130,7 +131,7 @@ class SQLConsolePlugin:
             try:
                 cursor.execute("PRAGMA table_info(samples)")
                 columns = [col[1] for col in cursor.fetchall()]
-            except:
+            except Exception as e:
                 columns = []  # No columns yet
 
             sample_count = len(self.app.data_hub.get_all())

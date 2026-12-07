@@ -103,7 +103,7 @@ class SettingsManager:
             with open(self.settings_file, 'w', encoding='utf-8') as f:
                 json.dump(self.settings, f, indent=2)
         except Exception as e:
-            pass
+            print(f"⚠️ Failed to save settings to {self.settings_file}: {e}")
 
     def get(self, category, key=None):
         """Get a setting value"""
@@ -184,8 +184,8 @@ class SettingsManager:
             self.app.workflow_menu.entryconfig(0, state=state)  # Start Recording
             self.app.workflow_menu.entryconfig(1, state=state)  # Stop Recording
             self.app.workflow_menu.entryconfig(3, state=state)  # Manage Macros
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ Failed to update macro menu state: {e}")  # pass
 
     def update_last_session(self, **kwargs):
         """Update last session information"""

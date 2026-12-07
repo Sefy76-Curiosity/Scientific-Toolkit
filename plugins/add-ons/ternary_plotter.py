@@ -26,10 +26,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'ternary_plotter',
-    'name': 'Ternary Diagram Plotter',
+        "name": "Ternary Diagram Plotter",
+    "field": "Geology & Geochemistry",
     'category': 'add-on',
     'icon': '🔺',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['matplotlib', 'numpy'],
     'description': 'Ternary diagrams for geochemical classification',
     'exclusive_group': 'plotter'
@@ -118,7 +119,8 @@ def plot_ternary(frame, samples):
                     'F_meta': f_meta/total2 * 100,
                     'Sample': s.get('Sample_ID', 'Unknown')
                 })
-        except:
+        except Exception as e:
+            print(f"⚠️ ternary_plotter: {e}")
             continue
 
     if not ternary_data and HAS_TERNARY:
@@ -181,7 +183,7 @@ def plot_ternary(frame, samples):
                     'Na2O+K2O': na2o + k2o,
                     'Sample': s.get('Sample_ID', 'Unknown')
                 })
-        except:
+        except Exception as e:
             continue
 
     if tas_data:
@@ -219,7 +221,7 @@ def plot_ternary(frame, samples):
                     'Fe2O3': fe2o3,
                     'MgO': mgo
                 })
-        except:
+        except Exception as e:
             continue
 
     if harker_data:

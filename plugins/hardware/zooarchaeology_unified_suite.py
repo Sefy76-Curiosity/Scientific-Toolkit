@@ -1,5 +1,5 @@
 """
-ZOOARCHAEOLOGY UNIFIED SUITE v1.4 - COMPLETE PRODUCTION RELEASE
+ZOOARCHAEOLOGY UNIFIED SUITE v1.5 - COMPLETE PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 REAL HARDWARE DRIVERS · 34 VERIFIED INSTRUMENTS · 3-TAB DESIGN
 TAB 1: IMPORT (Hardware + File Import with Full Format Table)
@@ -12,9 +12,10 @@ PLUGIN_INFO = {
     "category": "hardware",
     "id": "zooarchaeology_unified_suite",
     "name": "Zooarchaeology Suite",
+    "field": "Zooarchaeology",
     "icon": "🦴",
     "description": "Real Python drivers for calipers, balances, GNSS, microscopes, FTIR file import",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "requires": ["numpy", "pandas", "pyserial"],
     "optional": ["opencv-python", "hidapi", "bleak", "pynmea2",
                  "brukeropus", "specio", "Pillow", "matplotlib"],

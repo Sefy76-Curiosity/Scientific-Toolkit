@@ -25,10 +25,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'missingno_plotter',
-    'name': 'Missing Data Visualizer',
+        "name": "Missing Data Visualizer",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🔍',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['missingno', 'matplotlib', 'pandas', 'numpy'],
     'description': 'Visualize missing data patterns and data quality',
     'exclusive_group': 'plotter'
@@ -98,7 +99,7 @@ def plot_missingno(frame, samples):
                 try:
                     val = float(s.get(elem, np.nan))
                     row[elem] = val if val > 0 else np.nan
-                except:
+                except Exception as e:
                     row[elem] = np.nan
             data.append(row)
 

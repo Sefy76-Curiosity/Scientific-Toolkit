@@ -143,8 +143,8 @@ class ArchaeologyPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_metric_scatter(self):
         """Redraw metric scatter plot with current selection."""
@@ -154,8 +154,8 @@ class ArchaeologyPanel(FieldPanelBase):
             for widget in self.metric_scatter_frame.winfo_children():
                 widget.destroy()
             self._create_metric_scatter(self.metric_scatter_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_material_pie(self):
         """Redraw material pie chart with current selection."""
@@ -165,8 +165,8 @@ class ArchaeologyPanel(FieldPanelBase):
             for widget in self.material_pie_frame.winfo_children():
                 widget.destroy()
             self._create_material_pie(self.material_pie_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_cortex_histogram(self):
         """Redraw cortex histogram with current selection."""
@@ -176,8 +176,8 @@ class ArchaeologyPanel(FieldPanelBase):
             for widget in self.cortex_hist_frame.winfo_children():
                 widget.destroy()
             self._create_cortex_histogram(self.cortex_hist_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

@@ -21,9 +21,10 @@ except ImportError:
 PLUGIN_INFO = {
     "id": "chatgpt_ai",
     "name": "ChatGPT",
+    "field": "General",
     "category": "add-ons",
     "icon": "🤖",
-    'version': '2.0',
+    'version': '2.5',
     "requires": ["openai"],
     "description": "ChatGPT AI assistant (requires OpenAI API key)"
 }

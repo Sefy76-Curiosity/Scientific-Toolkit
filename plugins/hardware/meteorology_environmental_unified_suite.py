@@ -1,5 +1,5 @@
 """
-METEOROLOGY & ENVIRONMENTAL MONITORING UNIFIED SUITE v1.3.0 - PRODUCTION
+METEOROLOGY & ENVIRONMENTAL MONITORING UNIFIED SUITE v1.5.0 - PRODUCTION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ POLISHED: Robust WeatherFlow parsing (obs_air/obs_sky, partial packets)
 ✓ POLISHED: Fine Offset soil calibration (per-model lookup + user calibration)
@@ -18,9 +18,10 @@ METEOROLOGY & ENVIRONMENTAL MONITORING UNIFIED SUITE v1.3.0 - PRODUCTION
 PLUGIN_INFO = {
     "id": "meteorology_environmental_unified_suite",
     "name": "Meteorology & Environment",
+    "field": "Meteorology & Environmental Science",
     "category": "hardware",
     "icon": "🌦️",
-    "version": "1.3.0",
+    "version": "1.5.0",
     "author": "Environmental Monitoring Team",
     "description": "Multi-station · Soil/Lightning/Gusts · Cloud · Indoor/Outdoor",
     "requires": ["numpy", "pandas", "pyserial", "requests"],

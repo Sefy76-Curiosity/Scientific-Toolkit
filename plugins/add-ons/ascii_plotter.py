@@ -8,10 +8,11 @@ from tkinter import scrolledtext
 
 PLUGIN_INFO = {
     'id': 'ascii_plotter',
-    'name': 'ASCII Plotter (CLI)',
+    "name": "Ascii Plotter (CLI)",
+    "field": "GIS & Spatial Science",
     'category': 'add-ons',
     'icon': '📟',
-    'version': '2.0',
+    'version': '2.5',
     'requires': [],
     'description': 'Text-based plots (no graphics libraries needed)'
 }
@@ -38,7 +39,7 @@ def plot_ascii(frame, samples):
             nb = float(s.get('Nb_ppm', 1))
             if zr > 0 and nb > 0:
                 zr_nb.append(zr/nb)
-        except:
+        except Exception as e:
             pass
 
     if not zr_nb:
@@ -98,9 +99,14 @@ def plot_ascii(frame, samples):
     text_widget.insert('1.0', '\n'.join(output))
 
 # Expose plot types for dynamic plot tab
+class ASCIIPlotterPlugin:
+    """ASCII Plotter add-on plugin"""
+    def __init__(self, parent_app):
+        self.app = parent_app
+
 PLOT_TYPES = {
     "ASCII Histogram": plot_ascii
 }
 
 def register_plugin(main_app):
-    return None
+    return ASCIIPlotterPlugin(main_app)

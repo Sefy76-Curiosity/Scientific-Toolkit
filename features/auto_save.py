@@ -286,4 +286,10 @@ class AutoSaveManager:
 
     def __del__(self):
         """Cleanup when object is deleted"""
-        self.stop()
+        try:
+            # Avoid touching Tkinter/app during interpreter shutdown
+            if getattr(self, '_shutdown_flag', False):
+                return
+            self.stop()
+        except Exception:
+            pass

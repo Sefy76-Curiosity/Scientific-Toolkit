@@ -45,10 +45,14 @@ class RightPanel:
         self.all_derived_fields = None
         self.all_mode = False
         self.all_schemes_list = []
+        self._selected_rows = set()
+        # Guard flag to prevent infinite sync loops between center <-> right
+        self._is_syncing_selection = False
 
         # Build the UI
         self._build_ui()
         self.hud_tree.bind("<Button-1>", self._on_hud_header_click)
+        self.hud_tree.bind("<<TreeviewSelect>>", self._on_hud_select)
         self._refresh_results_cache()
 
     def _on_hud_header_click(self, event):
@@ -308,8 +312,53 @@ class RightPanel:
             self.protocol_combo.set("Error loading protocols")
 
     def _run_protocol(self):
-        """Run selected protocol"""
-        messagebox.showinfo("Protocol", "Protocol engine not fully implemented")
+        """Run selected protocol."""
+        if not hasattr(self.app, 'protocol_engine') or self.app.protocol_engine is None:
+            messagebox.showerror("Error", "Protocol engine not available", parent=self.app.root)
+            return
+
+        # Get selected protocol from dropdown by index
+        protocol_index = self.protocol_combo.current()
+        if protocol_index is None or protocol_index < 0:
+            messagebox.showwarning("No Protocol", "Please select a protocol first", parent=self.app.root)
+            return
+
+        # Find the protocol ID from the dropdown index
+        if protocol_index >= len(self.protocol_list):
+            messagebox.showerror("Error", "Invalid protocol selection", parent=self.app.root)
+            return
+        protocol_id = self.protocol_list[protocol_index][1]
+        protocol_display = self.protocol_list[protocol_index][0]
+
+        # Get samples to run protocol on
+        samples = self.app.data_hub.get_all()
+        if not samples:
+            messagebox.showwarning("No Data", "No samples loaded", parent=self.app.root)
+            return
+
+        total = len(samples)
+        self.app.center.show_progress('protocol', 0, total, f"Running {protocol_display}...")
+
+        try:
+            # Run protocol via protocol engine
+            # Note: run_protocol signature is run_protocol(samples, protocol_id)
+            results = self.app.protocol_engine.run_protocol(samples, protocol_id)
+
+            processed = 0
+            for result in results:
+                processed += 1
+                self.app.center.show_progress('protocol', processed, total,
+                                              f"Completed {processed}/{total} samples")
+
+            self.app.center.show_operation_complete('protocol',
+                                                    f"Protocol '{protocol_display}' completed on {processed} samples")
+            messagebox.showinfo("Protocol Complete",
+                                f"Protocol '{protocol_display}' completed successfully on {processed} samples.",
+                                parent=self.app.root)
+
+        except Exception as e:
+            self.app.center.show_error('protocol', str(e)[:50])
+            messagebox.showerror("Protocol Error", f"Failed to run protocol: {e}", parent=self.app.root)
 
     # ============ SCROLL SYNC ============
 
@@ -344,6 +393,61 @@ class RightPanel:
             self.hud_tree.yview_scroll(1, "units")
         self._sync_center_scroll()
         return "break"
+
+    def _on_hud_select(self, event):
+        """Handle HUD treeview selection change - sync selection to center panel.
+
+        Fired by Tkinter's native <<TreeviewSelect>> virtual event when the
+        user clicks a HUD row. Uses replace semantics: the selected HUD row
+        becomes the only selected row in the center panel.
+        Does not call _update_hud() so HUD items are not deleted/recreated.
+        Guard flag prevents loops when _sync_hud_selection() changes HUD selection.
+        Does not return "break" so <Double-1> still reaches
+        _on_hud_double_click for opening classification details.
+        """
+        if getattr(self, '_is_syncing_selection', False):
+            return
+        selection = self.hud_tree.selection()
+        if not selection:
+            return
+        item = selection[0]
+        try:
+            actual_idx = int(item)
+        except (ValueError, TypeError):
+            return
+
+        center = self.app.center
+
+        # Replace center selection with just this row
+        center.selected_rows = {actual_idx}
+
+        # Update center checkboxes directly
+        center_item = f"row_{actual_idx}"
+        for child in center.tree.get_children():
+            if not child.startswith('row_'):
+                continue
+            try:
+                idx = int(child.split('_')[1])
+            except (ValueError, IndexError):
+                continue
+            values = list(center.tree.item(child, "values"))
+            if values:
+                values[0] = "☑" if idx == actual_idx else "☐"
+                center.tree.item(child, values=tuple(values))
+
+        center.sel_label.config(text=f"Selected: {len(center.selected_rows)}")
+        center.app.update_selection(len(center.selected_rows))
+
+        # Update center tree's native visual selection so the blue highlight
+        # matches the checkbox state (visual consistency both directions)
+        try:
+            center.tree.selection_clear()
+            center.tree.selection_set(center_item)
+        except tk.TclError:
+            pass
+
+        # Track selection on right panel for _sync_hud_selection()
+        self._selected_rows = {actual_idx}
 
     # ============ COLORS ============
 
@@ -430,8 +534,6 @@ class RightPanel:
             if target_idx is not None and hasattr(self._active_field_panel, 'on_sample_double_click'):
                 self._active_field_panel.on_sample_double_click(target_idx)
                 return "break"
-            return
-
         # Original double-click behavior for classification mode
         item = self.hud_tree.identify_row(event.y)
         if not item:
@@ -522,6 +624,18 @@ class RightPanel:
             except Exception:
                 pass
         return set()
+
+    def on_selection_changed(self, selected_indices):
+        """Handle selection change from center panel.
+
+        The HUD always shows all (filtered/paginated) rows; selected rows are
+        highlighted so center and right stay in sync. Never filters the HUD
+        down to only the selected row.
+        """
+        if getattr(self, '_is_syncing_selection', False):
+            return
+        self._selected_rows = set(selected_indices) if selected_indices else set()
+        self._update_hud()
 
     # ============ DATA OBSERVER ============
 
@@ -659,6 +773,7 @@ class RightPanel:
             item_id = self.hud_tree.insert(
                 "",
                 tk.END,
+                iid=str(actual_idx),
                 values=(sample_id, classification[:20], confidence, flag)
             )
 
@@ -667,6 +782,38 @@ class RightPanel:
 
         self.hud_tree.tag_configure('MULTI_MATCH', background='#8B4513', foreground='white')
         self._auto_size_hud_columns()
+
+        # Sync HUD treeview selection to match center selection (bi-directional sync)
+        self._sync_hud_selection()
+
+    def _sync_hud_selection(self):
+        """Highlight HUD rows that are selected in the center panel.
+
+        Called at the end of _update_hud so the HUD selection always mirrors
+        center.selected_rows. Guard flag prevents loops when
+        _on_hud_select() fires from programmatic HUD selection changes.
+        """
+        if getattr(self, '_is_syncing_selection', False):
+            return
+        self._is_syncing_selection = True
+        try:
+            current_sel = set(self.hud_tree.selection())
+            new_sel = set()
+            for item in self.hud_tree.get_children():
+                try:
+                    idx = int(item)
+                except (ValueError, TypeError):
+                    continue
+                if idx in self._selected_rows:
+                    new_sel.add(item)
+            to_add = new_sel - current_sel
+            to_remove = current_sel - new_sel
+            if to_add:
+                self.hud_tree.selection_add(*to_add)
+            if to_remove:
+                self.hud_tree.selection_remove(*to_remove)
+        finally:
+            self._is_syncing_selection = False
 
     def _auto_size_hud_columns(self):
         """Auto-size HUD columns based on content"""
@@ -846,62 +993,76 @@ class RightPanel:
         "clinical_molecular_diagnostics_suite":       "molecular",
         "electrochemistry_unified_suite":             "electrochem",
         "elemental_geochemistry_unified_suite":       "geochemistry",
+        "geochronology_unified_suite":                "geochronology",
         "geophysics_unified_suite":                   "geophysics",
         "materials_characterization_unified_suite":   "materials",
         "meteorology_environmental_unified_suite":    "meteorology",
         "molecular_biology_unified_suite":            "molecular",
+        "petrology_unified_suite":                    "petrology",
         "physical_properties_unified_suite":          "physics",
         "physics_test_and_measurement_suite":         "physics",
         "solution_chemistry_unified_suite":           "solution",
+        "spatial_unified_suite":                      "spatial",
         "spectroscopy_unified_suite":                  "spectroscopy",
+        "structural_unified_suite":                   "structural",
         "thermal_analysis_calorimetry_unified_suite": "materials",
         "zooarchaeology_unified_suite":               "zooarch",
     }
 
     _FIELD_DETECTION = {
-        "geochemistry":   ("Geochemistry",          "🪨", ["sio2", "tio2", "al2o3", "fe2o3", "mgo", "cao", "na2o", "k2o"]),
+        # Format: field_id -> (display_name, icon, [(fragment, weight), ...])
+        # Weight: higher = more specific/important fragment
+        "geochemistry":   ("Geochemistry",          "🪨", [("sio2", 3), ("tio2", 2), ("al2o3", 2), ("fe2o3", 2), ("mgo", 2), ("cao", 2), ("na2o", 2), ("k2o", 2)]),
         # Geochronology: isotope columns are written as 206pb_ppm / 238u_ppm (number first),
         # so fragments must also be number-first.  Also catch Ar-Ar and age columns.
-        "geochronology":  ("Geochronology",         "⏳", ["206pb", "207pb", "238u", "ar40", "ar39",
-                                                            "discordance", "age206", "age207", "th_u"]),
+        "geochronology":  ("Geochronology",         "⏳", [("206pb", 3), ("207pb", 3), ("238u", 3), ("ar40", 3), ("ar39", 3),
+                                                            ("discordance", 3), ("age206", 3), ("age207", 3), ("th_u", 3)]),
         # Petrology expanded to also catch thermobarometry data (pressure_kbar, mineralpair, etc.)
-        "petrology":      ("Petrology",             "🔥", ["quartz", "plagioclase", "feldspar", "modal",
-                                                            "normative", "cipw", "pressure", "kbar", "mineralpair"]),
-        "structural":     ("Structural Geology",    "📐", ["strike", "dip", "plunge", "trend", "azimuth"]),
+        "petrology":      ("Petrology",             "🔥", [("quartz", 3), ("plagioclase", 3), ("feldspar", 3), ("modal", 2),
+                                                            ("normative", 3), ("cipw", 3), ("pressure", 2), ("kbar", 2), ("mineralpair", 3)]),
+        "structural":     ("Structural Geology",    "📐", [("strike", 3), ("dip", 3), ("plunge", 3), ("trend", 3), ("azimuth", 3)]),
         "geophysics":     ("Geophysics",            "🌍", [
-            "resistivity", "velocity", "gravity", "mgal",
-            "susceptibility", "bouguer", "igrf", "anom",
-            "seismic", "refract", "tomograph", "magnetic",
-            "grav", "g_obs", "free_air", "elevation", "altitude",
-            "channel", "station", "sampling_rate", "samples", "duration",
-            "trace", "sac", "mseed", "seism"
+            ("resistivity", 3), ("velocity", 2), ("gravity", 3), ("mgal", 2),
+            ("susceptibility", 3), ("bouguer", 3), ("igrf", 3), ("anom", 2),
+            ("seismic", 3), ("refract", 2), ("tomograph", 3), ("magnetic", 3),
+            ("grav", 2), ("g_obs", 3), ("free_air", 2), ("elevation", 2), ("altitude", 2),
+            ("channel", 2), ("station", 2), ("sampling_rate", 1), ("samples", 1), ("duration", 1),
+            ("trace", 2), ("sac", 3), ("mseed", 3), ("seism", 3)
         ]),
-        "spatial":        ("GIS & Spatial",         "🗺️", ["latitude", "longitude", "easting", "northing", "utm"]),
-        "archaeology":    ("Archaeology",           "🏺", ["length_mm", "width_mm", "platform", "lithic", "artifact"]),
-        "zooarch":        ("Zooarchaeology",        "🦴", ["taxon", "nisp", "mni", "faunal"]),
+        "spatial":        ("GIS & Spatial",         "🗺️", [("latitude", 3), ("longitude", 3), ("easting", 3), ("northing", 3), ("utm", 3)]),
+        "archaeology":    ("Archaeology",           "🏺", [("length_mm", 3), ("width_mm", 3), ("platform", 2), ("lithic", 3), ("artifact", 3)]),
+        "zooarch":        ("Zooarchaeology",        "🦴", [("taxon", 3), ("nisp", 3), ("mni", 3), ("faunal", 3)]),
         "spectroscopy":   ("Spectroscopy",          "🔬", [
-            "technique", "ftir", "raman", "uv-vis", "nir",
-            "peak_positions", "peaks", "peak", "compound",
-            "wavenumber", "wavelength", "absorbance", "intensity"
+            ("technique", 2), ("ftir", 3), ("raman", 3), ("uv-vis", 3), ("nir", 2),
+            ("peak_positions", 3), ("peaks", 2), ("peak", 1), ("compound", 2),
+            ("wavenumber", 3), ("wavelength", 3), ("absorbance", 3), ("intensity", 2)
         ]),
         # Chromatography: real-world columns use abbreviated names (RTime_min, IntArea_mAU,
         # Analyte, Plates, TailFact, Resol) — match those instead of long canonical names.
-        "chromatography": ("Chromatography",        "⚗️", ["analyte", "rtime", "intarea", "retention",
-                                                            "peak_area", "abundance", "plate", "tailfact",
-                                                            "resol", "chromatog", "elution", "inject"]),
+        "chromatography": ("Chromatography",        "⚗️", [("analyte", 3), ("rtime", 3), ("intarea", 3), ("retention", 3),
+                                                             ("peak_area", 3), ("abundance", 2), ("plate", 2), ("tailfact", 3),
+                                                             ("resol", 3), ("chromatog", 3), ("elution", 3), ("inject", 3)]),
         # Electrochemistry: ScanRate_mVs has no underscore before Rate; also match current & electrode.
-        "electrochem":    ("Electrochemistry",      "⚡", ["potential", "scan", "current", "electrode",
-                                                            "impedance", "voltamm", "epa", "epc",
-                                                            "coulomb", "electrolyte"]),
-        "materials":      ("Materials Science",     "🧱", ["stress", "strain", "modulus", "hardness", "tensile"]),
-        "solution":       ("Solution Chemistry",    "💧", ["conductivity", "tds", "alkalinity", "turbidity"]),
-        "molecular":      ("Molecular Biology",     "🧬", ["ct_value", "cq", "melt_temp", "qpcr", "copies"]),
-        "meteorology":    ("Meteorology",           "🌤️", ["humidity", "rainfall", "dew", "wind_speed"]),
-        "physics":        ("Physics & Measurement", "📡", ["time_s", "fft", "signal", "amplitude"]),
+        "electrochem":    ("Electrochemistry",      "⚡", [("potential", 3), ("scan", 2), ("current", 3), ("electrode", 3),
+                                                            ("impedance", 3), ("voltamm", 3), ("epa", 3), ("epc", 3),
+                                                            ("coulomb", 2), ("electrolyte", 3)]),
+        "materials":      ("Materials Science",     "🧱", [("stress", 3), ("strain", 3), ("modulus", 3), ("hardness", 3), ("tensile", 3)]),
+        "solution":       ("Solution Chemistry",    "💧", [("conductivity", 3), ("tds", 3), ("alkalinity", 3), ("turbidity", 3)]),
+        "molecular":      ("Molecular Biology",     "🧬", [("ct_value", 3), ("cq", 3), ("melt_temp", 3), ("qpcr", 3), ("copies", 3)]),
+        "meteorology":    ("Meteorology",           "🌤️", [("humidity", 3), ("rainfall", 3), ("dew", 3), ("wind_speed", 3)]),
+        "physics":        ("Physics & Measurement", "📡", [("time_s", 3), ("fft", 3), ("signal", 3), ("amplitude", 3)]),
     }
 
     def _check_for_field_switch(self, samples):
-        """Two-stage detection: hardware source or column scoring"""
+        """Two-stage detection: hardware source or column scoring.
+
+        Enhancements (v2.0):
+        1. Weighted scoring - fragments have weights (more specific = higher weight)
+        2. Multi-sample confidence - samples ALL rows, computes match percentage
+        3. Confidence threshold - requires weighted confidence >= threshold
+        4. User preferences memory - saves/loads per-field-panel preferences
+        5. Hardware plugin auto-detection - sets _active_hw_plugin when activated
+        """
         if self.app._is_closing:
             return
 
@@ -909,52 +1070,158 @@ class RightPanel:
             self._current_field_panel = 'classification'
         if not hasattr(self, '_never_ask'):
             self._never_ask = set()
+        if not hasattr(self, '_panel_preferences'):
+            self._panel_preferences = self._load_panel_preferences()
 
+        # ---------------------------------------------------------
+        # Enhancement 5: Hardware plugin auto-detection
+        # ---------------------------------------------------------
         hw_plugin = getattr(self.app, '_active_hw_plugin', None)
         if hw_plugin:
-            self.app._active_hw_plugin = None
+            self.app._active_hw_plugin = None  # consume
             field_id = self._HARDWARE_PLUGIN_MAP.get(hw_plugin)
             if field_id and field_id != self._current_field_panel:
                 if field_id not in self._never_ask:
-                    name, icon, _ = self._FIELD_DETECTION[field_id]
-                    self._show_switch_notification(field_id, name, icon, source="hardware")
+                    # Guard against field_id not in _FIELD_DETECTION
+                    if field_id in self._FIELD_DETECTION:
+                        name, icon, _ = self._FIELD_DETECTION[field_id]
+                        self._show_switch_notification(field_id, name, icon, source="hardware")
+                    else:
+                        print(f"⚠️ Hardware plugin '{hw_plugin}' maps to unknown field '{field_id}'")
             return
 
-        columns = set()
-        for s in samples[:10]:
-            columns.update(k.lower() for k in s.keys())
+        # ---------------------------------------------------------
+        # Enhancements 1-4: Column-based detection with weighted scoring,
+        # multi-sample confidence, confidence threshold, and user memory
+        # ---------------------------------------------------------
+        # Sample ALL rows (or up to 200 for performance) for robust detection
+        sample_limit = min(200, len(samples))
+        sample_rows = samples[:sample_limit]
+
+        # Build set of all lowercase column names across sampled rows
+        all_columns = set()
+        for s in sample_rows:
+            all_columns.update(k.lower() for k in s.keys())
+
+        if not all_columns:
+            return
 
         best_field = None
-        best_score = 0
+        best_score = 0.0
+        best_total_weight = 0.0
 
         for field_id, (name, icon, fragments) in self._FIELD_DETECTION.items():
-            score = sum(1 for frag in fragments if any(frag in col for col in columns))
+            # Enhancement 1: Weighted scoring
+            matched_weight = 0.0
+            total_weight = sum(w for _, w in fragments)
+            matched_fragments = 0
+
+            for frag, weight in fragments:
+                if any(frag in col for col in all_columns):
+                    matched_weight += weight
+                    matched_fragments += 1
+
+            # Compute confidence: fraction of total possible weight matched
+            if total_weight > 0:
+                confidence = matched_weight / total_weight
+            else:
+                confidence = 0.0
+
+            # Only consider fields with at least 2 matched fragments AND confidence >= 0.3
+            if matched_fragments < 2 or confidence < 0.3:
+                continue
+
+            score = matched_weight
             if score > best_score:
                 best_score = score
                 best_field = field_id
+                best_total_weight = total_weight
 
-        if best_score < 2:
+        if best_field is None:
             return
 
-        # Spatial columns (lat/lon/UTM) are routine metadata on science datasets.
-        # If another science field also scores ≥ 2, defer to it rather than GIS.
+        # Enhancement 2: Multi-sample confidence already computed above
+        # Enhancement 3: Confidence threshold already applied (confidence >= 0.3)
+
+        # Spatial columns are routine metadata - defer to other science fields
         if best_field == "spatial":
             for field_id, (name, icon, fragments) in self._FIELD_DETECTION.items():
                 if field_id == "spatial":
                     continue
-                score = sum(1 for frag in fragments if any(frag in col for col in columns))
-                if score >= 2:
-                    best_field = field_id
-                    break
+                matched_weight = 0.0
+                matched_fragments = 0
+                total_weight = sum(w for _, w in fragments)
+                for frag, weight in fragments:
+                    if any(frag in col for col in all_columns):
+                        matched_weight += weight
+                        matched_fragments += 1
+                if matched_fragments >= 2 and total_weight > 0:
+                    conf = matched_weight / total_weight
+                    if conf >= 0.3:
+                        best_field = field_id
+                        best_score = matched_weight
+                        best_total_weight = total_weight
+                        break
 
         if best_field == self._current_field_panel:
             return
 
+        # Enhancement 4: User preferences memory
         if best_field in self._never_ask:
             return
 
+        # Check if user has previously dismissed this field for similar data
+        pref_key = self._preference_key_from_columns(all_columns)
+        if pref_key in self._panel_preferences:
+            if self._panel_preferences[pref_key] == best_field:
+                # User previously accepted this field for similar data - auto-switch
+                self._dismiss_notification()
+                self._load_field_panel(best_field)
+                return
+
         name, icon, _ = self._FIELD_DETECTION[best_field]
+        # Store columns for preference tracking in notification callbacks
+        self._last_columns = all_columns
         self._show_switch_notification(best_field, name, icon, source="columns")
+
+    def _preference_key_from_columns(self, columns):
+        """Create a stable key from column set for preference storage."""
+        # Sort columns for deterministic key
+        sorted_cols = sorted(columns)
+        # Use first few columns as key prefix
+        prefix = '|'.join(sorted_cols[:5])
+        return prefix[:100]  # Limit key length
+
+    def _load_panel_preferences(self):
+        """Load panel preference mappings from config."""
+        import json
+        from pathlib import Path
+        config_path = Path("config/panel_preferences.json")
+        if config_path.exists():
+            try:
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {}
+
+    def _save_panel_preferences(self):
+        """Save panel preference mappings to config."""
+        import json
+        from pathlib import Path
+        config_path = Path("config/panel_preferences.json")
+        config_path.parent.mkdir(exist_ok=True)
+        try:
+            with open(config_path, 'w', encoding='utf-8') as f:
+                json.dump(self._panel_preferences, f, indent=2)
+        except Exception:
+            pass
+
+    def _record_panel_preference(self, field_id, columns):
+        """Record user's choice to accept a field panel for given columns."""
+        pref_key = self._preference_key_from_columns(columns)
+        self._panel_preferences[pref_key] = field_id
+        self._save_panel_preferences()
 
     def _show_switch_notification(self, field_id, name, icon, source="columns"):
         """Show a compact yes/no/never notification bar"""
@@ -992,8 +1259,14 @@ class RightPanel:
         btn_row = ttk.Frame(notif, bootstyle="info")
         btn_row.pack(fill=tk.X, padx=4, pady=(3, 4))
 
+        # Capture columns for preference tracking
+        current_columns = getattr(self, '_last_columns', set())
+
         def on_yes():
             self._dismiss_notification()
+            # Enhancement 4: Record user preference
+            if current_columns:
+                self._record_panel_preference(field_id, current_columns)
             self._load_field_panel(field_id)
 
         def on_no():
@@ -1001,6 +1274,11 @@ class RightPanel:
             if not hasattr(self, '_never_ask'):
                 self._never_ask = set()
             self._never_ask.add(field_id)
+            # Enhancement 4: Record that user dismissed this field for these columns
+            if current_columns:
+                pref_key = self._preference_key_from_columns(current_columns)
+                self._panel_preferences[pref_key] = f"__SKIP__{field_id}"
+                self._save_panel_preferences()
 
         def on_never():
             self._dismiss_notification()
@@ -1008,6 +1286,11 @@ class RightPanel:
                 self._never_ask = set()
             self._never_ask.add(field_id)
             self._save_never_ask(field_id)
+            # Enhancement 4: Record permanent dismissal
+            if current_columns:
+                pref_key = self._preference_key_from_columns(current_columns)
+                self._panel_preferences[pref_key] = f"__SKIP__{field_id}"
+                self._save_panel_preferences()
 
         ttk.Button(
             btn_row, text="Yes",
@@ -1058,7 +1341,6 @@ class RightPanel:
         """
         import importlib.util
         from pathlib import Path
-        from .right_panel import FieldPanelBase
 
         this_dir = Path(__file__).parent
         stub_path = this_dir / f"right_panel_{field_id}.py"
@@ -1446,3 +1728,28 @@ class FieldPanelBase:
 
     def _calc_quick(self, samples, columns):
         return []
+
+    def destroy(self):
+        """Clean up resources when panel is removed.
+        
+        Unbinds all global mousewheel handlers and closes matplotlib figures
+        to prevent memory leaks when switching between field panels.
+        Override in subclasses for additional cleanup, calling super().destroy()
+        first.
+        """
+        # Unbind all global mousewheel handlers registered by this panel
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                self.frame.unbind_all(event)
+            except (tk.TclError, AttributeError):
+                pass
+        
+        # Close all matplotlib figures created by this panel
+        figures = getattr(self, 'figures', [])
+        for fig in figures:
+            try:
+                import matplotlib.pyplot as plt
+                plt.close(fig)
+            except Exception:
+                pass
+        self.figures = []

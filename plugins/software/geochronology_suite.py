@@ -1,5 +1,5 @@
 """
-Geochronology Suite v1.0 - U-Pb · Ar-Ar · Detrital · Isochrons
+Geochronology Suite v1.5 - U-Pb · Ar-Ar · Detrital · Isochrons
 WITH FULL MAIN APP INTEGRATION
 
 ✓ U-Pb Concordia (Wetherill & Tera-Wasserburg)
@@ -13,9 +13,10 @@ PLUGIN_INFO = {
     "category": "software",
     "id": "geochronology_suite",
     "name": "Geochronology Suite",
+    "field": "Geochronology & Dating",
     "description": "U-Pb · Ar-Ar · Detrital · Isochrons — Complete geochronology toolkit",
     "icon": "⏳",
-    "version": "1.0.0",
+    "version": "1.5.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "scikit-learn"],
     "author": "Sefy Levy & DeepSeek"
 }

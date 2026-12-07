@@ -26,10 +26,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'geopandas_plotter',
-    'name': 'Geopandas Archaeological Mapper',
+        "name": "Geopandas Archaeological Mapper",
+    "field": "GIS & Spatial Science",
     'category': 'add-ons',
     'icon': '🗺️',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['geopandas', 'matplotlib', 'contextily', 'shapely'],
     'description': 'Map archaeological sites with basemaps',
     'exclusive_group': 'plotter'
@@ -129,7 +130,7 @@ def plot_geopandas(frame, samples):
                             data.append(zr/nb)
                         else:
                             data.append(1.0)
-                    except:
+                    except Exception as e:
                         data.append(1.0)
             except:
                 continue

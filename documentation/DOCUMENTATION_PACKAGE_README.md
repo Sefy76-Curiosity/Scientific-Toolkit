@@ -1,4 +1,4 @@
-Documentation Package for Scientific Toolkit v2.0
+Documentation Package for Scientific Toolkit v2.5
 
 Created: February 21, 2026
 For GitLab repository: https://gitlab.com/sefy76/scientific-toolkit
@@ -9,7 +9,7 @@ I've created 5 comprehensive documentation files for your GitLab repository, now
 
     Honest, accurate description of what the toolkit is and isn't
 
-    Updated with current counts: 70 classification engines, 50 protocols, 37 software plugins, 23 add-ons, 7 hardware suites
+    Updated with current counts: 70 classification engines, 10 protocols, 50 software plugins, 26 add-ons, 16 hardware suites
 
     Clear feature list without exaggeration
 
@@ -155,13 +155,13 @@ New (accurate - verified from your code):
 
     ✅ 50 scientific protocols for standardized workflows
 
-    ✅ 37 software plugins for advanced analysis
+    ✅ 50 software plugins for advanced analysis
 
-    ✅ 23 add-on plugins for plotting, consoles, AI
+    ✅ 26 add-on plugins for plotting, consoles, AI
 
-    ✅ 7 hardware suites supporting dozens of device models
+    ✅ 16 hardware suites supporting dozens of device models
 
-    ✅ 153 total files, ~77,000 lines of code
+    ✅ 330+ total files, ~210,000 lines of code
 
     ✅ 200+ built-in citations
 
@@ -170,7 +170,7 @@ New (accurate - verified from your code):
 The documentation now clearly explains your dual-engine design:
 Engine	Purpose	Count
 Classification Engine	Rule-based classification using JSON schemes	70 schemes
-Protocol Engine	Multi-stage workflows with conditional logic	50 protocols
+Protocol Engine	Multi-stage workflows with conditional logic	10 protocols
 3. License Clarification - Commercial Use OK
 
 Updated to reflect:
@@ -277,7 +277,7 @@ Corrected numbers:
 
     17 add-on plugins → 23 add-on plugins
 
-    Added 50 protocols (previously missing)
+    Added 10 protocols (previously missing)
 
 Added new sections:
 
@@ -289,7 +289,7 @@ Added new sections:
 
 Kept truthful:
 
-    153 files, ~77,000 lines (verified)
+    330+ files, ~210,000 lines (verified)
 
     All actual citations from your code
 
@@ -510,17 +510,17 @@ Verified counts from your code:
 
     ✅ 70 classification engines (counted from JSON files)
 
-    ✅ 50 protocols (counted from protocols folder)
+    ✅ 10 protocols (counted from protocols folder)
 
-    ✅ 37 software plugins (counted from plugins/software)
+    ✅ 50 software plugins (counted from plugins/software)
 
-    ✅ 23 add-on plugins (counted from plugins/add-ons)
+    ✅ 26 add-on plugins (counted from plugins/add-ons)
 
-    ✅ 7 hardware suites (counted from plugins/hardware)
+    ✅ 16 hardware suites (counted from plugins/hardware)
 
-    ✅ 153 total files
+    ✅ 330+ total files
 
-    ✅ ~77,000 lines
+    ✅ ~210,000 lines
 
 This approach will build trust with users and give your toolkit the academic credibility it deserves.
 Questions?
@@ -538,7 +538,7 @@ If you need adjustments to any documentation:
 Let me know and I'll revise.
 Quick Reference Card
 File	Purpose	Key Updates
-README.md	Main landing page	70 engines, 50 protocols, 37 SW, 23 add-ons, 7 HW
+README.md	Main landing page	70 engines, 10 protocols, 50 SW, 26 add-ons, 16 HW
 CITATIONS.md	200+ academic references	Complete by-domain organization
 QUICK_START.md	5-minute guide	Protocol engine examples
 INSTALLATION.md	Setup instructions	Plugin Manager usage

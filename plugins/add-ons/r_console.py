@@ -10,10 +10,11 @@ import json
 
 PLUGIN_INFO = {
     'id': 'r_console',
-    'name': 'R Console',
+        "name": "R Console",
+    "field": "General",
     'category': 'console',
     'icon': '📊',
-    'version': '1.0',
+    'version': '1.5',
     'requires': ['R'],  # ← Clear requirement
     'description': 'Run R code for statistical analysis (requires R installed: https://cran.r-project.org/)'
 }
@@ -34,7 +35,7 @@ class RConsolePlugin:
                                    text=True,
                                    timeout=5)
             return result.returncode == 0
-        except:
+        except Exception as e:
             return False
 
     def _get_r_version(self):
@@ -47,7 +48,7 @@ class RConsolePlugin:
             if result.returncode == 0:
                 # Extract first line of version info
                 return result.stdout.split('\n')[0][:40]  # Limit length
-        except:
+        except Exception as e:
             pass
         return "R"
 
@@ -333,7 +334,7 @@ sink(type="message")
         finally:
             try:
                 os.unlink(script_path)
-            except:
+            except Exception as e:
                 pass
 
         self._print_output("\n")

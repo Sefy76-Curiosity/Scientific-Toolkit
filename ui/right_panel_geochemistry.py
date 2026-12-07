@@ -149,8 +149,8 @@ class GeochemistryPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_tas_diagram(self):
         """Redraw TAS diagram with current selection."""
@@ -160,8 +160,8 @@ class GeochemistryPanel(FieldPanelBase):
             for widget in self.tas_frame.winfo_children():
                 widget.destroy()
             self._create_tas_diagram(self.tas_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_afm_diagram(self):
         """Redraw AFM diagram with current selection."""
@@ -171,8 +171,8 @@ class GeochemistryPanel(FieldPanelBase):
             for widget in self.afm_frame.winfo_children():
                 widget.destroy()
             self._create_afm_diagram(self.afm_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_mg_histogram(self):
         """Redraw Mg# histogram with current selection."""
@@ -182,8 +182,8 @@ class GeochemistryPanel(FieldPanelBase):
             for widget in self.mg_hist_frame.winfo_children():
                 widget.destroy()
             self._create_mg_histogram(self.mg_hist_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

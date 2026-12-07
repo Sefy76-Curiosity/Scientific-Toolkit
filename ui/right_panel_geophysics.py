@@ -144,8 +144,8 @@ class GeophysicsPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_anomaly_profile(self):
         """Redraw anomaly profile with current selection."""
@@ -155,8 +155,8 @@ class GeophysicsPanel(FieldPanelBase):
             for widget in self.anomaly_profile_frame.winfo_children():
                 widget.destroy()
             self._create_anomaly_profile(self.anomaly_profile_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_station_map(self):
         """Redraw station map with current selection."""
@@ -166,8 +166,8 @@ class GeophysicsPanel(FieldPanelBase):
             for widget in self.station_map_frame.winfo_children():
                 widget.destroy()
             self._create_station_map(self.station_map_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

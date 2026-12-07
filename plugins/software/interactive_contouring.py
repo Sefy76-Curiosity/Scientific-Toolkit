@@ -7,9 +7,10 @@ PLUGIN_INFO = {
     "category": "software",
     "id": "interactive_contouring",
     "name": "Interactive Contouring",
+    "field": "GIS & Spatial Science",
     "description": "Interactive contouring and density estimation for scatter plots",
     "icon": "🗺️",
-    "version": "1.0",
+    "version": "1.5",
     "requires": ["numpy", "scipy", "matplotlib"],
     "author": "Sefy Levy & DeepSeek",
 

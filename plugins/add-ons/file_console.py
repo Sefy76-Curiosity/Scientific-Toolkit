@@ -12,10 +12,11 @@ import subprocess
 
 PLUGIN_INFO = {
     'id': 'file_console',
-    'name': 'File Operations',
+        "name": "File Operations",
+    "field": "General",
     'category': 'console',
     'icon': '📁',
-    'version': '1.0',
+    'version': '1.5',
     'description': 'Manage files safely across all platforms'
 }
 
@@ -464,7 +465,7 @@ SEARCH:
                         for i, line in enumerate(file, 1):
                             if search_text.lower() in line.lower():
                                 results.append(f"{os.path.basename(f)}:{i}: {line.strip()}")
-                except:
+                except Exception as e:
                     pass
 
         if results:

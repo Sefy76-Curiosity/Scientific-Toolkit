@@ -19,10 +19,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'deepseek_ai',
-    'name': 'DeepSeek AI Assistant',
+        "name": "DeepSeek AI Assistant",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🧠',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['requests'],
     'description': 'AI chat assistant powered by DeepSeek'
 }
@@ -49,7 +50,7 @@ class DeepSeekAIPlugin:
             if self.config_file.exists():
                 with open(self.config_file) as f:
                     return json.load(f)
-        except:
+        except Exception as e:
             pass
         return {
             "api_key": "",

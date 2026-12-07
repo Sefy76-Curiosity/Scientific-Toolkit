@@ -144,8 +144,8 @@ class SpatialPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_location_map(self):
         """Redraw location map with current selection."""
@@ -155,8 +155,8 @@ class SpatialPanel(FieldPanelBase):
             for widget in self.map_frame.winfo_children():
                 widget.destroy()
             self._create_location_map(self.map_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _update_spatial_metrics(self):
         """Update spatial metrics display."""
@@ -165,8 +165,8 @@ class SpatialPanel(FieldPanelBase):
                 for widget in self.metrics_frame.winfo_children():
                     widget.destroy()
                 self._create_spatial_metrics(self.metrics_frame)
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

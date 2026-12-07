@@ -1,5 +1,5 @@
 """
-ARCHAEOLOGY & ARCHAEOMETRY UNIFIED SUITE v1.0 - PRODUCTION RELEASE
+ARCHAEOLOGY & ARCHAEOMETRY UNIFIED SUITE v1.5 - PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ XRD:         Bruker · Rigaku · PANalytical · Shimadzu — RAW/BRML/XRDML/RAS parsers
 ✓ SEM-EDS:     Thermo Phenom · JEOL · Hitachi · Tescan — EMSA/SPX/DM3 parsers
@@ -22,8 +22,9 @@ PLUGIN_INFO = {
     "id": "archaeology_archaeometry_unified_suite",
     "name": "Archaeology & Archaeometry",
     "category": "hardware",
+    "field": "Archaeology & Archaeometry",
     "icon": "🏺",
-    "version": "1.0.0",
+    "version": "1.5.0",
     "author": "Sefy Levy",
     "description": "XRD · SEM-EDS · Micro-XRF · Micro-CT · OSL · GPR · Gradiometer · Total Station · Colorimetry — 40+ instruments",
     "requires": ["numpy", "pandas", "matplotlib", "pyserial"],

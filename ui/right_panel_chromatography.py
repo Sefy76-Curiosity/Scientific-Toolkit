@@ -143,8 +143,8 @@ class ChromatographyPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_chromatogram(self):
         """Redraw chromatogram with current selection."""
@@ -154,8 +154,8 @@ class ChromatographyPanel(FieldPanelBase):
             for widget in self.chromatogram_frame.winfo_children():
                 widget.destroy()
             self._create_chromatogram(self.chromatogram_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_calibration(self):
         """Redraw calibration plot with current selection."""
@@ -165,8 +165,8 @@ class ChromatographyPanel(FieldPanelBase):
             for widget in self.calibration_frame.winfo_children():
                 widget.destroy()
             self._create_calibration_plot(self.calibration_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -277,8 +277,8 @@ class ChromatographyPanel(FieldPanelBase):
             self.calibration_intercept = intercept
             self.calibration_r2 = r_value**2
             self.calibration_curve = (x, y, slope * x + intercept)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _tof(self, v):
         try:

@@ -3,9 +3,10 @@
 PLUGIN_INFO = {
     "id": "server_mode",
     "name": "Server Mode (Web Access)",
+    "field": "General",
     "category": "add-ons",
     "icon": "🌐",
-    "version": "1.0.0",
+    "version": "1.5.0",
     "description": "Start a local web server and use the toolkit from any browser.",
     "requires": ["fastapi", "uvicorn", "websockets", "pyngrok"]
 }

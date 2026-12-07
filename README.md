@@ -1,10 +1,10 @@
-# Scientific Toolkit v2.0
+# Scientific Toolkit v2.5
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/Sefy76-Curiosity/Scientific-Toolkit)
 [![GitLab](https://img.shields.io/badge/GitLab-Repository-orange.svg)](https://gitlab.com/sefy76/scientific-toolkit)
-[![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg)](https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit)
+[![GitHub](https://img.shields.io/badge/GitHub-Repository-black.svg)](https://github.com/Sefy76-Curiosity/Scientific-Toolkit)
 
 > **Free integrated platform for multi-domain scientific analysis**
 
@@ -33,15 +33,16 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 **Key features:**
 
-- 70 classification engines implementing published methods
+- 70 classification scheme files (68 distinct schemes) implementing published methods
 - 10 scientific protocols for standardized multi-stage workflows
-- 37 software plugins for advanced analysis
-- **25 add-on plugins** including Toolkit AI (built-in, offline) and Statistical Console
-- 16 hardware suites supporting dozens of device models
+- 50 software plugins for advanced analysis
+- **26 add-on plugins** including Toolkit AI (built-in, offline), Statistical Console and Server Mode
+- 16 hardware suites supporting dozens of device models (electrochemistry: vendor-library drivers plus file import)
+- 45 published discrimination-diagram definitions and 27 derived-field calculators
 - **16 domain-specific Field Panels** with live embedded diagrams (auto-detected)
-- **Toolkit AI v2.2** — built-in AI assistant, no API key, works 100% offline
+- **Toolkit AI v2.5** — built-in AI assistant, no API key, works 100% offline
 - **Statistical Console** — plain-language stats for non-programmers (no scipy needed)
-- **Macro Recorder** — records and replays 13 action types
+- **Macro Recorder** — records 15 kinds of actions; the replayer understands 38 action types
 - **Thread-safe Auto-Save** — atomic writes, crash recovery on startup
 - **Project Save/Load** — complete workspace persistence (.stproj)
 - Modern ttkbootstrap UI — consistent theming across all panels
@@ -67,43 +68,46 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 ---
 
-## Current State (March 2026)
+## Current State (December 2026)
 
 ### Core Statistics
 
 | Metric | Count |
 |---|---|
-| Total files | 153+ |
-| Lines of code | ~100,000+ |
-| Classification engines | 70 |
+| Total files | 330+ |
+| Lines of Python | ~210,000 (138 `.py` files) |
+| Classification scheme files | 70 (68 distinct schemes) |
 | Scientific protocols | 10 |
-| Software plugins | 37 |
-| Add-on plugins | 25 |
+| Diagram definitions | 45 |
+| Software plugins | 50 |
+| Add-on plugins | 26 |
 | Hardware suites | 16 |
 | Domain Field Panels | 16 |
-| Macro action types | 13 |
+| Macro action types | 15 recorded / 38 replayable |
 | AI assistants | 8 (1 built-in offline + 7 external) |
 | Built-in citations | 200+ |
-| Sample test files | 30+ |
+| Sample data files | 24 |
 | UI framework | ttkbootstrap |
 
 ---
 
 ## Intelligence Features
 
-### Toolkit AI v2.2 — Built-in, Offline, No API Key
+### Toolkit AI v2.5 — Built-in, Offline, No API Key
 
 A built-in AI assistant with deep knowledge of the entire toolkit. Unlike external AI
 plugins (Claude, ChatGPT, Gemini), Toolkit AI understands the toolkit's own structure.
 
 - Scans every plugin at startup using static AST analysis
-- Knows every classification scheme, field panel, and hardware suite
+- Reads every classification scheme, multi-stage protocol, diagram definition and derived-field formula straight from the `engines/` folder
+- Knows the 16 field panels and hardware suites, and uses the app's own field detector to recognise your data type
 - Recommends plugins based on your data type
 - Can trigger one-click plugin installation
+- Answers questions such as "list protocols", "list diagrams", "what is Mg_Number?"
 - Works 100% offline — no internet, no API key required
-- Knowledge cache saved with 1-hour TTL (`config/ai_knowledge_cache.json`)
+- Knowledge cache (`config/ai_knowledge_cache.json`) is rebuilt automatically whenever plugin, scheme, protocol or diagram files change
 
-**Enable:** Advanced → Plugin Manager → Add-ons → Toolkit AI → Enable
+**Enable:** Tools → Plugin Manager → Add-Ons → Toolkit AI → Enable
 
 ### Field Panels v3.0 — 16 Domain-Specific Analysis Panels
 
@@ -142,20 +146,20 @@ A plain-language statistics terminal running as its own tab in the center panel.
 - No scipy required — uses Python's built-in statistics module
 - Dark terminal-style interface with command history (up/down arrows)
 
-**Enable:** Advanced → Plugin Manager → Add-ons → Statistical Console → Enable
+**Enable:** Tools → Plugin Manager → Add-Ons → Statistical Console → Enable
 
 ---
 
-## Classification Engines (70) & Protocols (10)
+## Classification Schemes (70 files) & Protocols (10)
 
 ### Two Engine Architecture
 
 | Engine | Purpose | Count |
 |---|---|---|
-| Classification Engine | Rule-based classification using JSON schemes | 70 schemes |
+| Classification Engine | Rule-based classification using JSON schemes (first matching class wins, so rule order matters) | 70 scheme files (68 distinct) |
 | Protocol Engine | Multi-stage workflows with conditional logic | 10 protocols |
 
-### Classification Engine Schemes (70)
+### Classification Engine Schemes (70 files)
 
 **Geochemistry (20+)**
 - TAS Volcanic Classification (Le Bas et al. 1986)
@@ -239,6 +243,7 @@ A plain-language statistics terminal running as its own tab in the center panel.
 - Copper Alloy Classification (Pernicka 1999; Craddock 1978)
 - Slag Basicity Index (Bachmann 1982)
 - Iron Bloom Classification (Scott 1991; Buchwald 2005)
+- Slag Thermochemical Properties and Basicity Index (V-Ratio)
 
 **Hydrogeochemistry (5+)**
 - Piper Diagram Water Type (Piper 1944)
@@ -254,6 +259,11 @@ A plain-language statistics terminal running as its own tab in the center panel.
 **Alteration & Weathering (3+)**
 - Alteration Indices (Ishikawa & CCPI) (Ishikawa et al. 1976)
 - Chemical Index of Alteration (Nesbitt & Young 1982)
+
+**Mining & Exploration (3)**
+- Au-As-Sb Pathfinder Suite (Gold Exploration)
+- Ore-Grade Multi-Element Anomaly Grid
+- Pathfinder Log-Transformation (Anomaly Detection)
 
 **Analytical QA/QC (4+)**
 - Analytical Precision Filter (RSD) (Potts & West 2008)
@@ -275,6 +285,13 @@ Multi-stage protocols for complex workflows:
 - **Stable Isotope Diet Protocol** — δ¹³C + δ¹⁵N interpretation
 - **USDA Soil Morphology Protocol** — Horizons, texture, structure, color
 - **Zooarchaeology Fragmentation Protocol** — Breakage patterns and freshness
+
+The Protocol Engine analyses data you already have (Tools → Switch Engine). It does not
+drive instruments.
+
+> **Note on scheme files:** two schemes are present twice under different file names
+> (Soil Salinity (EC) and Soil Sodicity (SAR)), so the 70 files contain 68 distinct
+> schemes. `engines/classification/_TEMPLATE.json` is a template and is not loaded.
 
 ---
 
@@ -299,8 +316,9 @@ Devices: PCR, plate readers, sequencers, clinical analyzers
 Protocols: Serial, file import, LIMS integration
 
 **5. Electrochemistry Suite**
-Devices: Potentiostats, galvanostats, impedance analyzers (Gamry, BioLogic, Metrohm)
-Protocols: USB, Ethernet, proprietary file formats
+Live control through each vendor's own Python library: PalmSens/EmStat (`pypalmsens`, needs .NET), BioLogic (`easy-biologic`, Windows + EC-Lab drivers), Zahner (`zahner-potentiostat`, SCPI), Arbin (`pycti-arbin`, CTI server), Ivium (`pyvium`, Windows + IviumSoft)
+File import: Gamry `.dta` (`gamry-parser`), BioLogic `.mpr` (`galvani`), Neware `.nda` (`NewareNDA`), PalmSens sessions, generic CSV/Excel
+Gamry, Neware, Maccor and CHI are file-import only (no live control). Drivers were checked against the vendor libraries and simulators, not yet on real instruments.
 
 **6. Elemental Geochemistry Suite**
 Devices: SciAps X-550/X-505, Olympus Vanta/Delta, Bruker S1/Tracer, Thermo Niton, ICP-MS
@@ -313,6 +331,7 @@ Protocols: SEG-Y, ASCII, serial, proprietary formats
 **8. Materials Characterization Suite**
 Devices: SEM/EDX, XRD, nanoindentation, hardness testers, dilatometers
 Protocols: Serial, Ethernet, file import (EMSA, JADE, raw)
+Demo data: the built-in "Test Generator" produces synthetic data only; rows sent to the table are tagged `Data_Source = SYNTHETIC`.
 
 **9. Meteorology & Environmental Suite**
 Devices: Weather stations, loggers, air quality monitors (Davis, Vaisala, Campbell)
@@ -348,83 +367,96 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 
 ---
 
-## Software Plugins (37)
+## Software Plugins (50)
 
-### Statistical Analysis (6)
-- **Compositional Stats PRO** – CLR/ILR transforms, PCA with robust covariance
-- **PCA+LDA Explorer Pro** – PCA, LDA, PLS-DA, Random Forest, SVM, t-SNE
-- **Geochemical Explorer** – Multivariate analysis, statistical tests
-- **Uncertainty Propagation** – Monte Carlo classification, confidence ellipses
-- **Interactive Contouring** – KDE-based contouring, 2D histogram
-- **Spatial Kriging** – Variogram analysis, interpolation
+### Statistical Analysis & Data Quality (6)
+- **Compositional Data Analysis PRO** – ULTIMATE: Pyrolite • Drillhole • Norms • Bootstrap • Tooltips • 10+ Diagrams
+- **PCA+LDA Explorer Pro** – Complete statistical suite - PCA, LDA, PLS-DA, RF, SVM, t-SNE, Clustering, Correlation, Regression
+- **Geochemical Explorer** – PCA · LDA · Clustering · Statistical Tests — Complete multivariate toolkit
+- **Uncertainty Propagation Pro** – TDF-integrated Monte Carlo for mixing models with full uncertainty propagation
+- **DataPrep Pro** – Outlier detection, missing imputation, CLR/ILR transforms, robust normalization
+- **Data Quality & Filter** – IoGAS-style validation + advanced filtering in one tool
 
-### Geochronology (4)
-- **Geochronology Suite** – U-Pb concordia, Ar-Ar spectra, detrital KDE/MDS
-- **Dating Integration** – Bayesian age-depth with MCMC, calibration curves
-- **LA-ICP-MS Pro** – Signal processing, U-Pb dating, elemental quantification
-- **U-Pb Concordia QC** – Discordance screening, common Pb correction
+### Geochemistry & Petrology (8)
+- **Advanced Normalization** – Lucas-Tooth & Compton normalization for pXRF/ICP with comparison tables
+- **Professional Normative Calculator** – All industry-standard normative methods: CIPW, Hutchison, Niggli, Mesonorm, Catanorm, Rittmann
+- **Petrogenetic Modeling Suite** – Complete magma evolution: AFC · Fractional · Zone Refining · Mixing · Partial Melting · Phase Diagrams · MELTS
+- **Thermobarometry Suite** – Publication-grade P-T toolkit: Pyroxene · Feldspar · Amphibole · Olivine · Garnet
+- **Advanced GeoExplorer** – Fetch geochemical data from online databases with dynamic import
+- **Literature Comparison** – Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches
+- **Virtual Microscopy Pro** – Petrographic analysis + 3D archaeological mesh analysis
+- **Physical Properties Suite** – Grain Size · FORC · AMS · Settling · PSD · Shape · End-Members — Sedimentology & Rock Magnetism
 
-### Petrology (5)
-- **Advanced Normative Calculations** – CIPW, Hutchison, Niggli, Mesonorm, Rittmann
-- **Advanced Petrogenetic Models** – AFC (DePaolo 1981), zone refining
-- **Magma Modeling** – Fractional crystallization, AFC, mixing
-- **Thermobarometry Suite** – Pyroxene, feldspar, amphibole thermobarometry
-- **Petrogenetic Suite** – Complete magma evolution models
+### Geochronology & Isotopes (5)
+- **Geochronology Suite** – U-Pb · Ar-Ar · Detrital · Isochrons — Complete geochronology toolkit
+- **Chronological Dating (Enhanced)** – Bayesian age-depth with MCMC, parallel processing, user-supplied curves
+- **LA-ICP-MS Pro** – Signal processing, U-Pb dating, elemental analysis, and data reduction
+- **Isotope Mixing Models** – Binary/ternary mixing, end-member estimation, Monte Carlo, Bayesian inversion, REE inversion
+- **Archaeological Isotope Professional** – Complete isotope toolbox: mixing, MCMC, provenance, REE, diet
 
-### Isotope Geochemistry (4)
-- **Isotope Mixing Models** – Binary/ternary mixing, Monte Carlo, Bayesian MCMC inversion
-- **Literature Comparison** – Compare to published datasets
-- **Advanced Normalization** – Lucas-Tooth & Compton for pXRF/ICP
-- **Stable Isotope Diet** – δ¹³C, δ¹⁵N interpretation
+### Structural Geology, Geophysics & GIS (7)
+- **Structural Suite** – Stereonets · Rose Diagrams · Contouring — Complete structural toolkit
+- **Geophysics Analysis Suite** – 5-tab workflow: Import · Process · Grid · Model · Visualize
+- **3D GIS Viewer PRO** – Professional GIS: 2D maps, 3D terrain, Web maps, SRTM, Export
+- **Google Earth Pro** – Advanced 3D visualization - geochemical extrusion, time animation, photo integration, Quartz sync
+- **Quartz GIS** – Ultimate GIS for archaeologists - Measure, viewshed, attribute table, QGIS export!
+- **Spatial Kriging & Density** – Industry-standard spatial interpolation with variogram analysis + KDE contouring
+- **Interactive Contouring** – Interactive contouring and density estimation for scatter plots
 
-### GIS & Mapping (3)
-- **GIS 3D Viewer PRO** – 2D maps, 3D terrain, web maps, SRTM
-- **Google Earth Pro** – 3D extrusion, time animation, photo integration
-- **Quartz GIS Pro** – Point-in-polygon, viewshed, attribute tables
+### Archaeology & Archaeometry (7)
+- **Archaeometry Analysis Suite** – XRD Rietveld · EDS ZAF/Φρζ · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC
+- **Lithic Morphometrics** – Extract artifact outlines, quantify edge damage, Fourier shape analysis
+- **Zooarchaeology Suite** – Assemblage · Individual · Identity · Ecology — Complete Archaeofauna Analysis with TDF Integration
+- **Ague Hg Mobility** – FULL BCR/GBT 25282-2010 sequential extraction, FULL mobility indices, RAC, MF, PRODUCTION GRADE
+- **Museum Database Pro** – Import artifacts from 15+ museums - Europeana default, pagination support
+- **Photo Manager** – Link sample photos, organize field photography, and open photo folders directly
+- **Report Generator** – Auto-generate excavation season reports, IAA submissions, and provenance summaries
 
-### Archaeology (5)
-- **Lithic Morphometrics** – Elliptical Fourier analysis, edge damage
-- **Zooarchaeology Analytics** – NISP/MNI, taphonomy, aging
-- **Photo Manager** – Link sample photos, organize field photography
-- **Report Generator** – Excavation reports, IAA submissions
-- **Virtual Microscopy PRO** – Petrographic + 3D mesh analysis
+### Spectroscopy, Chromatography, Chemistry & Materials (9)
+- **Spectroscopy Analysis Suite** – Library Search · Calibration · Baseline · Peaks · MCR · Preprocessing · Intensity
+- **Advanced Spectroscopy Suite** – Hyper · Wizard · Apply · Batch · Kinetics · Diagnostics
+- **Chromatography Suite** – Peak integration · Kovats indices · AMDIS · NMR FID · Standard curves · Resolution · Peak purity · matchms
+- **Advanced Chemometrics & MS** – PCA/PLS · MS Deconvolution · AMDIS · Spectral Matching
+- **Electrochemistry Suite** – CV · EIS · Tafel · Battery · Chrono · RDE · DRT · MC Uncertainty
+- **Solution Chemistry Suite** – Speciation · Titration · Piper/Stiff · WQI · Saturation · Mixing · Reagent Water — USGS/ISO/ASTM compliant
+- **Thermal Analysis Suite** – DSC · Tg · Kinetics · TGA · DMA · LFA · Calorimetry — ASTM/ISO compliant
+- **Materials Science Suite (Academic Edition)** – Integrated materials analysis: AFM·Tensile·Nanoindent·DMA·BET·DLS·Rheology·Fatigue – project-based, correlated
+- **Physics TM Suite** – FFT · Pulse · I-V · LCR · Allan · Eye · Statistics — Live, Freeze, Cursors, Uncertainty
 
-### Data Processing (4)
-- **Data Prep Pro** – Advanced data cleaning and transformation
-- **Batch Processor** – Process multiple files in a directory
-- **Script Exporter** – Export workflows as Python/R scripts
-- **Museum Import** – Import from Europeana and museum APIs
+### Life Sciences & Environment (3)
+- **Clinical Diagnostics Suite** – qPCR · ΔΔCt · ELISA · Flow · ddPCR · HRM · Reference Ranges — Now with Smart Assistant, Recipes
+- **Molecular Biology Suite** – Cell Counting · Colony Counter · Fluorescence · Liquid Handling · Time-lapse · Plate Layout · Assay QC
+- **Meteorology Suite** – QC · Gap filling · AQI · Wind/Pollution Rose · Solar · Kriging · Normals · ET — WMO/EPA/FAO compliant
 
-### Discipline-Specific Analysis Suites (6)
-- **Chromatography Analysis Suite** – GC/HPLC/IC data processing
-- **Clinical Diagnostics Suite** – Clinical and diagnostic sample analysis
-- **Electrochemistry Analysis Suite** – Electrochemical data analysis
-- **Materials Science Analysis Suite** – Materials characterization analysis
-- **Molecular Biology Suite** – Genomic and proteomic workflows
-- **Spectroscopy Analysis Suite** – Multi-technique spectral data processing
+### Data Management, Export & Utilities (5)
+- **Publication Export** – High-resolution PDF/EPS/SVG export for publications
+- **Publication Layouts Pro** – Professional multi-panel figure designer with main app integration
+- **Python Console** – Interactive Python console, script editor, batch processing
+- **Demo Data Generator** – Robust Geochemical Data Generator for Tel Hazor
+- **Barcode Scanner Suite** – Batch Processing · Duplicate Detection · Sample Tracking · Label Printing · Inventory · Audit · Reconciliation
 
 ---
 
-## Add-on Plugins (25)
+## Add-on Plugins (26)
 
-### Plotting & Visualization (9)
-- **ASCII Plotter** – Text-based plots (no graphics)
-- **Matplotlib Plotter** – High-quality scientific plots
-- **Seaborn Plotter** – Statistical visualizations
-- **Ternary Plotter** – Ternary diagrams
-- **Pillow Plotter** – Basic PIL/Pillow plots
-- **Missingno Plotter** – Missing data visualization
-- **Geoplot Pro** – IUGS diagrams, AFC modeling
-- **Geopandas Plotter** – Archaeological site mapping
-- **Interactive Contouring** – Density estimation
+### Plotting & Visualization (8)
+- **Ascii Plotter (CLI)** – Text-based plots (no graphics libraries needed)
+- **Matplotlib Plotter (High Quality)** – High-quality scientific plots with matplotlib
+- **Seaborn Statistical Plotter** – Beautiful statistical plots with seaborn
+- **Ternary Diagram Plotter** – Ternary diagrams for geochemical classification
+- **Pillow Plotter (Basic)** – Basic plots with PIL/Pillow
+- **Missing Data Visualizer** – Visualize missing data patterns and data quality
+- **GeoPlot Pro** – GeoPlot Pro: Specialized Geochemical Graphics - IUGS diagrams, mineral classification, AFC modeling
+- **Geopandas Archaeological Mapper** – Map archaeological sites with basemaps
 
-### Interactive Consoles (6)
-- **Python Console** – Interactive Python
-- **R Console** – Run R code for statistics
-- **Julia Console** – High-performance computing
-- **SQL Console** – SQLite queries
-- **GIS Console** – Spatial analysis with GeoPandas
-- **File Console** – Safe file management
+### Interactive Consoles (7)
+- **Python Console** – Interactive Python console for data analysis
+- **R Console** – Run R code for statistical analysis (requires R installed: https://cran.r-project.org/)
+- **Julia Console** – High-performance scientific computing with Julia (requires Julia installed: https://julialang.org/downloads/)
+- **SQL Console** – Query your samples using SQL (SQLite built-in)
+- **GIS Console** – Spatial analysis and mapping for archaeological/geological data
+- **File Operations** – Manage files safely across all platforms
+- **Statistical Console** – Simple statistical commands for data analysis
 
 ### AI Assistants (8)
 - **Toolkit AI** *(built-in)* – No API key, works 100% offline, knows every plugin and scheme
@@ -436,33 +468,38 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Copilot AI** – Requires API key
 - **Ollama AI** – Free local AI (no API key, no internet)
 
-### Utilities (2)
-- **Statistical Console** – Plain-language stats for non-programmers (Summary, Describe, Correlate, Groups, T-Test — no scipy needed)
-- **Batch Processor** – Process multiple files
+### Utilities & Web Access (3)
+- **Batch Processor** – Process multiple CSV files in a directory at once
+- **Server Mode (Web Access)** – Start a local web server and use the toolkit from any browser
+- **Universal Exporter** – Export samples, results, or plots to many scientific formats
 
 ---
 
 ## Productivity Features
 
-### Macro/Workflow Recorder — 13 Action Types
+### Macro/Workflow Recorder — 15 Recorded Action Types
 
-Record any sequence of actions and replay them with one click.
+Record any sequence of actions and replay them with one click (Workflow menu,
+Ctrl+R / Ctrl+T / Ctrl+M). The replayer understands 38 action types in total
+(including select, project, plugin and console actions).
 
 | Action Type | Trigger |
 |---|---|
 | import_file | CSV/Excel import |
+| export_csv | CSV export |
 | add_row | Manual row addition |
 | classify | Classification scheme run |
 | scheme_changed | Scheme dropdown selection |
-| run_protocol | Hardware protocol execution |
+| run_protocol | Protocol execution |
 | sort_by | Column header click |
 | tab_switched | Tab change in center notebook |
 | generate_plot | Plot generation |
 | apply_filter | Filter/search applied |
-| delete_selected | Row deletion |
+| delete_rows | Row deletion |
 | update_row | DataHub row update |
 | prev_page | Pagination — previous page |
 | next_page | Pagination — next page |
+| dataprep_apply | DataPrep Pro applied (recorded, but not yet replayable) |
 
 ### Auto-Save — Thread-Safe with Crash Recovery
 
@@ -487,11 +524,14 @@ Complete workspace persistence in `.stproj` (JSON) format:
 | Ctrl+O | Open Project |
 | Ctrl+S | Save Project |
 | Ctrl+I | Import Data |
+| Ctrl+E | Export CSV |
+| Ctrl+Q | Quit |
 | Ctrl+R | Start Recording |
 | Ctrl+T | Stop Recording |
 | Ctrl+M | Manage Macros |
 | Ctrl+A | Select All |
 | Ctrl+F | Focus Search |
+| Delete | Delete Selected Rows |
 | F1 | Keyboard Shortcuts Help |
 | F5 | Refresh All Panels |
 
@@ -663,6 +703,12 @@ bleak, hidapi, simplekml, folium, pyvisa, emcee, corner, joblib, reportlab, open
 > **Note:** `ttkbootstrap` is required for the UI. Install it separately if needed:
 > `pip install ttkbootstrap`
 
+#### Optional instrument libraries (electrochemistry)
+
+Install only what you use (see the comment block in `requirements.txt`):
+`pypalmsens`, `easy-biologic`, `zahner-potentiostat`, `pycti-arbin`, `pyvium`,
+`gamry-parser` (+ `polars`), `galvani`, `NewareNDA`.
+
 ### Launch
 
 ```bash
@@ -692,7 +738,7 @@ See [INSTALLATION.md](documentation/INSTALLATION.md) for platform-specific instr
 
 Contributions welcome! Ways to help:
 
-- Report bugs via [GitLab Issues](https://gitlab.com/sefy76/scientific-toolkit/-/issues) or [GitHub Issues](https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/issues)
+- Report bugs via [GitLab Issues](https://gitlab.com/sefy76/scientific-toolkit/-/issues) or [GitHub Issues](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/issues)
 - Add new classification engines (JSON files in `engines/classification/`)
 - Create hardware plugins for new instruments
 - Add new Field Panel domains (subclass `FieldPanelBase`)
@@ -711,7 +757,7 @@ See CONTRIBUTING.md for guidelines.
 | ioGAS | $2,000+/year | Professional, polished UI, mining focus | Expensive, no hardware, no archaeology |
 | PAST | Free | Excellent statistics (400+ tests) | 1990s UI, no hardware, limited geochemistry |
 | Python/R scripts | Free | Maximum flexibility | Requires programming |
-| **Scientific Toolkit** | **Free** | **70 classifications, 10 protocols, 90+ plugins, 16 hardware suites, 16 Field Panels, Toolkit AI, ttkbootstrap UI** | Slower with large datasets |
+| **Scientific Toolkit** | **Free** | **70 classification files, 10 protocols, 92 plugins, 16 hardware suites, 16 Field Panels, Toolkit AI, ttkbootstrap UI** | Slower with large datasets |
 
 **Best for:** Students, teaching labs, budget-constrained researchers, museums, cross-disciplinary projects, field work with portable instruments.
 
@@ -721,30 +767,32 @@ See CONTRIBUTING.md for guidelines.
 
 ## Current Status & Roadmap
 
-**Current Version: 2.0 (March 2026)**
+**Current Version: 2.5.0 (December 2026)**
 
 ### Stable Features
 
-- 70 classification engines (across 2 engines)
-- 10 scientific protocols for standardized workflows
-- 37 software plugins + 25 add-on plugins (90+ total)
+- 70 classification scheme files (68 distinct schemes) and 10 scientific protocols (2 engines)
+- 50 software plugins + 26 add-on plugins (92 total, plus 16 hardware suites)
 - 16 hardware suites supporting dozens of devices
 - 16 domain Field Panels with live embedded diagrams
-- Toolkit AI v2.2 — built-in, offline, no API key
+- Toolkit AI v2.5 — built-in, offline, no API key
 - Statistical Console — plain-language stats, no scipy
-- Macro Recorder — 13 action types
+- Macro Recorder — 15 recorded action types, 38 replayable
 - Thread-safe Auto-Save with crash recovery
 - Project Save/Load (.stproj)
 - ttkbootstrap UI — modern theming throughout
 - Publication templates (Nature, Science, AGU, Elsevier)
 - Data import/export (CSV, Excel, JSON, KML, Shapefile)
-- 30+ domain sample test files
+- 24 sample data files covering every field panel
 
 ### Known Limitations
 
 - Large datasets (>10,000 samples) may be slow
 - Not all hardware tested on all platforms
 - Manual in-table cell edits not yet replayed in macros (reserved for future release)
+- DataPrep Pro actions are recorded by the macro recorder but cannot be replayed yet
+- Electrochemistry drivers (PalmSens, BioLogic, Zahner, Arbin, Ivium) have not been run on real instruments; file import of `.mpr`, `.nda` and real Gamry `.dta` files is likewise untested against vendor-produced samples
+- Two classification schemes exist as duplicate files (Soil Salinity, Soil Sodicity)
 
 ### Future Plans
 
@@ -768,7 +816,7 @@ This software is provided "AS IS" without warranty of any kind.
 
 Found a bug? Results don't look right?
 → [Report it on GitLab](https://gitlab.com/sefy76/scientific-toolkit/-/issues)
-→ [Report it on GitHub](https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/issues)
+→ [Report it on GitHub](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/issues)
 
 We need users to test thoroughly and report issues. Your feedback makes this better for everyone.
 
@@ -796,9 +844,9 @@ See LICENSE for legal details.
 | Channel | Link |
 |---|---|
 | GitLab Issues | https://gitlab.com/sefy76/scientific-toolkit/-/issues |
-| GitHub Issues | https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/issues |
+| GitHub Issues | https://github.com/Sefy76-Curiosity/Scientific-Toolkit/issues |
 | GitLab Repository | https://gitlab.com/sefy76/scientific-toolkit |
-| GitHub Repository | https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit |
+| GitHub Repository | https://github.com/Sefy76-Curiosity/Scientific-Toolkit |
 | Email | sefy76@gmail.com |
 | DOI | https://doi.org/10.5281/zenodo.18727756 |
 
@@ -836,7 +884,7 @@ Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 <a href="documentation/INSTALLATION.md">Install</a> •
 <a href="documentation/CITATIONS.md">Citations</a> •
 <a href="https://gitlab.com/sefy76/scientific-toolkit/-/issues">GitLab Issues</a> •
-<a href="https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/issues">GitHub Issues</a>
+<a href="https://github.com/Sefy76-Curiosity/Scientific-Toolkit/issues">GitHub Issues</a>
 </p>
 
 ---
@@ -845,19 +893,19 @@ Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 
 | Category | Count |
 |---|---|
-| Total Files | 153+ |
-| Lines of Code | ~100,000+ |
-| Classification Engines | 70 |
+| Total Files | 330+ |
+| Lines of Python | ~210,000 |
+| Classification Scheme Files | 70 (68 distinct) |
 | Scientific Protocols | 10 |
-| Software Plugins | 37 |
-| Add-on Plugins | 25 |
+| Software Plugins | 50 |
+| Add-on Plugins | 26 |
 | Hardware Suites | 16 |
 | Domain Field Panels | 16 |
-| Macro Action Types | 13 |
+| Macro Action Types | 15 recorded / 38 replayable |
 | AI Assistants | 8 (1 built-in offline + 7 external) |
 | Built-in Citations | 200+ |
-| Sample Test Files | 30+ |
+| Sample Data Files | 24 |
 | Journal Templates | 8 categories |
 | UI Framework | ttkbootstrap |
 
-⬇️ [Download on GitLab](https://gitlab.com/sefy76/scientific-toolkit) | ⬇️ [Download on GitHub](https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit) | 🐛 [Report Bug](https://gitlab.com/sefy76/scientific-toolkit/-/issues)
+⬇️ [Download on GitLab](https://gitlab.com/sefy76/scientific-toolkit) | ⬇️ [Download on GitHub](https://github.com/Sefy76-Curiosity/Scientific-Toolkit) | 🐛 [Report Bug](https://gitlab.com/sefy76/scientific-toolkit/-/issues)

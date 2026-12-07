@@ -1,9 +1,9 @@
 Frequently Asked Questions
 
-Honest answers to common questions about Scientific Toolkit v2.0.
-Updated March 2026 — 70 classification engines, 10 protocols, 90+ plugins,
+Honest answers to common questions about Scientific Toolkit v2.5.
+Updated December 2026 — 70 classification engines, 10 protocols, 92 plugins,
 16 hardware suites, 16 field panels, Toolkit AI, Statistical Console,
-Macro Recorder (13 action types), thread-safe Auto-Save.
+Macro Recorder (15 action types), thread-safe Auto-Save.
 
 DISCLAIMER: Read This First
 
@@ -29,13 +29,13 @@ Quick Stats Reference
 Category                Count
 Classification Engines  70
 Scientific Protocols    10
-Software Plugins        37
-Add-on Plugins          25
+Software Plugins        50
+Add-on Plugins          26
 Hardware Suites         16
 Domain Field Panels     16
-Total Plugins           90+
+Total Plugins           92
 Built-in Citations      200+
-Lines of Code           ~100,000+
+Lines of Code           ~210,000
 Active Development      2024-2026
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -47,7 +47,7 @@ What is Scientific Toolkit?
 A free, open-source desktop application (Python / ttkbootstrap) for scientific data
 analysis across multiple domains: geochemistry, archaeology, soil science, meteoritics,
 spectroscopy, zooarchaeology, and many more. It combines data management, 70 classification
-engines, scientific protocols, 90+ plugins, 16 hardware integration suites,
+engines, scientific protocols, 92 plugins, 16 hardware integration suites,
 16 domain-specific field panels, and a built-in AI assistant — all in one tool.
 
 Who made this?
@@ -89,13 +89,13 @@ Category            Capabilities
 Classification      70 engines (TAS, AFM, REE, soil texture, bone diagenesis,
                     meteorite shock, etc.)
 Protocols           10 multi-stage workflows (Behrensmeyer, EPA, IUGS, Maresha, etc.)
-Software Analysis   37 plugins (PCA/LDA, geochronology, isotope mixing, normative
+Software Analysis   50 plugins (PCA/LDA, geochronology, isotope mixing, normative
                     calculations, 14 discipline suites)
 Hardware            16 suites (archaeology, barcode, chromatography, clinical,
                     electrochemistry, elemental, geophysics, materials, meteorology,
                     molecular bio, physical, physics, solution chemistry,
                     spectroscopy, thermal, zooarchaeology)
-Plotting            25 add-ons (matplotlib, seaborn, ternary, GIS, ASCII, missingno,
+Plotting            26 add-ons (matplotlib, seaborn, ternary, GIS, ASCII, missingno,
                     6 consoles including Statistical Console, 7+ AI assistants)
 Field Panels        16 domain-specific right panels: geochemistry, spectroscopy,
                     zooarchaeology, structural, spatial, petrology, geochronology,
@@ -281,7 +281,7 @@ Toolkit AI
 
 What is Toolkit AI? How is it different from the other AI plugins?
 
-Toolkit AI is a built-in AI assistant (v2.2) that understands the toolkit's own
+Toolkit AI is a built-in AI assistant (v2.5) that understands the toolkit's own
 structure. It scans every plugin file at startup using static AST analysis, reads
 all classification scheme JSON files, and builds an internal knowledge index.
 
@@ -328,7 +328,7 @@ Macro Recorder
 
 What actions can the macro recorder capture?
 
-13 action types are captured:
+15 action types are captured:
     import_file, add_row, classify, scheme_changed, run_protocol, sort_by,
     tab_switched, generate_plot, apply_filter, delete_selected, update_row,
     prev_page, next_page
@@ -492,7 +492,7 @@ Field panel not auto-switching
     Test with one of the domain CSV files in samples/
 
 Toolkit AI not appearing
-    Enable via: Advanced → Plugin Manager → Add-ons → Toolkit AI
+    Enable via: Tools → Plugin Manager → Add-ons → Toolkit AI
     If knowledge cache is stale: delete config/ai_knowledge_cache.json
 
 Recovery prompt not showing after crash
@@ -590,4 +590,4 @@ All 10 features         ENHANCED_FEATURES_README.md
 Citations               CITATIONS.md
 Structure guide         STRUCTURE_GUIDE.md
 
-This FAQ is updated based on real user questions. Last updated: March 2026 (v2.0)
+This FAQ is updated based on real user questions. Last updated: December 2026 (v2.5)

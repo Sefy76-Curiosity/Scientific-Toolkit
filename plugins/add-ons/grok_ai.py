@@ -13,10 +13,11 @@ from pathlib import Path
 # ────────────────────────────────────────────────
 PLUGIN_INFO = {
     'id': 'grok_ai',
-    'name': 'Grok (xAI)',
+        "name": "Grok (xAI)",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🚀',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['requests'],
     'description': 'xAI Grok AI assistant (requires API key from console.x.ai)'
 }

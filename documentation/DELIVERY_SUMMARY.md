@@ -1,15 +1,15 @@
-Scientific Toolkit v2.0 - Complete Package
+Scientific Toolkit v2.5 - Complete Package
 All Features Successfully Integrated
 
-Last updated: March 2026
-Current Version: v2.0 (ttkbootstrap Edition)
+Last updated: December 2026
+Current Version: v2.5 (ttkbootstrap Edition)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-What's in v2.0 — Feature Summary
+What's in v2.5 — Feature Summary
 
 Feature                 Description
-Toolkit AI v2.2         Built-in AI assistant — scans all plugins/schemes, recommends
+Toolkit AI v2.5         Built-in AI assistant — scans all plugins/schemes, recommends
                         workflows, suggests and installs plugins. Offline, no API key
                         required.
 Field Panels v3.0       16 domain-specific right panels (geochemistry, spectroscopy,
@@ -18,13 +18,13 @@ Field Panels v3.0       16 domain-specific right panels (geochemistry, spectrosc
 Statistical Console     Plain-language stats for non-programmers. Summary, correlate,
                         t-test, groups — all via buttons or text commands.
                         No scipy required.
-Macro Recorder (v2)     Extended to 13 recordable action types: captures protocol runs,
+Macro Recorder (v2)     Extended to 15 recordable action types: captures protocol runs,
                         column sorts, tab switches, scheme changes, pagination, and more.
 Auto-Save (Fixed)       Thread-safe auto-save with atomic writes. Two threading.Lock
                         objects prevent race conditions. Crash recovery prompt on startup.
 ttkbootstrap UI         Full UI using ttkbootstrap across all panels, dialogs, and
                         features. Modern themed look throughout.
-Sample Data (30+)       16 domain-specific test CSV files (one per field panel domain),
+Sample Data (24)       16 domain-specific test CSV files (one per field panel domain),
                         plus master test datasets.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -76,15 +76,15 @@ Derived Fields              1       engines/derived_fields.json
 
 Plugins
 Category            Count   Location
-Software Plugins    37      plugins/software/*.py
-Add-on Plugins      25      plugins/add-ons/*.py
+Software Plugins    50      plugins/software/*.py
+Add-on Plugins      26      plugins/add-ons/*.py
 Hardware Suites     16      plugins/hardware/*.py
 Plugin Registry     1       plugins/plugins.json
 Plugin Manager      1       plugins/plugin_manager.py
 
 Notable Add-ons
 File                                    Size    Description
-plugins/add-ons/toolkit_ai.py           ~120 KB Built-in AI assistant v2.2
+plugins/add-ons/toolkit_ai.py           ~120 KB Built-in AI assistant v2.5
                                                 Plugin recommendation, scheme lookup,
                                                 offline, no API key
 plugins/add-ons/statistical_console.py  ~34 KB  Stats console for non-programmers
@@ -93,7 +93,7 @@ plugins/add-ons/statistical_console.py  ~34 KB  Stats console for non-programmer
 Productivity Features (features/)
 File                        Size    Description
 auto_save.py                ~6 KB   Thread-safe auto-save with atomic writes (race condition fixed)
-macro_recorder.py           ~40 KB  Workflow recorder — 13 action types
+macro_recorder.py           ~40 KB  Workflow recorder — 15 action types
 project_manager.py          8 KB    Saves/loads complete project state
 script_exporter.py          11 KB   Exports workflows as Python/R scripts
 tooltip_manager.py          3 KB    Hover tooltips for all UI elements
@@ -110,7 +110,7 @@ macros.json                 Saved macros (auto-created)
 disabled_schemes.json       Disabled classification schemes
 ai_knowledge_cache.json     Toolkit AI plugin/scheme scan cache (auto-created, 1h TTL)
 
-Sample Data (samples/) — 30+ files
+Sample Data (samples/) — 24 files
 File                            Description
 master_test_list.csv            Master test dataset (multi-domain)
 classifications_master_test.csv Classification test data
@@ -143,19 +143,19 @@ recovery.stproj         Auto-saved project recovery file (created automatically)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Summary Stats — Scientific Toolkit v2.0
+Summary Stats — Scientific Toolkit v2.5
 
 Metric                  Count
 Classification Engines  70
 Scientific Protocols    10
-Software Plugins        37
-Add-on Plugins          25
+Software Plugins        50
+Add-on Plugins          26
 Hardware Suites         16
 Domain Field Panels     16
 Recordable Macro Types  13
 UI Framework            ttkbootstrap
-Sample Test Files       30+
-Built-in AI Assistant   Toolkit AI v2.2 (offline, no key)
+Sample Test Files       24
+Built-in AI Assistant   Toolkit AI v2.5 (offline, no key)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

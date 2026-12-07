@@ -1,5 +1,5 @@
 """
-Solution Chemistry Unified Suite v3.0 - PRODUCTION READY
+Solution Chemistry Unified Suite v3.5 - PRODUCTION READY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ 45+ REAL instrument drivers (no stubs)
 ✓ Non-blocking UI with progress bars
@@ -17,9 +17,10 @@ PLUGIN_INFO = {
     "category": "hardware",
     "id": "solution_chemistry_unified_suite",
     "name": "Solution Chemistry Suite",
+    "field": "Solution Chemistry",
     "icon": "🌊",
     "description": "45+ REAL drivers · NIST/USGS · PDF · API · Debye-Hückel",
-    "version": "3.0.0",
+    "version": "3.5.0",
     "requires": ["numpy", "pandas", "matplotlib", "pyserial", "scipy"],
     "optional": ["requests", "tabula-py", "pint", "openpyxl", "reportlab", "plotly"],
     "author": "Sefy Levy",

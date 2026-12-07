@@ -88,24 +88,11 @@ class SpectroscopyPanel(FieldPanelBase):
     def destroy(self):
         """Clean up bindings and destroy the panel."""
         print("DEBUG: Cleaning up spectroscopy panel")  # Optional debug
+        # Let parent class handle global mousewheel unbinding and figure cleanup
         try:
-            # Unbind mousewheel events from canvas
-            if hasattr(self, 'canvas') and self.canvas:
-                try:
-                    self.canvas.unbind("<MouseWheel>")
-                    self.canvas.unbind("<Button-4>")
-                    self.canvas.unbind("<Button-5>")
-                except:
-                    pass
-        except:
+            super().destroy()
+        except Exception:
             pass
-
-        # Destroy the frame
-        if hasattr(self, 'frame') and self.frame:
-            try:
-                self.frame.destroy()
-            except:
-                pass
 
     # ------------------------------------------------------------------
     # Public API called by CenterPanel._notify_field_panel_selection()
@@ -202,10 +189,10 @@ class SpectroscopyPanel(FieldPanelBase):
                     self.canvas.unbind("<MouseWheel>")
                     self.canvas.unbind("<Button-4>")
                     self.canvas.unbind("<Button-5>")
-                except:
-                    pass
-        except:
-            pass
+                except Exception as e:
+                    print(f"⚠️ {self.__class__.__name__}:{e}")
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Selection → display routing
@@ -352,8 +339,8 @@ class SpectroscopyPanel(FieldPanelBase):
                     arr = json.loads(s)
                     if isinstance(arr, list):
                         return [float(x) for x in arr if x is not None]
-                except:
-                    pass
+                except Exception as e:
+                    print(f"⚠️ {self.__class__.__name__}:{e}")
 
             # Remove common brackets and quotes
             s = re.sub(r'[\[\]\"\'\(\)\{\}]', '', s)
@@ -453,10 +440,8 @@ class SpectroscopyPanel(FieldPanelBase):
                     if i < len(self.spectra_summary):
                         self.spectra_summary[i]['x_data'] = x_array
                         self.spectra_summary[i]['y_data'] = y_array
-
             except Exception as e:
                 print(f"DEBUG: Error extracting spectrum for row {i}: {e}")
-                pass
 
     def _extract_long_format(self):
         """Extract long format data."""

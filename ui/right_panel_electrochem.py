@@ -139,8 +139,8 @@ class ElectrochemPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_cv_plot(self):
         """Redraw CV plot with current selection."""
@@ -150,8 +150,8 @@ class ElectrochemPanel(FieldPanelBase):
             for widget in self.cv_plot_frame.winfo_children():
                 widget.destroy()
             self._create_cv_plot(self.cv_plot_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_params_table(self):
         """Redraw parameters table with current selection."""
@@ -161,8 +161,8 @@ class ElectrochemPanel(FieldPanelBase):
             for widget in self.params_frame.winfo_children():
                 widget.destroy()
             self._create_parameters_table(self.params_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -279,8 +279,8 @@ class ElectrochemPanel(FieldPanelBase):
                 idx = cathodic_peaks[np.argmax(-current[cathodic_peaks])]
                 self.epc = potential[idx]
                 self.ipc = current[idx]
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _tof(self, v):
         try:

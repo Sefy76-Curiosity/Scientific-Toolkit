@@ -1,5 +1,5 @@
 """
-Toolkit AI Assistant v2.3 — Full-Codebase Deep Knowledge System
+Toolkit AI Assistant v2.5 — Full-Codebase Deep Knowledge System
 ===================================================
 Now with complete working knowledge of all plugins, classification schemes,
 hardware drivers, field panels, and workflow guidance baked in.
@@ -10,7 +10,9 @@ Features:
   • Automatic dependency handling
   • Smart plugin suggestions based on data type
   • Integration with Plugin Manager v3.0
-  • Deep knowledge of all 70+ classification schemes
+  • Deep knowledge of all 70 classification scheme files (read from engines/classification/)
+  • Knowledge of the 10 multi-stage protocols, 45 diagram definitions and the
+    derived-field calculators shipped with the engines
   • Knowledge of all hardware suite drivers and instruments
   • Knowledge of all software analysis suites
   • Enriched geochemical / archaeological / geophysical term definitions
@@ -55,7 +57,7 @@ PLUGIN_INFO = {
     'name':        'Toolkit AI',
     'category':    'add-ons',
     'icon':        '🧠',
-    'version':     '2.3',
+    'version':     '2.5',
     'requires':    [],
     'description': 'Full-codebase AI assistant — deep knowledge of all plugins, schemes, hardware, and workflows!',
 }
@@ -79,12 +81,26 @@ PANELS:
                  + 16 field-specific analysis panels (v3.0) that auto-switch
                  based on detected data type. Use ← Back to return to HUD.
 
-ENGINES:
-  Classification Engine (v10.2) — Loads 70+ JSON scheme files from
-    engines/classification/. Uses a safe formula evaluator (no eval()).
-    Supports derived fields, multi-criteria logic, and confidence scoring.
-  Protocol Engine — Runs measurement protocols for hardware instruments,
-    manages device connections, real-time data streaming.
+ENGINES (switch with Tools → Switch Engine):
+  Classification Engine (v10.2) — Loads the JSON scheme files in
+    engines/classification/ (70 files at the time of writing; files starting
+    with "_" such as _TEMPLATE.json are ignored). Rules are evaluated
+    in file order and the FIRST matching classification wins, so narrower
+    classes must be listed before broader ones. Uses a safe formula
+    evaluator (no eval()). Supports derived fields (engines/derived_fields.json),
+    multi-criteria logic, and confidence scoring.
+  Protocol Engine — Loads multi-stage analysis protocols from
+    engines/protocols/*.json (e.g. Maresha zooarchaeology recording, Shipman
+    burning scale, Behrensmeyer weathering, Hakanson ecological risk, EPA
+    sediment quality, Folk-Shepard texture, IUGS igneous). Stages are rule
+    based; Python stages are stripped for security. HMAC signature checking
+    is only enforced when the PROTOCOL_SECRET_KEY environment variable is set
+    (otherwise local protocol files are trusted).
+    It analyses data you already have; it does not drive instruments.
+  Diagram definitions — engines/diagrams/*.json hold the published
+    discrimination diagrams (Pearce, Meschede, Floyd-Winchester, Cabanis,
+    Fitton, Jensen, Frost, ...) that plotting plugins such as GeoPlot Pro
+    and some field panels draw.
 
 DATA LAYER:
   DataHub — Single source of truth for all sample data. Observer pattern
@@ -120,11 +136,30 @@ FIELD PANELS (v3.0) — 16 Scientific Domains:
   Auto-detected from column names on data load; can also switch manually.
 
 PLUGIN ARCHITECTURE:
-  Three categories: hardware (instrument drivers), software (analysis suites),
-  add-ons (utilities, consoles, AI assistants, plotters).
-  Plugin Manager (Tools → Plugin Manager) enables/disables plugins without
-  restarting the app. Plugins register via register_plugin(main_app) and
-  expose a PLUGIN_INFO dict for discovery.
+  Three categories: hardware (instrument drivers + file import), software
+  (analysis suites), add-ons (utilities, consoles, AI assistants, plotters,
+  Server Mode). Plugin Manager (Tools → Plugin Manager) enables/disables
+  plugins without restarting the app. Plugins expose a PLUGIN_INFO dict for
+  discovery and a setup_plugin(main_app) entry point.
+  ui/plugin_registry.py cross-links the three layers through one field id:
+  hardware plugin <-> right panel <-> software suite, so the app can offer
+  the matching analysis suite and field panel for an instrument.
+  Advanced menu: software plugins grouped by scientific field.
+  Workflow menu: macro recording / playback (Ctrl+R, Ctrl+T, Ctrl+M).
+
+HARDWARE SUITES (16, one per field) — each also imports instrument files:
+  Instrument drivers use the vendor's own documented software interface;
+  where no live control exists the suite says so and imports exported files.
+  Electrochemistry (verified against the vendor libraries, not run on real
+  instruments): live control for PalmSens/EmStat (pypalmsens), BioLogic
+  (easy-biologic, Windows + EC-Lab DLL), Zahner (zahner-potentiostat, SCPI),
+  Arbin (pycti-arbin, CTI server) and Ivium (pyvium, IviumSoft, Windows).
+  Gamry, Neware, Maccor and CHI are file-import only (Gamry .dta via
+  gamry-parser, BioLogic .mpr via galvani, Neware .nda via NewareNDA, PalmSens
+  sessions via pypalmsens, generic CSV/Excel).
+  Materials Characterization: its "Test Generator" produces SYNTHETIC data
+  for demos; rows sent to the table are tagged Data_Source = SYNTHETIC and
+  must never be analysed or published as measurements.
 
 FEATURES (features/):
   auto_save        — Periodic auto-save of unsaved changes.
@@ -135,6 +170,7 @@ FEATURES (features/):
   settings_manager — Read/write user_settings.json.
   tooltip_manager  — Context-sensitive help tooltips across the UI.
   update_checker   — Check for new toolkit versions on startup.
+  Keyboard shortcuts: Help → Keyboard Shortcuts.
 """
 
 # Hardware plugin id → field panel id mapping
@@ -297,6 +333,9 @@ _PLUGIN_RECOMMENDATIONS = {
          "table, QGIS export"),
         ("dating_integration", "📅 Chronological Dating",
          "Bayesian age-depth modelling for site chronology"),
+        ("arch_isotope_mixing", "🏺 Archaeological Isotope Professional",
+         "Isotope mixing, MCMC, provenance, REE and diet reconstruction "
+         "(integrates with GeoPlot Pro and Uncertainty Propagation)"),
         ("ague_hg_mobility", "☣️ Ague Hg Mobility",
          "BCR/GBT sequential extraction, mobility indices, RAC, MF — for "
          "heavy-metal contamination studies"),
@@ -307,9 +346,9 @@ _PLUGIN_RECOMMENDATIONS = {
          "and mortality profiles"),
     ],
     "Spectroscopy": [
-        ("spectral_toolbox", "📈 Spectral Processing Toolbox",
-         "MATLAB-like peak detection, baseline correction, smoothing, "
-         "derivatives, and Savitzky-Golay filtering"),
+        ("advanced_spectroscopy_suite_compact", "⚡ Advanced Spectroscopy Suite",
+         "Hyperspectral, wizard-driven processing, batch apply, kinetics "
+         "and diagnostics for spectral data"),
         ("spectroscopy_analysis_suite", "🔬 Spectroscopy Analysis Suite",
          "Library search, calibration curves, baseline correction, peak "
          "fitting, MCR-ALS, and preprocessing"),
@@ -344,6 +383,8 @@ _PLUGIN_RECOMMENDATIONS = {
         ("chromatography_analysis_suite", "🧪 Chromatography Suite",
          "Peak integration, Kovats indices, AMDIS, NMR FID, standard "
          "curves, and resolution calculations"),
+        ("advanced_chem_ms_suite", "📊 Advanced Chemometrics & MS",
+         "PCA/PLS, MS deconvolution, AMDIS and spectral matching"),
     ],
     "Electrochemistry": [
         ("electrochemistry_analysis_suite", "⚡ Electrochemistry Suite",
@@ -406,6 +447,10 @@ _PLUGIN_RECOMMENDATIONS = {
          "and app state"),
         ("advanced_export", "📤 Publication Export",
          "High-resolution PDF/EPS/SVG export for publications"),
+        ("universal_exporter", "💾 Universal Exporter",
+         "Export samples, results, or plots to many scientific formats"),
+        ("server_mode", "🌐 Server Mode (Web Access)",
+         "Start a local web server and use the toolkit from any browser"),
         ("demo_data_generator", "🗄️ Demo Data Generator",
          "Generate robust synthetic geochemical datasets for testing "
          "and tutorials (Tel Hazor reference data)"),
@@ -442,7 +487,11 @@ _PLUGIN_DEPENDENCIES = {
     "barcode_scanner_suite":            ["pillow"],
     "ague_hg_mobility":                 ["numpy", "pandas", "scipy", "matplotlib"],
     # Spectroscopy
-    "spectral_toolbox":                 ["numpy", "scipy", "pybaselines", "lmfit", "matplotlib"],
+    "advanced_spectroscopy_suite_compact": ["numpy", "pandas", "scipy", "matplotlib", "joblib"],
+    "advanced_chem_ms_suite":           ["numpy", "pandas", "scipy", "matplotlib", "scikit-learn"],
+    "arch_isotope_mixing":              ["numpy", "scipy", "matplotlib", "pandas", "arviz", "emcee"],
+    "server_mode":                      ["fastapi", "uvicorn", "websockets", "pyngrok"],
+    "universal_exporter":               [],
     "spectroscopy_analysis_suite":      ["numpy", "pandas", "scipy", "matplotlib"],
     # GIS / Spatial
     "quartz_gis_pro":                   ["geopandas", "shapely", "pyproj", "matplotlib", "contextily"],
@@ -528,19 +577,53 @@ class KnowledgeBase:
         self.plugins   = {}    # plugin_id → {name, field, description, icon, category, path}
         self.schemes   = {}    # scheme_id → {name, description, fields_needed, classifications}
         self.elements  = {}    # element standard name → {display_name, variations, group}
+        self.protocols = {}    # protocol_id → {name, description, fields_needed, n_stages}
+        self.diagrams  = {}    # diagram_id → {name, type, description, reference}
+        self.derived_fields = {}  # derived field name → {description, formula, requires, used_by}
         self.errors    = []    # non-fatal scan errors for diagnostics
 
-        # Cache settings
+        # Cache settings. The cache is only reused while the plugin / scheme /
+        # protocol / diagram files are unchanged (signature) and the cache
+        # layout is the current one (schema), so it can never serve stale or
+        # wrongly-parsed knowledge after the toolkit is updated.
         self.cache_file = Path("config/ai_knowledge_cache.json")
-        self.cache_ttl = 3600  # 1 hour
+        self.cache_ttl = 86400  # upper bound: rescan at least daily
 
         # Try loading from cache first
         if not self._load_from_cache():
-            # Full scan if cache missing/expired
+            # Full scan if cache missing/expired/outdated
             self._scan_plugins()
             self._scan_schemes()
+            self._scan_protocols()
+            self._scan_diagrams()
+            self._load_derived_fields()
             self._load_elements()
             self._save_to_cache()
+
+    CACHE_SCHEMA = 3   # bump whenever the cached structure changes
+
+    @staticmethod
+    def _files_signature():
+        """Cheap fingerprint (path, size, mtime) of everything the scan reads."""
+        parts = []
+        for folder, pattern in (("plugins/hardware", "*.py"),
+                                ("plugins/software", "*.py"),
+                                ("plugins/add-ons", "*.py"),
+                                ("engines/classification", "*.json"),
+                                ("engines/protocols", "*.json"),
+                                ("engines/diagrams", "*.json"),
+                                ("engines", "derived_fields.json"),
+                                ("config", "chemical_elements.json")):
+            d = Path(folder)
+            if not d.exists():
+                continue
+            for f in sorted(d.glob(pattern)):
+                try:
+                    st = f.stat()
+                    parts.append(f"{f.as_posix()}:{st.st_size}:{int(st.st_mtime)}")
+                except OSError:
+                    pass
+        return hashlib.md5("\n".join(parts).encode("utf-8")).hexdigest()
 
     def _load_from_cache(self):
         """Load knowledge from cache if it exists and is fresh."""
@@ -555,9 +638,16 @@ class KnowledgeBase:
 
             # Load cached data
             cached = json.loads(self.cache_file.read_text(encoding="utf-8"))
+            if cached.get('schema') != self.CACHE_SCHEMA:
+                return False          # written by an older version
+            if cached.get('signature') != self._files_signature():
+                return False          # plugins / schemes changed on disk
             self.plugins = cached.get('plugins', {})
             self.schemes = cached.get('schemes', {})
             self.elements = cached.get('elements', {})
+            self.protocols = cached.get('protocols', {})
+            self.diagrams = cached.get('diagrams', {})
+            self.derived_fields = cached.get('derived_fields', {})
             self.errors = cached.get('errors', [])
 
             return True
@@ -576,7 +666,12 @@ class KnowledgeBase:
                 'plugins': self.plugins,
                 'schemes': self.schemes,
                 'elements': self.elements,
+                'protocols': self.protocols,
+                'diagrams': self.diagrams,
+                'derived_fields': self.derived_fields,
                 'errors': self.errors,
+                'schema': self.CACHE_SCHEMA,
+                'signature': self._files_signature(),
                 'timestamp': time.time()
             }
             self.cache_file.write_text(
@@ -635,12 +730,12 @@ class KnowledgeBase:
     # ── Scheme scanning ───────────────────────────────────────────────────────
 
     def _scan_schemes(self):
-        """Read classification scheme JSON files from engines/ directory."""
-        # Primary location
-        for search_dir in [Path("engines/classification"), Path("engines")]:
-            if not search_dir.exists():
-                continue
-            for jf in search_dir.glob("*.json"):
+        """Read classification scheme JSON files from engines/classification/."""
+        search_dir = Path("engines/classification")
+        if search_dir.exists():
+            for jf in sorted(search_dir.glob("*.json")):
+                if jf.name.startswith("_"):
+                    continue                  # e.g. _TEMPLATE.json - the engine skips these too
                 self._read_scheme_file(jf)
 
         # Also pull from live engine if available
@@ -660,32 +755,116 @@ class KnowledgeBase:
             except Exception as e:
                 self.errors.append(f"scheme engine scan: {e}")
 
+    @staticmethod
+    def _class_labels(classifications):
+        """Names of the classes in a scheme (list-of-dicts format, or legacy dict)."""
+        labels = []
+        if isinstance(classifications, list):
+            for c in classifications:
+                if isinstance(c, dict) and c.get("name"):
+                    labels.append(c["name"])
+                elif isinstance(c, str):
+                    labels.append(c)
+        elif isinstance(classifications, dict):
+            for field_data in classifications.values():
+                if isinstance(field_data, dict):
+                    labels.extend(field_data.keys())
+                elif isinstance(field_data, list):
+                    labels.extend(str(x) for x in field_data)
+        seen, out = set(), []
+        for l in labels:                      # de-duplicate, keep file order
+            if l not in seen:
+                seen.add(l)
+                out.append(l)
+        return out
+
     def _read_scheme_file(self, path):
+        """Register one scheme. Scheme id = file name stem, which is the id the
+        classification engine itself uses. Files that are not schemes are skipped."""
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            # Handle both single-scheme and multi-scheme JSON
-            schemes = data if isinstance(data, list) else [data]
-            for s in schemes:
-                sid = s.get("id") or s.get("name", path.stem)
-                # Gather unique classification labels
-                labels = set()
-                for field_data in s.get("classifications", {}).values():
-                    if isinstance(field_data, dict):
-                        labels.update(field_data.keys())
-                    elif isinstance(field_data, list):
-                        labels.update(field_data)
-                self.schemes[sid] = {
-                    "id":              sid,
-                    "name":            s.get("name",         sid),
-                    "description":     s.get("description",  ""),
-                    "fields_needed":   s.get("required_fields",
-                                            s.get("fields", [])),
-                    "classifications": sorted(labels),
-                    "icon":            s.get("icon", "📊"),
-                    "source_file":     path.name,
-                }
+            if not isinstance(data, dict) or "classifications" not in data:
+                return                        # e.g. not a scheme definition
+            sid = path.stem
+            fields = (data.get("requires_fields")
+                      or data.get("required_fields")
+                      or data.get("fields") or [])
+            fields = [f if isinstance(f, str) else str(f.get("name", f))
+                      for f in fields]
+            self.schemes[sid] = {
+                "id":              sid,
+                "name":            data.get("scheme_name") or data.get("name") or sid,
+                "description":     data.get("description", ""),
+                "fields_needed":   fields,
+                "classifications": self._class_labels(data.get("classifications")),
+                "icon":            data.get("icon", "📊"),
+                "field":           data.get("field", ""),
+                "reference":       data.get("reference", ""),
+                "source_file":     path.name,
+            }
         except Exception as e:
             self.errors.append(f"scheme file {path.name}: {e}")
+
+    # ── Protocol / diagram / derived-field scanning ───────────────────────────
+
+    def _scan_protocols(self):
+        d = Path("engines/protocols")
+        if not d.exists():
+            return
+        for jf in sorted(d.glob("*.json")):
+            try:
+                data = json.loads(jf.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or "stages" not in data:
+                    continue                  # e.g. signatures.json
+                self.protocols[jf.stem] = {
+                    "id":            jf.stem,
+                    "name":          data.get("protocol_name", jf.stem),
+                    "description":   data.get("description", ""),
+                    "fields_needed": data.get("requires_fields", []),
+                    "n_stages":      len(data.get("stages", [])),
+                    "icon":          data.get("icon", "📋"),
+                }
+            except Exception as e:
+                self.errors.append(f"protocol file {jf.name}: {e}")
+
+    def _scan_diagrams(self):
+        d = Path("engines/diagrams")
+        if not d.exists():
+            return
+        for jf in sorted(d.glob("*.json")):
+            try:
+                data = json.loads(jf.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
+                ref = data.get("reference", "")
+                if isinstance(ref, dict):
+                    ref = ref.get("citation") or ref.get("title") or ""
+                self.diagrams[jf.stem] = {
+                    "id":          jf.stem,
+                    "name":        data.get("diagram_name", jf.stem),
+                    "type":        data.get("diagram_type", ""),
+                    "description": data.get("description", ""),
+                    "reference":   str(ref),
+                }
+            except Exception as e:
+                self.errors.append(f"diagram file {jf.name}: {e}")
+
+    def _load_derived_fields(self):
+        try:
+            path = Path("engines/derived_fields.json")
+            if not path.exists():
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for f in data.get("fields", []):
+                if isinstance(f, dict) and f.get("name"):
+                    self.derived_fields[f["name"]] = {
+                        "description": f.get("description", ""),
+                        "formula":     f.get("formula", ""),
+                        "requires":    f.get("requires", []),
+                        "used_by":     f.get("used_by", []),
+                    }
+        except Exception as e:
+            self.errors.append(f"derived fields: {e}")
 
     # ── Element knowledge ─────────────────────────────────────────────────────
 
@@ -749,6 +928,31 @@ class KnowledgeBase:
                 return {**info, "_standard": std}
         return None
 
+    def find_protocol(self, query):
+        q = query.lower()
+        if q in self.protocols:
+            return self.protocols[q]
+        for p in self.protocols.values():
+            if q in p["name"].lower() or q in p["id"].lower():
+                return p
+        return None
+
+    def find_diagram(self, query):
+        q = query.lower()
+        if q in self.diagrams:
+            return self.diagrams[q]
+        for d in self.diagrams.values():
+            if q in d["name"].lower() or q in d["id"].lower():
+                return d
+        return None
+
+    def find_derived_field(self, query):
+        q = query.lower().replace(" ", "_")
+        for name, info in self.derived_fields.items():
+            if name.lower() == q:
+                return name, info
+        return None
+
     def get_all_scheme_names(self):
         """Return list of all scheme names for autocomplete."""
         return [s["name"] for s in self.schemes.values()]
@@ -761,6 +965,8 @@ class KnowledgeBase:
         """Return a one-line knowledge summary."""
         return (f"{len(self.plugins)} plugins, "
                 f"{len(self.schemes)} classification schemes, "
+                f"{len(self.protocols)} protocols, "
+                f"{len(self.diagrams)} diagrams, "
                 f"{len(self.elements)} chemical elements/oxides indexed.")
 
 
@@ -878,6 +1084,25 @@ class ContextEngine:
         if not ctx["loaded"]:
             return None
         cols = {c.lower() for c in ctx["columns"]}
+
+        # Prefer the application's own field-detection table (the same one the
+        # right panel uses), so all 16 domains are recognised consistently.
+        table = getattr(getattr(self.app, "right", None), "_FIELD_DETECTION", None)
+        if isinstance(table, dict) and table:
+            best_field, best_w, best_n = None, 0, 0
+            for field_id, entry in table.items():
+                try:
+                    fragments = entry[2]
+                    hits = [w for frag, w in fragments
+                            if any(frag in c for c in cols)]
+                except Exception:
+                    continue
+                w = sum(hits)
+                if w > best_w:
+                    best_field, best_w, best_n = field_id, w, len(hits)
+            if best_field and (best_n >= 2 or best_w >= 3):
+                return best_field
+            return "general"
 
         checks = [
             ("geochemistry",   ["sio2", "tio2", "al2o3", "fe2o3", "mgo", "cao"]),
@@ -1099,6 +1324,10 @@ class IntentParser:
                                r"how many"]),
             ("list_schemes",  [r"list.*(scheme|classification)", r"what schemes",
                                r"available scheme", r"which (scheme|classification)"]),
+            ("list_protocols", [r"list.*protocol", r"what protocols?", r"available protocols?",
+                                r"show.*protocols?"]),
+            ("list_diagrams", [r"list.*diagram", r"what diagrams?", r"available diagrams?",
+                               r"show.*diagrams?"]),
             ("list_plugins",  [r"list.*plugin", r"what plugin", r"available plugin",
                                r"what tool", r"show.*plugin"]),
             ("current_data",  [r"current data", r"loaded data", r"my data",
@@ -1351,7 +1580,7 @@ class PluginRecommender:
                 with open(enabled_file) as f:
                     enabled = json.load(f)
                 return {pid for pid, state in enabled.items() if state}
-            except:
+            except Exception as e:
                 pass
         return set()
 
@@ -1378,7 +1607,7 @@ class PluginRecommender:
                                 for target in node.targets:
                                     if isinstance(target, ast.Name) and target.id == "PLUGIN_INFO":
                                         return ast.literal_eval(node.value)
-                    except:
+                    except Exception as e:
                         pass
         return None
 
@@ -1473,8 +1702,10 @@ class PluginRecommender:
             "geochronol":       ["geochronology_suite", "laicpms_pro",
                                  "dating_integration", "isotope_mixing_models"],
             "isochron":         ["geochronology_suite", "isotope_mixing_models"],
-            "isotope":          ["isotope_mixing_models", "geochronology_suite",
-                                 "dating_integration"],
+            "isotope":          ["isotope_mixing_models", "arch_isotope_mixing",
+                                 "geochronology_suite", "dating_integration"],
+            "mixing":           ["isotope_mixing_models", "arch_isotope_mixing"],
+            "diet":             ["arch_isotope_mixing", "zooarchaeology_analysis_suite"],
             "u-pb":             ["geochronology_suite", "laicpms_pro"],
             "la-icp":           ["laicpms_pro", "geochronology_suite"],
             # Spatial / GIS
@@ -1495,7 +1726,11 @@ class PluginRecommender:
             # Publication / Export
             "publication":      ["publication_layouts", "advanced_export",
                                  "report_generator", "uncertainty_propagation"],
-            "export":           ["advanced_export", "publication_layouts"],
+            "export":           ["universal_exporter", "advanced_export", "publication_layouts"],
+            "server":           ["server_mode"],
+            "browser":          ["server_mode"],
+            "web access":       ["server_mode"],
+            "remote":           ["server_mode"],
             "figure":           ["publication_layouts", "advanced_export",
                                  "matplotlib_plotter", "seaborn_plotter"],
             "report":           ["report_generator", "publication_layouts"],
@@ -1520,16 +1755,19 @@ class PluginRecommender:
             "uncertainty":      ["uncertainty_propagation"],
             "monte carlo":      ["uncertainty_propagation", "isotope_mixing_models"],
             # Spectroscopy
-            "spectral":         ["spectral_toolbox", "spectroscopy_analysis_suite"],
-            "spectroscop":      ["spectral_toolbox", "spectroscopy_analysis_suite"],
-            "raman":            ["spectral_toolbox", "spectroscopy_analysis_suite"],
-            "ftir":             ["spectral_toolbox", "spectroscopy_analysis_suite"],
-            "baseline":         ["spectral_toolbox"],
-            "peak":             ["spectral_toolbox", "spectroscopy_analysis_suite"],
+            "spectral":         ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
+            "spectroscop":      ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
+            "raman":            ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
+            "ftir":             ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
+            "baseline":         ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
+            "peak":             ["spectroscopy_analysis_suite", "advanced_spectroscopy_suite_compact"],
             # Chromatography
-            "chromatograph":    ["chromatography_analysis_suite"],
-            "gcms":             ["chromatography_analysis_suite"],
+            "chromatograph":    ["chromatography_analysis_suite", "advanced_chem_ms_suite"],
+            "gcms":             ["chromatography_analysis_suite", "advanced_chem_ms_suite"],
             "hplc":             ["chromatography_analysis_suite"],
+            "chemometric":      ["advanced_chem_ms_suite", "pca_lda_explorer"],
+            "mass spec":        ["advanced_chem_ms_suite", "chromatography_analysis_suite"],
+            "deconvol":         ["advanced_chem_ms_suite"],
             # Electrochemistry
             "electrochemi":     ["electrochemistry_analysis_suite"],
             "cyclic voltamm":   ["electrochemistry_analysis_suite"],
@@ -1575,7 +1813,7 @@ class PluginRecommender:
             "metal":            ["compositional_stats_pro",
                                  "archaeometry_analysis_suite_ultimate"],
             "bone":             ["zooarchaeology_analysis_suite",
-                                 "spectral_toolbox"],
+                                 "spectroscopy_analysis_suite"],
             "burial":           ["report_generator", "photo_manager", "museum_import"],
             "excavat":          ["report_generator", "photo_manager",
                                  "quartz_gis_pro"],
@@ -1587,8 +1825,7 @@ class PluginRecommender:
             # Batch / Scripting
             "batch":            ["batch_processor", "scripting_console"],
             "script":           ["scripting_console", "batch_processor"],
-            "automat":          ["batch_processor", "scripting_console",
-                                 "macro_recorder"],
+            "automat":          ["batch_processor", "scripting_console"],
             # Environmental
             "environment":      ["meteorology_analysis_suite",
                                  "solution_chemistry_analysis_suite",
@@ -1766,7 +2003,7 @@ class PluginRecommender:
             try:
                 if importlib.util.find_spec(import_name) is None:
                     missing.append(pkg)
-            except:
+            except Exception as e:
                 missing.append(pkg)
 
         return missing
@@ -1812,7 +2049,7 @@ class PluginRecommender:
             try:
                 with open(enabled_file) as f:
                     enabled = json.load(f)
-            except:
+            except Exception as e:
                 enabled = {}
         else:
             enabled = {}
@@ -1835,7 +2072,7 @@ class ToolkitAIPlugin:
     def __init__(self, main_app):
         self.app     = main_app
         self.name    = "Toolkit AI"
-        self.version = "2.3"
+        self.version = "2.5"
         self.app.toolkit_ai = self
 
         # Thread safety
@@ -1896,7 +2133,7 @@ class ToolkitAIPlugin:
             try:
                 with open(f) as fp:
                     return json.load(fp)
-            except:
+            except Exception as e:
                 pass
         return {"enabled": True, "learning_level": "balanced",
                 "suggestions_enabled": True, "auto_learn": True}
@@ -2156,7 +2393,7 @@ class ToolkitAIPlugin:
             info_bar.pack(fill=tk.X, padx=4, pady=(4, 0))
             self._status_lbl = ttk.Label(
                 info_bar,
-                text=f"🧠 Toolkit AI v2.3  •  {self.kb.summary()}",
+                text=f"🧠 Toolkit AI v2.5  •  {self.kb.summary()}",
                 font=("Segoe UI", 8),
                 bootstyle="inverse-secondary",
             )
@@ -2289,7 +2526,7 @@ class ToolkitAIPlugin:
         if not self.chat_output:
             return
 
-        self._append("🧠 Toolkit AI v2.3 — Full-Codebase Deep Knowledge Assistant\n", "header")
+        self._append("🧠 Toolkit AI v2.5 — Full-Codebase Deep Knowledge Assistant\n", "header")
         self._append("─" * 52 + "\n", "system")
 
         # What I know
@@ -2331,6 +2568,7 @@ class ToolkitAIPlugin:
             "  • 'List classification schemes'  •  'Run TAS'  •  'Run all schemes'",
             "  • 'What is MORB?'  •  'What is REE?'  •  'What is Mg#?'",
             "  • 'What is regional_triage?'  •  'What is provenance_fingerprinting?'",
+            "  • 'List protocols'  •  'List diagrams'  •  'What is Mg_Number?'",
             "  • 'What plugins do I have?'  •  'What should I do next?'",
             "  • 'Switch to geochemistry panel'  •  'Switch to archaeology panel'",
             "  • 'Plugins for basalt provenance'  •  'Plugins for dating'",
@@ -2381,7 +2619,7 @@ class ToolkitAIPlugin:
             if start:
                 end = f"{start}+{len('🧠 Thinking...') + 1}c"
                 self.chat_output.delete(start, end)
-        except:
+        except Exception as e:
             pass
         self._append(f"🧠 {response}\n", "assistant")
         self._log_conversation("user", question)
@@ -2394,7 +2632,7 @@ class ToolkitAIPlugin:
                 'role': role,
                 'message': message[:500]  # Limit message length
             })
-        except:
+        except Exception as e:
             pass
         self._history.append((role, message))
         if len(self._history) > 20:
@@ -2444,6 +2682,8 @@ class ToolkitAIPlugin:
             "statistics":     self._resp_statistics,
             "list_schemes":   self._resp_list_schemes,
             "list_plugins":   self._resp_list_plugins,
+            "list_protocols": self._resp_list_protocols,
+            "list_diagrams":  self._resp_list_diagrams,
             "explain_class":  lambda: self._resp_explain(entity),
             "explain_element":lambda: self._resp_explain_element(entity),
             "run_scheme":     lambda: self._resp_run_scheme(entity),
@@ -2621,7 +2861,7 @@ class ToolkitAIPlugin:
             try:
                 with open(enabled_file) as f:
                     enabled_dict = json.load(f)
-            except:
+            except Exception as e:
                 enabled_dict = {}
         else:
             enabled_dict = {}
@@ -2724,7 +2964,7 @@ class ToolkitAIPlugin:
 
         # Update status label
         if hasattr(self, '_status_lbl'):
-            self._status_lbl.config(text=f"🧠 Toolkit AI v2.3  •  {self.kb.summary()}")
+            self._status_lbl.config(text=f"🧠 Toolkit AI v2.5  •  {self.kb.summary()}")
 
         # Refresh plugin manager if open
         for child in self.app.root.winfo_children():
@@ -2742,12 +2982,12 @@ class ToolkitAIPlugin:
     def _resp_help(self):
         """Full help guide with all commands and knowledge areas."""
         return (
-            "Toolkit AI v2.3 — Full-Codebase Knowledge Assistant\n\n"
+            "Toolkit AI v2.5 — Full-Codebase Knowledge Assistant\n\n"
             "🔬 DATA ANALYSIS\n"
             "  • 'Analyze my data' — full column statistics and data type detection\n"
             "  • 'Check my data for problems' — validate oxides, totals, duplicates\n"
             "  • 'What data do I have?' — quick summary of loaded samples\n\n"
-            "🏷️ CLASSIFICATION (70+ schemes)\n"
+            "🏷️ CLASSIFICATION (all schemes in engines/classification)\n"
             "  • 'List classification schemes' — see all available schemes\n"
             "  • 'Run TAS' / 'Run regional_triage' — run a specific scheme\n"
             "  • 'Run all schemes' — run every enabled scheme at once\n"
@@ -2763,6 +3003,10 @@ class ToolkitAIPlugin:
             "  • 'Install compositional_stats_pro' — install any plugin\n"
             "  • 'Enable pca_lda_explorer' — enable an installed plugin\n"
             "  • 'What plugins do I have?' — check installed/enabled status\n\n"
+            "📋 PROTOCOLS, DIAGRAMS & DERIVED FIELDS\n"
+            "  • 'List protocols' — multi-stage protocols (Protocol Engine)\n"
+            "  • 'List diagrams' — published discrimination diagrams\n"
+            "  • 'What is Zr_Nb_Ratio?' — explain a derived field and its formula\n\n"
             "🧩 PLUGINS & PANELS\n"
             "  • 'List plugins' — see all installed plugins by category\n"
             "  • 'Open spectroscopy' / 'Open literature comparison' — launch plugin\n"
@@ -3018,6 +3262,27 @@ class ToolkitAIPlugin:
             'right panel dropdown.')
         return "\n".join(lines)
 
+    def _resp_list_protocols(self):
+        protos = list(self.kb.protocols.values())
+        if not protos:
+            return "No protocols found in engines/protocols/."
+        lines = [f"📋 {len(protos)} multi-stage protocols "
+                 f"(run them via Tools → Switch Engine → Protocol Engine):\n"]
+        for p in sorted(protos, key=lambda x: x["name"]):
+            lines.append(f"  {p.get('icon','📋')} {p['name']} — {p['n_stages']} stage(s)")
+            if p.get("description"):
+                lines.append(f"      {p['description'][:90]}")
+        return "\n".join(lines)
+
+    def _resp_list_diagrams(self):
+        diags = list(self.kb.diagrams.values())
+        if not diags:
+            return "No diagram definitions found in engines/diagrams/."
+        lines = [f"📈 {len(diags)} diagram definitions:\n"]
+        for d in sorted(diags, key=lambda x: x["name"]):
+            lines.append(f"  • {d['name']}" + (f"  [{d['type']}]" if d.get("type") else ""))
+        return "\n".join(lines)
+
     def _resp_list_plugins(self):
         all_plugins = self.kb.plugins
         enabled     = set(self.ctx.get_enabled_plugins())
@@ -3081,6 +3346,36 @@ class ToolkitAIPlugin:
                 lines.append(
                     f"   Classifications: {', '.join(cls_list)}"
                     + (" …" if len(scheme["classifications"]) > 10 else ""))
+            return "\n".join(lines)
+
+        # 2b. Protocol, diagram or derived field
+        proto = self.kb.find_protocol(entity)
+        if proto:
+            lines = [f"📋 Protocol: {proto['name']}  ({proto['n_stages']} stage(s))"]
+            if proto.get("description"):
+                lines.append(f"   {proto['description']}")
+            if proto.get("fields_needed"):
+                lines.append(f"   Requires: {', '.join(proto['fields_needed'][:10])}")
+            return "\n".join(lines)
+        diag = self.kb.find_diagram(entity)
+        if diag:
+            lines = [f"📈 Diagram: {diag['name']}"
+                     + (f"  [{diag['type']}]" if diag.get("type") else "")]
+            if diag.get("description"):
+                lines.append(f"   {diag['description']}")
+            if diag.get("reference"):
+                lines.append(f"   Reference: {diag['reference']}")
+            return "\n".join(lines)
+        derived = self.kb.find_derived_field(entity)
+        if derived:
+            name, info = derived
+            lines = [f"🧮 Derived field: {name}"]
+            if info.get("description"):
+                lines.append(f"   {info['description']}")
+            if info.get("formula"):
+                lines.append(f"   Formula: {info['formula']}")
+            if info.get("requires"):
+                lines.append(f"   Needs columns: {', '.join(info['requires'])}")
             return "\n".join(lines)
 
         # 3. Check if it's an element/oxide
@@ -3434,6 +3729,7 @@ class ToolkitAIPlugin:
             "  'recommend plugins'  •  'plugins for [workflow]'\n"
             "  'install [plugin]'  •  'enable [plugin]'  •  'list store'\n"
             "  'what plugins do I have?'  •  'status'\n"
+            "  'list protocols'  •  'list diagrams'\n"
             "  'export learning data'  •  'help'\n\n"
             "Examples of terms I know about: MORB, OIB, TAS, AFM, REE, Mg#,\n"
             "CIA, Eu anomaly, provenance_fingerprinting, regional_triage,\n"
@@ -3502,7 +3798,7 @@ class ToolkitAIPlugin:
 
     def show_settings(self):
         dlg = tk.Toplevel(self.app.root)
-        dlg.title("🧠 Toolkit AI v2.3 — Settings")
+        dlg.title("🧠 Toolkit AI v2.5 — Settings")
         dlg.geometry("560x520")
         dlg.transient(self.app.root)
         dlg.grab_set()
@@ -3510,7 +3806,7 @@ class ToolkitAIPlugin:
         main = ttk.Frame(dlg, padding=20)
         main.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(main, text="Toolkit AI v2.3 Configuration",
+        ttk.Label(main, text="Toolkit AI v2.5 Configuration",
                   font=("Segoe UI", 12, "bold")).pack(pady=(0, 12))
 
         # Status
@@ -3625,7 +3921,7 @@ class ToolkitAIPlugin:
             c = self.conn.cursor()
             c.execute("SELECT COUNT(*) FROM actions")
             n = c.fetchone()[0]
-        return f"🧠 Toolkit AI v2.3 ({self.kb.summary().split(',')[0]})"
+        return f"🧠 Toolkit AI v2.5 ({self.kb.summary().split(',')[0]})"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -92,10 +92,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'universal_exporter',
-    'name': 'Universal Exporter',
+        "name": "Universal Exporter",
+    "field": "General",
     'category': 'software',
     'icon': '💾',
-    'version': '2.1',  # Minor version bump for the new features
+    'version': '2.5',  # Minor version bump for the new features
     'requires': [],
     'description': 'Export samples, results, or plots to many scientific formats.'
 }

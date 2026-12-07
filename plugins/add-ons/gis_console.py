@@ -17,27 +17,28 @@ try:
     import geopandas as gpd
     from shapely.geometry import Point
     HAS_GEOPANDAS = True
-except:
+except Exception as e:
     pass
 
 try:
     import folium
     HAS_FOLIUM = True
-except:
+except Exception as e:
     pass
 
 try:
     import contextily as ctx
     HAS_CONTEXTILY = True
-except:
+except Exception as e:
     pass
 
 PLUGIN_INFO = {
     'id': 'gis_console',
-    'name': 'GIS Console',
+        "name": "GIS Console",
+    "field": "GIS & Spatial Science",
     'category': 'console',
     'icon': '🗺️',
-    'version': '1.0',
+    'version': '1.5',
     'requires': ['geopandas', 'folium', 'contextily'],
     'description': 'Spatial analysis and mapping for archaeological/geological data'
 }
@@ -183,19 +184,19 @@ class GISConsolePlugin:
                 try:
                     lat = float(s['Latitude'])
                     lon = float(s['Longitude'])
-                except:
+                except Exception as e:
                     pass
             elif 'lat' in s and 'lon' in s:
                 try:
                     lat = float(s['lat'])
                     lon = float(s['lon'])
-                except:
+                except Exception as e:
                     pass
             elif 'Y' in s and 'X' in s:
                 try:
                     lat = float(s['Y'])
                     lon = float(s['X'])
-                except:
+                except Exception as e:
                     pass
 
             if lat and lon:

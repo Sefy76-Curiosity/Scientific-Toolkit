@@ -1,5 +1,5 @@
 """
-Physical Properties Unified Suite v3.1 - THE SEDIMENT COVENANT [PRODUCTION]
+Physical Properties Unified Suite v3.5 - THE SEDIMENT COVENANT [PRODUCTION]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ FIXED: hid.device().open() method - NO MORE ERRORS
 ✓ FIXED: All driver connection methods verified
@@ -11,9 +11,10 @@ PLUGIN_INFO = {
     "category": "hardware",
     "id": "physical_properties_unified_suite",
     "name": "Physical Properties Suite",
+    "field": "Physics & Test/Measurement",
     "icon": "🧲",
     "description": "MagSus · Granulometer · Caliper — PRODUCTION READY · Thread-safe · Real SPC",
-    "version": "3.1.0",
+    "version": "3.5.0",
     "requires": ["numpy", "pandas", "matplotlib", "pyserial"],
     "optional": ["tdmagsus", "hidapi", "bleak>=", "openpyxl"],
     "author": "Sefy Levy",

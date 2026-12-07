@@ -11,10 +11,11 @@ import re
 
 PLUGIN_INFO = {
     'id': 'julia_console',
-    'name': 'Julia Console',
+        "name": "Julia Console",
+    "field": "General",
     'category': 'console',
     'icon': '⚡',
-    'version': '1.0',
+    'version': '1.5',
     'requires': ['Julia'],
     'description': 'High-performance scientific computing with Julia (requires Julia installed: https://julialang.org/downloads/)'
 }
@@ -36,7 +37,7 @@ class JuliaConsolePlugin:
                                    text=True,
                                    timeout=5)
             return result.returncode == 0
-        except:
+        except Exception as e:
             return False
 
     def _get_julia_version(self):
@@ -48,7 +49,7 @@ class JuliaConsolePlugin:
                                    timeout=5)
             if result.returncode == 0:
                 return result.stdout.strip()
-        except:
+        except Exception as e:
             pass
         return "Julia"
 
@@ -450,7 +451,7 @@ end
         finally:
             try:
                 os.unlink(script_path)
-            except:
+            except Exception as e:
                 pass
 
         self._print_output("\n")
@@ -462,7 +463,7 @@ end
                 os.unlink(self.samples_file.name)
                 self._print_output("✓ Cleaned up temporary files\n")
                 self._export_samples()  # Create new ones
-        except:
+        except Exception as e:
             pass
 
     def _print_output(self, text, error=False):

@@ -1,5 +1,5 @@
 """
-CHROMATOGRAPHY & ANALYTICAL CHEMISTRY UNIFIED SUITE v1.3 - PRODUCTION RELEASE
+CHROMATOGRAPHY & ANALYTICAL CHEMISTRY UNIFIED SUITE v1.5 - PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ GC/HPLC/IC: Agilent · Waters · Shimadzu · Thermo/Dionex — NetCDF/CSV parsers
 ✓ GC-MS/LC-MS/ICP-MS: Agilent · Thermo · Waters · Sciex · Bruker — mzML/mzXML
@@ -20,9 +20,10 @@ CHROMATOGRAPHY & ANALYTICAL CHEMISTRY UNIFIED SUITE v1.3 - PRODUCTION RELEASE
 PLUGIN_INFO = {
     "id": "chromatography_analytical_unified_suite",
     "name": "Chromatography & Analytical",
+    "field": "Chromatography & Analytical Chemistry",
     "category": "hardware",
     "icon": "🧪",
-    "version": "1.3.0",
+    "version": "1.5.0",
     "author": "Analytical Chemistry Team",
     "description": "GC · HPLC · IC · MS · NMR · Plate Readers · Flow Cytometry · Titrators · CE · Empower · MoNA Library · MS/MS Tools",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyserial"],

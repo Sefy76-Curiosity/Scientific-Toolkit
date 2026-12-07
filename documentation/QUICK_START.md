@@ -1,7 +1,7 @@
 Quick Start Guide
 
-Get Scientific Toolkit v2.0 running in 5 minutes.
-70 classification engines · 10 protocols · 37 software plugins · 25 add-ons · 16 hardware suites
+Get Scientific Toolkit v2.5 running in 5 minutes.
+70 classification engines · 10 protocols · 50 software plugins · 26 add-ons · 16 hardware suites
 
 Before You Start
 
@@ -206,7 +206,7 @@ Example: Zooarchaeology Fragmentation
 Task 6: Statistical Analysis
 
 Example: Quick Summary
-    1. Advanced → Plugin Manager → Add-ons → Statistical Console → Enable
+    1. Tools → Plugin Manager → Add-ons → Statistical Console → Enable
     2. Open Statistical Console tab in center panel
     3. Click Summary button — instant column statistics
     4. Click Correlate — pairwise correlation matrix
@@ -219,7 +219,7 @@ Task 7: Record a Macro
     3. Ctrl+T to stop recording
     4. Name it "My Pipeline"
     5. Ctrl+M → select it → Run
-    All 13 action types are captured: imports, classifications, filters,
+    All 15 action types are captured: imports, classifications, filters,
     sorts, tab switches, protocol runs, pagination, and more
 
 Task 8: PCA Analysis
@@ -322,18 +322,18 @@ Enabling Optional Features
 
 Enable Toolkit AI
 
-    Advanced → Plugin Manager → Add-ons → Toolkit AI → Enable
+    Tools → Plugin Manager → Add-ons → Toolkit AI → Enable
     No API key required — works offline
     Ask about your data, get plugin recommendations, understand methods
 
 Enable Statistical Console
 
-    Advanced → Plugin Manager → Add-ons → Statistical Console → Enable
+    Tools → Plugin Manager → Add-ons → Statistical Console → Enable
     Instant statistics without any Python knowledge
 
 Enable External AI Assistants
 
-    Advanced → Plugin Manager → Add-ons → Select AI plugin
+    Tools → Plugin Manager → Add-ons → Select AI plugin
     Click "Install Dependencies" (auto-installs required packages)
     Enter API key when prompted
 
@@ -418,10 +418,10 @@ Get Help
 Tips for Success
 
     Start small: Import 10-20 samples to learn the interface
-    Use sample data: 30+ domain test files in /samples/
+    Use sample data: 24 domain test files in /samples/
     Let the AI guide you: Toolkit AI recommends the right plugins for your data
     Use Field Panels: Let the right panel switch to match your data domain
-    Record macros: Ctrl+R to start — captures 13 types of actions
+    Record macros: Ctrl+R to start — captures 15 types of actions
     One field at a time: Don't try to learn all fields at once
     Save often: Ctrl+S — auto-save also runs every 5 minutes
     Cite properly: Use CITATIONS.md for references
@@ -491,7 +491,7 @@ You now know enough to:
     View domain-specific Field Panels (16 domains)
     Create publication-quality plots
     Export results and scripts
-    Record macros for automation (13 action types)
+    Record macros for automation (15 action types)
     Get AI-assisted guidance with Toolkit AI
 
 Explore at your own pace. Scientific Toolkit grows with your needs.
@@ -517,11 +517,11 @@ Quick Stats Summary
 Category                Count
 Classification Engines  70
 Scientific Protocols    10
-Software Plugins        37
-Add-on Plugins          25
+Software Plugins        50
+Add-on Plugins          26
 Hardware Suites         16
-Total Plugins           90+
+Total Plugins           92
 Domain Field Panels     16
 Built-in Citations      200+
-Sample Files            30+
-Lines of Code           ~100,000+
+Sample Files            24
+Lines of Code           ~210,000

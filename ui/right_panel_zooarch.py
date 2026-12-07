@@ -15,6 +15,7 @@ import numpy as np
 import math
 from collections import Counter
 import matplotlib
+import matplotlib.pyplot as plt
 matplotlib.use('TkAgg')
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
@@ -164,7 +165,6 @@ class ZooarchPanel(FieldPanelBase):
 
             line2 = ttk.Label(self.header_frame, text="  ".join(metrics), font=("Segoe UI", 8))
             line2.pack(anchor="w")
-
         except Exception as e:
             print(f"Header update error: {e}")
 
@@ -238,8 +238,8 @@ class ZooarchPanel(FieldPanelBase):
                             nisp_val = sample.get(nisp_col)
                             if nisp_val is not None:
                                 nisp = int(float(nisp_val))
-                        except:
-                            pass
+                        except Exception as e:
+                            print(f"⚠️ {self.__class__.__name__}:{e}")
                     specimen['nisp'] = nisp
                     self.nisp_by_taxon[str(taxon)] += nisp
 
@@ -346,7 +346,7 @@ class ZooarchPanel(FieldPanelBase):
             if v is None:
                 return None
             return float(v)
-        except:
+        except (ValueError, TypeError):
             return None
 
     # ------------------------------------------------------------------
@@ -793,8 +793,8 @@ class ZooarchPanel(FieldPanelBase):
         if hasattr(self, 'card_timer') and self.card_timer:
             try:
                 self.frame.after_cancel(self.card_timer)
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ {self.__class__.__name__}:{e}")
             self.card_timer = None
 
         # Close any matplotlib figures
@@ -802,11 +802,11 @@ class ZooarchPanel(FieldPanelBase):
             for fig in self.figures:
                 try:
                     plt.close(fig)
-                except:
-                    pass
+                except Exception as e:
+                    print(f"⚠️ {self.__class__.__name__}:{e}")
 
         # Let parent class do its cleanup
         try:
             super().destroy()
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")

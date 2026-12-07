@@ -138,8 +138,8 @@ class MolecularPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_ct_plot(self):
         """Redraw Ct plot with current selection."""
@@ -149,8 +149,8 @@ class MolecularPanel(FieldPanelBase):
             for widget in self.ct_plot_frame.winfo_children():
                 widget.destroy()
             self._create_ct_plot(self.ct_plot_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_expression_table(self):
         """Redraw expression table with current selection."""
@@ -160,8 +160,8 @@ class MolecularPanel(FieldPanelBase):
             for widget in self.expression_frame.winfo_children():
                 widget.destroy()
             self._create_expression_table(self.expression_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

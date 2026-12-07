@@ -1,31 +1,201 @@
-Sample_ID,Site,Context,taxon,element,side,portion,count,weight_g,weathering,burning_stage,cut_marks,chop_marks,percussion_marks,scraping_marks,butchery_notes,gnawing_type,tooth_pits,root_etching,abrasion,rounding,bleaching,manganese_staining,iron_staining,trampling,surface_preservation,fragmentation,completeness,taph_notes,grant_dP4,grant_P4,grant_M1,grant_M2,grant_M3,pig_wear_stage,horse_m1_erupted,horse_m2_erupted,horse_i1_permanent,horse_i2_permanent,horse_i3_permanent,horse_dental_star,horse_galvayne_start,horse_galvayne_half,horse_galvayne_full,dog_wear_stage,erupt_dI1_I1,erupt_dI2_I2,erupt_dI3_I3,erupt_dP4_P4,erupt_M1,erupt_M2,erupt_M3,cement_rings,cement_season,histo_age_yr,histo_method,histo_ref,gross_morph,bone_texture,gross_morph_notes,GL,GLI,GLC,GB,GD,GC,SB,SH,SD,DD,Bp,Dp,BP,DP,Bd,Dd,BT,DT,HT,HS,SLC,GLP,LG,BG,PL,BFp,BFd,LO,BPC,SDO,DPA,LA,LS,LAR,DC,Dl,Dm,HF,BF,H,B,LC,LM,LP,L,W,d13c,d15n,baseline_d15n,C_N_ratio,ftir_crystallinity,ftir_carbonate_ratio,notes
-S001,Çatalhöyük,Unit 1,Bos taurus,Mandible,Left,Complete,1,85.3,2,none,TRUE,FALSE,FALSE,FALSE,"Cut marks on angle",none,FALSE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Heavy wear on M3",c,h,l,n,p,,,,,,,,,,,,,,,,— not observed,Absent (not yet erupted),Permanent present,Permanent present,Permanent present,8,Autumn,4.5,Kerley (1965),,adult,normal,"",290,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,175,70,65,20,70,55,48,65,40,18,-19.2,9.8,3.0,3.2,2.8,0.14,"Adult cattle with heavy wear"
-S002,Çatalhöyük,Unit 1,Ovis aries,Scapula,Right,Complete,1,28.5,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",148,,,,,28,,,,,,32,,,,,,,,,,,36,28,24,32,,,,,,,,,,,,,,,,,,-20.5,7.2,3.0,3.2,2.6,0.12,"Sheep scapula"
-S003,Çatalhöyük,Unit 1,Capra hircus,Humerus,Left,Complete,1,32.1,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",145,,,,,15,38,35,15,,,,,,,,40,30,28,35,,,,,,,,,,,,,,,,,,-20.2,8.1,3.0,3.2,2.7,0.13,"Goat humerus"
-S004,Çatalhöyük,Unit 2,Sus scrofa,Mandible,Right,Complete,1,38.7,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"M3 just erupting",b,d,f,h,i,C,,,,,,,,,,,,,—— not recorded,Deciduous present,Deciduous present,Deciduous present,Deciduous present,Permanent erupting,Absent (not yet erupted),Absent (not yet erupted),,,,,subadult,normal,"",132,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,45,35,32,38,40,18,-18.5,10.2,3.0,3.2,2.5,0.16,"Pig M3 erupting"
-S005,Çatalhöyük,Unit 2,Equus caballus,Mandible,Left,Complete,1,95.2,3,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,3,Complete,100,"Galvayne's groove present",,,,,,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,FALSE,FALSE,—— not recorded,,,,,,,,,,,adult,normal,"",322,310,,,,42,,,,,,85,75,,,,,,,,,,,,,,,,,,,,,,,82,65,58,72,120,85,-21.2,5.8,3.0,3.2,3.0,0.11,"Horse ~15 years"
-S006,Çatalhöyük,Unit 2,Cervus elaphus,Metatarsal,Left,Complete,1,48.3,2,none,TRUE,FALSE,FALSE,FALSE,"Cut marks on shaft",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,6,Spring,3.8,Stout & Paine (1992),,adult,normal,"",272,,,,,24,45,42,24,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,-20.2,6.8,3.0,3.2,2.8,0.12,"Red deer metatarsal"
-S007,Çatalhöyük,Unit 3,Capreolus capreolus,Femur,Right,Complete,1,22.4,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Small size",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",184,,,,,18,40,38,18,,,,,,,,,38,32,30,36,,,,,32,26,,,,,-20.8,6.2,3.0,3.2,2.7,0.12,"Roe deer femur"
-S008,Çatalhöyük,Unit 3,Canis familiaris,Tibia,Left,Complete,1,28.3,1,none,FALSE,FALSE,FALSE,FALSE,"",carnivore,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,Slight wear — enamel only (1–3 yr),Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,,,,,adult,normal,"",122,,,,,12,28,25,12,,,,,,,,,30,22,18,24,,,,,,,,,,,,,,,,,,-18.2,11.2,3.0,3.2,2.6,0.14,"Dog tibia"
-S009,Çatalhöyük,Unit 3,Vulpes vulpes,Radius,Right,Complete,1,14.2,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"",,,,,,,,,,,,,,Heavy — pulp cavity exposed (5–8 yr),Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,,,,,adult,normal,"",102,,,,,8,18,16,8,,,,,,,,,22,16,14,18,,,,,,,,,,,,,,,,,,-19.5,8.8,3.0,3.2,2.7,0.12,"Fox radius"
-S010,Çatalhöyük,Unit 4,Gallus gallus,Tarsometatarsus,Left,Complete,1,3.2,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Spur present",,,,,,,,,,,,,,,,,,,,,,,Full (adult),,,,,,,adult,compact,"Spur present",65,,,,,5,12,10,5,,,,,,,,,15,10,8,12,,,,,,,,,,,,,,,,,,-19.8,7.2,3.0,3.2,2.7,0.13,"Chicken tarsometatarsus"
-S011,Çatalhöyük,Unit 4,Anser anser,Humerus,Left,Complete,1,8.5,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,,,,,,Full (adult),,,,,,,adult,normal,"",112,,,,,8,22,20,8,,,,,,,,,24,18,16,20,,,,,,,,,,,,,,,,,,-20.5,6.8,3.0,3.2,2.5,0.11,"Goose humerus"
-S012,Çatalhöyük,Unit 4,Salmo salar,Vertebra,Axial,Complete,1,1.2,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,,,,,,,,,3,Summer,2.2,,,adult,normal,"",15,,,,,4,8,7,4,,,,,,,,,6,5,4,5,,,,,7,5,,,,-15.8,15.2,3.0,3.2,2.4,0.19,"Salmon vertebra"
-S013,Çatalhöyük,Unit 5,Gadus morhua,Otolith,Right,Complete,1,0.8,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,,,,,,,,,5,Winter,4.1,,,adult,compact,"",18,,,,,3,10,8,3,,,,,,,,,7,6,5,6,,,,,9,7,,,,-16.2,14.5,3.0,3.2,2.6,0.16,"Cod otolith 5 rings"
-S014,Çatalhöyük,Unit 5,Lepus europaeus,Femur,Left,Complete,1,4.2,1,none,FALSE,FALSE,FALSE,FALSE,"",rodent,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",98,,,,,6,16,15,6,,,,,,,,,18,12,10,14,,,,,15,10,8,,-20.2,6.5,3.0,3.2,2.5,0.12,"Hare femur with rodent gnaw"
-S015,Çatalhöyük,Unit 5,Oryctolagus cuniculus,Tibia,Right,Complete,1,3.8,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",85,,,,,5,14,13,5,,,,,,,,,16,11,9,13,,,,,,,,,,,,,,,,,,-19.8,7.2,3.0,3.2,2.6,0.13,"Rabbit tibia"
-S016,Çatalhöyük,Unit 6,Bison bison,Scapula,Left,Complete,1,62.8,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Large",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,compact,"",285,,,,,32,58,52,32,,,,,,,,,74,58,52,74,,,,,62,48,42,58,-20.5,7.8,3.0,3.2,2.8,0.12,"Bison scapula"
-S017,Çatalhöyük,Unit 6,Bos primigenius,Humerus,Right,Complete,1,85.2,3,none,TRUE,FALSE,FALSE,FALSE,"Large cut marks",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,3,Complete,100,"Very large",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,compact,"",165,,,,,20,45,42,20,,,,,,,,48,36,34,42,,,,,,,,,,,,,,,,,,-19.8,8.5,3.0,3.2,2.9,0.13,"Aurochs humerus"
-S018,Çatalhöyük,Unit 6,Sus scrofa ferus,Mandible,Left,Complete,1,52.4,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Wild boar large canines",d,f,h,j,l,G,,,,,,,,,,,,,—— not recorded,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,,,,,adult,normal,"",148,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,50,40,38,45,48,22,-18.8,9.8,3.0,3.2,2.7,0.15,"Wild boar"
-S019,Çatalhöyük,Unit 7,Cervus nippon,Metacarpal,Right,Complete,1,28.5,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Small deer",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",195,,,,,20,38,35,20,,,,,,,,,48,38,32,48,,,,,,,,,,,,,,,,,,-21.2,5.8,3.0,3.2,2.6,0.11,"Sika deer"
-S020,Çatalhöyük,Unit 7,Dama dama,Femur,Left,Complete,1,26.8,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",172,,,,,16,38,36,16,,,,,,,,,42,32,30,36,,,,,34,28,26,,-20.8,6.2,3.0,3.2,2.7,0.12,"Fallow deer"
-S021,Çatalhöyük,Unit 7,Rangifer tarandus,Radius,Left,Complete,1,32.5,2,none,TRUE,FALSE,FALSE,FALSE,"Butchered",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",165,,,,,16,38,35,16,,,,,,,,,40,30,28,38,,,,,34,26,24,,-21.5,5.2,3.0,3.2,2.8,0.10,"Reindeer"
-S022,Çatalhöyük,Unit 8,Alces alces,Tibia,Left,Complete,1,85.5,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Very large",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,compact,"",380,,,,,32,72,68,32,,,,,,,,,68,52,46,68,,,,,,,,,,,,,,,,,,-21.8,4.8,3.0,3.2,2.9,0.09,"Moose tibia"
-S023,Çatalhöyük,Unit 8,Ursus arctos,Femur,Right,Complete,1,95.2,2,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Bear",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,compact,"",320,,,,,32,82,78,32,,,,,,,,,80,62,58,75,,,,,68,52,48,,-20.2,7.2,3.0,3.2,2.7,0.13,"Brown bear"
-S024,Çatalhöyük,Unit 8,Felis silvestris,Scapula,Right,Complete,1,2.5,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"Small cat",,,,,,,,,,,,,,Slight wear — enamel only (1–3 yr),Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,,,,,adult,normal,"",58,,,,,4,14,12,4,,,,,,,,,16,10,8,12,,,,,12,8,6,10,-18.5,9.2,3.0,3.2,2.5,0.15,"Wildcat"
-S025,Çatalhöyük,Unit 9,Meles meles,Humerus,Left,Complete,1,18.5,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,Moderate — dentine exposed (3–5 yr),Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,Permanent present,,,,,adult,normal,"",88,,,,,9,22,20,9,,,,,,,,,24,18,16,20,,,,,,,,,,,,,,,,,,-19.2,8.5,3.0,3.2,2.6,0.14,"Badger"
-S026,Çatalhöyük,Unit 9,Castor fiber,Femur,Right,Complete,1,12.5,1,none,FALSE,FALSE,FALSE,FALSE,"",rodent,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"",,,,,,,,,,,,,,,,,,Permanent present,Permanent present,Permanent present,,,,,,,adult,normal,"",82,,,,,7,18,17,7,,,,,,,,,20,14,12,16,,,,,16,11,9,,-20.8,6.2,3.0,3.2,2.5,0.12,"Beaver"
-S027,Çatalhöyük,Unit 9,Phocoena phocoena,Vertebra,Axial,Complete,1,22.5,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,4,Complete,100,"Marine mammal",,,,,,,,,,,,,,,,,,,,,,,,,,2,Summer,3.5,Kerley (1965),,adult,compact,"",65,,,,,18,42,40,18,,,,,,,,,38,32,30,35,,,,,32,28,25,,-12.5,16.8,6.0,3.2,2.8,0.18,"Porpoise vertebra"
-S028,Çatalhöyük,Unit 10,Testudo graeca,Carapace,Axial,Fragment,1,15.2,2,carbonised,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,3,Fragment,40,"Burnt tortoise",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,adult,calcined,"Burnt",85,,,,,8,22,20,8,,,,,,,,,22,15,13,18,,,,,,,,,,,,,,,,,,-19.5,7.5,3.0,3.5,3.8,0.08,"Tortoise carapace burnt"
-S029,Çatalhöyük,Unit 10,Struthio camelus,Femur,Left,Complete,1,85.2,1,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,5,Complete,100,"Very large bird",,,,,,,,,,,,,,,,,,,,,,,Full (adult),,,,,,,adult,compact,"",285,,,,,24,58,52,24,,,,,,,,,60,48,42,58,,,,,52,42,38,,-21.2,6.8,3.0,3.2,2.6,0.11,"Ostrich femur"
-S030,Çatalhöyük,Unit 10,Homo sapiens,Mandible,Left,Complete,1,72.5,3,none,FALSE,FALSE,FALSE,FALSE,"",none,FALSE,TRUE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,3,Complete,100,"Worn teeth",h,n,—— not observed,—— not observed,—— not observed,,,,,,,,,,,,,— not observed,— not observed,— not observed,— not observed,— not observed,— not observed,— not observed,8,Winter,6.5,Kerley (1965),,old,osteoporotic,"",175,,,,,20,70,65,20,,,,,,,,,,,,,,,,,70,55,48,65,42,18,-18.8,9.2,3.0,3.2,3.0,0.14,"Human mandible"
+Sample_ID,SiteCode,Context,Taxon,NISP,MNI,Element,Skeletal_Element,Side,Species,Bone,Faunal_Group,d13C_permil,d15N_permil,Collagen_pct,FTIR_crystallinity,Modification,Weathering_stage,Breakage_pattern,Length_mm,Weight_g,Excavator,Date
+ZOO-0001,SITE-A,Feature 3,Ovis aries,47,12,Ulna,Flatbone,Left,Capra hircus,Radius,Amphibian,-18.85,14.91,4.85,2.73,None,3,Green,174.2,637.9,RJones,2024-09-13
+ZOO-0002,SITE-A,Layer 2,Bos taurus,30,19,Tibia,Flatbone,Left,Ovis aries,Humerus,Amphibian,-24.49,13.69,3.11,3.43,Burning,4,Green,290.0,922.6,JSmith,2024-09-26
+ZOO-0003,SITE-B,Midden,Ovis aries,67,16,Radius,Longbone,Axial,Ovis aries,Ulna,Fish,-13.04,4.26,4.09,2.95,Weathering,4,Green,106.7,115.7,JSmith,2024-04-07
+ZOO-0004,SITE-A,Layer 1,Sus scrofa,1,1,Scapula,Longbone,Left,Ovis aries,Teeth,Amphibian,-20.32,10.9,0.75,2.04,Weathering,1,Fresh,43.0,887.6,RJones,2024-05-12
+ZOO-0005,SITE-B,Layer 1,Sus scrofa,36,17,Mandible,Flatbone,Left,Bos taurus,Ulna,Amphibian,-18.77,13.37,1.6,3.48,None,2,Dry,133.6,680.9,RJones,2024-05-09
+ZOO-0006,SITE-A,Layer 1,Ovis aries,93,13,Femur,Sesamoid,Axial,Capra hircus,Teeth,Bird,-21.98,9.45,1.86,3.9,Cut mark,1,Dry,131.4,707.5,JSmith,2024-07-02
+ZOO-0007,SITE-A,Feature 3,Capra hircus,58,20,Tibia,Flatbone,Right,Sus scrofa,Mandible,Mammal,-20.98,10.63,1.71,3.41,Rodent,5,Green,22.0,365.6,JSmith,2024-10-14
+ZOO-0008,SITE-B,Midden,Canis lupus,17,1,Tibia,Irregular,Left,Cervus elaphus,Tibia,Mammal,-23.21,9.31,2.75,3.44,Cut mark,1,Dry,217.4,969.6,RJones,2024-01-27
+ZOO-0009,SITE-B,Layer 2,Sus scrofa,75,11,Teeth,Flatbone,Left,Capra hircus,Teeth,Fish,-11.28,12.54,0.39,3.68,Rodent,5,Green,43.3,601.9,JSmith,2024-08-11
+ZOO-0010,SITE-B,Feature 3,Canis lupus,15,10,Tibia,Irregular,Indeterminate,Ovis aries,Pelvis,Bird,-19.22,6.5,0.4,3.85,Cut mark,5,Fresh,69.8,653.5,RJones,2024-12-15
+ZOO-0011,SITE-A,Midden,Canis lupus,60,16,Tibia,Irregular,Axial,Ovis aries,Ulna,Bird,-15.56,6.45,1.52,3.79,Rodent,3,Dry,189.0,867.1,RJones,2024-08-04
+ZOO-0012,SITE-B,Midden,Canis lupus,40,8,Teeth,Longbone,Right,Cervus elaphus,Femur,Bird,-20.95,8.94,0.09,2.59,Burning,3,Green,289.1,626.9,JSmith,2024-10-10
+ZOO-0013,SITE-A,Layer 1,Sus scrofa,90,12,Mandible,Flatbone,Indeterminate,Sus scrofa,Tibia,Fish,-11.82,7.27,3.47,3.94,Cut mark,1,Spiral,93.3,154.6,JSmith,2024-04-14
+ZOO-0014,LOC-12,Layer 2,Bos taurus,77,3,Ulna,Longbone,Left,Canis lupus,Scapula,Bird,-18.0,3.41,3.55,3.5,Cut mark,1,Green,107.0,66.8,RJones,2024-06-14
+ZOO-0015,LOC-12,Layer 1,Bos taurus,82,3,Teeth,Irregular,Right,Cervus elaphus,Radius,Bird,-10.32,9.94,4.93,2.55,Burning,1,Dry,181.1,637.7,RJones,2024-10-14
+ZOO-0016,LOC-12,Midden,Canis lupus,62,16,Humerus,Irregular,Right,Cervus elaphus,Femur,Bird,-22.51,12.0,0.82,2.6,Weathering,1,Green,110.8,43.7,JSmith,2024-03-20
+ZOO-0017,LOC-12,Layer 1,Cervus elaphus,5,2,Pelvis,Irregular,Indeterminate,Sus scrofa,Humerus,Fish,-20.48,7.87,2.44,3.68,Weathering,2,Spiral,92.7,938.4,RJones,2024-03-21
+ZOO-0018,SITE-A,Layer 1,Sus scrofa,80,16,Tibia,Longbone,Indeterminate,Sus scrofa,Scapula,Fish,-10.81,4.92,0.98,3.91,Weathering,4,Green,184.5,277.9,JSmith,2024-12-25
+ZOO-0019,LOC-12,Layer 2,Canis lupus,45,6,Teeth,Sesamoid,Right,Capra hircus,Mandible,Bird,-21.28,12.38,2.55,3.78,Cut mark,0,Green,85.1,341.0,JSmith,2024-01-06
+ZOO-0020,SITE-A,Midden,Capra hircus,13,6,Tibia,Irregular,Indeterminate,Capra hircus,Femur,Fish,-22.14,12.65,0.79,2.48,Burning,0,Spiral,276.4,400.4,JSmith,2024-04-27
+ZOO-0021,SITE-A,Feature 3,Bos taurus,4,16,Humerus,Irregular,Axial,Capra hircus,Teeth,Amphibian,-24.19,9.64,4.83,3.27,Weathering,0,Spiral,62.5,895.5,RJones,2024-06-13
+ZOO-0022,SITE-B,Layer 1,Bos taurus,76,20,Tibia,Irregular,Axial,Bos taurus,Tibia,Fish,-21.51,12.41,0.18,2.97,Rodent,0,Fresh,256.5,822.5,RJones,2024-01-12
+ZOO-0023,LOC-12,Layer 2,Canis lupus,89,10,Ulna,Longbone,Indeterminate,Bos taurus,Scapula,Amphibian,-12.13,6.08,2.48,2.24,Carnivore,3,Dry,68.6,515.4,JSmith,2024-05-14
+ZOO-0024,SITE-A,Layer 1,Sus scrofa,16,14,Tibia,Longbone,Axial,Canis lupus,Pelvis,Bird,-20.26,2.12,3.9,2.92,None,2,Fresh,101.0,55.7,RJones,2024-09-26
+ZOO-0025,SITE-B,Midden,Cervus elaphus,58,15,Humerus,Irregular,Right,Canis lupus,Radius,Amphibian,-24.64,14.13,0.21,3.53,None,0,Fresh,42.0,285.2,RJones,2024-12-04
+ZOO-0026,SITE-A,Layer 2,Cervus elaphus,20,16,Teeth,Longbone,Right,Bos taurus,Ulna,Amphibian,-15.15,7.02,1.22,3.05,Carnivore,4,Green,218.2,734.1,JSmith,2024-09-27
+ZOO-0027,LOC-12,Feature 3,Sus scrofa,77,2,Scapula,Longbone,Indeterminate,Capra hircus,Pelvis,Bird,-19.3,4.29,0.17,2.96,Cut mark,5,Green,63.8,2.8,JSmith,2024-11-22
+ZOO-0028,SITE-B,Midden,Ovis aries,81,7,Mandible,Flatbone,Axial,Sus scrofa,Ulna,Mammal,-18.01,4.9,3.62,3.56,Rodent,1,Fresh,235.2,604.1,RJones,2024-02-21
+ZOO-0029,SITE-B,Feature 3,Capra hircus,78,18,Radius,Sesamoid,Indeterminate,Bos taurus,Ulna,Amphibian,-17.79,9.34,4.72,2.76,Rodent,5,Green,145.8,69.3,RJones,2024-08-04
+ZOO-0030,SITE-A,Midden,Capra hircus,46,14,Femur,Irregular,Axial,Sus scrofa,Radius,Fish,-21.27,11.76,2.52,3.83,Weathering,3,Dry,184.8,147.4,JSmith,2024-03-12
+ZOO-0031,LOC-12,Feature 3,Sus scrofa,43,7,Radius,Sesamoid,Indeterminate,Sus scrofa,Radius,Mammal,-14.84,3.29,2.48,3.11,None,4,Dry,255.1,108.6,RJones,2024-09-16
+ZOO-0032,LOC-12,Layer 2,Bos taurus,14,5,Ulna,Longbone,Right,Capra hircus,Ulna,Fish,-20.18,10.56,4.98,2.59,None,4,Fresh,206.4,586.6,JSmith,2024-10-28
+ZOO-0033,SITE-B,Midden,Canis lupus,59,8,Teeth,Sesamoid,Right,Capra hircus,Pelvis,Mammal,-19.12,2.17,3.99,3.54,Cut mark,4,Dry,236.3,60.4,JSmith,2024-10-03
+ZOO-0034,SITE-B,Layer 2,Capra hircus,21,20,Ulna,Flatbone,Left,Sus scrofa,Ulna,Mammal,-18.43,9.39,4.81,2.83,Burning,3,Green,62.7,619.6,JSmith,2024-06-04
+ZOO-0035,LOC-12,Midden,Ovis aries,19,11,Tibia,Sesamoid,Axial,Canis lupus,Pelvis,Mammal,-24.94,3.66,0.19,2.45,Burning,0,Spiral,127.0,468.6,JSmith,2024-03-12
+ZOO-0036,SITE-A,Feature 3,Cervus elaphus,73,2,Ulna,Longbone,Right,Cervus elaphus,Femur,Fish,-23.96,7.23,0.22,3.08,None,1,Dry,182.2,488.3,RJones,2024-05-16
+ZOO-0037,LOC-12,Layer 1,Cervus elaphus,72,13,Radius,Sesamoid,Left,Capra hircus,Tibia,Amphibian,-19.14,6.2,2.76,3.62,Burning,2,Spiral,63.5,145.6,RJones,2024-12-18
+ZOO-0038,SITE-A,Feature 3,Cervus elaphus,70,13,Radius,Longbone,Right,Sus scrofa,Radius,Amphibian,-23.85,6.77,1.13,2.15,None,4,Fresh,214.7,380.9,RJones,2024-11-19
+ZOO-0039,SITE-A,Feature 3,Bos taurus,78,8,Pelvis,Longbone,Indeterminate,Bos taurus,Femur,Fish,-18.19,12.17,0.46,3.0,Weathering,0,Fresh,248.1,804.4,JSmith,2024-12-11
+ZOO-0040,SITE-B,Layer 2,Capra hircus,93,16,Pelvis,Flatbone,Axial,Bos taurus,Femur,Bird,-21.07,5.65,0.99,2.14,None,0,Fresh,107.4,948.8,RJones,2024-02-23
+ZOO-0041,LOC-12,Layer 2,Ovis aries,41,4,Mandible,Longbone,Axial,Capra hircus,Mandible,Mammal,-17.47,7.38,2.86,2.55,None,3,Green,48.0,660.9,RJones,2024-09-07
+ZOO-0042,SITE-A,Layer 1,Ovis aries,14,9,Scapula,Sesamoid,Axial,Capra hircus,Mandible,Bird,-10.8,3.98,1.64,3.95,Rodent,2,Fresh,147.4,268.5,JSmith,2024-04-28
+ZOO-0043,SITE-B,Feature 3,Capra hircus,80,19,Teeth,Sesamoid,Left,Cervus elaphus,Radius,Bird,-15.87,11.2,1.97,3.94,Rodent,2,Fresh,72.0,630.4,RJones,2024-02-01
+ZOO-0044,SITE-B,Layer 1,Ovis aries,22,14,Mandible,Irregular,Right,Bos taurus,Teeth,Mammal,-19.78,14.03,1.98,2.18,None,0,Fresh,299.0,603.0,RJones,2024-05-14
+ZOO-0045,SITE-A,Layer 2,Capra hircus,29,13,Femur,Sesamoid,Axial,Bos taurus,Femur,Fish,-18.39,14.36,2.0,3.2,Rodent,3,Spiral,162.5,517.2,RJones,2024-01-21
+ZOO-0046,SITE-A,Midden,Bos taurus,4,2,Mandible,Sesamoid,Left,Bos taurus,Mandible,Amphibian,-10.75,11.95,1.11,2.96,Rodent,2,Dry,246.5,816.1,JSmith,2024-08-17
+ZOO-0047,SITE-A,Layer 1,Bos taurus,57,4,Pelvis,Longbone,Left,Capra hircus,Femur,Bird,-11.17,5.48,1.47,3.89,Burning,2,Green,145.4,228.2,JSmith,2024-11-22
+ZOO-0048,LOC-12,Feature 3,Canis lupus,73,14,Scapula,Irregular,Right,Ovis aries,Humerus,Amphibian,-13.36,2.34,1.06,2.47,Cut mark,0,Fresh,107.1,695.0,JSmith,2024-07-21
+ZOO-0049,SITE-B,Feature 3,Ovis aries,93,13,Humerus,Sesamoid,Indeterminate,Ovis aries,Humerus,Amphibian,-21.75,9.38,1.52,2.86,Cut mark,2,Green,220.9,153.1,JSmith,2024-12-26
+ZOO-0050,LOC-12,Feature 3,Cervus elaphus,49,11,Radius,Flatbone,Indeterminate,Canis lupus,Pelvis,Amphibian,-15.04,5.39,0.39,3.85,Cut mark,2,Dry,241.5,894.7,RJones,2024-10-13
+ZOO-0051,SITE-B,Layer 1,Sus scrofa,1,12,Scapula,Longbone,Indeterminate,Ovis aries,Scapula,Amphibian,-15.89,3.54,3.59,2.78,Burning,0,Green,215.3,587.9,JSmith,2024-06-25
+ZOO-0052,SITE-B,Midden,Capra hircus,52,7,Teeth,Sesamoid,Left,Bos taurus,Ulna,Fish,-19.59,2.06,4.37,3.2,Cut mark,2,Dry,153.1,840.1,JSmith,2024-12-18
+ZOO-0053,SITE-B,Midden,Canis lupus,75,5,Scapula,Irregular,Right,Cervus elaphus,Femur,Fish,-24.64,14.01,1.95,2.11,None,5,Fresh,239.5,796.5,JSmith,2024-11-25
+ZOO-0054,LOC-12,Layer 1,Bos taurus,42,14,Humerus,Sesamoid,Left,Cervus elaphus,Mandible,Bird,-16.57,12.24,4.84,3.49,Weathering,4,Fresh,59.0,88.6,JSmith,2024-01-02
+ZOO-0055,LOC-12,Layer 2,Canis lupus,98,7,Teeth,Irregular,Indeterminate,Cervus elaphus,Femur,Amphibian,-17.83,4.56,4.66,2.15,Burning,5,Spiral,168.2,494.3,RJones,2024-11-08
+ZOO-0056,LOC-12,Midden,Capra hircus,41,14,Humerus,Flatbone,Right,Bos taurus,Teeth,Bird,-11.82,2.27,1.07,2.16,Weathering,3,Spiral,54.0,385.0,JSmith,2024-01-05
+ZOO-0057,SITE-A,Midden,Capra hircus,98,4,Pelvis,Flatbone,Indeterminate,Cervus elaphus,Radius,Fish,-11.3,9.92,0.33,3.7,Carnivore,2,Fresh,254.2,148.2,JSmith,2024-12-19
+ZOO-0058,LOC-12,Layer 2,Canis lupus,23,11,Tibia,Flatbone,Indeterminate,Sus scrofa,Humerus,Bird,-19.29,9.83,2.31,2.52,Rodent,4,Spiral,256.8,166.3,JSmith,2024-06-06
+ZOO-0059,LOC-12,Midden,Capra hircus,34,10,Teeth,Irregular,Right,Canis lupus,Pelvis,Amphibian,-17.39,13.34,4.42,2.15,Cut mark,1,Fresh,139.3,25.3,JSmith,2024-06-18
+ZOO-0060,SITE-B,Midden,Bos taurus,43,11,Scapula,Longbone,Indeterminate,Canis lupus,Tibia,Amphibian,-17.04,14.08,0.26,3.84,Rodent,0,Dry,24.4,730.0,RJones,2024-04-15
+ZOO-0061,SITE-A,Layer 1,Sus scrofa,23,13,Pelvis,Longbone,Right,Ovis aries,Radius,Fish,-17.37,2.94,3.98,2.35,Burning,2,Green,151.2,228.2,RJones,2024-10-07
+ZOO-0062,LOC-12,Feature 3,Sus scrofa,75,11,Scapula,Longbone,Right,Capra hircus,Mandible,Fish,-14.77,2.96,2.4,2.43,Carnivore,3,Fresh,81.2,528.2,JSmith,2024-06-13
+ZOO-0063,LOC-12,Midden,Sus scrofa,14,4,Tibia,Irregular,Axial,Canis lupus,Tibia,Bird,-21.88,12.35,2.72,2.72,Cut mark,0,Dry,181.9,167.0,RJones,2024-11-18
+ZOO-0064,SITE-A,Midden,Ovis aries,22,4,Femur,Sesamoid,Right,Bos taurus,Tibia,Amphibian,-21.56,7.55,1.77,3.84,Rodent,2,Dry,71.5,472.5,JSmith,2024-02-20
+ZOO-0065,SITE-B,Layer 1,Cervus elaphus,38,5,Teeth,Sesamoid,Axial,Canis lupus,Humerus,Amphibian,-14.77,4.08,3.07,2.86,Cut mark,5,Green,111.3,157.9,RJones,2024-06-11
+ZOO-0066,SITE-A,Layer 1,Bos taurus,47,3,Femur,Longbone,Axial,Canis lupus,Teeth,Fish,-14.35,3.67,4.39,2.42,None,0,Dry,137.1,996.0,JSmith,2024-03-08
+ZOO-0067,SITE-B,Layer 1,Ovis aries,96,17,Radius,Longbone,Right,Canis lupus,Ulna,Bird,-11.84,10.32,0.99,2.91,Cut mark,4,Fresh,294.6,767.8,JSmith,2024-09-01
+ZOO-0068,LOC-12,Layer 1,Sus scrofa,91,13,Radius,Longbone,Indeterminate,Sus scrofa,Pelvis,Amphibian,-14.1,5.97,1.24,3.72,Burning,2,Spiral,274.8,65.2,JSmith,2024-07-04
+ZOO-0069,SITE-B,Midden,Capra hircus,75,15,Femur,Longbone,Axial,Capra hircus,Scapula,Mammal,-23.5,11.48,0.47,2.81,Cut mark,4,Green,252.4,170.8,JSmith,2024-10-05
+ZOO-0070,SITE-B,Layer 1,Bos taurus,46,1,Scapula,Longbone,Indeterminate,Cervus elaphus,Pelvis,Mammal,-14.04,12.05,0.61,3.67,Weathering,2,Spiral,64.7,245.3,JSmith,2024-03-22
+ZOO-0071,LOC-12,Layer 1,Capra hircus,65,18,Radius,Sesamoid,Indeterminate,Canis lupus,Ulna,Bird,-19.75,5.52,0.29,3.4,Weathering,2,Green,298.6,175.2,RJones,2024-12-28
+ZOO-0072,LOC-12,Layer 2,Cervus elaphus,47,2,Humerus,Longbone,Left,Capra hircus,Tibia,Fish,-20.21,10.92,4.17,2.93,Weathering,4,Dry,132.5,221.8,RJones,2024-05-18
+ZOO-0073,LOC-12,Layer 1,Ovis aries,3,9,Scapula,Longbone,Indeterminate,Bos taurus,Teeth,Amphibian,-23.99,13.56,4.22,3.65,Cut mark,1,Dry,123.0,702.8,RJones,2024-11-24
+ZOO-0074,SITE-B,Layer 2,Bos taurus,42,12,Pelvis,Sesamoid,Axial,Sus scrofa,Mandible,Mammal,-23.4,4.45,2.25,3.18,Rodent,1,Fresh,218.4,758.8,RJones,2024-07-05
+ZOO-0075,SITE-B,Feature 3,Capra hircus,99,4,Humerus,Sesamoid,Left,Cervus elaphus,Scapula,Amphibian,-11.33,2.51,3.78,3.76,Weathering,1,Dry,52.6,205.9,RJones,2024-12-17
+ZOO-0076,LOC-12,Midden,Bos taurus,1,17,Radius,Irregular,Indeterminate,Sus scrofa,Humerus,Bird,-14.93,10.26,4.44,3.17,Weathering,1,Fresh,212.3,920.8,RJones,2024-07-04
+ZOO-0077,LOC-12,Layer 1,Canis lupus,32,19,Mandible,Flatbone,Indeterminate,Bos taurus,Scapula,Amphibian,-10.97,13.86,4.28,2.44,Rodent,5,Green,229.5,882.0,RJones,2024-03-17
+ZOO-0078,SITE-B,Midden,Cervus elaphus,84,4,Teeth,Irregular,Right,Cervus elaphus,Mandible,Amphibian,-14.55,2.66,4.55,3.14,Weathering,0,Green,86.4,587.8,RJones,2024-05-11
+ZOO-0079,SITE-B,Feature 3,Capra hircus,36,4,Femur,Sesamoid,Indeterminate,Cervus elaphus,Tibia,Amphibian,-22.97,10.32,4.63,2.57,Cut mark,2,Green,252.5,993.5,JSmith,2024-12-13
+ZOO-0080,SITE-A,Feature 3,Ovis aries,44,19,Teeth,Flatbone,Axial,Canis lupus,Femur,Amphibian,-12.81,11.15,2.86,2.86,Rodent,2,Green,162.1,223.7,RJones,2024-06-14
+ZOO-0081,LOC-12,Layer 1,Sus scrofa,62,17,Ulna,Flatbone,Axial,Canis lupus,Femur,Amphibian,-12.38,11.01,0.28,2.89,Weathering,0,Green,150.4,388.5,JSmith,2024-06-22
+ZOO-0082,SITE-A,Layer 1,Sus scrofa,66,18,Radius,Sesamoid,Right,Ovis aries,Radius,Bird,-14.27,8.51,1.41,2.47,Cut mark,3,Spiral,56.4,554.8,JSmith,2024-12-06
+ZOO-0083,SITE-A,Layer 1,Ovis aries,88,13,Scapula,Flatbone,Right,Sus scrofa,Radius,Fish,-14.58,11.24,4.04,2.57,Carnivore,1,Spiral,186.4,54.6,JSmith,2024-03-08
+ZOO-0084,SITE-B,Midden,Sus scrofa,10,10,Pelvis,Irregular,Left,Cervus elaphus,Radius,Fish,-20.29,6.48,2.26,3.98,Cut mark,0,Fresh,135.1,470.8,JSmith,2024-04-14
+ZOO-0085,SITE-B,Feature 3,Capra hircus,73,9,Mandible,Sesamoid,Left,Ovis aries,Humerus,Bird,-11.09,9.76,4.78,2.29,Weathering,5,Fresh,256.0,325.6,RJones,2024-12-13
+ZOO-0086,SITE-A,Layer 2,Ovis aries,20,18,Radius,Longbone,Axial,Sus scrofa,Ulna,Fish,-18.71,11.03,1.24,2.01,Burning,2,Spiral,110.7,939.6,RJones,2024-01-05
+ZOO-0087,SITE-B,Layer 2,Canis lupus,43,14,Femur,Sesamoid,Indeterminate,Sus scrofa,Teeth,Fish,-11.16,4.81,3.23,2.98,Cut mark,4,Fresh,93.6,823.7,JSmith,2024-01-17
+ZOO-0088,SITE-A,Layer 2,Sus scrofa,73,13,Tibia,Sesamoid,Left,Ovis aries,Tibia,Bird,-24.07,7.77,4.74,3.35,Carnivore,0,Green,236.5,38.1,RJones,2024-01-24
+ZOO-0089,SITE-A,Feature 3,Canis lupus,14,6,Femur,Longbone,Right,Cervus elaphus,Radius,Fish,-20.36,2.43,2.18,2.95,Cut mark,0,Green,71.1,74.8,JSmith,2024-11-08
+ZOO-0090,LOC-12,Layer 2,Cervus elaphus,95,3,Tibia,Sesamoid,Right,Bos taurus,Femur,Fish,-21.64,8.24,0.8,3.84,None,0,Dry,267.6,511.4,RJones,2024-08-24
+ZOO-0091,SITE-B,Layer 2,Sus scrofa,100,2,Scapula,Irregular,Axial,Sus scrofa,Teeth,Amphibian,-13.16,13.58,4.67,2.12,Cut mark,1,Dry,214.0,519.0,JSmith,2024-02-06
+ZOO-0092,SITE-B,Layer 1,Capra hircus,34,14,Pelvis,Irregular,Axial,Ovis aries,Ulna,Amphibian,-18.87,12.98,2.08,3.39,None,5,Green,268.1,950.9,RJones,2024-03-23
+ZOO-0093,LOC-12,Feature 3,Capra hircus,23,12,Mandible,Flatbone,Indeterminate,Cervus elaphus,Mandible,Fish,-17.96,9.12,2.68,2.03,None,5,Spiral,136.6,479.1,RJones,2024-01-14
+ZOO-0094,SITE-A,Layer 2,Cervus elaphus,66,17,Mandible,Flatbone,Axial,Ovis aries,Pelvis,Mammal,-13.07,3.77,3.98,2.29,Carnivore,5,Fresh,218.1,756.1,RJones,2024-02-15
+ZOO-0095,SITE-A,Layer 1,Capra hircus,26,16,Humerus,Sesamoid,Left,Capra hircus,Pelvis,Amphibian,-16.86,2.14,1.01,3.38,Weathering,3,Green,105.6,472.5,RJones,2024-11-03
+ZOO-0096,SITE-A,Midden,Cervus elaphus,68,7,Humerus,Flatbone,Axial,Ovis aries,Teeth,Fish,-21.43,6.85,3.43,2.17,Carnivore,0,Fresh,181.5,86.5,RJones,2024-09-01
+ZOO-0097,LOC-12,Midden,Bos taurus,90,4,Mandible,Longbone,Indeterminate,Sus scrofa,Humerus,Fish,-22.44,8.23,3.24,3.45,None,3,Spiral,36.3,226.9,RJones,2024-09-19
+ZOO-0098,SITE-B,Midden,Cervus elaphus,49,15,Tibia,Irregular,Indeterminate,Bos taurus,Femur,Fish,-10.38,3.19,4.63,3.14,None,0,Green,34.3,107.0,RJones,2024-01-24
+ZOO-0099,SITE-A,Layer 1,Capra hircus,7,5,Scapula,Irregular,Indeterminate,Ovis aries,Radius,Bird,-24.51,2.16,3.37,3.24,Carnivore,2,Green,95.3,461.3,RJones,2024-11-08
+ZOO-0100,LOC-12,Midden,Capra hircus,77,15,Ulna,Irregular,Right,Capra hircus,Tibia,Amphibian,-15.05,10.85,3.82,2.52,Weathering,1,Fresh,98.8,405.1,JSmith,2024-06-25
+ZOO-0101,LOC-12,Layer 2,Sus scrofa,38,2,Scapula,Longbone,Right,Ovis aries,Mandible,Bird,-11.97,12.26,3.98,2.79,Rodent,5,Green,126.2,116.1,RJones,2024-01-27
+ZOO-0102,LOC-12,Feature 3,Capra hircus,64,3,Mandible,Irregular,Left,Capra hircus,Teeth,Fish,-15.77,7.08,2.55,2.55,Rodent,4,Fresh,164.3,212.2,RJones,2024-09-13
+ZOO-0103,SITE-A,Feature 3,Canis lupus,6,12,Mandible,Irregular,Axial,Capra hircus,Femur,Amphibian,-21.86,5.36,3.82,2.63,Carnivore,5,Fresh,47.2,117.4,JSmith,2024-12-17
+ZOO-0104,SITE-B,Layer 1,Cervus elaphus,33,14,Pelvis,Irregular,Right,Ovis aries,Humerus,Bird,-19.65,9.5,0.59,3.33,None,5,Green,222.5,199.4,RJones,2024-12-28
+ZOO-0105,LOC-12,Layer 1,Bos taurus,20,5,Pelvis,Irregular,Right,Capra hircus,Mandible,Bird,-24.87,13.07,1.48,3.65,Rodent,4,Green,278.0,548.5,JSmith,2024-12-20
+ZOO-0106,SITE-A,Layer 1,Capra hircus,61,9,Teeth,Irregular,Indeterminate,Capra hircus,Pelvis,Mammal,-20.58,9.59,4.68,3.92,Carnivore,5,Spiral,211.0,986.7,JSmith,2024-02-09
+ZOO-0107,SITE-B,Layer 1,Sus scrofa,24,16,Scapula,Longbone,Axial,Capra hircus,Tibia,Bird,-18.64,13.24,4.19,3.24,Rodent,4,Green,185.1,542.2,RJones,2024-08-11
+ZOO-0108,SITE-B,Feature 3,Capra hircus,66,9,Mandible,Irregular,Left,Ovis aries,Ulna,Mammal,-23.27,9.93,4.98,3.44,Rodent,5,Dry,136.5,890.6,JSmith,2024-12-11
+ZOO-0109,LOC-12,Midden,Ovis aries,90,15,Scapula,Longbone,Right,Capra hircus,Pelvis,Bird,-17.26,2.35,0.77,2.56,Rodent,2,Spiral,154.0,243.2,RJones,2024-07-04
+ZOO-0110,SITE-A,Feature 3,Sus scrofa,71,13,Tibia,Flatbone,Right,Bos taurus,Mandible,Mammal,-15.14,6.36,1.26,2.06,Burning,1,Fresh,126.1,132.2,JSmith,2024-08-21
+ZOO-0111,SITE-B,Layer 2,Ovis aries,7,7,Mandible,Flatbone,Indeterminate,Bos taurus,Teeth,Amphibian,-15.46,4.11,1.49,3.74,Burning,3,Dry,261.2,800.0,JSmith,2024-03-21
+ZOO-0112,SITE-A,Layer 2,Cervus elaphus,90,1,Mandible,Flatbone,Indeterminate,Cervus elaphus,Femur,Amphibian,-18.76,6.15,4.41,2.69,Rodent,2,Green,125.5,354.3,RJones,2024-12-27
+ZOO-0113,SITE-B,Layer 1,Cervus elaphus,4,6,Teeth,Flatbone,Axial,Ovis aries,Humerus,Bird,-11.28,8.8,2.7,2.87,None,2,Spiral,129.2,922.4,RJones,2024-03-18
+ZOO-0114,LOC-12,Layer 2,Canis lupus,69,10,Mandible,Longbone,Axial,Ovis aries,Femur,Bird,-23.81,4.86,3.37,3.63,Rodent,4,Green,45.5,733.9,JSmith,2024-04-24
+ZOO-0115,SITE-A,Layer 1,Ovis aries,56,13,Teeth,Sesamoid,Axial,Ovis aries,Mandible,Amphibian,-16.82,3.77,4.72,3.4,Burning,1,Green,60.3,463.3,RJones,2024-01-24
+ZOO-0116,SITE-A,Layer 2,Bos taurus,65,16,Mandible,Flatbone,Axial,Sus scrofa,Humerus,Mammal,-18.9,10.66,1.14,2.44,Weathering,5,Spiral,247.7,754.6,RJones,2024-08-08
+ZOO-0117,SITE-B,Midden,Ovis aries,25,5,Mandible,Sesamoid,Left,Bos taurus,Ulna,Fish,-21.81,8.9,3.53,2.94,None,1,Green,81.8,636.4,JSmith,2024-03-18
+ZOO-0118,SITE-B,Midden,Bos taurus,40,6,Ulna,Longbone,Right,Capra hircus,Scapula,Fish,-20.64,7.34,3.02,3.58,Weathering,1,Green,269.9,983.1,JSmith,2024-05-04
+ZOO-0119,SITE-A,Midden,Sus scrofa,72,18,Humerus,Irregular,Indeterminate,Canis lupus,Ulna,Amphibian,-11.96,7.98,2.64,3.68,Burning,3,Fresh,103.2,965.4,RJones,2024-12-22
+ZOO-0120,SITE-B,Midden,Canis lupus,30,7,Tibia,Flatbone,Left,Canis lupus,Tibia,Fish,-16.83,6.29,2.67,3.84,Carnivore,0,Fresh,204.6,423.8,JSmith,2024-04-22
+ZOO-0121,LOC-12,Feature 3,Capra hircus,75,19,Ulna,Flatbone,Indeterminate,Capra hircus,Femur,Amphibian,-18.81,10.27,2.97,2.41,None,1,Fresh,83.1,955.3,JSmith,2024-12-04
+ZOO-0122,SITE-A,Midden,Bos taurus,98,13,Tibia,Flatbone,Right,Capra hircus,Pelvis,Mammal,-20.19,13.54,3.88,2.15,Rodent,5,Fresh,285.1,366.6,JSmith,2024-04-15
+ZOO-0123,SITE-B,Layer 2,Capra hircus,52,15,Femur,Flatbone,Indeterminate,Sus scrofa,Tibia,Amphibian,-23.94,6.14,1.9,3.22,Weathering,4,Spiral,149.6,916.6,RJones,2024-06-16
+ZOO-0124,SITE-B,Feature 3,Cervus elaphus,73,12,Scapula,Longbone,Axial,Capra hircus,Radius,Amphibian,-22.99,11.23,0.41,2.23,Rodent,2,Spiral,271.3,559.6,RJones,2024-03-23
+ZOO-0125,SITE-B,Layer 2,Canis lupus,85,12,Tibia,Longbone,Indeterminate,Canis lupus,Teeth,Bird,-13.38,2.97,3.25,2.19,None,4,Dry,45.9,832.4,RJones,2024-08-10
+ZOO-0126,LOC-12,Feature 3,Capra hircus,20,2,Radius,Longbone,Right,Sus scrofa,Pelvis,Fish,-18.05,2.33,3.65,3.09,Burning,0,Dry,250.3,363.0,JSmith,2024-03-24
+ZOO-0127,SITE-A,Layer 2,Canis lupus,37,10,Femur,Flatbone,Right,Sus scrofa,Radius,Fish,-15.34,12.33,0.11,2.5,Cut mark,5,Fresh,250.4,901.3,RJones,2024-12-27
+ZOO-0128,LOC-12,Layer 2,Capra hircus,62,19,Scapula,Longbone,Left,Capra hircus,Mandible,Fish,-23.67,12.41,3.28,3.81,Burning,2,Green,22.3,554.1,JSmith,2024-02-07
+ZOO-0129,SITE-B,Layer 2,Capra hircus,65,12,Mandible,Longbone,Right,Ovis aries,Pelvis,Bird,-11.61,7.56,2.08,2.37,Cut mark,2,Dry,52.5,117.4,JSmith,2024-03-20
+ZOO-0130,SITE-A,Layer 2,Cervus elaphus,11,8,Femur,Longbone,Axial,Cervus elaphus,Ulna,Mammal,-22.56,8.83,3.01,3.11,Weathering,4,Fresh,182.0,677.7,RJones,2024-06-06
+ZOO-0131,SITE-A,Layer 1,Cervus elaphus,14,19,Femur,Flatbone,Left,Canis lupus,Radius,Bird,-20.19,14.53,3.64,3.39,None,3,Dry,85.4,431.6,RJones,2024-08-02
+ZOO-0132,SITE-B,Layer 1,Sus scrofa,11,1,Radius,Longbone,Left,Cervus elaphus,Mandible,Fish,-24.46,12.57,0.15,2.48,Cut mark,1,Fresh,233.8,986.1,RJones,2024-05-19
+ZOO-0133,SITE-B,Midden,Bos taurus,64,3,Ulna,Sesamoid,Indeterminate,Capra hircus,Femur,Amphibian,-18.19,11.76,0.77,3.41,Weathering,3,Dry,83.3,825.7,JSmith,2024-02-13
+ZOO-0134,SITE-A,Layer 2,Canis lupus,64,17,Humerus,Longbone,Left,Capra hircus,Mandible,Mammal,-10.69,11.88,2.87,2.76,Cut mark,0,Green,131.7,462.2,JSmith,2024-06-20
+ZOO-0135,LOC-12,Feature 3,Sus scrofa,77,13,Pelvis,Flatbone,Right,Ovis aries,Radius,Amphibian,-24.11,8.41,3.71,2.64,None,0,Green,262.7,66.6,JSmith,2024-09-14
+ZOO-0136,SITE-A,Layer 2,Ovis aries,28,10,Radius,Longbone,Indeterminate,Capra hircus,Teeth,Amphibian,-20.6,13.46,2.71,3.05,Cut mark,4,Dry,88.2,335.7,JSmith,2024-10-16
+ZOO-0137,SITE-A,Layer 2,Cervus elaphus,42,18,Tibia,Irregular,Axial,Canis lupus,Ulna,Fish,-20.25,13.31,1.06,3.54,Rodent,3,Fresh,289.9,919.4,JSmith,2024-04-14
+ZOO-0138,SITE-B,Layer 2,Cervus elaphus,91,16,Radius,Sesamoid,Right,Ovis aries,Radius,Mammal,-24.51,11.03,2.06,2.88,Rodent,2,Green,137.9,799.8,RJones,2024-12-16
+ZOO-0139,LOC-12,Feature 3,Bos taurus,51,8,Mandible,Longbone,Right,Bos taurus,Pelvis,Bird,-23.42,6.33,4.45,3.15,Carnivore,3,Fresh,54.1,359.0,RJones,2024-01-17
+ZOO-0140,SITE-A,Layer 1,Canis lupus,100,9,Ulna,Longbone,Axial,Sus scrofa,Tibia,Mammal,-14.4,11.25,3.52,3.78,None,3,Green,53.1,307.6,JSmith,2024-04-13
+ZOO-0141,SITE-A,Layer 1,Cervus elaphus,78,6,Pelvis,Longbone,Axial,Capra hircus,Scapula,Fish,-19.31,6.56,1.29,3.48,Rodent,1,Green,161.8,256.2,JSmith,2024-08-15
+ZOO-0142,SITE-A,Feature 3,Bos taurus,26,10,Ulna,Irregular,Axial,Capra hircus,Scapula,Amphibian,-13.18,2.37,1.15,2.01,None,0,Green,200.2,138.5,RJones,2024-03-08
+ZOO-0143,LOC-12,Midden,Cervus elaphus,61,9,Tibia,Longbone,Indeterminate,Canis lupus,Radius,Amphibian,-13.03,5.01,1.84,3.57,None,4,Spiral,254.6,631.3,JSmith,2024-10-07
+ZOO-0144,SITE-B,Layer 1,Canis lupus,78,19,Humerus,Sesamoid,Axial,Bos taurus,Teeth,Mammal,-23.96,7.35,3.47,2.52,None,1,Spiral,248.5,628.7,RJones,2024-04-28
+ZOO-0145,LOC-12,Midden,Sus scrofa,5,1,Pelvis,Flatbone,Indeterminate,Cervus elaphus,Scapula,Fish,-11.86,3.61,4.06,3.19,Burning,2,Spiral,191.7,387.8,RJones,2024-05-05
+ZOO-0146,SITE-A,Midden,Canis lupus,90,12,Pelvis,Flatbone,Indeterminate,Capra hircus,Tibia,Mammal,-10.49,3.46,4.83,3.48,Weathering,0,Green,77.3,306.7,RJones,2024-12-25
+ZOO-0147,SITE-B,Layer 2,Ovis aries,41,4,Pelvis,Flatbone,Right,Ovis aries,Pelvis,Fish,-11.36,8.69,2.43,2.18,Weathering,0,Fresh,45.3,13.7,JSmith,2024-03-22
+ZOO-0148,LOC-12,Feature 3,Canis lupus,84,11,Mandible,Sesamoid,Left,Canis lupus,Radius,Mammal,-12.15,13.36,3.89,3.88,Burning,4,Spiral,45.2,921.1,RJones,2024-03-21
+ZOO-0149,LOC-12,Layer 2,Capra hircus,92,12,Tibia,Flatbone,Right,Sus scrofa,Tibia,Amphibian,-14.31,13.17,3.29,3.15,Rodent,0,Dry,33.5,139.4,RJones,2024-07-09
+ZOO-0150,LOC-12,Midden,Canis lupus,61,4,Humerus,Irregular,Right,Canis lupus,Humerus,Amphibian,-10.6,10.78,2.61,3.19,None,5,Fresh,156.5,577.3,JSmith,2024-07-04
+ZOO-0151,SITE-A,Feature 3,Sus scrofa,33,9,Pelvis,Longbone,Left,Cervus elaphus,Teeth,Bird,-24.09,9.5,1.82,2.61,Weathering,2,Green,79.6,731.9,RJones,2024-12-06
+ZOO-0152,SITE-A,Midden,Canis lupus,86,16,Ulna,Sesamoid,Indeterminate,Bos taurus,Femur,Amphibian,-16.6,13.54,3.16,2.68,Cut mark,2,Fresh,63.9,751.2,JSmith,2024-09-06
+ZOO-0153,SITE-A,Midden,Sus scrofa,74,19,Femur,Sesamoid,Indeterminate,Sus scrofa,Femur,Bird,-16.88,6.69,3.59,2.41,Cut mark,4,Spiral,148.6,410.5,RJones,2024-11-17
+ZOO-0154,SITE-A,Layer 1,Canis lupus,1,1,Radius,Sesamoid,Left,Canis lupus,Femur,Amphibian,-24.3,5.2,2.6,2.12,Weathering,4,Green,277.3,705.3,RJones,2024-10-08
+ZOO-0155,SITE-A,Layer 1,Sus scrofa,97,2,Teeth,Flatbone,Axial,Cervus elaphus,Ulna,Bird,-14.91,10.99,2.46,2.61,Carnivore,3,Dry,192.4,348.3,RJones,2024-05-22
+ZOO-0156,SITE-B,Feature 3,Sus scrofa,41,15,Tibia,Sesamoid,Indeterminate,Sus scrofa,Scapula,Fish,-23.65,9.78,0.8,2.21,Rodent,2,Green,153.5,350.7,JSmith,2024-04-10
+ZOO-0157,SITE-B,Layer 2,Ovis aries,8,6,Pelvis,Flatbone,Indeterminate,Cervus elaphus,Radius,Mammal,-21.75,12.99,1.94,3.9,Burning,2,Dry,286.8,371.8,RJones,2024-04-08
+ZOO-0158,SITE-A,Layer 1,Sus scrofa,97,9,Femur,Sesamoid,Right,Capra hircus,Humerus,Amphibian,-17.28,3.91,0.74,2.93,Weathering,3,Spiral,54.2,343.3,JSmith,2024-08-25
+ZOO-0159,LOC-12,Layer 1,Bos taurus,93,12,Radius,Sesamoid,Indeterminate,Cervus elaphus,Radius,Bird,-22.96,7.65,1.09,2.52,Cut mark,4,Spiral,215.2,160.2,JSmith,2024-08-05
+ZOO-0160,SITE-A,Midden,Canis lupus,23,6,Scapula,Flatbone,Left,Bos taurus,Radius,Bird,-14.24,12.72,3.67,3.43,None,0,Spiral,59.9,208.4,JSmith,2024-04-24
+ZOO-0161,SITE-B,Layer 1,Capra hircus,26,7,Radius,Flatbone,Left,Canis lupus,Teeth,Bird,-17.0,6.77,3.17,3.94,Cut mark,2,Green,269.4,626.3,JSmith,2024-05-15
+ZOO-0162,SITE-A,Midden,Bos taurus,76,17,Scapula,Longbone,Indeterminate,Sus scrofa,Pelvis,Mammal,-11.6,10.48,1.93,2.74,Weathering,2,Spiral,104.7,832.2,JSmith,2024-02-12
+ZOO-0163,SITE-B,Layer 2,Sus scrofa,80,6,Pelvis,Irregular,Left,Capra hircus,Radius,Bird,-15.56,7.85,3.24,3.98,Rodent,3,Spiral,192.7,263.8,JSmith,2024-09-18
+ZOO-0164,SITE-A,Layer 1,Ovis aries,78,15,Mandible,Flatbone,Right,Bos taurus,Scapula,Mammal,-21.43,3.23,2.55,3.52,Weathering,3,Spiral,243.4,779.6,JSmith,2024-03-11
+ZOO-0165,SITE-A,Midden,Sus scrofa,56,17,Pelvis,Longbone,Indeterminate,Canis lupus,Mandible,Bird,-10.14,8.42,2.36,3.74,Rodent,4,Green,89.1,560.0,RJones,2024-12-20
+ZOO-0166,SITE-A,Layer 1,Ovis aries,68,11,Tibia,Irregular,Right,Sus scrofa,Pelvis,Bird,-22.71,6.23,2.83,2.8,Weathering,3,Spiral,77.7,677.0,RJones,2024-04-20
+ZOO-0167,LOC-12,Feature 3,Cervus elaphus,44,20,Ulna,Longbone,Right,Cervus elaphus,Scapula,Fish,-13.18,5.72,1.81,3.56,Weathering,2,Dry,40.9,59.1,RJones,2024-04-02
+ZOO-0168,SITE-A,Layer 2,Canis lupus,12,1,Tibia,Sesamoid,Right,Sus scrofa,Pelvis,Bird,-14.76,14.65,1.75,2.78,Carnivore,1,Dry,67.6,730.0,RJones,2024-09-15
+ZOO-0169,SITE-B,Layer 2,Cervus elaphus,9,14,Pelvis,Longbone,Left,Cervus elaphus,Humerus,Mammal,-15.95,5.93,2.6,2.79,Weathering,0,Green,78.2,859.0,JSmith,2024-07-10
+ZOO-0170,SITE-B,Midden,Cervus elaphus,74,7,Mandible,Irregular,Axial,Canis lupus,Ulna,Mammal,-17.73,7.6,0.29,3.63,Weathering,0,Dry,158.8,918.5,RJones,2024-12-22
+ZOO-0171,LOC-12,Feature 3,Canis lupus,72,4,Femur,Irregular,Axial,Sus scrofa,Radius,Fish,-18.72,14.5,4.18,2.51,Carnivore,1,Dry,171.1,768.3,JSmith,2024-12-25
+ZOO-0172,LOC-12,Feature 3,Ovis aries,65,19,Femur,Irregular,Indeterminate,Sus scrofa,Scapula,Mammal,-16.7,7.75,3.99,2.61,Carnivore,3,Fresh,186.2,922.4,JSmith,2024-08-09
+ZOO-0173,SITE-A,Feature 3,Capra hircus,6,20,Pelvis,Irregular,Right,Cervus elaphus,Femur,Amphibian,-22.63,6.2,0.75,2.09,Rodent,5,Green,98.5,802.4,JSmith,2024-05-08
+ZOO-0174,SITE-B,Layer 2,Capra hircus,33,17,Pelvis,Irregular,Right,Bos taurus,Tibia,Mammal,-14.71,7.06,4.11,3.01,None,0,Fresh,78.7,867.9,RJones,2024-10-10
+ZOO-0175,SITE-B,Midden,Bos taurus,39,19,Femur,Flatbone,Indeterminate,Sus scrofa,Ulna,Amphibian,-20.86,7.59,4.57,2.25,Weathering,0,Green,42.7,178.2,RJones,2024-01-25
+ZOO-0176,SITE-A,Midden,Canis lupus,41,12,Teeth,Sesamoid,Left,Canis lupus,Femur,Mammal,-13.18,5.94,1.57,3.2,Cut mark,1,Spiral,56.7,544.3,RJones,2024-01-04
+ZOO-0177,SITE-A,Feature 3,Capra hircus,96,1,Femur,Flatbone,Axial,Sus scrofa,Radius,Mammal,-23.41,13.39,0.16,2.37,Burning,2,Green,46.5,542.4,RJones,2024-09-02
+ZOO-0178,SITE-B,Layer 1,Cervus elaphus,38,20,Humerus,Flatbone,Indeterminate,Canis lupus,Scapula,Mammal,-11.84,6.37,2.88,3.34,Weathering,4,Dry,253.3,576.8,RJones,2024-02-17
+ZOO-0179,SITE-B,Midden,Bos taurus,62,1,Teeth,Longbone,Axial,Cervus elaphus,Tibia,Bird,-14.39,11.77,4.74,3.7,Weathering,2,Fresh,157.3,911.9,JSmith,2024-10-14
+ZOO-0180,SITE-A,Layer 2,Cervus elaphus,29,7,Tibia,Longbone,Right,Capra hircus,Scapula,Bird,-10.57,2.55,4.36,3.72,Burning,0,Fresh,284.2,827.0,RJones,2024-11-03
+ZOO-0181,SITE-B,Midden,Capra hircus,67,18,Scapula,Sesamoid,Right,Canis lupus,Mandible,Fish,-16.89,7.05,0.53,3.38,Cut mark,3,Dry,221.8,650.0,JSmith,2024-07-19
+ZOO-0182,SITE-B,Layer 1,Sus scrofa,41,16,Humerus,Flatbone,Left,Bos taurus,Teeth,Amphibian,-24.28,10.36,2.71,3.8,Weathering,5,Dry,261.8,710.7,JSmith,2024-11-20
+ZOO-0183,LOC-12,Layer 2,Ovis aries,8,6,Scapula,Irregular,Indeterminate,Cervus elaphus,Tibia,Mammal,-18.56,3.96,0.58,2.57,Weathering,2,Green,175.4,687.8,JSmith,2024-01-19
+ZOO-0184,LOC-12,Midden,Canis lupus,14,19,Pelvis,Longbone,Axial,Capra hircus,Femur,Fish,-22.55,2.85,3.77,3.69,Carnivore,0,Fresh,133.4,274.8,JSmith,2024-12-18
+ZOO-0185,SITE-A,Feature 3,Capra hircus,96,14,Femur,Longbone,Indeterminate,Bos taurus,Ulna,Mammal,-12.93,9.17,1.18,2.85,Burning,2,Spiral,178.5,353.0,RJones,2024-01-19
+ZOO-0186,LOC-12,Feature 3,Cervus elaphus,5,14,Tibia,Sesamoid,Axial,Capra hircus,Pelvis,Amphibian,-16.09,4.87,3.09,3.09,Burning,4,Fresh,156.4,142.5,RJones,2024-02-10
+ZOO-0187,SITE-A,Layer 1,Capra hircus,80,12,Mandible,Sesamoid,Indeterminate,Ovis aries,Scapula,Bird,-14.88,10.15,1.44,2.81,Carnivore,4,Fresh,265.9,806.6,JSmith,2024-01-04
+ZOO-0188,SITE-B,Feature 3,Sus scrofa,18,17,Pelvis,Longbone,Indeterminate,Capra hircus,Pelvis,Fish,-16.26,2.19,4.83,3.92,Carnivore,1,Green,288.0,85.7,RJones,2024-07-05
+ZOO-0189,LOC-12,Midden,Sus scrofa,2,7,Ulna,Flatbone,Axial,Sus scrofa,Teeth,Amphibian,-17.75,2.6,1.98,2.76,Carnivore,5,Green,250.0,296.1,JSmith,2024-02-12
+ZOO-0190,SITE-B,Layer 2,Ovis aries,12,5,Scapula,Flatbone,Axial,Ovis aries,Radius,Fish,-22.73,12.76,1.95,2.07,Rodent,2,Spiral,188.1,878.7,RJones,2024-03-04
+ZOO-0191,SITE-B,Layer 1,Capra hircus,99,5,Femur,Irregular,Right,Capra hircus,Radius,Mammal,-22.17,3.55,1.36,3.84,None,2,Dry,100.7,150.3,JSmith,2024-03-24
+ZOO-0192,LOC-12,Layer 1,Bos taurus,78,3,Tibia,Irregular,Axial,Canis lupus,Radius,Mammal,-13.11,5.6,3.49,3.6,Burning,0,Green,163.4,266.0,JSmith,2024-11-27
+ZOO-0193,LOC-12,Midden,Sus scrofa,76,18,Tibia,Irregular,Left,Ovis aries,Humerus,Mammal,-18.59,8.9,1.14,2.43,Rodent,4,Fresh,160.6,653.5,JSmith,2024-11-19
+ZOO-0194,SITE-B,Layer 2,Capra hircus,21,14,Scapula,Sesamoid,Indeterminate,Ovis aries,Scapula,Fish,-17.44,7.87,1.41,3.89,Burning,1,Green,79.7,702.6,JSmith,2024-04-24
+ZOO-0195,SITE-B,Layer 2,Capra hircus,40,10,Tibia,Flatbone,Axial,Ovis aries,Scapula,Mammal,-23.99,8.06,2.63,3.11,Cut mark,4,Fresh,112.7,984.9,RJones,2024-06-12
+ZOO-0196,SITE-A,Layer 2,Cervus elaphus,61,6,Femur,Irregular,Indeterminate,Sus scrofa,Mandible,Amphibian,-19.3,6.93,0.22,2.26,Rodent,3,Spiral,109.9,696.6,RJones,2024-02-24
+ZOO-0197,LOC-12,Layer 2,Bos taurus,81,16,Scapula,Flatbone,Left,Canis lupus,Radius,Amphibian,-16.67,9.85,0.51,3.55,Weathering,1,Green,56.0,657.0,JSmith,2024-08-27
+ZOO-0198,SITE-B,Layer 1,Capra hircus,34,8,Femur,Longbone,Left,Sus scrofa,Humerus,Fish,-11.17,6.62,2.95,3.73,Carnivore,2,Spiral,218.2,312.6,JSmith,2024-04-03
+ZOO-0199,LOC-12,Midden,Bos taurus,16,12,Radius,Flatbone,Right,Capra hircus,Mandible,Bird,-15.67,12.95,2.34,2.18,None,5,Dry,241.7,303.2,RJones,2024-05-20
+ZOO-0200,LOC-12,Midden,Capra hircus,95,18,Scapula,Sesamoid,Left,Canis lupus,Teeth,Mammal,-12.43,8.19,2.02,3.9,Cut mark,0,Spiral,180.4,154.3,RJones,2024-04-15

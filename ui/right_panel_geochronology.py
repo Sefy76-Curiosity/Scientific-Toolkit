@@ -140,8 +140,8 @@ class GeochronologyPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_concordia_plot(self):
         """Redraw concordia plot with current selection."""
@@ -151,8 +151,8 @@ class GeochronologyPanel(FieldPanelBase):
             for widget in self.concordia_frame.winfo_children():
                 widget.destroy()
             self._create_concordia_plot(self.concordia_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_age_histogram(self):
         """Redraw age histogram with current selection."""
@@ -162,8 +162,8 @@ class GeochronologyPanel(FieldPanelBase):
             for widget in self.age_hist_frame.winfo_children():
                 widget.destroy()
             self._create_age_histogram(self.age_hist_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -240,14 +240,14 @@ class GeochronologyPanel(FieldPanelBase):
         """Calculate 206Pb/238U age in Ma."""
         try:
             return math.log(1 + ratio) / L238 / 1e6
-        except:
+        except (ValueError, TypeError):
             return None
 
     def _calc_age_235(self, ratio):
         """Calculate 207Pb/235U age in Ma."""
         try:
             return math.log(1 + ratio) / L235 / 1e6
-        except:
+        except (ValueError, TypeError):
             return None
 
     def _tof(self, v):

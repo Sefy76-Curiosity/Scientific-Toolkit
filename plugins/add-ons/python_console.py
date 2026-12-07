@@ -9,10 +9,11 @@ from contextlib import redirect_stdout, redirect_stderr
 
 PLUGIN_INFO = {
     'id': 'python_console',
-    'name': 'Python Console',
+        "name": "Python Console",
+    "field": "General",
     'category': 'console',
     'icon': '🐍',
-    'version': '1.0',
+    'version': '1.5',
     'description': 'Interactive Python console for data analysis'
 }
 
@@ -269,7 +270,7 @@ class PythonConsolePlugin:
   Min:   {min(values):.2f}
   Max:   {max(values):.2f}
 """
-        except:
+        except Exception as e:
             return f"Error calculating statistics for {column}"
 
     def _describe(self, sample):

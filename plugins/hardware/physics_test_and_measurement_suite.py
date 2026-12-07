@@ -1,5 +1,5 @@
 """
-PHYSICS TEST & MEASUREMENT SUITE v1.2 - FINAL POLISH
+PHYSICS TEST & MEASUREMENT SUITE v1.5 - FINAL POLISH
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Oscilloscopes · DMMs · Power Supplies · Function Generators · LCR meters
 Keysight · Tektronix · Rigol · Keithley · Rohde & Schwarz — SCPI/VISA unified
@@ -10,9 +10,10 @@ PLUGIN_INFO = {
     "category": "hardware",
     "id": "physics_test_and_measurement_suite",
     "name": "Physics T&M Suite",
+    "field": "Physics & Test/Measurement",
     "icon": "📟",
     "description": "Oscilloscopes · DMMs · Power Supplies · Function Generators · LCR — Keysight · Tektronix · Rigol · Keithley · SCPI/VISA",
-    "version": "1.2.0",
+    "version": "1.5.0",
     "requires": ["numpy", "pandas", "pyvisa"],
     "optional": ["pymeasure", "matplotlib", "scipy", "openpyxl", "pyvisa-py"],
     "author": "Physics Unified Team",

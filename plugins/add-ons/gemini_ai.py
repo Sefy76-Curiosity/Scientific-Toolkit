@@ -20,10 +20,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'gemini_ai',
-    'name': 'Google Gemini',
+        "name": "Google Gemini",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🔮',
-    'version': '3.0',
+    'version': '3.5',
     'requires': ['google-genai'],
     'description': 'Google Gemini AI assistant (requires API key)'
 }

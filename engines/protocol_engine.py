@@ -1,5 +1,5 @@
 """
-Protocol Engine for Scientific Toolkit v2.0
+Protocol Engine for Scientific Toolkit v2.5
 Dynamically loads and runs multi-stage protocols from JSON files.
 FIXED: Removed python_stage to prevent RCE
 """
@@ -259,16 +259,43 @@ class ProtocolEngine:
         scheme_id = stage.get("scheme_id")
         output_map = stage.get("output_mapping", {})
 
-        classified = self.classification_engine.classify_all_samples(
+        # Guard: output_mapping must be a dict
+        if not isinstance(output_map, dict):
+            output_map = {}
+
+        results = self.classification_engine.classify_all_samples(
             samples,
             scheme_id=scheme_id,
-            output_column="__temp_class"
         )
 
-        for s in classified:
-            for src, dst in output_map.items():
-                if src in s:
-                    s[dst] = s[src]
+        # Map results back to original samples by index
+        if not isinstance(results, list):
+            print(f"⚠️ classify_all_samples returned {type(results).__name__}, expected list")
+            return
+
+        for i, result in enumerate(results):
+            if i < len(samples):
+                s = samples[i]
+                classification = result.get('classification', 'UNCLASSIFIED') if isinstance(result, dict) else 'UNCLASSIFIED'
+                confidence = result.get('confidence', 0.0) if isinstance(result, dict) else 0.0
+                color = result.get('color', '#A9A9A9') if isinstance(result, dict) else '#A9A9A9'
+                derived = result.get('derived_fields', {}) if isinstance(result, dict) else {}
+
+                # Apply output mapping
+                if output_map:
+                    for src, dst in output_map.items():
+                        if src == 'classification':
+                            s[dst] = classification
+                        elif src == 'confidence':
+                            s[dst] = confidence
+                        elif src == 'color':
+                            s[dst] = color
+                        elif src == 'derived_fields':
+                            s[dst] = derived
+                else:
+                    # Default: store classification result
+                    s['Auto_Classification'] = classification
+                    s['Auto_Confidence'] = confidence
 
     # ---------------------------------------------------------
     # PYTHON STAGE - REMOVED FOR SECURITY

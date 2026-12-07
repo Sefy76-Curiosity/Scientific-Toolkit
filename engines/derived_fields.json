@@ -1,6 +1,6 @@
 {
   "scheme_name": "Derived Field Calculator Registry",
-  "version": "2.0",
+  "version": "2.5",
   "description": "Defines all derived fields needed for classification schemes",
   "author": "Sefy Levy",
   "date_created": "2026-02-17",
@@ -18,6 +18,13 @@
       "requires": ["Zr_ppm", "Nb_ppm"],
       "formula": "Zr_ppm / Nb_ppm",
       "used_by": ["regional_triage", "provenance_fingerprinting"]
+    },
+    {
+      "name": "Zr_ppm_Y_ppm_Ratio",
+      "description": "Zr/Y ratio for tectonic discrimination",
+      "requires": ["Zr_ppm", "Y_ppm"],
+      "formula": "Zr_ppm / Y_ppm",
+      "used_by": ["pearce_zr_y_tectonic"]
     },
     {
       "name": "Cr_Ni_Ratio",

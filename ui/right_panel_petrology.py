@@ -146,8 +146,8 @@ class PetrologyPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_qap_ternary(self):
         """Redraw QAP diagram with current selection."""
@@ -157,8 +157,8 @@ class PetrologyPanel(FieldPanelBase):
             for widget in self.qap_frame.winfo_children():
                 widget.destroy()
             self._create_qap_ternary(self.qap_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_mineral_bar_chart(self):
         """Redraw mineral bar chart with current selection."""
@@ -168,8 +168,8 @@ class PetrologyPanel(FieldPanelBase):
             for widget in self.mineral_bar_frame.winfo_children():
                 widget.destroy()
             self._create_mineral_bar_chart(self.mineral_bar_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

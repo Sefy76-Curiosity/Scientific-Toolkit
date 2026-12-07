@@ -1,11 +1,18 @@
 """
-ELECTROCHEMISTRY UNIFIED SUITE v1.0 - PRODUCTION RELEASE
+ELECTROCHEMISTRY UNIFIED SUITE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-COMPACT WINDOW (800x600) - FULL HARDWARE CONTROL
-✓ BioLogic · Gamry · PalmSens · Zahner · Neware · Arbin · Maccor · Ivium/CHI
-✓ CV · LSV · CA · CP · Pulse · EIS · CCCV · Multi-step · Safety · Multi-channel
-✓ Real-time data · Temperature monitoring · Safety enforcement
-✓ File import · Batch processing · Direct to table
+Live control (through each vendor's own Python package):
+  PalmSens  (pypalmsens)          CV · LSV · CA · CP · EIS
+  BioLogic  (easy-biologic)       CV · CA · CP · EIS   [Windows, EC-Lab DLL]
+  Zahner    (zahner-potentiostat) CV · LSV · CA · CP
+  Arbin     (pycti-arbin)         run a schedule built in Arbin software
+  Ivium     (pyvium)              run an IviumSoft .imf method [Windows]
+File import only (no control):
+  Gamry .DTA · BioLogic .mpr · Neware .nda/.ndax · PalmSens .pssession
+  CSV / TXT / XLSX exports (Arbin, Maccor, CHI, ...)
+Safety limits · Real-time data · Batch import · Direct to table
+Drivers were written from the vendor packages' source and have NOT been run
+against real instruments by the author; test on a dummy cell first.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
 
@@ -15,13 +22,14 @@ COMPACT WINDOW (800x600) - FULL HARDWARE CONTROL
 PLUGIN_INFO = {
     "id": "electrochemistry_unified_suite",
     "name": "Electrochemistry Suite",
+    "field": "Electrochemistry",
     "category": "hardware",
     "icon": "⚡",
-    "version": "1.0.0",
+    "version": "1.5.0",
     "author": "Electrochemistry Unified Team",
-    "description": "COMPACT · CV · EIS · CCCV · Multi-step · Safety · Multi-channel · 8 manufacturers",
-    "requires": ["numpy", "pandas", "pyvisa", "pyserial"],
-    "optional": ["easy-biologic", "ToolkitPy", "PyPalmSens", "zahner-potentiostat", "aurora-neware", "pycti-arbin", "BEEP", "cellpy"],
+    "description": "Live control (PalmSens, BioLogic, Zahner, Arbin, Ivium) and file import (Gamry, Neware, CHI, Maccor and more) · Safety limits",
+    "requires": ["numpy", "pandas"],
+    "optional": ["pypalmsens", "easy-biologic", "zahner-potentiostat", "pycti-arbin", "pyvium", "gamry-parser", "galvani", "NewareNDA", "openpyxl"],
     "compact": True,
     "window_size": "800x600"
 }
@@ -43,6 +51,9 @@ import platform
 import sys
 import subprocess
 import os
+import socket
+import math
+import importlib.util
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Any, Callable, Union
@@ -59,48 +70,30 @@ IS_MAC = platform.system() == 'Darwin'
 # ============================================================================
 # DEPENDENCY CHECK
 # ============================================================================
+def _have(module_name: str) -> bool:
+    """True if a module can be imported, without importing it (the .NET / DLL based
+    vendor packages are slow to import or fail on some machines)."""
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def check_dependencies():
-    deps = {
-        'numpy': False, 'pandas': False, 'pyvisa': False, 'pyserial': False,
-        'easy-biologic': False, 'ToolkitPy': False, 'PyPalmSens': False,
-        'zahner-potentiostat': False, 'aurora-neware': False, 'pycti-arbin': False,
-        'BEEP': False, 'cellpy': False
+    """Import names of the vendor packages (pip name -> import name in comments)."""
+    return {
+        'numpy': _have('numpy'), 'pandas': _have('pandas'),
+        'pypalmsens': _have('pypalmsens'),              # pip: pypalmsens
+        'easy_biologic': _have('easy_biologic'),        # pip: easy-biologic
+        'zahner_potentiostat': _have('zahner_potentiostat'),  # pip: zahner-potentiostat
+        'pyctiarbin': _have('pyctiarbin'),              # pip: pycti-arbin
+        'pyvium': _have('pyvium'),                      # pip: pyvium
+        'gamry_parser': _have('gamry_parser'),          # pip: gamry-parser
+        'galvani': _have('galvani'),                    # pip: galvani
+        'NewareNDA': _have('NewareNDA'),                # pip: NewareNDA
     }
 
-    try: import numpy; deps['numpy'] = True
-    except: pass
-    try: import pandas; deps['pandas'] = True
-    except: pass
-    try: import pyvisa; deps['pyvisa'] = True
-    except: pass
-    try: import serial; deps['pyserial'] = True
-    except: pass
-    try: import easy_biologic; deps['easy-biologic'] = True
-    except: pass
-    try: import ToolkitPy; deps['ToolkitPy'] = True
-    except: pass
-    try: import PyPalmSens; deps['PyPalmSens'] = True
-    except: pass
-    try: import zahner_potentiostat; deps['zahner-potentiostat'] = True
-    except: pass
-    try: import aurora_neware; deps['aurora-neware'] = True
-    except: pass
-    try: import pycti_arbin; deps['pycti-arbin'] = True
-    except: pass
-    try: import beep; deps['BEEP'] = True
-    except: pass
-    try: import cellpy; deps['cellpy'] = True
-    except: pass
-
-    return deps
-
 DEPS = check_dependencies()
-
-# Safe imports
-if DEPS['numpy']: import numpy as np
-if DEPS['pandas']: import pandas as pd
-if DEPS['pyvisa']: import pyvisa
-if DEPS['pyserial']: import serial
 
 # ============================================================================
 # THREAD-SAFE UI QUEUE
@@ -220,6 +213,9 @@ class EchemInstrumentWrapper:
         self.safety_limits = {'v_max': 10, 'v_min': -10, 'i_max': 1, 't_max': 60}
         self.temp_probe_enabled = False
         self.current_sequence = []
+        self.last_error = ""
+        self.safety_violation = False
+        self.violation_reason = ""
 
     def connect(self) -> Tuple[bool, str]:
         raise NotImplementedError
@@ -235,33 +231,33 @@ class EchemInstrumentWrapper:
 
     def set_cv_params(self, start_V: float, vertex1_V: float, vertex2_V: float,
                       scan_rate_mV_s: float, cycles: int = 1) -> bool:
-        raise NotImplementedError
+        return False
 
     def set_lsv_params(self, start_V: float, end_V: float,
                        scan_rate_mV_s: float) -> bool:
-        raise NotImplementedError
+        return False
 
     def set_ca_params(self, setpoint_V: float, duration_s: float,
                       sampling_rate_Hz: float = 10) -> bool:
-        raise NotImplementedError
+        return False
 
     def set_cp_params(self, setpoint_A: float, duration_s: float,
                       sampling_rate_Hz: float = 10) -> bool:
-        raise NotImplementedError
+        return False
 
     def set_pulse_params(self, pulse_V: float, width_ms: float,
                          duty_cycle: float = 0.5, cycles: int = 1) -> bool:
-        raise NotImplementedError
+        return False
 
     def set_eis_params(self, freq_start_Hz: float, freq_end_Hz: float,
                        points_per_decade: int = 10, amplitude_V: float = 0.01,
                        bias_V: float = 0.0, mode: str = "PEIS") -> bool:
-        raise NotImplementedError
+        return False
 
     def set_cccv_params(self, charge_current_A: float, charge_voltage_V: float,
                         discharge_current_A: float, discharge_voltage_V: float,
                         cycles: int = 1, rest_time_s: int = 60) -> bool:
-        raise NotImplementedError
+        return False
 
     def load_sequence(self, steps: List[Dict]) -> bool:
         self.current_sequence = steps
@@ -298,13 +294,13 @@ class EchemInstrumentWrapper:
         return None
 
     def start(self):
-        raise NotImplementedError
+        return False
 
     def stop(self):
-        raise NotImplementedError
+        return False
 
     def abort(self):
-        raise NotImplementedError
+        return False
 
     def fetch_data(self) -> Dict:
         return {}
@@ -319,12 +315,913 @@ class EchemInstrumentWrapper:
         return []
 
 # ============================================================================
-# MANUFACTURER WRAPPERS (CONDENSED - FULL IMPLEMENTATIONS FROM PREVIOUS VERSION)
+# VENDOR DRIVERS
+# ----------------------------------------------------------------------------
+# Every driver below calls ONLY functions that exist in the vendor's own
+# published Python package (read from the package source, not guessed):
+#
+#   PalmSens  -> pypalmsens            (PalmSens' official package, .NET SDK)
+#   BioLogic  -> easy-biologic         (wraps BioLogic's EC-Lab Development
+#                                       Package DLL; Windows only)
+#   Zahner    -> zahner-potentiostat   (Zahner's official SCPI package)
+#   Arbin     -> pycti-arbin           (Arbin CTI over TCP; schedule based)
+#   Ivium     -> pyvium                (IviumSoft driver DLL; Windows only)
+#
+# Gamry, Neware, CHI and Maccor are FILE-IMPORT ONLY (see parse_echem_file):
+# no remote-control interface for them could be verified, so no control code
+# is written for them.  Nothing here has been run against real hardware by the
+# author of this file; see the notes in each class for what is assumed.
 # ============================================================================
-# [All wrapper implementations from previous version remain identical]
-# Including: BioLogicWrapper, GamryWrapper, PalmSensWrapper, ZahnerWrapper,
-# NewareWrapper, ArbinWrapper, MaccorParser, SerialEchemWrapper
-# (Code omitted for brevity - keep all previous wrapper implementations)
+
+class _RunWrapper(EchemInstrumentWrapper):
+    """Shared run/threading logic for the vendor drivers.
+
+    A set_*_params() call validates the parameters and arms a job (a callable).
+    start() runs that job in a worker thread; fetch_data() returns everything
+    recorded so far as numpy arrays.  Only quantities the vendor library really
+    delivers are filled in (e.g. no time axis is invented for a PalmSens CV).
+    """
+
+    program_kind = None      # None | 'file' | 'schedule' (see _choose_program)
+    supported = ()           # technique names this driver implements
+
+    def __init__(self, **kwargs):
+        super().__init__()
+        self.kwargs = kwargs
+        self.last_error = ""
+        self.warnings: List[str] = []
+        self.safety_violation = False
+        self.violation_reason = ""
+        self._lock = threading.Lock()
+        self._buf = {'time_s': [], 'voltage_V': [], 'current_A': [], 'capacity_Ah': []}
+        self._eis = {'frequency_Hz': [], 'impedance_real_Ohm': [], 'impedance_imag_Ohm': [],
+                     'impedance_modulus_Ohm': [], 'impedance_phase_raw': []}
+        self._job: Optional[Callable[[], None]] = None
+        self._job_name = ""
+        self._thread: Optional[threading.Thread] = None
+        self._running = False
+        self._stop_requested = False
+
+    # ---- helpers -----------------------------------------------------------
+    def _unsupported(self, what: str) -> bool:
+        self.last_error = (f"{what} is not implemented for {self.manufacturer or 'this instrument'}"
+                           f" (supported: {', '.join(self.supported) or 'none'})")
+        return False
+
+    def _arm(self, name: str, job: Callable[[], None]) -> bool:
+        self._job = job
+        self._job_name = name
+        self.last_error = ""
+        return True
+
+    def _fail(self, exc: Exception) -> bool:
+        self.last_error = f"{type(exc).__name__}: {exc}"
+        return False
+
+    def _limit_violation(self, v: Optional[float], i: Optional[float]) -> Tuple[bool, str]:
+        lim = self.safety_limits
+        if v is not None:
+            if v > lim['v_max']:
+                return True, f"V>{lim['v_max']}V"
+            if v < lim['v_min']:
+                return True, f"V<{lim['v_min']}V"
+        if i is not None and abs(i) > lim['i_max']:
+            return True, f"I>{lim['i_max']}A"
+        return False, ""
+
+    def _push(self, t=None, v=None, i=None, q=None):
+        with self._lock:
+            if t is not None:
+                self._buf['time_s'].append(float(t))
+            if v is not None:
+                self._buf['voltage_V'].append(float(v))
+            if i is not None:
+                self._buf['current_A'].append(float(i))
+            if q is not None:
+                self._buf['capacity_Ah'].append(float(q))
+        bad, why = self._limit_violation(v, i)
+        if bad and not self.safety_violation:
+            self.safety_violation = True
+            self.violation_reason = why
+            self._stop_requested = True
+            try:
+                self._request_stop()
+            except Exception as exc:  # the UI shows the violation either way
+                self.warnings.append(f"stop after safety violation failed: {exc}")
+
+    def _clear(self):
+        with self._lock:
+            for k in self._buf:
+                self._buf[k] = []
+            for k in self._eis:
+                self._eis[k] = []
+        self.safety_violation = False
+        self.violation_reason = ""
+        self._stop_requested = False
+
+    # ---- hooks for subclasses ---------------------------------------------
+    def _request_stop(self):
+        """Ask the vendor library to stop the running measurement."""
+        raise NotImplementedError
+
+    def _close(self):
+        """Release the vendor connection."""
+
+    # ---- unsupported by default -------------------------------------------
+    def set_cv_params(self, *a, **k) -> bool:
+        return self._unsupported("CV")
+
+    def set_lsv_params(self, *a, **k) -> bool:
+        return self._unsupported("LSV")
+
+    def set_ca_params(self, *a, **k) -> bool:
+        return self._unsupported("CA")
+
+    def set_cp_params(self, *a, **k) -> bool:
+        return self._unsupported("CP")
+
+    def set_pulse_params(self, *a, **k) -> bool:
+        return self._unsupported("Pulse")
+
+    def set_eis_params(self, *a, **k) -> bool:
+        return self._unsupported("EIS")
+
+    def set_cccv_params(self, *a, **k) -> bool:
+        return self._unsupported("CCCV")
+
+    # ---- run control -------------------------------------------------------
+    def start(self) -> bool:
+        if not self.connected:
+            self.last_error = "Not connected"
+            return False
+        if self._job is None:
+            self.last_error = ("No experiment configured. " + (
+                "Choose the program/method with the 📄 button." if self.program_kind
+                else "Press 'Apply' on a technique tab first."))
+            return False
+        if self._running:
+            self.last_error = "A measurement is already running"
+            return False
+        self._clear()
+        self.last_error = ""
+        self._running = True
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+        return True
+
+    def _worker(self):
+        try:
+            self._job()
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self._running = False
+
+    def stop(self):
+        self._stop_requested = True
+        if self._running:
+            try:
+                self._request_stop()
+            except Exception as exc:
+                self.last_error = f"stop failed: {type(exc).__name__}: {exc}"
+
+    def abort(self):
+        self.stop()
+
+    def disconnect(self):
+        self.stop()
+        try:
+            self._close()
+        finally:
+            self.connected = False
+
+    def fetch_data(self) -> Dict:
+        with self._lock:
+            return {k: np.asarray(v, dtype=float) for k, v in self._buf.items() if v}
+
+    def fetch_eis_data(self) -> Dict:
+        with self._lock:
+            return {k: np.asarray(v, dtype=float) for k, v in self._eis.items() if v}
+
+    def fetch_status(self) -> Dict:
+        return {'connected': self.connected, 'running': self._running,
+                'error': self.last_error, 'technique': self._job_name,
+                'channel': self.current_channel}
+
+    def check_errors(self) -> List[str]:
+        errs = list(self.warnings)
+        if self.last_error:
+            errs.append(self.last_error)
+        return errs
+
+
+# ----------------------------------------------------------------------------
+# PalmSens  (pypalmsens)
+# ----------------------------------------------------------------------------
+class PalmSensWrapper(_RunWrapper):
+    """PalmSens / EmStat / Sensit via the official `pypalmsens` package.
+
+    Verified from the package source: ps.discover(), ps.Instrument.from_port /
+    from_ip, ps.InstrumentManager(...).connect() / .measure(method, callback=) /
+    .abort() / .disconnect(), and the technique classes CyclicVoltammetry,
+    LinearSweepVoltammetry, ChronoAmperometry, ChronoPotentiometry,
+    ElectrochemicalImpedanceSpectroscopy with the field names used below.
+    Units from the package: potentials V, scan rate V/s, times s, current
+    arrays in uA (converted to A here).
+    Design choices made here (not vendor defaults): CV/LSV step potential is
+    5 mV; the EIS amplitude entered in the UI is treated as a PEAK value and
+    converted to the RMS value pypalmsens expects (amplitude / sqrt(2)).
+    """
+
+    supported = ("CV", "LSV", "CA", "CP", "EIS (PEIS)")
+    CV_STEP_V = 0.005
+    # (pypalmsens range name, full-scale amps) - names verified in AllowedCurrentRanges
+    _CP_RANGES = (('1uA', 1e-6), ('10uA', 1e-5), ('100uA', 1e-4),
+                  ('1mA', 1e-3), ('10mA', 1e-2), ('100mA', 1e-1))
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "PalmSens"
+        self._mgr = None
+        self._ps = None
+
+    def connect(self) -> Tuple[bool, str]:
+        if not _have('pypalmsens'):
+            return False, "pypalmsens is not installed (pip install pypalmsens)"
+        try:
+            import pypalmsens as ps
+        except Exception as exc:
+            return False, f"pypalmsens could not load its .NET SDK: {exc}"
+        try:
+            if 'ip' in self.kwargs:
+                inst = ps.Instrument.from_ip(str(self.kwargs['ip']),
+                                             int(self.kwargs.get('port', 49152)))
+            elif 'port' in self.kwargs:
+                inst = ps.Instrument.from_port(str(self.kwargs['port']))
+            else:
+                found = ps.discover(ignore_errors=True)
+                if not found:
+                    return False, "No PalmSens instrument discovered"
+                if len(found) > 1:
+                    return False, ("More than one PalmSens instrument found: "
+                                   + ", ".join(repr(f) for f in found)
+                                   + ". Choose 'Serial' and enter the port.")
+                inst = found[0]
+            mgr = ps.InstrumentManager(inst)
+            mgr.connect()
+            if not mgr.is_connected():
+                return False, "PalmSens connection was not established"
+            self._ps, self._mgr = ps, mgr
+            self.model = str(getattr(inst, 'name', ''))
+            try:
+                self.serial = str(mgr.get_instrument_serial())
+            except Exception:
+                self.serial = ""
+            self.idn = f"PalmSens {self.model} {self.serial}".strip()
+            self.channels = 1
+            self.connected = True
+            return True, f"Connected to {self.idn}"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _close(self):
+        if self._mgr is not None:
+            try:
+                self._mgr.disconnect()
+            finally:
+                self._mgr = None
+
+    def _request_stop(self):
+        if self._mgr is not None:
+            self._mgr.abort()
+
+    # ---- technique set-up (pydantic validates the field values) ------------
+    def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        try:
+            m = self._ps.CyclicVoltammetry(
+                begin_potential=start_V, vertex1_potential=vertex1_V,
+                vertex2_potential=vertex2_V, step_potential=self.CV_STEP_V,
+                scanrate=scan_rate_mV_s / 1000.0, n_scans=int(cycles))
+            return self._arm("CV", lambda: self._measure(m))
+        except Exception as exc:
+            return self._fail(exc)
+
+    def set_lsv_params(self, start_V, end_V, scan_rate_mV_s) -> bool:
+        try:
+            m = self._ps.LinearSweepVoltammetry(
+                begin_potential=start_V, end_potential=end_V,
+                step_potential=self.CV_STEP_V, scanrate=scan_rate_mV_s / 1000.0)
+            return self._arm("LSV", lambda: self._measure(m))
+        except Exception as exc:
+            return self._fail(exc)
+
+    def set_ca_params(self, setpoint_V, duration_s, sampling_rate_Hz=10) -> bool:
+        try:
+            m = self._ps.ChronoAmperometry(
+                potential=setpoint_V, run_time=duration_s,
+                interval_time=1.0 / float(sampling_rate_Hz))
+            return self._arm("CA", lambda: self._measure(m))
+        except Exception as exc:
+            return self._fail(exc)
+
+    def set_cp_params(self, setpoint_A, duration_s, sampling_rate_Hz=10) -> bool:
+        # pypalmsens: `current` is a multiplier of `applied_current_range`
+        try:
+            amps = abs(float(setpoint_A))
+            for name, full_scale in self._CP_RANGES:
+                if amps <= full_scale:
+                    break
+            else:
+                return self._fail(ValueError("|current| above 100 mA is not supported here"))
+            m = self._ps.ChronoPotentiometry(
+                current=float(setpoint_A) / full_scale, applied_current_range=name,
+                run_time=duration_s, interval_time=1.0 / float(sampling_rate_Hz))
+            return self._arm("CP", lambda: self._measure(m))
+        except Exception as exc:
+            return self._fail(exc)
+
+    def set_eis_params(self, freq_start_Hz, freq_end_Hz, points_per_decade=10,
+                       amplitude_V=0.01, bias_V=0.0, mode="PEIS") -> bool:
+        if str(mode).upper() != "PEIS":
+            return self._unsupported(f"EIS mode {mode}")
+        try:
+            fmax, fmin = max(freq_start_Hz, freq_end_Hz), min(freq_start_Hz, freq_end_Hz)
+            n = max(2, int(round(math.log10(fmax / fmin) * points_per_decade)) + 1)
+            m = self._ps.ElectrochemicalImpedanceSpectroscopy(
+                frequency_type='scan', scan_type='fixed', dc_potential=bias_V,
+                ac_potential=amplitude_V / math.sqrt(2.0),
+                min_frequency=fmin, max_frequency=fmax, n_frequencies=n)
+            return self._arm("EIS", lambda: self._measure(m, eis=True))
+        except Exception as exc:
+            return self._fail(exc)
+
+    # ---- running -----------------------------------------------------------
+    def _measure(self, method, eis=False):
+        self._mgr.measure(method, callback=self._eis_cb if eis else self._cb)
+
+    def _cb(self, data):
+        for idx in range(data.start, data.index + 1):
+            t = v = i = None
+            for arr in (data.x_array, data.y_array):
+                kind, val = arr.type, arr[idx]
+                if kind == 'Time':
+                    t = val
+                elif kind == 'Potential':
+                    v = val
+                elif kind == 'Current':
+                    i = val * 1e-6          # CurrentArray is in uA
+            self._push(t=t, v=v, i=i)
+
+    def _eis_cb(self, data):
+        arrays = {a.type: a for a in data.data.arrays()}
+        for idx in range(data.start, data.index + 1):
+            with self._lock:
+                if 'Frequency' in arrays:
+                    self._eis['frequency_Hz'].append(float(arrays['Frequency'][idx]))
+                if 'ZRe' in arrays:
+                    self._eis['impedance_real_Ohm'].append(float(arrays['ZRe'][idx]))
+                if 'ZIm' in arrays:
+                    self._eis['impedance_imag_Ohm'].append(float(arrays['ZIm'][idx]))
+
+
+# ----------------------------------------------------------------------------
+# BioLogic  (easy-biologic, EC-Lab Development Package DLL, Windows only)
+# ----------------------------------------------------------------------------
+class BioLogicWrapper(_RunWrapper):
+    """BioLogic potentiostats/galvanostats via `easy_biologic`.
+
+    Verified from the package source: BiologicDevice(address) (connects once to
+    read device info), easy_biologic.lib.ec_find.find_devices('usb'|'eth'),
+    base_programs CV / CA / CP / PEIS with the parameter names used below,
+    program.run(), program.on_data(), device.stop_channels().
+    Requires BioLogic's EC-Lab Development Package (EClib DLL) on Windows.
+    Assumptions that could not be checked without an instrument:
+      * CV 'N_Cycles' is treated as the number of ADDITIONAL cycles (cycles-1).
+      * PEIS 'duration' (time before the sweep) is set to 1 s.
+      * CV record step is 5 mV; current range is the library default.
+    Channels are 0-based inside the library; the UI channel is 1-based.
+    The library's own stop_event path contains a bug (it logs self.channel),
+    so stopping is done through device.stop_channels() instead.
+    """
+
+    supported = ("CV", "CA", "CP", "EIS (PEIS)")
+    CV_STEP_V = 0.005
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "BioLogic"
+        self._device = None
+        self._prog = None
+        self._seen = 0
+        self._ch = 0
+
+    def connect(self) -> Tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "BioLogic control needs the EC-Lab DLL and runs on Windows only"
+        if not _have('easy_biologic'):
+            return False, "easy-biologic is not installed (pip install easy-biologic)"
+        try:
+            import easy_biologic as ebl
+            from easy_biologic.lib import ec_find as ecf
+            if 'ip' in self.kwargs:
+                address = str(self.kwargs['ip'])
+            else:
+                devices = ecf.find_devices('usb')
+                if not devices:
+                    return False, "No BioLogic USB device found"
+                address = devices[0].connection_string
+            dev = ebl.BiologicDevice(address, timeout=5)   # connects+disconnects to read info
+            self._device = dev
+            self.channels = int(dev.info.NumberOfChannels)
+            try:
+                self.model = dev.kind.name
+            except Exception:
+                self.model = ""
+            self.idn = f"BioLogic {self.model} @ {address}"
+            self.connected = True
+            return True, f"Connected to {self.idn}"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _close(self):
+        dev, self._device = self._device, None
+        if dev is not None and dev.is_connected():
+            dev.disconnect()
+
+    def _request_stop(self):
+        if self._device is not None and self._device.is_connected():
+            self._device.stop_channels([self._ch])
+
+    def select_channel(self, channel: int) -> bool:
+        ok = super().select_channel(channel)
+        if ok:
+            self._ch = channel - 1
+        return ok
+
+    # ---- technique set-up --------------------------------------------------
+    def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        params = {'start': start_V, 'end': vertex1_V, 'E2': vertex2_V, 'Ef': start_V,
+                  'step': self.CV_STEP_V, 'rate': scan_rate_mV_s / 1000.0,
+                  'N_Cycles': max(0, int(cycles) - 1)}
+        return self._arm("CV", lambda: self._run_program('CV', params))
+
+    def set_ca_params(self, setpoint_V, duration_s, sampling_rate_Hz=10) -> bool:
+        params = {'voltages': [setpoint_V], 'durations': [duration_s],
+                  'time_interval': 1.0 / float(sampling_rate_Hz)}
+        return self._arm("CA", lambda: self._run_program('CA', params))
+
+    def set_cp_params(self, setpoint_A, duration_s, sampling_rate_Hz=10) -> bool:
+        params = {'currents': [setpoint_A], 'durations': [duration_s],
+                  'time_interval': 1.0 / float(sampling_rate_Hz)}
+        return self._arm("CP", lambda: self._run_program('CP', params))
+
+    def set_eis_params(self, freq_start_Hz, freq_end_Hz, points_per_decade=10,
+                       amplitude_V=0.01, bias_V=0.0, mode="PEIS") -> bool:
+        if str(mode).upper() != "PEIS":
+            return self._unsupported(f"EIS mode {mode}")
+        n = max(2, int(round(math.log10(max(freq_start_Hz, freq_end_Hz) /
+                                        min(freq_start_Hz, freq_end_Hz)) * points_per_decade)) + 1)
+        # 'sweep' is deliberately NOT passed: easy_biologic's own handling of that key is buggy;
+        # its default is logarithmic spacing.
+        params = {'voltage': bias_V, 'amplitude_voltage': amplitude_V,
+                  'initial_frequency': freq_start_Hz, 'final_frequency': freq_end_Hz,
+                  'frequency_number': n, 'duration': 1.0}
+        return self._arm("EIS", lambda: self._run_program('PEIS', params))
+
+    # ---- running -----------------------------------------------------------
+    def _run_program(self, name: str, params: dict):
+        import easy_biologic.base_programs as bp
+        self._ch = self.current_channel - 1
+        prog = getattr(bp, name)(self._device, params, channels=[self._ch])
+        self._prog = prog
+        self._seen = 0
+        prog.on_data(self._on_data)
+        prog.run(retrieve_data=True)       # blocks until the channel stops
+
+    def _on_data(self, segment, program):
+        rows = program.data[self._ch]
+        new, self._seen = rows[self._seen:], len(rows)
+        for r in new:
+            if hasattr(r, 'process'):      # PEIS rows: process 1 holds the impedance points
+                if r.process == 1:
+                    with self._lock:
+                        self._eis['frequency_Hz'].append(float(r.frequency))
+                        self._eis['impedance_modulus_Ohm'].append(float(r.impedance_modulus))
+                        self._eis['impedance_phase_raw'].append(float(r.impedance_phase))
+                continue
+            self._push(t=r.time, v=r.voltage, i=r.current)
+
+
+# ----------------------------------------------------------------------------
+# Zahner  (zahner-potentiostat, SCPI over USB serial)
+# ----------------------------------------------------------------------------
+class ZahnerWrapper(_RunWrapper):
+    """Zahner external potentiostats (PP2x2, PP2xx, ...) via `zahner_potentiostat`.
+
+    Verified from the package source: SCPIDeviceSearcher.searchZahnerDevices /
+    selectDevice, SCPIDevice(SerialCommandInterface, SerialDataInterface),
+    IDN(), setCoupling, setVoltageParameterRelation, setVoltageParameter,
+    setCurrentParameter, setMaximumTimeParameter, setSamplingFrequency,
+    setVoltageValue, measurePolarization, measureRampValueInScanRate,
+    abortCommand, DataReceiver.getCompleteAndOnlinePoints.
+    EIS needs Zahner's separate remote package and is not implemented.
+    CV is composed of consecutive ramp primitives; the vendor documents a short
+    dead time after every primitive, so the CV has small gaps at the vertices.
+    Global voltage/current limits are applied from the safety panel before each
+    run (values passed as V and A).
+    """
+
+    supported = ("CV", "LSV", "CA", "CP")
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Zahner"
+        self._dev = None
+        self._z = None        # imported zahner modules
+
+    def connect(self) -> Tuple[bool, str]:
+        if not _have('zahner_potentiostat'):
+            return False, "zahner-potentiostat is not installed (pip install zahner-potentiostat)"
+        import builtins
+        original_input = builtins.input
+
+        def _no_prompt(*_a, **_k):
+            raise RuntimeError("The device firmware is older than this zahner-potentiostat "
+                               "package requires; update it with Zahner's updater tool")
+        try:
+            from zahner_potentiostat.scpi_control.searcher import SCPIDeviceSearcher
+            from zahner_potentiostat.scpi_control.serial_interface import (
+                SerialCommandInterface, SerialDataInterface)
+            from zahner_potentiostat.scpi_control import control as zc
+            from zahner_potentiostat.scpi_control.datareceiver import TrackTypes
+            searcher = SCPIDeviceSearcher()
+            serials = searcher.searchZahnerDevices()
+            if not serials:
+                return False, "No Zahner device found"
+            cmd_port, data_port = searcher.selectDevice(serials[0])
+            builtins.input = _no_prompt     # the library calls input() on a firmware mismatch
+            try:
+                dev = zc.SCPIDevice(SerialCommandInterface(cmd_port),
+                                    SerialDataInterface(data_port),
+                                    enablePackageUpdateWarning=False)
+            finally:
+                builtins.input = original_input
+            idn = dev.IDN()
+            self._dev = dev
+            self._z = {'zc': zc, 'TrackTypes': TrackTypes}
+            parts = [p.strip() for p in idn.split(',')]
+            self.model = parts[1] if len(parts) > 1 else ""
+            self.serial = parts[2] if len(parts) > 2 else ""
+            self.idn = idn
+            self.channels = 1
+            self.connected = True
+            extra = f" (first of {len(serials)} devices)" if len(serials) > 1 else ""
+            return True, f"Connected to Zahner {self.model} {self.serial}{extra}"
+        except SystemExit:
+            return False, "Zahner library requested exit (firmware mismatch)"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+        finally:
+            builtins.input = original_input
+
+    def _close(self):
+        dev, self._dev = self._dev, None
+        if dev is not None:
+            dev.close()
+
+    def _request_stop(self):
+        if self._dev is not None:
+            self._dev.abortCommand()
+
+    # ---- limits ------------------------------------------------------------
+    def _apply_limits(self):
+        d, lim = self._dev, self.safety_limits
+        steps = (('setMaximumVoltageGlobal', lim['v_max']), ('setMinimumVoltageGlobal', lim['v_min']),
+                 ('setMaximumCurrentGlobal', lim['i_max']), ('setMinimumCurrentGlobal', -lim['i_max']),
+                 ('setGlobalVoltageCheckEnabled', True), ('setGlobalCurrentCheckEnabled', True))
+        for name, value in steps:
+            try:
+                getattr(d, name)(value)
+            except Exception as exc:
+                self.warnings.append(f"{name}({value}) failed: {exc}")
+
+    # ---- technique set-up --------------------------------------------------
+    def set_ca_params(self, setpoint_V, duration_s, sampling_rate_Hz=10) -> bool:
+        def job():
+            zc, d = self._z['zc'], self._dev
+            self._apply_limits()
+            d.setCoupling("pot")
+            d.setVoltageParameterRelation(zc.RELATION.ZERO)
+            d.setVoltageParameter(setpoint_V)
+            d.setMaximumTimeParameter(duration_s)
+            d.setSamplingFrequency(float(sampling_rate_Hz))
+            d.measurePolarization()
+        return self._arm("CA", job)
+
+    def set_cp_params(self, setpoint_A, duration_s, sampling_rate_Hz=10) -> bool:
+        def job():
+            d = self._dev
+            self._apply_limits()
+            d.setCoupling("gal")
+            d.setCurrentParameter(setpoint_A)
+            d.setMaximumTimeParameter(duration_s)
+            d.setSamplingFrequency(float(sampling_rate_Hz))
+            d.measurePolarization()
+        return self._arm("CP", job)
+
+    def _ramps(self, start_V, targets, scan_rate_mV_s):
+        zc, d = self._z['zc'], self._dev
+        self._apply_limits()
+        d.setCoupling("pot")
+        d.setVoltageParameterRelation(zc.RELATION.ZERO)
+        d.setVoltageValue(start_V)
+        for target in targets:
+            if self._stop_requested:
+                break
+            d.measureRampValueInScanRate(target, scan_rate_mV_s / 1000.0)
+
+    def set_lsv_params(self, start_V, end_V, scan_rate_mV_s) -> bool:
+        return self._arm("LSV", lambda: self._ramps(start_V, [end_V], scan_rate_mV_s))
+
+    def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        targets = [vertex1_V, vertex2_V] * int(cycles) + [start_V]
+        return self._arm("CV", lambda: self._ramps(start_V, targets, scan_rate_mV_s))
+
+    # ---- data --------------------------------------------------------------
+    def start(self) -> bool:
+        if self._dev is not None and self._dev.getDataReceiver() is not None:
+            self._dev.getDataReceiver().deletePoints()
+        return super().start()
+
+    def fetch_data(self) -> Dict:
+        rx = self._dev.getDataReceiver() if self._dev is not None else None
+        if rx is None:
+            return {}
+        try:
+            pts = rx.getCompleteAndOnlinePoints()
+            tt = self._z['TrackTypes']
+            out = {}
+            for key, track in (('time_s', tt.TIME), ('voltage_V', tt.VOLTAGE), ('current_A', tt.CURRENT)):
+                vals = pts.get(track.toString())
+                if vals:
+                    out[key] = np.asarray(vals, dtype=float)
+            n = min((len(v) for v in out.values()), default=0)
+            out = {k: v[:n] for k, v in out.items()}
+            if n and not self.safety_violation:
+                bad, why = self._limit_violation(out.get('voltage_V', [None])[-1] if 'voltage_V' in out else None,
+                                                 out.get('current_A', [None])[-1] if 'current_A' in out else None)
+                if bad:
+                    self.safety_violation, self.violation_reason = True, why
+                    self._stop_requested = True
+                    self._request_stop()
+            return out
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return {}
+
+    def fetch_temperature(self) -> Optional[float]:
+        if self._dev is None or self._running:
+            return None
+        try:
+            return float(self._dev.getTemperature())
+        except Exception:
+            return None
+
+
+# ----------------------------------------------------------------------------
+# Arbin  (pycti-arbin: Arbin CTI over TCP, schedule based)
+# ----------------------------------------------------------------------------
+class ArbinWrapper(_RunWrapper):
+    """Arbin battery cyclers via `pycti-arbin` (import name: pyctiarbin).
+
+    Verified from the package source: CyclerInterface(config, env_path) logs in
+    with ARBIN_CTI_USERNAME / ARBIN_CTI_PASSWORD read from a .env file (never
+    typed into this program); ChannelInterface(config).assign_schedule(),
+    start_test(), stop_test(), read_channel_status() with keys status,
+    test_time_s, voltage_v, current_a, charge_capacity_ah.
+    An Arbin channel runs a SCHEDULE built in Arbin's own software, so the CV/CA/
+    CP/EIS/CCCV parameter panels do not apply: choose the schedule and test name
+    with the 📄 button, then press Start.
+    The default TCP port 7031 is the CTI default and is only used when no port
+    is entered.  The .env path may be given with the 'env_path' kwarg
+    (default: .env in the working directory).
+    """
+
+    program_kind = 'schedule'
+    supported = ("Arbin schedule run",)
+    DEFAULT_PORT = 7031
+    _ENDED = {'Idle', 'Finished', 'Empty', 'Error', 'Unsafe', 'Idle from MCU'}
+    POLL_S = 1.0
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Arbin"
+        self._cycler = None
+        self._chan = None
+        self._schedule = ""
+        self._test = ""
+        self._cfg = None
+        self._env = kwargs.get('env_path', os.path.join(os.getcwd(), '.env'))
+        self._last_poll = 0.0
+
+    def connect(self) -> Tuple[bool, str]:
+        if not _have('pyctiarbin'):
+            return False, "pycti-arbin is not installed (pip install pycti-arbin)"
+        ip = self.kwargs.get('ip')
+        if not ip:
+            return False, "Arbin needs the host PC's IP address: choose TCP and enter it"
+        try:
+            from pyctiarbin import CyclerInterface
+            self._cfg = {'ip_address': str(ip), 'port': int(self.kwargs.get('port', self.DEFAULT_PORT))}
+            self._cycler = CyclerInterface(self._cfg, self._env)   # TCP connect + login (asserts)
+            self.channels = int(self._cycler.get_num_channels())
+            self.idn = f"Arbin CTI @ {ip}:{self._cfg['port']}"
+            self.model = "CTI"
+            self.connected = True
+            return True, f"Connected to {self.idn} ({self.channels} channels)"
+        except AssertionError:
+            return False, ("Arbin TCP connection or login failed (check IP/port, that the CTI "
+                           "server is running, and the credentials in " + self._env + ")")
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _close(self):
+        self._cycler = None
+        self._chan = None
+
+    def set_schedule(self, schedule_name: str, test_name: str) -> bool:
+        if not schedule_name or not test_name:
+            self.last_error = "Schedule name and test name are both required"
+            return False
+        self._schedule, self._test = schedule_name, test_name
+        return self._arm(f"Schedule {schedule_name}", self._run_schedule)
+
+    def _channel_interface(self):
+        from pyctiarbin import ChannelInterface
+        cfg = dict(self._cfg, channel=self.current_channel,
+                   schedule_name=self._schedule, test_name=self._test)
+        return ChannelInterface(cfg, self._env)
+
+    def _run_schedule(self):
+        self._chan = self._channel_interface()
+        if not self._chan.start_test():
+            raise RuntimeError("Arbin refused to start the test (see log; name already used? "
+                               "channel busy?)")
+        started = time.time()
+        while not self._stop_requested:
+            st = self._chan.read_channel_status() or {}
+            label = st.get('status')
+            self._sample(st)
+            if label in self._ENDED and time.time() - started > 5.0:
+                break
+            time.sleep(self.POLL_S)
+
+    def _sample(self, st: dict):
+        if 'voltage_v' in st:
+            self._push(t=st.get('test_time_s'), v=st.get('voltage_v'), i=st.get('current_a'),
+                       q=st.get('charge_capacity_ah'))
+
+    def _request_stop(self):
+        chan = self._chan or self._channel_interface()
+        if not chan.stop_test():
+            raise RuntimeError("Arbin did not confirm the stop")
+
+    def start(self) -> bool:
+        if not self._schedule:
+            self.last_error = "Choose the schedule and test name with the 📄 button first"
+            return False
+        return super().start()
+
+
+# ----------------------------------------------------------------------------
+# Ivium  (pyvium, IviumSoft driver DLL, Windows only)
+# ----------------------------------------------------------------------------
+class IviumWrapper(_RunWrapper):
+    """Ivium potentiostats via `pyvium` (needs IviumSoft running, Windows only).
+
+    Verified from the package source: Pyvium.open_driver(), get_device_status(),
+    connect_device(), load/start/abort_method(), get_available_data_points_number(),
+    get_data_point() (1-based), close_driver().  Experiments are IviumSoft method
+    files (.imf) made in IviumSoft: choose one with the 📄 button.
+    Live data: pyvium documents that LSV/CV methods return (E, I, 0) per point and
+    transient methods return (time, I/E, 0).  This driver maps the first two
+    values to voltage and current, which is correct for LSV/CV methods only; the
+    current unit is not stated in the package and is taken as A (unverified).
+    """
+
+    program_kind = 'file'
+    supported = ("IviumSoft .imf method run (live mapping valid for LSV/CV)",)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Ivium"
+        self._pv = None
+        self._method = ""
+
+    def connect(self) -> Tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "Ivium control uses the IviumSoft DLL and runs on Windows only"
+        if not _have('pyvium'):
+            return False, "pyvium is not installed (pip install pyvium)"
+        try:
+            from pyvium import Pyvium
+            Pyvium.open_driver()                  # raises if IviumSoft is not running
+            code, label = Pyvium.get_device_status()
+            if code == 0:
+                Pyvium.connect_device()
+                code, label = Pyvium.get_device_status()
+            if code not in (1, 2):
+                Pyvium.close_driver()
+                return False, f"Ivium device not available (status {code}: {label})"
+            self._pv = Pyvium
+            try:
+                self.serial = str(Pyvium.get_device_serial_number())
+            except Exception:
+                self.serial = ""
+            self.model = "Ivium"
+            self.idn = f"Ivium {self.serial}".strip()
+            self.channels = 1
+            self.connected = True
+            return True, f"Connected to {self.idn} ({label})"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _close(self):
+        pv, self._pv = self._pv, None
+        if pv is not None:
+            pv.close_driver()
+
+    def set_method_file(self, path: str) -> bool:
+        if not path or not path.lower().endswith('.imf') or not os.path.isfile(path):
+            self.last_error = "Choose an existing IviumSoft method file (.imf)"
+            return False
+        self._method = path
+        return self._arm(f"Method {os.path.basename(path)}", self._run_method)
+
+    def _run_method(self):
+        pv = self._pv
+        pv.start_method(self._method)
+        n, seen_busy, started = 0, False, time.time()
+        while not self._stop_requested:
+            code, _ = pv.get_device_status()
+            avail = pv.get_available_data_points_number()
+            while n < avail:
+                n += 1
+                e, i, _third = pv.get_data_point(n)
+                self._push(v=e, i=i)
+            if code == 2:
+                seen_busy = True
+            elif code == 1 and (seen_busy or time.time() - started > 5.0):
+                break
+            time.sleep(0.2)
+
+    def _request_stop(self):
+        if self._pv is not None:
+            self._pv.abort_method()
+
+    def start(self) -> bool:
+        if not self._method:
+            self.last_error = "Choose an IviumSoft .imf method file with the 📄 button first"
+            return False
+        return super().start()
+
+
+# ----------------------------------------------------------------------------
+# File-import-only instruments
+# ----------------------------------------------------------------------------
+class FileImportOnlyWrapper(EchemInstrumentWrapper):
+    """Instruments whose data the toolkit reads from exported/native files only."""
+
+    NOTES = {
+        'Gamry': "Gamry: live control (GamryCOM, Windows) is not implemented because its call "
+                 "signatures could not be verified. Run the experiment in Gamry Framework and "
+                 "import the .DTA file.",
+        'Neware': "Neware: no documented remote-control API available to the toolkit. Import "
+                  ".nda/.ndax files (read with NewareNDA).",
+        'CHI': "CH Instruments: no documented Python control interface. Export from the CHI "
+               "software and import the text/CSV file.",
+        'Maccor': "Maccor: import exported CSV/XLSX/TXT files.",
+    }
+
+    def __init__(self, manufacturer='Generic', **kwargs):
+        super().__init__()
+        self.manufacturer = manufacturer
+        self.last_error = ""
+
+    def connect(self) -> Tuple[bool, str]:
+        self.connected = False
+        return False, (self.NOTES.get(self.manufacturer, f"{self.manufacturer}: file import only")
+                       + " Use the IMPORT button.")
+
+    def _no(self, *_a, **_k) -> bool:
+        return False
+
+    set_cv_params = set_lsv_params = set_ca_params = set_cp_params = _no
+    set_pulse_params = set_eis_params = set_cccv_params = _no
+
+    def start(self):
+        return False
+
 
 # ============================================================================
 # INSTRUMENT FACTORY
@@ -334,20 +1231,254 @@ def create_instrument(manufacturer: str, **kwargs) -> Optional[EchemInstrumentWr
 
     if 'biologic' in mfg:
         return BioLogicWrapper(**kwargs)
-    elif 'gamry' in mfg:
-        return GamryWrapper(**kwargs)
-    elif 'palmsens' in mfg:
+    if 'palmsens' in mfg:
         return PalmSensWrapper(**kwargs)
-    elif 'zahner' in mfg:
+    if 'zahner' in mfg:
         return ZahnerWrapper(**kwargs)
-    elif 'neware' in mfg:
-        return NewareWrapper(**kwargs)
-    elif 'arbin' in mfg:
+    if 'arbin' in mfg:
         return ArbinWrapper(**kwargs)
-    elif 'ivium' in mfg or 'chi' in mfg:
-        return SerialEchemWrapper(manufacturer=manufacturer, **kwargs)
+    if 'ivium' in mfg:
+        return IviumWrapper(**kwargs)
+    if 'gamry' in mfg:
+        return FileImportOnlyWrapper('Gamry')
+    if 'neware' in mfg:
+        return FileImportOnlyWrapper('Neware')
+    if 'maccor' in mfg:
+        return FileImportOnlyWrapper('Maccor')
+    if mfg.startswith('chi'):
+        return FileImportOnlyWrapper('CHI')
+    return None
+
+
+# ============================================================================
+# FILE IMPORT
+# ----------------------------------------------------------------------------
+# Native formats are read with the libraries that exist for them:
+#   .dta          Gamry              -> gamry-parser (>=1.1, polars based)
+#   .mpr          BioLogic           -> galvani
+#   .nda / .ndax  Neware             -> NewareNDA
+#   .pssession    PalmSens           -> pypalmsens (needs its .NET SDK)
+#   .csv .txt .xlsx .xls             -> generic column detection (Arbin / Maccor
+#                                       exports and anything similar)
+# Units are converted to V, A, s, Ah from the unit text found in the file.
+# A file that cannot be understood raises ValueError with the reason; nothing
+# is guessed.
+# ============================================================================
+NATIVE_EXTENSIONS = ('.dta', '.mpr', '.nda', '.ndax', '.pssession')
+GENERIC_EXTENSIONS = ('.csv', '.txt', '.xlsx', '.xls')
+IMPORT_EXTENSIONS = NATIVE_EXTENSIONS + GENERIC_EXTENSIONS
+
+
+def _unit_factor(text: str, kind: str) -> float:
+    """Factor converting a value with unit text `text` (e.g. 'mA', 'Current(mA)')
+    to V / A / s / Ah.  Defaults to 1 when no prefix is present."""
+    t = (text or "").lower()
+    if kind == 'current':
+        table = ((r'(?<![a-z])ma(?![a-z])', 1e-3), (r'(?<![a-z])[µμu]a(?![a-z])', 1e-6),
+                 (r'(?<![a-z])na(?![a-z])', 1e-9))
+    elif kind == 'voltage':
+        table = ((r'(?<![a-z])mv(?![a-z])', 1e-3), (r'(?<![a-z])[µμu]v(?![a-z])', 1e-6))
+    elif kind == 'time':
+        table = ((r'(?<![a-z])ms(?![a-z])', 1e-3), (r'(?<![a-z])min(?![a-z])', 60.0),
+                 (r'(?<![a-z])h(?![a-z])', 3600.0))
+    else:  # capacity
+        table = ((r'(?<![a-z])mah(?![a-z])', 1e-3), (r'(?<![a-z])[µμu]ah(?![a-z])', 1e-6))
+    for pattern, factor in table:
+        if re.search(pattern, t):
+            return factor
+    return 1.0
+
+
+def _pick_column(columns, kind: str, used: set) -> Optional[str]:
+    patterns = {
+        'time': r'^(test[_ ]?)?time(?!stamp)|^t($|[\s/\(\[_])|^elapsed',
+        'voltage': r'volt|potential|^ewe|^<ewe>|^vf($|[\s/\(\[_])|^e($|[\s/\(\[_])|^v($|[\s/\(\[_])',
+        'current': r'curr|^<?i>?($|[\s/\(\[_])|^im($|[\s/\(\[_])',
+        'capacity': r'capacity',
+    }
+    rx = re.compile(patterns[kind])
+    for col in columns:
+        if col in used:
+            continue
+        name = str(col).strip().lower()
+        if kind != 'current' and 'curr' in name:
+            continue
+        if kind == 'voltage' and ('_ce' in name or 'aux' in name):
+            continue
+        if rx.search(name):
+            used.add(col)
+            return col
+    return None
+
+
+def _measurement_from_arrays(path, instrument, model, technique, **arrays) -> 'EchemMeasurement':
+    p = Path(path)
+    return EchemMeasurement(
+        timestamp=arrays.pop('timestamp', None) or datetime.now(), sample_id=p.stem,
+        instrument=instrument, instrument_model=model, technique=technique,
+        file_source=str(p), **arrays)
+
+
+def _parse_generic_table(path) -> List['EchemMeasurement']:
+    p = Path(path)
+    if p.suffix.lower() in ('.xlsx', '.xls'):
+        sheets = pd.read_excel(p, sheet_name=None)
     else:
-        return None
+        sheets = {'': pd.read_csv(p, sep=None, engine='python')}
+    seen_columns = []
+    out = []
+    for sheet_name, df in sheets.items():
+        used: set = set()
+        tcol = _pick_column(df.columns, 'time', used)
+        vcol = _pick_column(df.columns, 'voltage', used)
+        icol = _pick_column(df.columns, 'current', used)
+        qcol = _pick_column(df.columns, 'capacity', used)
+        seen_columns.append(f"{sheet_name or p.name}: {list(map(str, df.columns))[:12]}")
+        if vcol is None and icol is None:
+            continue
+
+        def num(col, kind):
+            if col is None:
+                return None
+            vals = pd.to_numeric(df[col], errors='coerce').to_numpy(dtype=float)
+            return vals * _unit_factor(str(col), kind)
+
+        cyc = next((c for c in df.columns if re.search(r'cycle', str(c), re.I)), None)
+        cycle_vals = pd.to_numeric(df[cyc], errors='coerce').dropna() if cyc is not None else None
+        m = _measurement_from_arrays(
+            p, "Imported file", "", "Imported", time_s=num(tcol, 'time'),
+            voltage_V=num(vcol, 'voltage'), current_A=num(icol, 'current'),
+            capacity_Ah=num(qcol, 'capacity'),
+            cycle_number=int(cycle_vals.iloc[-1]) if cycle_vals is not None and len(cycle_vals) else None)
+        out.append(m)
+        break
+    if not out:
+        raise ValueError("No voltage or current column recognised. Columns seen: "
+                         + "; ".join(seen_columns))
+    return out
+
+
+def _parse_gamry(path) -> List['EchemMeasurement']:
+    import gamry_parser
+    exp = gamry_parser.read(path)
+    t, v, i, freq, zre, zim = [], [], [], [], [], []
+    for k in range(exp.curve_count):
+        df = exp.curve(k)
+        cols = df.columns
+
+        def col(name, kind, bucket):
+            if name in cols:
+                factor = _unit_factor(str(exp.units.get(name, '')), kind)
+                bucket.append(df[name].to_numpy().astype(float) * factor)
+        col('T', 'time', t)
+        col('Vf', 'voltage', v)
+        col('Im', 'current', i)
+        col('Freq', 'other', freq)
+        col('Zreal', 'other', zre)
+        col('Zimag', 'other', zim)
+
+    def cat(parts):
+        return np.concatenate(parts) if parts else None
+    tag = exp.experiment_type or "DTA"
+    scan = getattr(exp, 'scan_rate', None)
+    return [_measurement_from_arrays(
+        path, "Gamry", str(exp.header.get('PSTAT', '') or ''), tag,
+        timestamp=exp.start_time, time_s=cat(t), voltage_V=cat(v), current_A=cat(i),
+        frequency_Hz=cat(freq), impedance_real_Ohm=cat(zre), impedance_imag_Ohm=cat(zim),
+        scan_rate_mV_s=float(scan) if scan else None,
+        cycles=exp.curve_count if tag == 'CV' else None)]
+
+
+def _parse_biologic_mpr(path) -> List['EchemMeasurement']:
+    from galvani import BioLogic
+    mpr = BioLogic.MPRfile(str(path))
+    data = mpr.data
+    names = list(data.dtype.names or ())
+
+    def first(*cands):
+        return next((n for n in cands if n in names), None)
+    tn = first('time/s')
+    vn = first('Ewe/V', '<Ewe>/V', 'Ece/V')
+    inn = first('I/mA', '<I>/mA', 'I/A', '<I>/A', 'I/uA', '<I>/uA')
+    fn, zr, zi = first('freq/Hz'), first('Re(Z)/Ohm'), first('-Im(Z)/Ohm')
+    cyc = first('cycle number')
+    if not any((vn, inn, fn)):
+        raise ValueError(f"No recognised columns in .mpr; columns: {names[:15]}")
+    start = None
+    try:
+        start = datetime.combine(mpr.startdate, datetime.min.time())
+    except Exception:
+        pass
+    arr = lambda n, kind=None: (np.asarray(data[n], dtype=float) * _unit_factor(n, kind)) if n else None
+    return [_measurement_from_arrays(
+        path, "BioLogic", "", "mpr", timestamp=start, time_s=arr(tn, 'time'),
+        voltage_V=arr(vn, 'voltage'), current_A=arr(inn, 'current'),
+        frequency_Hz=arr(fn, 'other'), impedance_real_Ohm=arr(zr, 'other'),
+        impedance_imag_Ohm=(-np.asarray(data[zi], dtype=float)) if zi else None,
+        cycle_number=int(np.max(data[cyc])) if cyc and len(data[cyc]) else None)]
+
+
+def _parse_neware(path) -> List['EchemMeasurement']:
+    import NewareNDA
+    df = NewareNDA.read(str(path))
+    required = ('Voltage', 'Current(mA)')
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"NewareNDA output lacks {missing}; columns: {list(df.columns)[:15]}")
+    t = None
+    if 'Timestamp' in df.columns:
+        stamps = pd.to_datetime(df['Timestamp'], errors='coerce')
+        t = (stamps - stamps.iloc[0]).dt.total_seconds().to_numpy(dtype=float)
+    cyc = int(df['Cycle'].max()) if 'Cycle' in df.columns and len(df) else None
+    return [_measurement_from_arrays(
+        path, "Neware", "", "Cycler file", time_s=t,
+        voltage_V=df['Voltage'].to_numpy(dtype=float),
+        current_A=df['Current(mA)'].to_numpy(dtype=float) * 1e-3,
+        cycle_number=cyc, cycles=cyc)]
+
+
+def _parse_palmsens_session(path) -> List['EchemMeasurement']:
+    import pypalmsens as ps
+    out = []
+    for meas in ps.load_session_file(path):
+        for curve in meas.curves:
+            x, y = curve.x_array, curve.y_array
+            t = v = i = None
+            for arr in (x, y):
+                vals = np.asarray(arr.to_list(), dtype=float)
+                if arr.type == 'Time':
+                    t = vals
+                elif arr.type == 'Potential':
+                    v = vals
+                elif arr.type == 'Current':
+                    i = vals * 1e-6           # CurrentArray is in uA
+            out.append(_measurement_from_arrays(
+                path, "PalmSens", "", str(meas.title), time_s=t, voltage_V=v, current_A=i))
+    if not out:
+        raise ValueError("No curves found in session file (impedance-only sessions are not imported)")
+    return out
+
+
+def parse_echem_file(path) -> List['EchemMeasurement']:
+    """Read one data file into EchemMeasurement objects (raises ValueError/ImportError)."""
+    ext = Path(path).suffix.lower()
+    needs = {'.dta': ('gamry_parser', 'gamry-parser'), '.mpr': ('galvani', 'galvani'),
+             '.nda': ('NewareNDA', 'NewareNDA'), '.ndax': ('NewareNDA', 'NewareNDA'),
+             '.pssession': ('pypalmsens', 'pypalmsens')}
+    if ext in needs and not _have(needs[ext][0]):
+        raise ImportError(f"{ext} files need the '{needs[ext][1]}' package (pip install {needs[ext][1]})")
+    if ext == '.dta':
+        return _parse_gamry(path)
+    if ext == '.mpr':
+        return _parse_biologic_mpr(path)
+    if ext in ('.nda', '.ndax'):
+        return _parse_neware(path)
+    if ext == '.pssession':
+        return _parse_palmsens_session(path)
+    if ext in GENERIC_EXTENSIONS:
+        return _parse_generic_table(path)
+    raise ValueError(f"Unsupported file type '{ext}'")
+
 
 # ============================================================================
 # MAIN PLUGIN - COMPACT 800x600 UI
@@ -376,8 +1507,8 @@ class ElectrochemistryUnifiedSuitePlugin:
 
         # Manufacturers
         self.manufacturers = [
-            "BioLogic", "Gamry", "PalmSens", "Zahner",
-            "Neware", "Arbin", "Maccor", "Ivium/CHI"
+            "PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium",      # live control
+            "Gamry", "Neware", "Maccor", "CHI"                      # file import only
         ]
 
         self._init_ui_vars()
@@ -461,7 +1592,7 @@ class ElectrochemistryUnifiedSuitePlugin:
             return
 
         self.window = tk.Toplevel(self.app.root)
-        self.window.title("Electrochemistry v1.0 - 8 manufacturers · All techniques")
+        self.window.title("Electrochemistry Suite - live control: PalmSens · BioLogic · Zahner · Arbin · Ivium")
         self.window.geometry("800x600")
         self.window.minsize(780, 580)
         self.window.transient(self.app.root)
@@ -588,6 +1719,7 @@ class ElectrochemistryUnifiedSuitePlugin:
 
         # Import button
         ttk.Button(ctrl_bar, text="📂 IMPORT", command=self._select_files, width=6).pack(side=tk.RIGHT, padx=2)
+        ttk.Button(ctrl_bar, text="📄 PROGRAM", command=self._choose_program, width=9).pack(side=tk.RIGHT, padx=2)
 
         # Progress
         self.progress_bar = ttk.Progressbar(ctrl_bar, variable=self.progress_var,
@@ -860,6 +1992,7 @@ class ElectrochemistryUnifiedSuitePlugin:
                     self._update_status(f"✅ Connected")
                 else:
                     self.conn_indicator.config(fg="red")
+                    self.current_instrument = None
                     messagebox.showerror("Connection Failed", msg)
                     self._update_status("❌ Failed")
 
@@ -932,7 +2065,8 @@ class ElectrochemistryUnifiedSuitePlugin:
                 self._update_status(f"✅ {technique} set")
                 self.start_btn.config(state='normal')
             else:
-                messagebox.showerror("Error", f"Failed to set {technique}")
+                reason = getattr(self.current_instrument, 'last_error', '') or "not supported by this instrument"
+                messagebox.showerror("Error", f"Failed to set {technique}: {reason}")
 
         except ValueError as e:
             messagebox.showerror("Invalid Input", str(e))
@@ -974,83 +2108,145 @@ class ElectrochemistryUnifiedSuitePlugin:
         self._abort_experiment()
         messagebox.showerror("Safety Violation", f"Aborted: {reason}")
 
+    def _choose_program(self):
+        """Arbin: schedule + test name; Ivium: IviumSoft .imf method file."""
+        inst = self.current_instrument
+        if not inst:
+            messagebox.showwarning("Not Connected", "Connect first")
+            return
+        kind = getattr(inst, 'program_kind', None)
+        if kind == 'file':
+            path = filedialog.askopenfilename(
+                title="IviumSoft method file", filetypes=[("IviumSoft method", "*.imf"), ("All", "*.*")])
+            if not path:
+                return
+            ok = inst.set_method_file(path)
+        elif kind == 'schedule':
+            from tkinter import simpledialog
+            schedule = simpledialog.askstring("Arbin", "Schedule file name (as in Arbin software):",
+                                              parent=self.window)
+            if not schedule:
+                return
+            test = simpledialog.askstring("Arbin", "Test name to create for this run:",
+                                          parent=self.window)
+            if not test:
+                return
+            ok = inst.set_schedule(schedule.strip(), test.strip())
+        else:
+            messagebox.showinfo("Not needed", "This instrument is configured on the technique tabs.")
+            return
+        if ok:
+            self._update_status("✅ Program set")
+            self.start_btn.config(state='normal')
+        else:
+            messagebox.showerror("Error", inst.last_error or "Could not set program")
+
     def _start_experiment(self):
         """Start experiment"""
         if not self.current_instrument:
             return
+        inst = self.current_instrument
 
-        self.current_instrument.select_channel(self.channel_var.get())
+        inst.select_channel(self.channel_var.get())
 
         if self.safety_enabled_var.get():
-            vmax = float(self.safety_vmax_var.get())
-            vmin = float(self.safety_vmin_var.get())
-            imax = float(self.safety_imax_var.get())
-            tmax = float(self.safety_tmax_var.get())
-            self.current_instrument.set_safety_limits(vmax, vmin, imax, tmax)
+            try:
+                inst.set_safety_limits(float(self.safety_vmax_var.get()),
+                                       float(self.safety_vmin_var.get()),
+                                       float(self.safety_imax_var.get()),
+                                       float(self.safety_tmax_var.get()))
+            except ValueError:
+                messagebox.showerror("Invalid Input", "Safety limits must be numbers")
+                return
 
         if self.temp_enabled_var.get():
-            self.current_instrument.enable_temperature_probe(True)
+            inst.enable_temperature_probe(True)
 
+        if inst.start() is False:
+            messagebox.showerror("Cannot start", getattr(inst, 'last_error', '') or "Start failed")
+            return
+
+        self.current_measurement = None
         self.acquisition_active = True
         self.start_btn.config(state='disabled')
         self.stop_btn.config(state='normal')
         self.abort_btn.config(state='normal')
         self.safety_status_label.config(text="● RUN", fg="#f39c12")
 
-        self.current_instrument.start()
-
         threading.Thread(target=self._acquisition_loop, daemon=True).start()
         self._update_status("▶ Running...")
 
     def _acquisition_loop(self):
-        """Data acquisition loop"""
-        while self.acquisition_active:
+        """Poll the instrument wrapper until its run finishes, is stopped, or fails."""
+        inst = self.current_instrument
+        problem = ""
+        while self.acquisition_active and inst is not None:
             try:
-                if hasattr(self.current_instrument, 'fetch_data'):
-                    data = self.current_instrument.fetch_data()
+                status = inst.fetch_status()
+                still_running = status.get('running', True)      # read BEFORE the final fetch
+                data = inst.fetch_data()
 
-                    if data and len(data.get('time_s', [])) > 0:
-                        meas = EchemMeasurement(
-                            timestamp=datetime.now(),
-                            sample_id=self.sample_id_var.get(),
-                            instrument=self.current_instrument.manufacturer,
-                            instrument_model=self.current_instrument.model,
-                            technique="Exp",
-                            channel=self.current_instrument.current_channel,
-                            time_s=data.get('time_s', np.array([])),
-                            voltage_V=data.get('voltage_V', np.array([])),
-                            current_A=data.get('current_A', np.array([])),
-                            capacity_Ah=data.get('capacity_Ah', np.array([])),
-                            temperature_C=data.get('temperature_C', None),
-                            cycle_number=data.get('cycle', np.array([0]))[0] if 'cycle' in data else None,
-                            safety_limits=self.current_instrument.safety_limits,
-                            safety_violation=getattr(self.current_instrument, 'safety_violation', False),
-                            violation_reason=getattr(self.current_instrument, 'violation_reason', '')
-                        )
+                if data and any(len(data.get(k, ())) > 0 for k in ('time_s', 'voltage_V', 'current_A')):
+                    cycle = data.get('cycle')
+                    meas = EchemMeasurement(
+                        timestamp=datetime.now(),
+                        sample_id=self.sample_id_var.get(),
+                        instrument=inst.manufacturer,
+                        instrument_model=inst.model,
+                        technique=status.get('technique') or "Exp",
+                        channel=inst.current_channel,
+                        time_s=data.get('time_s'),
+                        voltage_V=data.get('voltage_V'),
+                        current_A=data.get('current_A'),
+                        capacity_Ah=data.get('capacity_Ah'),
+                        temperature_C=data.get('temperature_C'),
+                        cycle_number=int(cycle[0]) if cycle is not None and len(cycle) else None,
+                        safety_limits=dict(inst.safety_limits),
+                        safety_violation=getattr(inst, 'safety_violation', False),
+                        violation_reason=getattr(inst, 'violation_reason', '')
+                    )
+                    self.current_measurement = meas
+                    self.ui_queue.schedule(lambda m=meas: self._update_data_display(m))
 
-                        self.current_measurement = meas
-                        self.ui_queue.schedule(lambda m=meas: self._update_data_display(m))
-
+                if getattr(inst, 'safety_violation', False):
+                    reason = inst.violation_reason
+                    self.ui_queue.schedule(lambda r=reason: self._handle_safety_violation(r))
+                    break
+                if still_running is False:
+                    problem = getattr(inst, 'last_error', '')
+                    break
                 time.sleep(0.1)
-            except:
-                self.acquisition_active = False
+            except Exception as exc:
+                problem = f"{type(exc).__name__}: {exc}"
+                break
 
+        self.acquisition_active = False
+        if problem:
+            self.ui_queue.schedule(lambda p=problem: messagebox.showerror("Instrument error", p))
         self.ui_queue.schedule(self._acquisition_stopped)
 
     def _update_data_display(self, meas: EchemMeasurement):
-        """Update data tree"""
+        """Update data tree with the last few points (quantities the run did not record show '-')"""
         for item in self.data_tree.get_children():
             self.data_tree.delete(item)
 
-        if meas.time_s is not None and len(meas.time_s) > 0:
-            n = min(10, len(meas.time_s))
-            for i in range(-n, 0):
-                self.data_tree.insert('', 0, values=(
-                    f"{meas.time_s[i]:.1f}",
-                    f"{meas.voltage_V[i]:.3f}" if meas.voltage_V is not None else "-",
-                    f"{meas.current_A[i]:.3f}" if meas.current_A is not None else "-",
-                    str(meas.cycle_number) if meas.cycle_number else "-"
-                ))
+        series = (meas.time_s, meas.voltage_V, meas.current_A)
+        lengths = [len(a) for a in series if a is not None]
+        if not lengths:
+            return
+
+        def cell(arr, i, fmt):
+            if arr is None or len(arr) < -i:
+                return "-"
+            return format(float(arr[i]), fmt)
+
+        for i in range(-min(10, max(lengths)), 0):
+            self.data_tree.insert('', 0, values=(
+                cell(meas.time_s, i, ".1f"),
+                cell(meas.voltage_V, i, ".3f"),
+                cell(meas.current_A, i, ".4g"),
+                str(meas.cycle_number) if meas.cycle_number else "-"
+            ))
 
     def _acquisition_stopped(self):
         """Handle acquisition stop"""
@@ -1062,8 +2258,11 @@ class ElectrochemistryUnifiedSuitePlugin:
 
         if self.current_measurement:
             self.measurements.append(self.current_measurement)
+            self.current_measurement = None
             self.sample_counter.config(text=f"📊 {len(self.measurements)}")
-            self._update_status(f"✅ Complete")
+            self._update_status("✅ Complete")
+        else:
+            self._update_status("Finished - no data recorded")
 
     def _stop_experiment(self):
         """Stop experiment"""
@@ -1081,8 +2280,9 @@ class ElectrochemistryUnifiedSuitePlugin:
 
     def _select_files(self):
         """Select files for import"""
+        patterns = " ".join(f"*{e} *{e.upper()}" for e in IMPORT_EXTENSIONS)
         files = filedialog.askopenfilenames(
-            filetypes=[("Data files", "*.csv *.xlsx *.txt *.mpr *.dta"), ("All", "*.*")]
+            filetypes=[("Data files", patterns), ("All", "*.*")]
         )
 
         if files:
@@ -1090,25 +2290,27 @@ class ElectrochemistryUnifiedSuitePlugin:
             threading.Thread(target=self._parse_files, args=(files,), daemon=True).start()
 
     def _parse_files(self, files):
-        """Parse files"""
+        """Parse files with parse_echem_file; report every file that could not be read"""
         parsed = 0
+        errors = []
         for i, f in enumerate(files):
             self.ui_queue.schedule(lambda p=(i+1)/len(files)*100: self.progress_bar.config(value=p))
-
-            measurements = []
-            if ArbinWrapper.parse_file:
-                measurements = ArbinWrapper.parse_file(f)
-            if not measurements:
-                measurements = MaccorParser.parse_file(f)
-
+            try:
+                measurements = parse_echem_file(f)
+            except Exception as exc:
+                errors.append(f"{Path(f).name}: {exc}")
+                continue
             if measurements:
                 self.measurements.extend(measurements)
                 parsed += 1
 
         def update():
             self.progress_bar.config(value=100)
-            self.parse_file_var.set(f"✅ Parsed {parsed}/{len(files)}")
+            self.parse_file_var.set(f"Parsed {parsed}/{len(files)}")
             self.sample_counter.config(text=f"📊 {len(self.measurements)}")
+            if errors:
+                shown = "\n".join(errors[:8]) + (f"\n... and {len(errors) - 8} more" if len(errors) > 8 else "")
+                messagebox.showwarning("Import problems", shown)
 
         self.ui_queue.schedule(update)
 
@@ -1118,13 +2320,12 @@ class ElectrochemistryUnifiedSuitePlugin:
         if not folder:
             return
 
-        files = []
-        for ext in ['*.csv', '*.xlsx', '*.txt', '*.mpr', '*.dta']:
-            files.extend(Path(folder).glob(ext))
+        files = sorted(p for p in Path(folder).iterdir()
+                       if p.is_file() and p.suffix.lower() in IMPORT_EXTENSIONS)
 
         if files:
             self.parse_file_var.set(f"Found {len(files)} files")
-            self._parse_files(files)
+            threading.Thread(target=self._parse_files, args=(files,), daemon=True).start()
 
     def _update_status(self, msg):
         self.status_var.set(msg)

@@ -141,8 +141,8 @@ class MeteorologyPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_time_series(self):
         """Redraw time series plot with current selection."""
@@ -152,8 +152,8 @@ class MeteorologyPanel(FieldPanelBase):
             for widget in self.time_series_frame.winfo_children():
                 widget.destroy()
             self._create_time_series(self.time_series_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_climate_summary(self):
         """Redraw climate summary with current selection."""
@@ -163,8 +163,8 @@ class MeteorologyPanel(FieldPanelBase):
             for widget in self.climate_summary_frame.winfo_children():
                 widget.destroy()
             self._create_climate_summary(self.climate_summary_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -271,8 +271,8 @@ class MeteorologyPanel(FieldPanelBase):
                                     break
                                 except:
                                     pass
-                    except:
-                        pass
+                    except Exception as e:
+                        print(f"⚠️ {self.__class__.__name__}:{e}")
 
             self.record_summary.append(record)
 

@@ -22,10 +22,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'seaborn_plotter',
-    'name': 'Seaborn Statistical Plotter',
+        "name": "Seaborn Statistical Plotter",
+    "field": "Geology & Geochemistry",
     'category': 'add-ons',
     'icon': '📈',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['seaborn', 'matplotlib'],
     'description': 'Beautiful statistical plots with seaborn',
     'exclusive_group': 'plotter'
@@ -96,7 +97,8 @@ def plot_seaborn(frame, samples):
             if row['Rb_ppm'] > 0:
                 row['Ba/Rb'] = row['Ba_ppm'] / row['Rb_ppm']
             data.append(row)
-        except:
+        except Exception as e:
+            print(f"⚠️ seaborn_plotter: {e}")
             pass
 
     if not data:

@@ -137,8 +137,8 @@ class MaterialsPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_stress_strain_plot(self):
         """Redraw stress-strain plot with current selection."""
@@ -148,8 +148,8 @@ class MaterialsPanel(FieldPanelBase):
             for widget in self.stress_strain_frame.winfo_children():
                 widget.destroy()
             self._create_stress_strain_plot(self.stress_strain_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_params_table(self):
         """Redraw parameters table with current selection."""
@@ -159,8 +159,8 @@ class MaterialsPanel(FieldPanelBase):
             for widget in self.params_frame.winfo_children():
                 widget.destroy()
             self._create_parameters_table(self.params_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -269,8 +269,8 @@ class MaterialsPanel(FieldPanelBase):
             slope, intercept, r_value, p_value, std_err = stats.linregress(e_strain, e_stress)
             self.youngs_modulus = slope / 1000  # Convert MPa to GPa if needed
             self.modulus_r2 = r_value**2
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _tof(self, v):
         try:
@@ -375,8 +375,8 @@ class MaterialsPanel(FieldPanelBase):
             try:
                 toughness = np.trapz(self.stress, self.strain)
                 rows.append(("Toughness", f"{toughness:.2f} MJ/m³"))
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ {self.__class__.__name__}:{e}")
 
         return rows
 

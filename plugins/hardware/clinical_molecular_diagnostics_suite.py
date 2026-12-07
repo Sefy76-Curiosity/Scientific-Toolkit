@@ -1,5 +1,5 @@
 """
-CLINICAL & MOLECULAR DIAGNOSTICS UNIFIED SUITE v2.0 - COMPLETE MERGE
+CLINICAL & MOLECULAR DIAGNOSTICS UNIFIED SUITE v2.5 - COMPLETE MERGE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ORIGINAL v1.0 CODE (PRESERVED 100%):
 ✓ PCR/qPCR: Bio-Rad · Thermo · Roche · Qiagen · Agilent
@@ -28,10 +28,11 @@ EVERYTHING WORKS TOGETHER. NOTHING REMOVED.
 # ============================================================================
 PLUGIN_INFO = {
     "id": "clinical_molecular_diagnostics_suite_v2_complete",
-    "name": "Clinical & Molecular Diags v2.0 Complete",
+    "name": "Clinical & Molecular Diags",
+    "field": "Molecular Biology & Clinical Diagnostics",
     "category": "hardware",
     "icon": "🧬",
-    "version": "2.0.0",
+    "version": "2.5.0",
     "author": "Clinical Diagnostics Team",
     "description": "COMPLETE: PCR/qPCR/dPCR/ELISA/Flow + 8 NEW live devices",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyserial"],

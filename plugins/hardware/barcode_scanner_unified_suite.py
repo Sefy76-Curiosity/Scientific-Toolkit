@@ -1,5 +1,5 @@
 """
-BARCODE/QR SCANNER UNIFIED SUITE v2.4 - POLISHED PRODUCTION RELEASE
+BARCODE/QR SCANNER UNIFIED SUITE v2.5 - POLISHED PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ FULL-WIDTH TABS: USB HID | USB Serial | Bluetooth SPP | Bluetooth LE | Webcam
 ✓ LEFT PANEL: Device controls + Context fields
@@ -25,8 +25,9 @@ PLUGIN_INFO = {
     "id": "barcode_scanner_unified_suite",
     "name": "QR/Barcode Scanner Suite",
     "icon": "📷",
+    "field": "Archaeology & Archaeometry",
     "description": "USB HID · Serial · Bluetooth SPP/LE · Webcam · Unified UI",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "requires": ["numpy", "pandas", "pyserial", "bleak", "opencv-python", "pyzbar", "pillow"],
     "optional": [],
     "author": "Sefy Levy",
@@ -162,6 +163,8 @@ def check_dependencies():
     try:
         from pyzbar import pyzbar as pyzbar_lib
         _ = pyzbar_lib.decode
+        # Provisional: whether the zbar library really loads is decided by the
+        # decode probe further down, which then corrects DEPS['pyzbar'].
         deps['pyzbar'] = True
     except: pass
 
@@ -174,15 +177,70 @@ def check_dependencies():
 
 DEPS = check_dependencies()
 
+# Safe imports (mirrors check_dependencies results)
+if DEPS.get('opencv', False):
+    import cv2
+else:
+    cv2 = None
+
+# ============================================================================
+# ZBAR SYSTEM LIBRARY CHECK
+# ============================================================================
+def _check_zbar_library():
+    """Check if the zbar shared library (libzbar0) is available.
+
+    pyzbar is a Python wrapper around libzbar. Installing the pip package
+    is not enough — the system library must also be present.
+    Works on Linux (.so), macOS (.dylib), and Windows (.dll).
+    """
+    import ctypes
+    import ctypes.util
+    import sys
+
+    # Windows: the pyzbar wheel ships libzbar-64.dll / libiconv.dll inside the
+    # package and loads them by absolute path when pyzbar is imported, so
+    # ctypes.CDLL('<bare name>') can never find them and is not a valid test.
+    # The real test on Windows is the decode probe below.
+    if sys.platform.startswith('win'):
+        return True
+
+    # Platform-specific library names
+    if sys.platform.startswith('darwin'):
+        names = ['libzbar.0.dylib', 'libzbar.dylib', 'libzbar.so.0', 'libzbar.so']
+    else:
+        names = ['libzbar.so.0', 'libzbar.so', 'zbar']
+
+    for libname in names:
+        try:
+            ctypes.CDLL(libname)
+            return True
+        except OSError:
+            continue
+    # Try ctypes.util.find_library as fallback
+    try:
+        found = ctypes.util.find_library('zbar')
+        if found:
+            ctypes.CDLL(found)
+            return True
+    except Exception:
+        pass
+    return False
+
+HAS_ZBAR_LIB = _check_zbar_library()
+
 try:
     import pyzbar
     from pyzbar.pyzbar import decode
-    # Verify it actually works by trying to decode something simple
-    _ = decode(b'dummy')
-    HAS_PYZBAR = True
-except (ImportError, AttributeError, TypeError):
-    HAS_PYBAR = False  # Fixed the typo
+    # Verify it really works: decode a valid (blank 4x4, 8-bit) image. This
+    # raises OSError/ImportError if the zbar shared library is missing and
+    # returns [] when it works. (Decoding raw bytes, as before, raised
+    # ValueError on every machine where pyzbar worked and was not caught.)
+    _ = decode((bytes(16), 4, 4))
+    HAS_PYZBAR = True and HAS_ZBAR_LIB
+except Exception:
+    HAS_PYZBAR = False
     pyzbar = None
+DEPS['pyzbar'] = HAS_PYZBAR
 # ============================================================================
 # BLUETOOTH SPP SCANNER DATABASE - 50+ MODELS
 # ============================================================================
@@ -776,12 +834,16 @@ class WebcamScanner:
         self.pyzbar = None
         self.cap_properties_set = False
 
-        # Try to import pyzbar optionally
+        # Try to import pyzbar optionally (requires libzbar0 system library)
         try:
-            from pyzbar import pyzbar
-            self.pyzbar = pyzbar
-            self.has_pyzbar = True
-            print(f"✅ pyzbar loaded for 1D barcode support")
+            from pyzbar import pyzbar as _pyzbar
+            if HAS_PYZBAR:
+                self.pyzbar = _pyzbar
+                self.has_pyzbar = True
+                print(f"✅ pyzbar loaded for 1D barcode support")
+            else:
+                print(f"📝 pyzbar installed but libzbar0 system library missing — 1D barcodes unavailable")
+                print(f"💡 Install: sudo apt-get install libzbar0 libzbar-dev")
         except ImportError as e:
             print(f"📝 pyzbar not available: {e}")
         except Exception as e:
@@ -2394,13 +2456,25 @@ class BarcodeScannerUnifiedSuitePlugin:
         if not self.deps['opencv'] or not self.webcam_combo:
             return
         cameras = []
+        # Suppress OpenCV stderr warnings when probing for cameras
+        import os
+        import sys
         for i in range(5):
             try:
-                cap = cv2.VideoCapture(i)
-                if cap.isOpened():
-                    cameras.append(f"Camera {i}")
+                # Redirect stderr to suppress OpenCV V4L2/FFMPEG warnings
+                old_stderr = os.dup(2)
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, 2)
+                try:
+                    cap = cv2.VideoCapture(i)
+                    if cap.isOpened():
+                        cameras.append(f"Camera {i}")
                     cap.release()
-            except:
+                finally:
+                    os.dup2(old_stderr, 2)
+                    os.close(old_stderr)
+                    os.close(devnull)
+            except Exception:
                 pass
         if cameras:
             self.webcam_combo['values'] = cameras

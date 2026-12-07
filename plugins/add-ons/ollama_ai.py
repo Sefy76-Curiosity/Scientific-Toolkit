@@ -21,10 +21,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'ollama_ai',
-    'name': 'Ollama AI (Free Local)',
+        "name": "Ollama AI (Free Local)",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🦙',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['requests'],
     'description': 'Free AI assistant running locally on your computer'
 }
@@ -53,7 +54,7 @@ class OllamaAIPlugin:
             if self.config_file.exists():
                 with open(self.config_file) as f:
                     return json.load(f)
-        except:
+        except Exception as e:
             pass
         return {
             "url": "http://localhost:11434",
@@ -77,7 +78,7 @@ class OllamaAIPlugin:
         try:
             response = requests.get(f"{self.url}/api/tags", timeout=2)
             return response.status_code == 200
-        except:
+        except Exception as e:
             return False
 
     def _get_available_models(self):
@@ -91,7 +92,7 @@ class OllamaAIPlugin:
                 models = [m['name'] for m in data.get('models', [])]
                 if models:
                     return models
-        except:
+        except Exception as e:
             pass
         return ["llama2", "mistral", "codellama", "gemma", "phi"]
 

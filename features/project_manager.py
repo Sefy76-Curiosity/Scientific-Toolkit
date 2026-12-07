@@ -173,8 +173,22 @@ class ProjectManager:
             backups = sorted(self.backup_dir.glob("*.stproj"), key=lambda p: p.stat().st_mtime, reverse=True)
             for old_backup in backups[5:]:
                 old_backup.unlink()
-        except:
-            pass  # Silently fail on cleanup errors
+        except Exception as e:
+            print(f"⚠️ Failed to cleanup old backups: {e}")  # Silently fail on cleanup errors
+
+    def _safe_notebook_index(self, notebook):
+        """Return the selected notebook tab index, or 0 if nothing is selected.
+
+        notebook.select() returns an empty string when no tab is selected, and
+        calling notebook.index('') raises a TclError. Guard against that here.
+        """
+        try:
+            selection = notebook.select()
+            if not selection:
+                return 0
+            return notebook.index(selection)
+        except (tk.TclError, AttributeError):
+            return 0
 
     def _collect_project_data(self) -> Dict[str, Any]:
         """Collect all project data"""
@@ -182,7 +196,7 @@ class ProjectManager:
             'metadata': {
                 'version': '2.0',
                 'saved_at': datetime.now().isoformat(),
-                'app_version': '2.0'
+                'app_version': '2.5'
             },
             'data': {
                 'samples': self.app.data_hub.get_all(),
@@ -199,9 +213,8 @@ class ProjectManager:
                 'page_size': self.app.center.page_size,
                 'search_text': self.app.center.search_var.get(),
                 'filter_value': self.app.center.filter_var.get(),
-                'selected_tab': self.app.center.notebook.index(
-                    self.app.center.notebook.select()
-                ) if self.app.center.notebook else 0
+                'selected_tab': self._safe_notebook_index(self.app.center.notebook)
+            if self.app.center.notebook else 0
             }
 
         # Collect classification state from right panel

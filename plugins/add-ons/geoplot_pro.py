@@ -1,5 +1,5 @@
 """
-GeoPlot Pro v2.0 - Complete Geochemical Graphics Suite
+GeoPlot Pro v2.5 - Complete Geochemical Graphics Suite
 IUGS-IMA Standards + Mineral Plots + Thermobarometry + AFC Modeling
 
 Author: Sefy Levy & DeepSeek
@@ -9,10 +9,11 @@ Version: 2.0 (February 17, 2026) - ENHANCED PLOTTER EDITION
 
 PLUGIN_INFO = {
     'id': 'geoplot_pro',
-    'name': 'GeoPlot Pro',
+        "name": "GeoPlot Pro",
+    "field": "Geology & Geochemistry",
     'category': 'add-ons',
     'icon': '🪨',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['matplotlib', 'scipy', 'pillow', 'pandas', 'openpyxl',
                  'mplcursors', 'scikit-learn', 'compositional'],
     'optional': ['pyrolite'],  # ← Only pyrolite remains optional
@@ -275,11 +276,11 @@ MULTI_ELEMENTS = ['Rb', 'Ba', 'Th', 'U', 'Nb', 'Ta', 'La', 'Ce', 'Sr', 'Nd',
 
 # Meschede Zr/Y-Nb/Y fields (PRESERVED)
 MESCHEDE_FIELDS = {
+    "N-MORB": {"Zr_Y": [0, 4], "Nb_Y": [0, 0.1], "color": "#B0C4DE", "name": "N-MORB"},
+    "E-MORB": {"Zr_Y": [4, 10], "Nb_Y": [0, 0.1], "color": "#98FB98", "name": "E-MORB"},
     "WPA": {"Zr_Y": [0, 10], "Nb_Y": [0.6, 2.0], "color": "#FFB6C1", "name": "Within-Plate Alkaline"},
     "WPT": {"Zr_Y": [2, 10], "Nb_Y": [0.1, 0.6], "color": "#87CEEB", "name": "Within-Plate Tholeiitic"},
     "VAB": {"Zr_Y": [0, 4], "Nb_Y": [0, 0.4], "color": "#F4A460", "name": "Volcanic Arc Basalt"},
-    "N-MORB": {"Zr_Y": [0, 4], "Nb_Y": [0, 0.1], "color": "#B0C4DE", "name": "N-MORB"},
-    "E-MORB": {"Zr_Y": [4, 10], "Nb_Y": [0, 0.1], "color": "#98FB98", "name": "E-MORB"}
 }
 
 # Shervais V-Ti diagram (PRESERVED)
@@ -350,7 +351,7 @@ class GeochemicalDataManager:
             for col in self.df.columns:
                 try:
                     self.df[col] = pd.to_numeric(self.df[col], errors='coerce')
-                except:
+                except Exception as e:
                     pass
             self.mark_dirty()
             return True
@@ -487,7 +488,7 @@ class GeochemicalDataManager:
                     for r in REE_ORDER:
                         if r in norm_ree.columns:
                             df[f"{r}_N"] = norm_ree[r]
-            except:
+            except Exception as e:
                 norm_dict = REE_NORMALIZATION.get("Chondrite (Sun & McDonough 1989)", {})
                 for ree in REE_ORDER + ['Y']:
                     if ree in norm_dict and f"{ree}_ppm" in df.columns:
@@ -616,7 +617,7 @@ class GeochemicalDataManager:
         else:
             try:
                 pass
-            except:
+            except Exception as e:
                 pass
         return df
 
@@ -645,7 +646,8 @@ class GeochemicalDataManager:
 
             T = 12900 / (2.95 + 0.85*M + np.log(496000 / zr))
             return T - 273.15
-        except:
+        except Exception as e:
+            print(f"⚠️ geoplot_pro: {e}")
             return np.nan
 
     def get_available_indices(self):
@@ -3090,7 +3092,7 @@ class DigitizerTool(tk.Toplevel):
 
                 self.status.config(text="Calibration complete! Switch to digitize mode")
                 dialog.destroy()
-            except:
+            except Exception as e:
                 messagebox.showerror("Error", "Enter valid numbers")
 
         ttk.Button(dialog, text="Apply", command=save_calibration).pack(pady=10)
@@ -4764,14 +4766,14 @@ class UltimatePlotter:
             if not self.frame.winfo_exists() or not self.plot_frame.winfo_exists():
                 self._is_generating = False
                 return
-        except:
+        except Exception as e:
             self._is_generating = False
             return
 
         try:
             for widget in self.plot_frame.winfo_children():
                 widget.destroy()
-        except:
+        except Exception as e:
             pass
 
         self.geo_manager.refresh_from_main()
@@ -5014,7 +5016,7 @@ class UltimatePlotter:
                             if v > 0:
                                 val = v
                                 break
-                        except:
+                        except Exception as e:
                             pass
 
                 if val is None:
@@ -5076,7 +5078,7 @@ class UltimatePlotter:
                     x = b/total + 0.5 * (c/total)
                     y = (np.sqrt(3)/2) * (c/total)
                     ax.scatter(x, y, s=50, alpha=0.7, picker=True)
-            except:
+            except Exception as e:
                 continue
 
         ax.set_xlim(-0.1, 1.1)
@@ -5107,11 +5109,11 @@ class UltimatePlotter:
                         try:
                             err = float(sample.get(err_col, 0))
                             err_vals.append(err)
-                        except:
+                        except Exception as e:
                             err_vals.append(0)
                     else:
                         err_vals.append(0)
-            except:
+            except Exception as e:
                 continue
 
         if x_vals and y_vals:

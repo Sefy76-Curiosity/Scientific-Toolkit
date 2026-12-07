@@ -144,8 +144,8 @@ class SolutionPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_piper_diagram(self):
         """Redraw Piper diagram with current selection."""
@@ -155,8 +155,8 @@ class SolutionPanel(FieldPanelBase):
             for widget in self.piper_frame.winfo_children():
                 widget.destroy()
             self._create_piper_diagram(self.piper_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_ion_bar_chart(self):
         """Redraw ion bar chart with current selection."""
@@ -166,8 +166,8 @@ class SolutionPanel(FieldPanelBase):
             for widget in self.ion_bar_frame.winfo_children():
                 widget.destroy()
             self._create_ion_bar_chart(self.ion_bar_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

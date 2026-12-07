@@ -145,8 +145,8 @@ class PhysicsPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_time_plot(self):
         """Redraw time plot with current selection."""
@@ -156,8 +156,8 @@ class PhysicsPanel(FieldPanelBase):
             for widget in self.time_plot_frame.winfo_children():
                 widget.destroy()
             self._create_time_plot(self.time_plot_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_fft_plot(self):
         """Redraw FFT plot with current selection."""
@@ -167,8 +167,8 @@ class PhysicsPanel(FieldPanelBase):
             for widget in self.fft_plot_frame.winfo_children():
                 widget.destroy()
             self._create_fft_plot(self.fft_plot_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _update_stats_display(self):
         """Update statistics display with current selection."""
@@ -177,8 +177,8 @@ class PhysicsPanel(FieldPanelBase):
                 for widget in self.stats_frame.winfo_children():
                     widget.destroy()
                 self._create_stats_display(self.stats_frame)
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction
@@ -280,8 +280,8 @@ class PhysicsPanel(FieldPanelBase):
                 )
                 dominant_idx = np.argmax(power[1:]) + 1  # Skip DC
                 self.dominant_freq = frequencies[dominant_idx]
-            except:
-                pass
+            except Exception as e:
+                print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _tof(self, v):
         try:

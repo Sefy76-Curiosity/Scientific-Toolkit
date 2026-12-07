@@ -1,7 +1,7 @@
-Scientific Toolkit v2.0 - Complete Project Structure
+Scientific Toolkit v2.5 - Complete Project Structure
 Visual Guide to All Components
 
-This document shows the full structure of Scientific Toolkit v2.0, including all
+This document shows the full structure of Scientific Toolkit v2.5, including all
 classification engines, protocols, plugins, field panels, and productivity features.
 
 scientific-toolkit/
@@ -17,7 +17,7 @@ scientific-toolkit/
 │   │                                              Race condition fixed, atomic writes,
 │   │                                              crash recovery on startup
 │   ├── macro_recorder.py                       ← Workflow recorder
-│   │                                              Captures 13 action types
+│   │                                              Captures 15 action types
 │   ├── project_manager.py                      ← Project save/load (.stproj JSON)
 │   ├── script_exporter.py                      ← Python/R script export
 │   ├── tooltip_manager.py                      ← Hover tooltips (500ms delay)
@@ -108,9 +108,9 @@ scientific-toolkit/
 │   ├── plugin_manager.py                       ← Plugin management UI (v3.0)
 │   ├── __init__.py
 │   │
-│   ├── add-ons/                                ← 25 ADD-ON PLUGINS
+│   ├── add-ons/                                ← 26 ADD-ON PLUGINS
 │   │   ├── __init__.py
-│   │   ├── toolkit_ai.py                       ← Built-in AI assistant v2.2
+│   │   ├── toolkit_ai.py                       ← Built-in AI assistant v2.5
 │   │   │                                          Plugin scanning, scheme lookup,
 │   │   │                                          recommendation engine, 100% offline
 │   │   ├── statistical_console.py              ← Stats for non-programmers
@@ -158,7 +158,7 @@ scientific-toolkit/
 │   │   ├── thermal_analysis_calorimetry_unified_suite.py
 │   │   └── zooarchaeology_unified_suite.py
 │   │
-│   └── software/                              ← 37 SOFTWARE PLUGINS
+│   └── software/                              ← 50 SOFTWARE PLUGINS
 │       ├── __init__.py
 │       ├── advanced_normative_calculations.py
 │       ├── archaeometry_analysis_suite_ultimate.py
@@ -192,7 +192,7 @@ scientific-toolkit/
 │       ├── uncertainty_propagation.py
 │       ├── virtual_microscopy_pro.py
 │       ├── zooarchaeology_analysis_suite.py
-│       └── ... [37 total]
+│       └── ... [50 total]
 │
 ├── config/                                    ← CONFIGURATION FILES
 │   ├── chemical_elements.json                 ← Column name mappings (58 KB)
@@ -209,7 +209,7 @@ scientific-toolkit/
 ├── auto_save/                                 ← AUTO-SAVE DIRECTORY (auto-created)
 │   └── recovery.stproj                        ← Crash recovery file (atomic writes)
 │
-├── samples/                                   ← SAMPLE DATA (30+ files)
+├── samples/                                   ← SAMPLE DATA (24 files)
 │   ├── master_test_list.csv                   ← Master multi-domain test dataset
 │   ├── classifications_master_test.csv
 │   ├── geochemistry.csv
@@ -272,7 +272,7 @@ scientific-toolkit/
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Data Flow (v2.0)
+Data Flow (v2.5)
 
 Hardware / File Import
         ↓
@@ -294,16 +294,16 @@ Hardware / File Import
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Key Numbers — Scientific Toolkit v2.0
+Key Numbers — Scientific Toolkit v2.5
 Category                Count
 Classification Engines  70
 Scientific Protocols    10
-Software Plugins        37
-Add-on Plugins          25
+Software Plugins        50
+Add-on Plugins          26
 Hardware Suites         16
 Domain Field Panels     16
 Macro Action Types      13
-Sample Files            30+
+Sample Files            24
 AI Assistants           8 (1 built-in offline + 7 external)
 UI Framework            ttkbootstrap
 

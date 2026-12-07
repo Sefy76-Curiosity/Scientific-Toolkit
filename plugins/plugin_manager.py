@@ -230,8 +230,8 @@ class PluginManager(tk.Toplevel):
         },
         {
             "name":      "GitHub",
-            "index_url": "https://raw.githubusercontent.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/refs/heads/main/plugins/plugins.json",
-            "base_url":  "https://github.com/Sefy76-Curiosity/Basalt-Provenance-Triage-Toolkit/tree/main/plugins",
+            "index_url": "https://raw.githubusercontent.com/Sefy76-Curiosity/Scientific-Toolkit/refs/heads/main/plugins/plugins.json",
+            "base_url":  "https://github.com/Sefy76-Curiosity/Scientific-Toolkit/tree/main/plugins",
             "priority":  2,
             "last_success":      None,
             "avg_response_time": None,

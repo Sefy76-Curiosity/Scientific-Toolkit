@@ -141,8 +141,8 @@ class StructuralPanel(FieldPanelBase):
 
         try:
             self.current_selection_label.config(text=text, foreground=color)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_stereonet(self):
         """Redraw stereonet with current selection."""
@@ -152,8 +152,8 @@ class StructuralPanel(FieldPanelBase):
             for widget in self.stereonet_frame.winfo_children():
                 widget.destroy()
             self._create_stereonet(self.stereonet_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     def _redraw_rose_diagram(self):
         """Redraw rose diagram with current selection."""
@@ -163,8 +163,8 @@ class StructuralPanel(FieldPanelBase):
             for widget in self.rose_frame.winfo_children():
                 widget.destroy()
             self._create_rose_diagram(self.rose_frame)
-        except:
-            pass
+        except Exception as e:
+            print(f"⚠️ {self.__class__.__name__}:{e}")
 
     # ------------------------------------------------------------------
     # Data extraction

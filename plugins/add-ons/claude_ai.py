@@ -18,10 +18,11 @@ except ImportError:
 
 PLUGIN_INFO = {
     'id': 'claude_ai',
-    'name': 'Claude (Anthropic)',
+        "name": "Claude (Anthropic)",
+    "field": "General",
     'category': 'add-ons',
     'icon': '🤖',
-    'version': '2.0',
+    'version': '2.5',
     'requires': ['anthropic'],
     'description': 'Claude AI assistant by Anthropic (requires API key)'
 }
