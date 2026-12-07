@@ -187,6 +187,8 @@ class CompositionalStatsProPlugin:
         self.transformed = None
         self.pca = None
         self.selected_elements = []
+        self.used_elements = []
+        self.dropped_elements = []
         self.sample_ids = []
         self.raw_data = None
         self.transform_type = None
@@ -462,12 +464,29 @@ class CompositionalStatsProPlugin:
                     data.append(row)
                     self.sample_ids.append(sample.get('Sample_ID', f'Sample_{i}'))
 
+            n_skipped = len(self.app.samples) - len(data)
             if len(data) < 3:
-                self.status.config(text="⚠️ Need at least 3 complete samples")
+                self.status.config(text=f"⚠️ Need at least 3 complete samples ({n_skipped} skipped: "
+                                        "missing or non-numeric values in the chosen elements)")
                 return
 
             X = np.array(data)
+            if (X < 0).any():
+                self.status.config(text="⚠️ Negative values found: log-ratio transforms need values >= 0. "
+                                        "Remove or fix those rows/columns first.")
+                return
+            # An element that is zero in every sample carries no information and has no
+            # log-ratio: leave it out (and say so) instead of failing.
+            keep = (X > 0).any(axis=0)
+            self.dropped_elements = [e for e, k in zip(self.selected_elements, keep) if not k]
+            self.used_elements = [e for e, k in zip(self.selected_elements, keep) if k]
+            X = X[:, keep]
+            if X.shape[1] < 2:
+                self.status.config(text="⚠️ Fewer than 2 elements have values above zero "
+                                        f"(all-zero: {', '.join(self.dropped_elements) or 'none'}).")
+                return
             self.raw_data = X
+            self.zeros_replaced = 0
 
             # Apply transform
             transform = self.transform_var.get()
@@ -481,6 +500,10 @@ class CompositionalStatsProPlugin:
                 Xt = X
             self.transform_type = transform
             self.transformed = Xt
+            if not np.isfinite(Xt).all():
+                self.status.config(text="⚠️ The transformed data contain infinite/NaN values; "
+                                        "check the selected elements for zeros or empty columns.")
+                return
 
             # Run PCA
             if self.robust_var.get() and HAS_SKLEARN and Xt.shape[1] >= 2:
@@ -499,10 +522,21 @@ class CompositionalStatsProPlugin:
                 }
 
             self._display_results()
-            self.status.config(text="✓ Analysis complete")
+            msg = "✓ Analysis complete"
+            if n_skipped:
+                msg += f" ({n_skipped} sample(s) skipped: missing values in the chosen elements)"
+            if self.dropped_elements:
+                msg += f"; left out (zero in every sample): {', '.join(self.dropped_elements)}"
+            if getattr(self, "zeros_replaced", 0):
+                msg += f"; {self.zeros_replaced} zero value(s) replaced by 65% of the column minimum"
+            if getattr(self, "robust_note", ""):
+                msg += f"; {self.robust_note}"
+            self.status.config(text=msg)
 
         except Exception as e:
-            self.status.config(text=f"⚠️ Error: {str(e)[:40]}")
+            import traceback
+            traceback.print_exc()
+            self.status.config(text=f"⚠️ Error: {str(e)[:200]}")
 
     def _display_results(self):
         """Display analysis results"""
@@ -512,7 +546,7 @@ class CompositionalStatsProPlugin:
 
         self.results_text.insert(tk.END, f"Transform: {self.transform_type}\n")
         self.results_text.insert(tk.END, f"Samples: {len(self.sample_ids)}\n")
-        self.results_text.insert(tk.END, f"Elements: {len(self.selected_elements)}\n\n")
+        self.results_text.insert(tk.END, f"Elements: {len(self.used_elements)}\n\n")
 
         self.results_text.insert(tk.END, "Variance Explained:\n")
         for i in range(min(5, len(self.pca['explained_variance']))):
@@ -615,8 +649,8 @@ class CompositionalStatsProPlugin:
 
         # Loadings
         scale = np.max(np.abs(scores[:, :2])) * 0.8
-        for i, (load, elem) in enumerate(zip(loadings[:len(self.selected_elements)],
-                                             self.selected_elements)):
+        for i, (load, elem) in enumerate(zip(loadings[:len(self.used_elements)],
+                                             self.used_elements)):
             if i < 12:  # Limit labels
                 ax.arrow(0, 0, load[0]*scale, load[1]*scale,
                         head_width=0.03, head_length=0.03, fc='red', ec='red', alpha=0.5)
@@ -861,7 +895,7 @@ class CompositionalStatsProPlugin:
         self.drill_var = tk.StringVar(value="PC1")
         tk.Label(drill_frame, text="Variable:").pack(anchor=tk.W)
         drill_combo = ttk.Combobox(drill_frame, textvariable=self.drill_var,
-                                   values=["PC1", "PC2", "PC3"] + self.selected_elements[:5],
+                                   values=["PC1", "PC2", "PC3"] + self.used_elements[:5],
                                    width=10)
         drill_combo.pack(anchor=tk.W)
 
@@ -1045,22 +1079,46 @@ class CompositionalStatsProPlugin:
             if element in sample:
                 val = sample[element]
                 if val is not None and val != '':
-                    return float(val)
+                    v = float(val)
+                    if np.isfinite(v):          # NaN / inf count as missing
+                        return v
             for suffix in ['_ppm', '_wt', '_%']:
                 key = element + suffix
                 if key in sample:
                     val = sample[key]
                     if val is not None and val != '':
-                        return float(val)
+                        v = float(val)
+                        if np.isfinite(v):
+                            return v
         except (ValueError, TypeError):
             pass
         return None
 
+    def _fix_zeros(self, X):
+        """Log-ratios are undefined for 0. Replace each zero by 65 % of the smallest
+        positive value in its column (a common 'below detection limit' substitute)
+        and remember how many were replaced."""
+        X = np.array(X, dtype=float)
+        n_fixed = 0
+        for j in range(X.shape[1]):
+            col = X[:, j]
+            zero = col <= 0
+            if zero.any():
+                pos = col[~zero]
+                if pos.size == 0:
+                    raise ValueError("an element has no value above zero in any sample; "
+                                     "remove it from the selection")
+                col[zero] = 0.65 * pos.min()
+                n_fixed += int(zero.sum())
+        self.zeros_replaced = getattr(self, "zeros_replaced", 0) + n_fixed
+        return X
+
     def _clr(self, X):
-        """Centered log-ratio transform"""
-        X = X / (np.sum(X, axis=1, keepdims=True) + 1e-10)
-        gm = np.exp(np.mean(np.log(X + 1e-10), axis=1, keepdims=True))
-        return np.log(X / (gm + 1e-10))
+        """Centered log-ratio transform (zeros replaced first)"""
+        X = self._fix_zeros(X)
+        X = X / np.sum(X, axis=1, keepdims=True)
+        L = np.log(X)
+        return L - L.mean(axis=1, keepdims=True)
 
     def _ilr(self, X):
         """Isometric log-ratio transform"""
@@ -1071,18 +1129,33 @@ class CompositionalStatsProPlugin:
             if s > 0:
                 psi[i, i] = np.sqrt(s / (r * (r + s)))
                 psi[i, i+1:] = -np.sqrt(r / (s * (r + s)))
-        X = X / (np.sum(X, axis=1, keepdims=True) + 1e-10)
-        return np.log(X + 1e-10) @ psi.T, psi
+        X = self._fix_zeros(X)
+        X = X / np.sum(X, axis=1, keepdims=True)
+        return np.log(X) @ psi.T, psi
 
     def _alr(self, X):
         """Additive log-ratio transform"""
-        X = X / (np.sum(X, axis=1, keepdims=True) + 1e-10)
-        return np.log(X[:, 1:] / (X[:, [0]] + 1e-10))
+        X = self._fix_zeros(X)
+        X = X / np.sum(X, axis=1, keepdims=True)
+        return np.log(X[:, 1:] / X[:, [0]])
 
     def _robust_pca(self, X):
         """Robust PCA with MCD"""
-        mcd = MinCovDet().fit(X)
-        Xr = (X - mcd.location_) / (np.sqrt(np.diag(mcd.covariance_)) + 1e-10)
+        n, p = X.shape
+        # MCD needs clearly more samples than variables; with few samples it is
+        # unstable, so fall back to ordinary standardisation (and say so).
+        if n < 3 * p:
+            self.robust_note = (f"Robust PCA needs about 3x more samples than elements "
+                                f"({n} samples, {p} elements): ordinary PCA was used instead.")
+            Xr = (X - X.mean(axis=0)) / (X.std(axis=0) + 1e-10)
+        else:
+            self.robust_note = ""
+            try:
+                mcd = MinCovDet().fit(X)
+                Xr = (X - mcd.location_) / (np.sqrt(np.diag(mcd.covariance_)) + 1e-10)
+            except Exception as exc:
+                self.robust_note = f"Robust PCA failed ({exc}); ordinary PCA was used instead."
+                Xr = (X - X.mean(axis=0)) / (X.std(axis=0) + 1e-10)
         pca = PCA()
         scores = pca.fit_transform(Xr)
         return {

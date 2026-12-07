@@ -19,6 +19,10 @@ try:
     import geopandas as gpd
     from shapely.geometry import Point
     import contextily as ctx
+    try:
+        ctx.tile.USER_AGENT = "ScientificToolkit/2.5 (+https://github.com/Sefy76-Curiosity/Scientific-Toolkit)"   # OpenStreetMap blocks the default one
+    except Exception:
+        pass
     HAS_GEOPANDAS = True
     HAS_MATPLOTLIB = True
 except ImportError:

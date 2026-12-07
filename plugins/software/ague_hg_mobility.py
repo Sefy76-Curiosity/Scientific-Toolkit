@@ -13,7 +13,7 @@ PLUGIN_INFO = {
     "icon": "☿",
     "version": "1.3",  # FIXED - Dynamic table compatibility
     "requires": ["numpy", "pandas", "matplotlib", "scipy"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

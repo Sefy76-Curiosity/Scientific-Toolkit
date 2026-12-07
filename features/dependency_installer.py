@@ -13,6 +13,9 @@ import threading
 from pathlib import Path
 
 _FOLDERS = ("hardware", "software", "add-ons")
+# Listed in some PLUGIN_INFO["requires"] but they are programs (the plugin runs the julia / Rscript
+# executable), not Python packages. pip must never be asked for them.
+_NOT_PIP = {"julia", "r", "tkinter", "ctypes"}
 
 
 def _import_mapping():
@@ -44,6 +47,14 @@ def _is_installed(pkg, mapping):
     if pkg == "ctypes":
         return True
     try:
+        # pip names (google-genai, scikit-learn, python-docx ...) are found directly in the
+        # installed-package metadata, whatever their import name is
+        import importlib.metadata as _md
+        _md.version(pkg)
+        return True
+    except Exception:
+        pass
+    try:
         return importlib.util.find_spec(mapping.get(pkg, pkg)) is not None
     except Exception:
         return False
@@ -58,7 +69,7 @@ def find_missing_packages(errors):
     for _kind, pid, exc in errors:
         if not isinstance(exc, ModuleNotFoundError):
             continue
-        missing = [p for p in _plugin_requires(pid) if not _is_installed(p, mapping)]
+        missing = [p for p in _plugin_requires(pid) if p.lower() not in _NOT_PIP and not _is_installed(p, mapping)]
         if not missing and getattr(exc, "name", None):
             missing = [exc.name.split(".")[0]]
         if missing:
@@ -66,13 +77,44 @@ def find_missing_packages(errors):
     return result
 
 
+def find_missing_for_enabled(enabled):
+    """enabled: {plugin_id: bool}. Returns {plugin_id: [pip package, ...]} for every ENABLED add-on
+    (plots, consoles, AI helpers) whose PLUGIN_INFO 'requires' lists a package that cannot be imported.
+    This catches add-ons that load without error but quietly switch features off when an import
+    fails (the Geopandas and Missingno plots). Software suites check their own packages when opened,
+    and hardware libraries are never installed unasked."""
+    mapping = _import_mapping()
+    result = {}
+    for pid, on in (enabled or {}).items():
+        if not on or not (Path("plugins") / "add-ons" / f"{pid}.py").exists():
+            continue
+        missing = [p for p in _plugin_requires(pid)
+                   if p.lower() not in _NOT_PIP and not _is_installed(p, mapping)]
+        if missing:
+            result[pid] = missing
+    return result
+
+
 def run_pip(packages, extra_args=()):
-    """Run pip install. Returns (success, last lines of output)."""
-    proc = subprocess.run(
-        [sys.executable, "-m", "pip", "install", *extra_args, *packages],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    tail = "\n".join(proc.stdout.strip().splitlines()[-8:])
-    return proc.returncode == 0, tail
+    """Run pip install. Returns (success, last lines of output). If installing everything at once
+    fails (one bad package name fails the lot), each package is tried on its own and the result
+    says which ones failed."""
+    def _run(pkgs):
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", *extra_args, *pkgs],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return proc.returncode == 0, "\n".join(proc.stdout.strip().splitlines()[-8:])
+
+    ok, tail = _run(packages)
+    if ok or len(packages) == 1:
+        return ok, tail
+    failed = []
+    for pkg in packages:
+        if not _run([pkg])[0]:
+            failed.append(pkg)
+    if not failed:
+        return True, "Installed one by one."
+    return False, f"Could not install: {', '.join(failed)}\n\n{tail}"
 
 
 def install_packages(parent, packages, on_done):

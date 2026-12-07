@@ -748,7 +748,16 @@ class LAICPMSProPlugin:
             return
 
         # Update element dropdown
-        elem_cols = [c for c in self.raw_data.columns if c != self.time_col]
+        # only numeric channels can be plotted or processed (not Sample_ID, Notes, ...)
+        skip = {self.time_col, 'Sample_ID', 'Notes', 'Location', 'Date',
+                'Auto_Classification', 'Auto_Confidence', 'Flag_For_Review'}
+        meta_words = ('latitude', 'longitude', 'year', 'depth', 'elevation', 'lat', 'lon',
+                      'age', 'batch', 'citation', 'dataset', 'unit', 'confidence')
+        elem_cols = [c for c in self.raw_data.columns
+                     if c not in skip
+                     and not any(str(c).lower() == w or str(c).lower().startswith(w + '_')
+                                 for w in meta_words)
+                     and pd.to_numeric(self.raw_data[c], errors='coerce').notna().any()]
         self.display_elem_combo['values'] = elem_cols
         if elem_cols:
             self.display_elem_var.set(elem_cols[0])
@@ -764,7 +773,7 @@ class LAICPMSProPlugin:
 
         elem = self.display_elem_var.get()
         time = self.raw_data[self.time_col].values
-        signal = self.raw_data[elem].values
+        signal = pd.to_numeric(self.raw_data[elem], errors='coerce').values.astype(float)
 
         # Plot raw signal
         self.signal_ax.plot(time, signal, 'b-', linewidth=1, alpha=0.7, label='Raw signal')
@@ -825,12 +834,13 @@ class LAICPMSProPlugin:
 
             time = self.raw_data[self.time_col].values
             results = []
+            last = None          # (elem, signal_idx, signal_data, baseline_mean) of the last element done
 
             for elem in selected:
                 if elem not in self.raw_data.columns:
                     continue
 
-                signal = self.raw_data[elem].values
+                signal = pd.to_numeric(self.raw_data[elem], errors='coerce').values.astype(float)
 
                 # Find indices for regions
                 baseline_idx = np.where((time >= self.baseline_start_var.get()) &
@@ -843,8 +853,8 @@ class LAICPMSProPlugin:
                     continue
 
                 # Calculate baseline statistics
-                baseline_mean = np.mean(signal[baseline_idx])
-                baseline_std = np.std(signal[baseline_idx])
+                baseline_mean = np.nanmean(signal[baseline_idx])
+                baseline_std = np.nanstd(signal[baseline_idx])
 
                 # Extract signal
                 signal_data = signal[signal_idx]
@@ -889,12 +899,28 @@ class LAICPMSProPlugin:
                 })
 
                 self._log_message(f"✅ Processed {elem}: {signal_mean:.1f} ± {signal_std:.1f} cps, SNR={snr:.1f}")
+                last = (elem, signal_idx, signal_data, baseline_mean)
+
+            if not results:
+                self.progress.stop()
+                self.status_label.config(text="Nothing processed: regions contain too few data points")
+                messagebox.showwarning(
+                    "Nothing to process",
+                    "No element had at least 5 data points in both the baseline and the signal region.\n\n"
+                    f"Your data has {len(time)} points covering {np.nanmin(time):g} to {np.nanmax(time):g} s; "
+                    f"the regions are baseline {self.baseline_start_var.get():g}-{self.baseline_end_var.get():g} s "
+                    f"and signal {self.signal_start_var.get():g}-{self.signal_end_var.get():g} s.\n\n"
+                    "Adjust the regions to fall inside the data. Note: this tool expects a time-resolved "
+                    "LA-ICP-MS run (many readings per spot). Rows of the main table are separate samples, "
+                    "not a time series.", parent=self.window)
+                return
 
             # Store results
             self.results_df = pd.DataFrame(results)
 
             # Show processed signal
             self.signal_ax.clear()
+            elem, signal_idx, signal_data, baseline_mean = last
             self.signal_ax.plot(time[signal_idx], signal_data, 'g-', linewidth=1.5, label='Processed signal')
             self.signal_ax.axhline(y=baseline_mean, color='r', linestyle='--', label=f'Baseline: {baseline_mean:.1f}')
             self.signal_ax.set_xlabel('Time (seconds)')

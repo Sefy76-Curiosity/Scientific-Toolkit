@@ -1236,6 +1236,11 @@ class ScientificToolkit:
     def validate_plugin_data(self, data_rows):
         if not data_rows:
             return []
+        try:
+            from unit_standardizer import is_standard_column as _is_std_col
+        except Exception:
+            def _is_std_col(_name):
+                return False
         filtered = []
         for row in data_rows:
             if hasattr(self.left, 'normalize_column_name') and hasattr(self.left, 'column_mappings'):
@@ -1246,7 +1251,7 @@ class ScientificToolkit:
                     if not k or not k.strip():
                         continue
                     nk = self.left.normalize_column_name(k, self.left.column_mappings)
-                    cv = str(v).strip() if v else ''
+                    cv = str(v).strip() if v is not None else ''   # 0 / 0.0 are real values
                     if nk == 'Sample_ID' and nk not in seen:
                         clean_row[nk] = cv
                         seen.add(nk)
@@ -1256,6 +1261,13 @@ class ScientificToolkit:
                         except ValueError:
                             clean_row[nk] = cv
                         seen.add(nk)
+                    elif _is_std_col(nk) and nk not in seen and cv != '':
+                        # a standardized concentration column (Pr_ppm, Ge_ppm, ...): its own column
+                        try:
+                            clean_row[nk] = float(cv.replace(',', ''))
+                            seen.add(nk)
+                        except ValueError:
+                            notes_parts.append(f"{k}: {cv}")
                     else:
                         notes_parts.append(f"{k}: {cv}")
                 if notes_parts:
@@ -1266,9 +1278,21 @@ class ScientificToolkit:
                 filtered.append(row)
         return filtered
 
-    def import_data_from_plugin(self, data_rows):
+    def import_data_from_plugin(self, data_rows, units=None):
+        """Import rows from a plugin. Concentration units are standardized first
+        (unit_standardizer: exact conversion to Cu_ppm / SiO2_wt style columns, duplicates merged).
+        units: optional {column: unit} for columns that carry no unit in their name."""
         if not data_rows:
             return
+        self._last_unit_report = None
+        try:
+            import unit_standardizer
+            data_rows, rep = unit_standardizer.standardize_rows(data_rows, units)
+            self._last_unit_report = rep
+            for line in unit_standardizer.format_report(rep):
+                print(f"📐 {line}")
+        except Exception as e:
+            print(f"⚠️ Unit standardizing skipped: {e}")
         filtered = self.validate_plugin_data(data_rows)
         if filtered:
             self.data_hub.add_samples(filtered)
@@ -1581,15 +1605,21 @@ class ScientificToolkit:
     def _report_plugin_errors(self, parent=None):
         """Show one short summary of plugins that failed to load."""
         errors = list(getattr(self, '_plugin_load_errors', []))
-        if not errors:
-            return
 
-        # Plugins that failed only because a Python package is missing: offer to install it.
+        # Plugins that need a Python package that is not installed: offer to install it. Covers plugins
+        # that failed to load AND enabled plugins that loaded but switch features off without it.
         try:
-            from features.dependency_installer import find_missing_packages, install_packages
+            from features.dependency_installer import (
+                find_missing_packages, find_missing_for_enabled, install_packages)
             missing = find_missing_packages(errors)
+            for pid, pkgs in find_missing_for_enabled(self.enabled_plugins).items():
+                have = missing.setdefault(pid, [])
+                have.extend(p for p in pkgs if p not in have)
         except Exception:
             missing = {}
+        if not errors and not missing:
+            return
+        silent_ids = {pid for pid in missing if pid not in {e[1] for e in errors}}
         if not hasattr(self, '_dep_install_tried'):
             self._dep_install_tried = set()
         packages = sorted({p for pkgs in missing.values() for p in pkgs} - self._dep_install_tried)
@@ -1611,11 +1641,22 @@ class ScientificToolkit:
                         messagebox.showerror("Install failed",
                                              f"pip could not install: {', '.join(packages)}\n\n{tail}{hint}",
                                              parent=_parent or self.root)
-                    self._load_plugins()
-                    self._report_plugin_errors(_parent)
+                    if ok and silent_ids:
+                        messagebox.showinfo(
+                            "Restart needed",
+                            "Installed. Restart the toolkit so these plugins pick up the new packages:\n\n"
+                            + ", ".join(sorted(silent_ids)),
+                            parent=_parent or self.root)
+                    # Only plugins that failed to load need loading again; reloading everything
+                    # duplicates tabs and menu entries.
+                    if {e[1] for e in errors} & set(missing):
+                        self._load_plugins()
+                        self._report_plugin_errors(_parent)
 
                 install_packages(parent or self.root, packages, _after_install)
                 return
+        if not errors:
+            return
         lines = [f"• {pid} ({kind}): {str(msg)[:90]}" for kind, pid, msg in errors[:10]]
         if len(errors) > 10:
             lines.append(f"... and {len(errors) - 10} more (see the console)")
@@ -1884,6 +1925,7 @@ class ScientificToolkit:
         self.root.bind('<Control-q>', lambda e: self._on_closing())
         self.root.bind('<Delete>', lambda e: self._delete_selected())
         self.root.bind('<Control-a>', lambda e: self._select_all())
+        self.root.bind('<Control-A>', lambda e: self._select_all())
         self.root.bind('<Control-f>', lambda e: self._focus_search())
         if self.macro_recorder:
             self.root.bind('<Control-r>', lambda e: self._start_macro_recording())
@@ -1927,9 +1969,24 @@ class ScientificToolkit:
             self._update_recent_files_menu()
 
     def _select_all(self):
-        if hasattr(self, 'center') and hasattr(self.center, 'tree'):
-            for item in self.center.tree.get_children():
-                self.center.tree.selection_add(item)
+        """Ctrl+A / Edit > Select All: every row of the table (all pages). Typing fields keep
+        their own Ctrl+A (select the text)."""
+        focus = self.root.focus_get()
+        if focus is not None and focus.winfo_class() in ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox"):
+            try:
+                if focus.winfo_class() == "Text":
+                    focus.tag_add("sel", "1.0", "end")
+                else:
+                    focus.select_range(0, "end")
+                    focus.icursor("end")
+            except Exception:
+                pass
+            return "break"
+        if hasattr(self, 'center'):
+            self.center.select_all()
+            if hasattr(self, 'select_toggle_btn'):
+                self.select_toggle_btn.configure(text="Deselect All")
+        return "break"
 
     def _focus_search(self):
         if hasattr(self, 'center') and hasattr(self.center, 'search_entry'):

@@ -3,7 +3,7 @@ Structural Suite v1.1 - Merged enhanced version
 Stereonets · Rose Diagrams · Contouring · Fold Analysis
 WITH improved great circles, data list, and modular structure
 
-Author: Sefy Levy & DeepSeek
+Author: Sefy Levy & Claude
 """
 
 PLUGIN_INFO = {
@@ -15,7 +15,7 @@ PLUGIN_INFO = {
     "icon": "🧭",
     "version": "1.1.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

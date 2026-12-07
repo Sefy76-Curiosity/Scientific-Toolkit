@@ -382,7 +382,7 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Professional Normative Calculator** – All industry-standard normative methods: CIPW, Hutchison, Niggli, Mesonorm, Catanorm, Rittmann
 - **Petrogenetic Modeling Suite** – Complete magma evolution: AFC · Fractional · Zone Refining · Mixing · Partial Melting · Phase Diagrams · MELTS
 - **Thermobarometry Suite** – Publication-grade P-T toolkit: Pyroxene · Feldspar · Amphibole · Olivine · Garnet
-- **Advanced GeoExplorer** – Fetch geochemical data from online databases with dynamic import
+- **Advanced GeoExplorer** – Search EarthChem PetDB 2.0 (filters, map, methods/labs list, e-mail export) or open downloaded database files (CSV/Excel/zip), then import into the toolkit. Real data only; values are never converted or invented
 - **Literature Comparison** – Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches
 - **Virtual Microscopy Pro** – Petrographic analysis + 3D archaeological mesh analysis
 - **Physical Properties Suite** – Grain Size · FORC · AMS · Settling · PSD · Shape · End-Members — Sedimentology & Rock Magnetism

@@ -7,6 +7,7 @@ ADDED: Copy/Paste functionality (Ctrl+C, Ctrl+V)
 FIXED: Field panel selection sync — notifies active field panel on every selection change
 """
 
+import sys
 import tkinter as tk
 from tkinter import messagebox
 import ttkbootstrap as ttk
@@ -17,6 +18,8 @@ import json
 import threading
 import time
 from ui.all_schemes_detail_dialog import generate_explanation_text
+from ui import row_style
+from ui.column_fit import ColumnFitter
 
 class CenterPanel:
     # Icon map shared by set_status / show_progress / show_operation_complete
@@ -205,7 +208,10 @@ class CenterPanel:
         # Bindings
         self.tree.bind("<ButtonRelease-3>", self._show_context_menu)      # Windows / Linux
         self.tree.bind("<ButtonRelease-2>", self._show_context_menu)      # macOS alt
-        self.tree.bind("<Control-ButtonRelease-1>", self._show_context_menu)  # macOS ctrl-click
+        if sys.platform == "darwin":
+            # macOS ctrl-click = right-click. On Windows / Linux Ctrl+click adds to the selection.
+            self.tree.bind("<Control-ButtonRelease-1>", self._show_context_menu)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)   # keyboard / native selection
         self.tree.bind("<Double-1>", self._on_double_click)
 
         # Mouse wheel for scroll sync
@@ -217,6 +223,10 @@ class CenterPanel:
         self._setup_copy_paste()
 
         self._configure_row_colors()
+
+        # Columns fit their content and the window; manual drags are kept.
+        self.fitter = ColumnFitter(self.tree)
+        self._fit_sig = None
 
     def _setup_copy_paste(self):
         """Setup keyboard shortcuts for copy/paste"""
@@ -516,9 +526,8 @@ class CenterPanel:
 
         # Configure special tags
         self.tree.tag_configure('ALL_MATCHED', background='#1a4a2e', foreground='white')
-        self.tree.tag_configure('ALL_NONE', background='#3b3b3b', foreground='white')
+        self.tree.tag_configure('ALL_NONE', background=row_style.NONE_COLORS[0], foreground=row_style.NONE_COLORS[1])
         self.tree.tag_configure('UNCLASSIFIED', background='#3b3b3b', foreground='white')
-        self.tree.tag_configure('MULTI_MATCH', background='#8B4513', foreground='white')
 
     def _build_plots_tab(self):
         """Build the plots tab with immediate plotter UI loading"""
@@ -671,7 +680,10 @@ class CenterPanel:
                 break
 
     def add_tab_plugin(self, plugin_id, plugin_name, plugin_icon, plugin_instance):
-        """Add a plugin that gets its own dedicated tab"""
+        """Add a plugin that gets its own dedicated tab (replaces its old tab if it already has one,
+        e.g. when plugins are loaded a second time)"""
+        if self.has_tab_plugin(plugin_id):
+            self.remove_tab_plugin(plugin_id)
         tab_frame = ttk.Frame(self.notebook, bootstyle="dark")
         plugin_instance.create_tab(tab_frame)
         tab_text = f"{plugin_icon} {plugin_name}"
@@ -948,6 +960,7 @@ class CenterPanel:
 
             # Tag logic with null checks
             tag = self._get_row_tag(actual_idx, sample)
+            row_style.ensure_tag(self.tree, self.app.color_manager, tag)
 
             item_id = f"row_{actual_idx}"
             try:
@@ -956,15 +969,15 @@ class CenterPanel:
                 # Item might already exist, skip
                 pass
 
-        # Configure special tags if not done
-        if not hasattr(self, '_multi_match_configured'):
-            self.tree.tag_configure('MULTI_MATCH', background='#8B4513', foreground='white')
-            self._multi_match_configured = True
+        sig = (tuple(final_cols), total)
+        if sig != self._fit_sig:
+            self._fit_sig = sig
+            self.fitter.fit()
+        else:
+            self.fitter.reflow()
+        self._first_refresh = False
 
-        if self._first_refresh:
-            self.app.auto_size_columns(self.tree, samples, force=False)
-            self._first_refresh = False
-
+        self._sync_selection_visuals()
         pages = (total + self.page_size - 1) // self.page_size if total > 0 else 1
         self.app.update_pagination(self.current_page, pages, total)
         self._notify_selection_changed()
@@ -994,41 +1007,29 @@ class CenterPanel:
                     self.tree.column(col, width=100, anchor=tk.CENTER, minwidth=60)
 
     def _get_row_tag(self, actual_idx, sample):
-        """Determine tag for a row with null checks"""
-        if hasattr(self.app.right, 'all_mode') and self.app.right.all_mode:
-            all_results = getattr(self.app.right, 'all_results', None)
+        """Tag (= colour) for a row: its best *specific* classification."""
+        right = self.app.right
+        if hasattr(right, 'all_mode') and right.all_mode:
+            all_results = getattr(right, 'all_results', None)
             if all_results and actual_idx < len(all_results) and all_results[actual_idx] is not None:
-                match_count = 0
-                best_class = None
-                best_conf = -1.0
+                best, _conf, _n = row_style.summarize_results(all_results[actual_idx])
+                return best if best else row_style.TAG_NONE
+            return row_style.TAG_NONE
 
-                for r in all_results[actual_idx]:
-                    if r and len(r) > 1 and r[1] not in ['UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '']:
-                        match_count += 1
-                        if len(r) > 2 and r[2] > best_conf:
-                            best_class = r[1]
-                            best_conf = r[2]
-
-                if match_count > 1:
-                    return 'MULTI_MATCH'
-                elif match_count == 1 and best_class:
-                    return best_class
-                else:
-                    return 'ALL_NONE'
-            else:
-                return 'ALL_NONE'
-        else:
-            tag = "UNCLASSIFIED"
-            if hasattr(self.app.right, 'classification_results') and actual_idx < len(self.app.right.classification_results):
-                result = self.app.right.classification_results[actual_idx]
-                if result and result.get('classification'):
-                    tag = result['classification']
-            if tag == "UNCLASSIFIED":
-                for class_col in ["Auto_Classification", "TAS_Classification", "Weathering_State"]:
-                    if class_col in sample and sample[class_col] and sample[class_col] != "UNCLASSIFIED":
-                        tag = sample[class_col]
-                        break
-            return tag
+        tag = "UNCLASSIFIED"
+        if hasattr(right, 'classification_results') and actual_idx < len(right.classification_results):
+            result = right.classification_results[actual_idx]
+            if result and result.get('classification'):
+                tag = result['classification']
+        if tag == "UNCLASSIFIED":
+            for class_col in ["Auto_Classification", "TAS_Classification", "Weathering_State"]:
+                if class_col in sample and sample[class_col] and sample[class_col] != "UNCLASSIFIED":
+                    tag = sample[class_col]
+                    break
+        if tag != "UNCLASSIFIED" and not row_style.is_specific_match(tag) \
+                and str(tag).upper() != row_style.REVIEW_LABEL:
+            tag = "UNCLASSIFIED"          # "INSUFFICIENT DATA" etc. is not a class
+        return tag
 
     def auto_size_columns(self, tree, samples, force=False):
         """Auto-size columns based on content with null checks"""
@@ -1065,8 +1066,10 @@ class CenterPanel:
     def _on_tree_click(self, event):
         """
         Unified <Button-1> handler for the main treeview.
-          heading region  → column sort
-          cell region     → toggle row selection (any column, not just #1)
+          heading region  -> column sort
+          cell region     -> plain click selects that row only;
+                             Ctrl+click adds / removes the row;
+                             Shift+click selects the range from the last clicked row.
         """
         region = self.tree.identify("region", event.x, event.y)
         if region == "heading":
@@ -1079,45 +1082,85 @@ class CenterPanel:
         elif region == "cell":
             item = self.tree.identify_row(event.y)
             if item:
-                self._toggle_row(item)
+                ctrl = bool(event.state & 0x0004)
+                shift = bool(event.state & 0x0001)
+                self._toggle_row(item, "range" if shift else "toggle" if ctrl else "replace")
+                self.tree.focus(item)
+                return "break"   # we manage the selection ourselves
 
     def _on_column_resize(self, event):
         region = self.tree.identify("region", event.x, event.y)
         if region == "separator":
             self.tree._columns_manually_sized = True
 
-    def _toggle_row(self, item_id):
-        """Select a single row (replace semantics), keeping center and right in sync.
-
-        Clicking a row selects only that row — previous selections are cleared.
-        This ensures bi-directional sync with the right panel HUD.
-        """
-        if item_id and item_id.startswith('row_'):
+    @staticmethod
+    def _row_index(item_id):
+        if item_id and str(item_id).startswith('row_'):
             try:
-                actual_idx = int(item_id.split('_')[1])
+                return int(str(item_id).split('_')[1])
             except (ValueError, IndexError):
-                return
-        else:
+                return None
+        return None
+
+    def _toggle_row(self, item_id, mode="replace"):
+        """Change the row selection.
+        mode 'replace': only this row; 'toggle': add/remove this row (Ctrl+click);
+        'range': every row between the last clicked row and this one (Shift+click).
+        The center table, the checkbox column and the right panel stay in sync."""
+        actual_idx = self._row_index(item_id)
+        if actual_idx is None:
             return
 
-        # Replace selection with just this row
-        self.selected_rows = {actual_idx}
+        if mode == "toggle":
+            if actual_idx in self.selected_rows:
+                self.selected_rows.discard(actual_idx)
+            else:
+                self.selected_rows.add(actual_idx)
+            self._anchor_idx = actual_idx
+        elif mode == "range" and getattr(self, "_anchor_idx", None) is not None:
+            order = [self._row_index(c) for c in self.tree.get_children()]
+            order = [i for i in order if i is not None]
+            if self._anchor_idx in order and actual_idx in order:
+                a, b = sorted((order.index(self._anchor_idx), order.index(actual_idx)))
+                self.selected_rows = set(order[a:b + 1])
+            else:
+                self.selected_rows = {actual_idx}
+        else:
+            self.selected_rows = {actual_idx}
+            self._anchor_idx = actual_idx
 
-        # Update all checkboxes to reflect the new single selection
+        self._sync_selection_visuals()
+        self._notify_selection_changed()
+
+    def _sync_selection_visuals(self):
+        """Make the table (checkbox column + highlighted rows) show self.selected_rows."""
+        highlighted = []
         for child in self.tree.get_children():
-            if not child.startswith('row_'):
+            idx = self._row_index(child)
+            if idx is None:
                 continue
-            try:
-                idx = int(child.split('_')[1])
-            except (ValueError, IndexError):
-                continue
-            checkbox = "☑" if idx == actual_idx else "☐"
+            on = idx in self.selected_rows
             values = list(self.tree.item(child, "values"))
-            if values:
-                values[0] = checkbox
+            if values and values[0] != ("☑" if on else "☐"):
+                values[0] = "☑" if on else "☐"
                 self.tree.item(child, values=tuple(values))
-
+            if on:
+                highlighted.append(child)
+        try:
+            self.tree.selection_set(highlighted)
+        except tk.TclError:
+            pass
         self.sel_label.config(text=f"Selected: {len(self.selected_rows)}")
+
+    def _on_tree_select(self, event=None):
+        """Native selection (keyboard arrows, Shift+arrows) -> selected_rows. Rows on other
+        pages stay selected. Does nothing when the table already shows selected_rows."""
+        page = {self._row_index(c) for c in self.tree.get_children()} - {None}
+        shown = {self._row_index(c) for c in self.tree.selection()} - {None}
+        if shown == (self.selected_rows & page):
+            return
+        self.selected_rows = (self.selected_rows - page) | shown
+        self._sync_selection_visuals()
         self._notify_selection_changed()
 
     def select_all(self):
@@ -1331,11 +1374,8 @@ class CenterPanel:
             self.app.right.update_hud_with_sort(None, False)
 
     def _reset_column_widths(self):
-        if hasattr(self.tree, '_columns_manually_sized'):
-            self.tree._columns_manually_sized = False
-        samples = self.app.data_hub.get_page(self.current_page, self.page_size)
-        if samples:
-            self.app.auto_size_columns(self.tree, samples, force=True)
+        """Forget manually dragged widths; fit to content and window again."""
+        self.fitter.reset()
 
     def _on_double_click(self, event):
         """Handle double-click on table"""
@@ -1543,15 +1583,11 @@ class CenterPanel:
         item = self.tree.identify_row(event.y)
         if not item:
             return
-        self.tree.selection_set(item)
-
-        if item.startswith('row_'):
-            try:
-                sample_idx = int(item.split('_')[1])
-            except (ValueError, IndexError):
-                return
-        else:
+        sample_idx = self._row_index(item)
+        if sample_idx is None:
             return
+        if sample_idx not in self.selected_rows:      # right-click on an unselected row selects it
+            self._toggle_row(item, "replace")
 
         sample = self.app.data_hub.get_all()[sample_idx]
         clicked_col = self.tree.identify_column(event.x)
@@ -1559,6 +1595,10 @@ class CenterPanel:
         menu = tk.Menu(self.tree, tearoff=0)
         menu.add_command(label="🔍 Classify This Sample",
                         command=lambda: self._classify_selected_sample(sample_idx))
+        try:
+            self._add_suite_menu(menu, sample_idx, clicked_col)
+        except Exception as e:
+            print(f"⚠️ Could not build the suite menu: {e}")
         menu.add_command(label="Edit Cell",
                         command=lambda: self._edit_selected_cell(event, item, sample_idx))
         menu.add_separator()
@@ -1569,6 +1609,96 @@ class CenterPanel:
 
         menu.tk_popup(event.x_root, event.y_root)
         return "break"
+
+    def _add_suite_menu(self, menu, sample_idx=None, clicked_col=None):
+        """Add 'Send to suite' for the detected scientific field, if it has loaded suites."""
+        right = getattr(self.app, 'right', None)
+        registry = getattr(self.app, 'plugin_registry', None)
+        if right is None or registry is None:
+            return
+        field_id = getattr(right, '_detected_field', None)
+        if not field_id:
+            current = getattr(right, '_current_field_panel', 'classification')
+            field_id = None if current == 'classification' else current
+        if not field_id:
+            return
+
+        entries = []
+        for entry in registry.get_software_for_field(field_id):
+            inst = entry.get('instance')
+            info = entry.get('info', {})
+            opener = getattr(inst, 'open_window', None) or getattr(inst, 'show_interface', None)
+            if opener:
+                entries.append((info.get('name', 'Plugin'), info.get('icon', '🔧'), inst, opener))
+        if not entries:
+            return
+
+        col_name = None
+        try:
+            cols = self.tree["columns"]
+            ci = int(str(clicked_col)[1:]) - 1
+            if 0 < ci < len(cols):
+                col_name = cols[ci]
+        except (TypeError, ValueError):
+            pass
+
+        detected = getattr(right, '_FIELD_DETECTION', {}).get(field_id)
+        title = f"{detected[1]} {detected[0]}" if detected else field_id
+        sub = tk.Menu(menu, tearoff=0)
+        for name, icon, inst, opener in sorted(entries, key=lambda x: x[0].lower()):
+            sub.add_command(
+                label=f"{icon} {name}",
+                command=lambda n=name, i=inst, o=opener: self._send_to_plugin(n, i, o, sample_idx, col_name))
+        menu.add_cascade(label=f"🚀 Send to suite - {title}", menu=sub)
+        menu.add_separator()
+
+    # loaders a suite may already have for reading the main table, tried in this order
+    _PLUGIN_LOADERS = ("receive_selection", "receive_data", "_load_from_main_app", "_import_from_main",
+                       "refresh_from_main", "_refresh_data", "_load_samples")
+
+    def _send_to_plugin(self, name, inst, opener, sample_idx, col_name):
+        """Open a suite and hand it the table, the selected rows and the clicked cell.
+
+        The context is also left on the app as app.send_context so a suite can read it.
+        Suites differ, so the hand-off uses the first loader the suite offers; the status
+        bar says which one worked, or that the suite only opened."""
+        samples = self.app.data_hub.get_all()
+        rows = sorted(self.selected_rows) or ([sample_idx] if sample_idx is not None else [])
+        cell = None
+        if sample_idx is not None and 0 <= sample_idx < len(samples) and col_name:
+            cell = {"row": sample_idx, "column": col_name, "value": samples[sample_idx].get(col_name),
+                    "sample_id": samples[sample_idx].get("Sample_ID")}
+        context = {"source": "center_table", "rows": rows, "cell": cell, "n_total": len(samples)}
+        self.app.send_context = context
+
+        try:
+            opener()
+        except Exception as e:
+            messagebox.showerror("Send to suite", f"{name} could not be opened:\n{e}")
+            return
+
+        used = None
+        for method in self._PLUGIN_LOADERS:
+            fn = getattr(inst, method, None)
+            if not callable(fn):
+                continue
+            try:
+                if method == "receive_selection":
+                    fn(context)
+                elif method == "receive_data":
+                    fn([samples[i] for i in rows if i < len(samples)], context)
+                else:
+                    fn()
+                used = method
+                break
+            except Exception as e:
+                print(f"⚠️ {name}.{method} failed during Send to: {e}")
+        if used:
+            what = f"{len(rows)} selected row(s)" if rows else "the table"
+            where = f", cell {col_name}" if cell else ""
+            self.set_status(f"Sent {what}{where} to {name} (via {used})", "success")
+        else:
+            self.set_status(f"{name} opened (it has no hand-off hook; it may read the main table itself)", "info")
 
     def _edit_selected_cell(self, event, item, sample_idx):
         column = self.tree.identify_column(event.x)

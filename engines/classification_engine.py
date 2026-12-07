@@ -477,10 +477,29 @@ class ClassificationEngine:
             def _get_field_value(rule):
                 """Return (value, found) for the field referenced by rule."""
                 field = rule.get('field', '')
+
+                def _num(v):
+                    """Text cells: '' / non-numeric text = missing, numeric text = number."""
+                    if isinstance(v, str):
+                        t = v.strip()
+                        if not t:
+                            return None, False
+                        try:
+                            return float(t), True
+                        except ValueError:
+                            return None, False
+                    return v, True
+
                 if field in sample_norm:
-                    return sample_norm[field], True
+                    val, ok = _num(sample_norm[field])
+                    if ok:
+                        return val, True
+                    return None, False
                 if field in cleaned_errors:
-                    return cleaned_errors[field], True
+                    val, ok = _num(cleaned_errors[field])
+                    if ok:
+                        return val, True
+                    return None, False
                 if field in derived:
                     return derived[field], True
                 
@@ -518,7 +537,8 @@ class ClassificationEngine:
                         self._log(f"      Rule {j+1}: {rule.get('field','')} = [MISSING]")
                         continue
                     self._log(f"      Rule {j+1}: {rule.get('field','')} = {val}")
-                    if self.evaluate_rule_with_value(val, rule):
+                    rule = self._resolve_rule_value(rule, sample_norm, derived)
+                    if rule is not None and self.evaluate_rule_with_value(val, rule):
                         self._log(f"        ✓ PASSED (OR — stopping early)")
                         any_passed = True
                         break
@@ -540,7 +560,8 @@ class ClassificationEngine:
                         all_rules_passed = False
                         continue
                     self._log(f"      Rule {j+1}: {rule.get('field','')} = {val}")
-                    if self.evaluate_rule_with_value(val, rule):
+                    rule = self._resolve_rule_value(rule, sample_norm, derived)
+                    if rule is not None and self.evaluate_rule_with_value(val, rule):
                         self._log(f"        ✓ PASSED")
                     else:
                         self._log(f"        ✗ FAILED")
@@ -553,6 +574,65 @@ class ClassificationEngine:
 
         self._log("\n>>> No matching classification found")
         return ("UNCLASSIFIED", 0.0, "#A9A9A9", derived)
+
+    _CASE_RE = re.compile(r'\s*case\s+(.*?)\s+else\s+(.*?)\s+end\s*$', re.I | re.S)
+    _COND_RE = re.compile(r'^(.+?)(<=|>=|==|!=|<|>)(.+)$')
+
+    @classmethod
+    def _eval_case_when(cls, expr, variables):
+        """Evaluate 'case when COND then EXPR [when ...] else EXPR end' safely (no eval)."""
+        m = cls._CASE_RE.match(expr)
+        if not m:
+            raise ValueError("not a case expression")
+        body, else_expr = m.groups()
+        for branch in re.split(r'\bwhen\b', body, flags=re.I)[1:]:
+            parts = re.split(r'\bthen\b', branch, maxsplit=1, flags=re.I)
+            if len(parts) != 2:
+                raise ValueError("bad case branch")
+            cond, then_expr = parts
+            c = cls._COND_RE.match(cond.strip())
+            if not c:
+                raise ValueError("bad condition")
+            left = SafeFormulaEvaluator.evaluate(c.group(1), variables)
+            right = SafeFormulaEvaluator.evaluate(c.group(3), variables)
+            ok = {'<=': left <= right, '>=': left >= right, '<': left < right,
+                  '>': left > right, '==': left == right, '!=': left != right}[c.group(2)]
+            if ok:
+                return SafeFormulaEvaluator.evaluate(then_expr, variables)
+        return SafeFormulaEvaluator.evaluate(else_expr, variables)
+
+    def _resolve_rule_value(self, rule, sample_norm, derived):
+        """
+        A rule's 'value' may be a formula over other fields, e.g. the alkaline /
+        subalkaline divide 'case when SiO2_wt <= 45 then 5.0 ... end'.
+        Returns a copy of the rule with a numeric value, or None if it cannot be
+        computed for this sample (missing inputs).
+        """
+        v = rule.get('value')
+        if not isinstance(v, str):
+            return rule
+        try:
+            float(v)
+            return rule
+        except ValueError:
+            pass
+        ctx = {}
+        for k, val in list(sample_norm.items()) + list((derived or {}).items()):
+            try:
+                if val is not None and str(val).strip() != '':
+                    ctx[k] = float(val)
+            except (ValueError, TypeError):
+                pass
+        try:
+            if v.strip().lower().startswith('case'):
+                num = self._eval_case_when(v, ctx)
+            else:
+                num = SafeFormulaEvaluator.evaluate(v, ctx)
+        except Exception:
+            return None
+        new = dict(rule)
+        new['value'] = num
+        return new
 
     def evaluate_rule_with_value(self, sample_value: float, rule: Dict) -> bool:
         """Evaluate a rule using a pre‑extracted value."""

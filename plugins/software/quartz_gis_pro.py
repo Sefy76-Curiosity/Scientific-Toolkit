@@ -76,6 +76,12 @@ except ImportError:
 try:
     import contextily as ctx
     HAS_CONTEXTILY = True
+    # OpenStreetMap blocks contextily's default random User-Agent (HTTP 403 "Access blocked");
+    # its tile policy asks apps to identify themselves.
+    try:
+        ctx.tile.USER_AGENT = "ScientificToolkit/2.5 (+https://github.com/Sefy76-Curiosity/Scientific-Toolkit)"
+    except Exception:
+        pass
 except ImportError:
     HAS_CONTEXTILY = False
 

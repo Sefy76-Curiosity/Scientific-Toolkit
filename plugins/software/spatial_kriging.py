@@ -732,7 +732,8 @@ class SpatialKrigingPlugin:
 
         except Exception as e:
             if not self.cancelled:
-                self.window.after(0, lambda: messagebox.showerror("Error", f"Failed: {str(e)}"))
+                _msg = str(e)
+                self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Failed: {m}"))
         finally:
             self.window.after(0, self._reset_processing_ui)
 
@@ -770,7 +771,8 @@ class SpatialKrigingPlugin:
 
         except Exception as e:
             if not self.cancelled:
-                self.window.after(0, lambda: messagebox.showerror("Error", f"Density failed: {str(e)}"))
+                _msg = str(e)
+                self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Density failed: {m}"))
         finally:
             self.window.after(0, self._reset_processing_ui)
 

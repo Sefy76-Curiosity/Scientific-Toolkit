@@ -12,7 +12,7 @@ ARCHAEOLOGICAL ISOTOPE PROFESSIONAL v2.0 – COMPLETE PRODUCTION EDITION
 ✅ GeoPlot Pro integration – publication‑ready figures
 ✅ Export to main table – seamless workflow
 
-AUTHORS: Sefy Levy & DeepSeek
+AUTHORS: Sefy Levy & Claude
 VERSION: 2.0.0 (March 2026)
 LICENSE: CC BY‑NC‑SA 4.0
 """
@@ -27,7 +27,7 @@ PLUGIN_INFO = {
     "version": "2.0.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "arviz", "emcee"],
     "integrates_with": ["geoplot_pro", "uncertainty_propagation"],
-    "authors": "Sefy Levy & DeepSeek"
+    "authors": "Sefy Levy & Claude"
 }
 
 import tkinter as tk
@@ -866,7 +866,7 @@ class ArchIsotopeProfessional:
                 bg="#8B4513", fg="white").pack(side=tk.LEFT, padx=8)
         tk.Label(header, text="ARCHAEOLOGICAL ISOTOPE PROFESSIONAL v2.0",
                 font=("Arial", 11, "bold"), bg="#8B4513", fg="white").pack(side=tk.LEFT)
-        tk.Label(header, text="Sefy Levy & DeepSeek", font=("Arial", 8),
+        tk.Label(header, text="Sefy Levy & Claude", font=("Arial", 8),
                 bg="#8B4513", fg="#f39c12").pack(side=tk.RIGHT, padx=10)
 
         self.mode_label = tk.Label(header, text="Mode: Binary Mixing",

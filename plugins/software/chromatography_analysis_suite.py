@@ -24,7 +24,7 @@ PLUGIN_INFO = {
     "category": "software",
     "icon": "🧪",
     "version": "2.3.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "Peak integration · Kovats indices · AMDIS · NMR FID · Standard curves · Resolution · Peak purity · matchms · nmrglue",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["lmfit", "sklearn", "peakutils", "matchms", "nmrglue", "DBDIpy"],

@@ -17,7 +17,7 @@ PLUGIN_INFO = {
     "field": "Geophysics",
     "icon": "🌍",
     "version": "2.0.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "38 devices · Python 3.13 ready · Real hardware · No placeholders",
     "requires": [
         "numpy",

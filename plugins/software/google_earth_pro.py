@@ -21,7 +21,7 @@ PLUGIN_INFO = {
     "version": "2.0.0",
     "requires": ["simplekml", "numpy", "scipy", "pillow"],
     "optional_requires": ["earthengine-api", "exifread"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

@@ -606,6 +606,15 @@ class LeftPanel:
         seen_standards = set()
         sample_id_found = False
 
+        # Units written in the header ("Cu (ppb)", "SiO2 wt%") are converted exactly to the
+        # standard column (Cu_ppm, SiO2_wt); duplicates of one analyte are merged.
+        try:
+            from unit_standardizer import standardize_row
+            raw_row = {k: (repr(v) if isinstance(v, float) else v)
+                       for k, v in standardize_row(raw_row).items()}
+        except Exception as e:
+            print(f"⚠️ Unit standardizing skipped: {e}")
+
         for k, v in raw_row.items():
             if not k or not k.strip():
                 continue

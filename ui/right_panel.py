@@ -13,6 +13,7 @@ from collections import Counter
 import json
 from pathlib import Path
 from .all_schemes_detail_dialog import AllSchemesDetailDialog
+from . import row_style
 
 class RightPanel:
     def __init__(self, parent, app):
@@ -84,14 +85,8 @@ class RightPanel:
 
             elif col_name == "Class":
                 if self.all_mode and self.all_results and self.all_results[idx]:
-                    best_class = "UNCLASSIFIED"
-                    best_conf = -1.0
-                    for _, cls, conf in self.all_results[idx]:
-                        if cls not in ['UNCLASSIFIED','INVALID_SAMPLE','SCHEME_NOT_FOUND','']:
-                            if conf > best_conf:
-                                best_class = cls
-                                best_conf = conf
-                    return best_class
+                    best, _c, _n = row_style.summarize_results(self.all_results[idx])
+                    return best or "UNCLASSIFIED"
                 else:
                     if idx < len(self.classification_results) and self.classification_results[idx]:
                         return self.classification_results[idx].get('classification', 'UNCLASSIFIED')
@@ -99,11 +94,7 @@ class RightPanel:
 
             elif col_name == "Conf":
                 if self.all_mode and self.all_results and self.all_results[idx]:
-                    best_conf = 0.0
-                    for _, cls, conf in self.all_results[idx]:
-                        if cls not in ['UNCLASSIFIED','INVALID_SAMPLE','SCHEME_NOT_FOUND','']:
-                            best_conf = max(best_conf, conf)
-                    return best_conf
+                    return row_style.summarize_results(self.all_results[idx])[1]
                 else:
                     if idx < len(self.classification_results) and self.classification_results[idx]:
                         return self.classification_results[idx].get('confidence', 0.0)
@@ -111,9 +102,7 @@ class RightPanel:
 
             elif col_name == "Flag":
                 if self.all_mode and self.all_results and self.all_results[idx]:
-                    match_count = sum(1 for _, cls, _ in self.all_results[idx]
-                                    if cls not in ['UNCLASSIFIED','INVALID_SAMPLE','SCHEME_NOT_FOUND',''])
-                    return match_count
+                    return row_style.summarize_results(self.all_results[idx])[2]
                 else:
                     if idx < len(self.classification_results) and self.classification_results[idx]:
                         return 1 if self.classification_results[idx].get('flag_for_review', False) else 0
@@ -169,6 +158,15 @@ class RightPanel:
             bootstyle="primary-toolbutton"
         )
         self.selected_radio.pack(side=tk.LEFT, padx=2)
+
+        # Manual access to the specialised field panels (also works after
+        # "← Back", "No" or "Never", when the automatic offer is not shown).
+        self.panels_btn = ttk.Menubutton(
+            self.row2_frame, text="🔬 Panels ▾", bootstyle="secondary-outline")
+        self.panels_menu = tk.Menu(
+            self.panels_btn, tearoff=0, postcommand=self._rebuild_panels_menu)
+        self.panels_btn["menu"] = self.panels_menu
+        self.panels_btn.pack(side=tk.RIGHT, padx=2)
 
         # ============ HUD ============
         self.hud_frame = ttk.Frame(self.frame, bootstyle="dark")
@@ -395,59 +393,37 @@ class RightPanel:
         return "break"
 
     def _on_hud_select(self, event):
-        """Handle HUD treeview selection change - sync selection to center panel.
+        """Handle HUD treeview selection change - sync ALL selected HUD rows to the center panel.
 
-        Fired by Tkinter's native <<TreeviewSelect>> virtual event when the
-        user clicks a HUD row. Uses replace semantics: the selected HUD row
-        becomes the only selected row in the center panel.
+        Fired by Tkinter's native <<TreeviewSelect>> virtual event. The event is delivered after
+        the guard flag of _sync_hud_selection() is already cleared, so programmatic changes arrive
+        here too: when the HUD already shows the center selection nothing is done (this is what
+        used to collapse "Select All" to a single row). Rows of the center selection that are not in
+        the HUD are kept.
         Does not call _update_hud() so HUD items are not deleted/recreated.
-        Guard flag prevents loops when _sync_hud_selection() changes HUD selection.
-        Does not return "break" so <Double-1> still reaches
-        _on_hud_double_click for opening classification details.
+        Does not return "break" so <Double-1> still reaches _on_hud_double_click.
         """
         if getattr(self, '_is_syncing_selection', False):
             return
-        selection = self.hud_tree.selection()
-        if not selection:
-            return
-        item = selection[0]
-        try:
-            actual_idx = int(item)
-        except (ValueError, TypeError):
-            return
 
-        center = self.app.center
-
-        # Replace center selection with just this row
-        center.selected_rows = {actual_idx}
-
-        # Update center checkboxes directly
-        center_item = f"row_{actual_idx}"
-        for child in center.tree.get_children():
-            if not child.startswith('row_'):
-                continue
+        def _num(item):
             try:
-                idx = int(child.split('_')[1])
-            except (ValueError, IndexError):
-                continue
-            values = list(center.tree.item(child, "values"))
-            if values:
-                values[0] = "☑" if idx == actual_idx else "☐"
-                center.tree.item(child, values=tuple(values))
+                return int(item)
+            except (ValueError, TypeError):
+                return None
 
-        center.sel_label.config(text=f"Selected: {len(center.selected_rows)}")
+        shown = {i for i in (_num(x) for x in self.hud_tree.selection()) if i is not None}
+        in_hud = {i for i in (_num(x) for x in self.hud_tree.get_children()) if i is not None}
+        center = self.app.center
+        if shown == (center.selected_rows & in_hud):
+            return                                   # already in sync
+        if not shown and not (center.selected_rows & in_hud):
+            return
+
+        center.selected_rows = (center.selected_rows - in_hud) | shown
+        self._selected_rows = set(center.selected_rows)
+        center._sync_selection_visuals()             # checkboxes + highlight + "Selected: n"
         center.app.update_selection(len(center.selected_rows))
-
-        # Update center tree's native visual selection so the blue highlight
-        # matches the checkbox state (visual consistency both directions)
-        try:
-            center.tree.selection_clear()
-            center.tree.selection_set(center_item)
-        except tk.TclError:
-            pass
-
-        # Track selection on right panel for _sync_hud_selection()
-        self._selected_rows = {actual_idx}
 
     # ============ COLORS ============
 
@@ -725,23 +701,18 @@ class RightPanel:
             if self.all_mode and self.all_results is not None and actual_idx < len(self.all_results):
                 results_list = self.all_results[actual_idx]
                 if results_list:
-                    best_class = "UNCLASSIFIED"
-                    best_conf = 0.0
-                    match_count = 0
-
-                    for scheme_name, classification, confidence in results_list:
-                        if classification not in ['UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '']:
-                            match_count += 1
-                            if confidence > best_conf:
-                                best_class = classification
-                                best_conf = confidence
+                    best, best_conf, match_count = row_style.summarize_results(results_list)
+                    best_class = best or "UNCLASSIFIED"
 
                     if match_count > 0:
                         flag = f"🎯 {match_count}"
-                        classification_tag = 'MULTI_MATCH' if match_count > 1 else best_class
+                        classification_tag = best_class
+                    elif best:                       # only "REVIEW REQUIRED"
+                        flag = "0"
+                        classification_tag = best_class
                     else:
                         flag = "0"
-                        classification_tag = 'ALL_NONE'
+                        classification_tag = row_style.TAG_NONE
 
                     classification = best_class
                     confidence = f"{best_conf:.2f}" if best_conf > 0 else ""
@@ -778,9 +749,9 @@ class RightPanel:
             )
 
             if classification_tag not in ['UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '']:
+                row_style.ensure_tag(self.hud_tree, self.app.color_manager, classification_tag)
                 self.hud_tree.item(item_id, tags=(classification_tag,))
 
-        self.hud_tree.tag_configure('MULTI_MATCH', background='#8B4513', foreground='white')
         self._auto_size_hud_columns()
 
         # Sync HUD treeview selection to match center selection (bi-directional sync)
@@ -1137,6 +1108,9 @@ class RightPanel:
                 best_field = field_id
                 best_total_weight = total_weight
 
+        # Remembered for the right-click "Open suite" menu in the center panel.
+        self._detected_field = best_field
+
         if best_field is None:
             return
 
@@ -1162,6 +1136,8 @@ class RightPanel:
                         best_score = matched_weight
                         best_total_weight = total_weight
                         break
+
+        self._detected_field = best_field
 
         if best_field == self._current_field_panel:
             return
@@ -1423,8 +1399,32 @@ class RightPanel:
                 parent=self.app.root
             )
 
+    def _rebuild_panels_menu(self):
+        """Fill the Panels menu: the panel last left (if any), then every available field panel."""
+        from pathlib import Path
+        menu = self.panels_menu
+        menu.delete(0, tk.END)
+        this_dir = Path(__file__).parent
+        available = [fid for fid in self._FIELD_DETECTION
+                     if (this_dir / f"right_panel_{fid}.py").exists()]
+        last = getattr(self, '_last_field_panel', None)
+        if last in available:
+            name, icon, _ = self._FIELD_DETECTION[last]
+            menu.add_command(label=f"↩ Back to {icon} {name}",
+                             command=lambda f=last: self._load_field_panel(f))
+            menu.add_separator()
+        if not available:
+            menu.add_command(label="No field panels found", state=tk.DISABLED)
+        for fid in available:
+            name, icon, _ = self._FIELD_DETECTION[fid]
+            menu.add_command(label=f"{icon} {name}",
+                             command=lambda f=fid: self._load_field_panel(f))
+
     def _restore_classification_panel(self):
         """Put the original classification UI back."""
+        prev = getattr(self, '_current_field_panel', None)
+        if prev and prev != 'classification':
+            self._last_field_panel = prev
         # Clean up active field panel first
         if hasattr(self, '_active_field_panel') and self._active_field_panel:
             try:

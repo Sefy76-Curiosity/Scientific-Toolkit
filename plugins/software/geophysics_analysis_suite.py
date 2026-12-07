@@ -17,7 +17,7 @@ PLUGIN_INFO = {
     "field": "Geophysics",
     "icon": "🌍",
     "version": "3.0.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "5-tab workflow: Import · Process · Grid · Model · Visualize",
     "requires": [
         "numpy",

@@ -2,7 +2,7 @@
 GeoPlot Pro v2.5 - Complete Geochemical Graphics Suite
 IUGS-IMA Standards + Mineral Plots + Thermobarometry + AFC Modeling
 
-Author: Sefy Levy & DeepSeek
+Author: Sefy Levy & Claude
 Category: add-ons (provides PLOT_TYPES)
 Version: 2.0 (February 17, 2026) - ENHANCED PLOTTER EDITION
 """

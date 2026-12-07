@@ -20,7 +20,7 @@ PLUGIN_INFO = {
     "icon": "🔬",
     "version": "4.0.0",
     "requires": ["numpy", "matplotlib", "pillow", "scipy", "pandas", "trimesh"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

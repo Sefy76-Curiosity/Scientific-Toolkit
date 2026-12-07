@@ -19,7 +19,7 @@ PLUGIN_INFO = {
     "field": "Electrochemistry",
     "icon": "⚡",
     "version": "1.2.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "CV · EIS · Tafel · Battery · Chrono · RDE · DRT · MC Uncertainty",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyimpspec"],
     "optional": ["lmfit"],

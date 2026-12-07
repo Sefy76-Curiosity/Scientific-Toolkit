@@ -301,7 +301,8 @@ class AdvancedNormalizationPlugin:
             self.window.after(0, self._update_results_ui)
 
         except Exception as e:
-            self.window.after(0, lambda: messagebox.showerror("Error", f"Processing failed: {str(e)}"))
+            _msg = str(e)
+            self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Processing failed: {m}"))
         finally:
             self.window.after(0, self._reset_processing_ui)
 
@@ -378,7 +379,7 @@ class AdvancedNormalizationPlugin:
                     # Calculate percent change where raw > 0
                     mask = (raw_vals > 0) & (~pd.isna(raw_vals))
                     pct_change = np.where(mask, ((corr_vals - raw_vals) / raw_vals) * 100, np.nan)
-                    self.df[f"{element}_pct"] = pct_change
+                    self.df[f"{element}_pct_change"] = pct_change
 
     def _update_results_ui(self):
         """Update all UI elements after processing"""
@@ -499,7 +500,7 @@ class AdvancedNormalizationPlugin:
             if '_corr' in col:
                 element = col.replace('_corr', '')
                 raw_col = f"{element}_raw"
-                pct_col = f"{element}_pct"
+                pct_col = f"{element}_pct_change"
 
                 if raw_col in self.df.columns:
                     raw_mean = self.df[raw_col].mean()

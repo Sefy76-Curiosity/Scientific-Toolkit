@@ -23,7 +23,7 @@ PLUGIN_INFO = {
     "field": "Clinical Diagnostics & Molecular Biology",
     "icon": "🧬✨",
     "version": "2.0.0",
-    "author": "Sefy Levy & DeepSeek & Community",
+    "author": "Sefy Levy & Claude & Community",
     "description": "qPCR · ΔΔCt · ELISA · Flow · ddPCR · HRM · Reference Ranges — Now with Smart Assistant, Recipes, Publication Tools, Uncertainty Integration",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["lmfit", "sklearn", "statsmodels", "flowkit", "fcsparser"],

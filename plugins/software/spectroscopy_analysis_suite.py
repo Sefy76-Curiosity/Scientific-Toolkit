@@ -1719,7 +1719,7 @@ class LibrarySearchTab(AnalysisTab):
 
             except Exception as e:
                 self.ui_queue.schedule(
-                    lambda: messagebox.showerror("Error", f"Matching failed: {str(e)}")
+                    lambda m=str(e): messagebox.showerror("Error", f"Matching failed: {m}")
                 )
                 self.ui_queue.schedule(
                     lambda: self.progress_label.config(text="Search failed")
@@ -1803,7 +1803,7 @@ class LibrarySearchTab(AnalysisTab):
 
             except Exception as e:
                 self.ui_queue.schedule(
-                    lambda: messagebox.showerror("Error", f"Preload failed: {str(e)}")
+                    lambda m=str(e): messagebox.showerror("Error", f"Preload failed: {m}")
                 )
                 self.ui_queue.schedule(
                     lambda: self.action_button.config(state=tk.NORMAL)

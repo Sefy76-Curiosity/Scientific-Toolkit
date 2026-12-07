@@ -1263,7 +1263,8 @@ class EnhancedDatingIntegrationPlugin:
                 self.window.after(0, self._update_curve_dropdown)
                 self.window.after(0, lambda: self.progress.configure(value=0))
             except Exception as e:
-                self.window.after(0, lambda: self._update_status(f"❌ Parallel load failed: {e}", "error"))
+                _msg = str(e)
+                self.window.after(0, lambda m=_msg: self._update_status(f"❌ Parallel load failed: {m}", "error"))
 
         thread = threading.Thread(target=load_thread, daemon=True)
         thread.start()

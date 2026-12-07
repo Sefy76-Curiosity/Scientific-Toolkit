@@ -2,7 +2,7 @@
 Petrogenetic Modeling Suite v2.1
 Complete magma evolution modeling suite with all features implemented
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Author: Sefy Levy & DeepSeek
+Author: Sefy Levy & Claude
 License: CC BY-NC-SA 4.0
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -16,7 +16,7 @@ PLUGIN_INFO = {
     "icon": "🌋",
     "version": "2.1.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "petthermotools", "juliapkg", "openpyxl"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

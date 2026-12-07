@@ -246,8 +246,13 @@ class AnalysisTab:
             self._update_id = self.frame.after(500, self._delayed_refresh)
 
     def _delayed_refresh(self):
-        self.refresh_sample_list()
         self._update_id = None
+        try:
+            if not self.sample_combo.winfo_exists():     # the suite window was closed
+                return
+            self.refresh_sample_list()
+        except tk.TclError:
+            pass                                          # widgets already destroyed
 
     def refresh_sample_list(self):
         if self.import_mode_var.get() != "auto":

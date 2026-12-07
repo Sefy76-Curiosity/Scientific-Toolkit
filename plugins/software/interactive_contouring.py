@@ -389,7 +389,8 @@ class InteractiveContouringPlugin:
             self.window.after(0, lambda: self._update_results_ui(result))
 
         except Exception as e:
-            self.window.after(0, lambda: messagebox.showerror("Error", f"Generation failed: {str(e)}"))
+            _msg = str(e)
+            self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Generation failed: {m}"))
         finally:
             self.window.after(0, self._reset_processing_ui)
 

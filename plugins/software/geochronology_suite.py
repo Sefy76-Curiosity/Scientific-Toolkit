@@ -18,7 +18,7 @@ PLUGIN_INFO = {
     "icon": "⏳",
     "version": "1.5.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "scikit-learn"],
-    "author": "Sefy Levy & DeepSeek"
+    "author": "Sefy Levy & Claude"
 }
 
 import tkinter as tk

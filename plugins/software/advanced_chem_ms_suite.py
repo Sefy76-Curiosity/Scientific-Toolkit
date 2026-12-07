@@ -16,7 +16,7 @@ PLUGIN_INFO = {
     "field": "Chromatography & Analytical Chemistry",
     "icon": "📊",
     "version": "1.1.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "PCA/PLS · MS Deconvolution · AMDIS · Spectral Matching",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "scikit-learn"],
     "optional": [

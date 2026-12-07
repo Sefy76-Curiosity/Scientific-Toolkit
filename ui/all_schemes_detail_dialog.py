@@ -411,23 +411,20 @@ class AllSchemesDetailDialog:
 
             item_id = self.tree.insert("", tk.END, values=(scheme_name, classification, conf_str))
 
-            if classification not in ['UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '']:
+            from ui import row_style
+            if row_style.is_specific_match(classification):
                 matched += 1
-                if hasattr(self.app, 'color_manager'):
-                    try:
-                        self.tree.item(item_id, tags=(classification,))
-                    except:
-                        pass
-
-        # Configure colors
-        if hasattr(self.app, 'color_manager'):
-            for classification in self.app.color_manager.get_all_classifications():
-                bg = self.app.color_manager.get_background(classification)
-                fg = self.app.color_manager.get_foreground(classification)
-                self.tree.tag_configure(classification, background=bg, foreground=fg)
+            if hasattr(self.app, 'color_manager') and (
+                    row_style.is_specific_match(classification)
+                    or str(classification).upper() == row_style.REVIEW_LABEL):
+                row_style.ensure_tag(self.tree, self.app.color_manager, classification)
+                try:
+                    self.tree.item(item_id, tags=(classification,))
+                except Exception:
+                    pass
 
         self.status_label.configure(
-            text=f"✅ {matched} of {len(results_list)} schemes matched this sample"
+            text=f"✅ {matched} of {len(results_list)} schemes gave a specific result for this sample"
         )
         self.window.title(f"All Schemes: {self._get_sample_id()}")
 

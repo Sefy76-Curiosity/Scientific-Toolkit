@@ -22,7 +22,7 @@ PLUGIN_INFO = {
     "category": "software",
     "id": "isotope_mixing_models",
     "name": "Isotope Mixing Models",
-    "field": "Geochemistry & Geochemistry",
+    "field": "Geology & Geochemistry",
     "icon": "🧪",
     "description": "Binary/ternary mixing, end-member estimation, Monte Carlo, Bayesian inversion, REE inversion",
     "version": "3.5.0",
@@ -337,13 +337,20 @@ class IsotopeMixingModelsPlugin:
 
         self.available_ree = {}
 
-        # Check each column against REE list
+        # Match a column to an REE only when the column NAME STARTS with the element
+        # symbol and the next character is not a letter (La_ppm, La (ppm), LA, La [TE]);
+        # a plain substring test also matched "Latitude" as La, "Error" as Er, ...
+        import re as _re
         for col in self.samples.columns:
-            col_upper = str(col).upper()
-            col_lower = str(col).lower()  # ← This was missing!
-
+            col_s = str(col)
+            nums = pd.to_numeric(self.samples[col], errors='coerce')   # values may be text like "12.5"
+            if nums.notna().mean() < 0.5:
+                continue                                              # mostly text -> not a concentration column
             for ree in self.REE_ELEMENTS:
-                if ree.upper() in col_upper and ('ppm' in col_lower or 'conc' in col_lower or ree.lower() in col_lower):
+                if _re.match(rf'^{ree}(?![A-Za-z])', col_s, _re.IGNORECASE):
+                    already = self.available_ree.get(ree)
+                    if already and not col_s.lower().endswith('_ppm'):
+                        break                      # keep the first match unless this is the _ppm column
                     self.available_ree[ree] = {
                         'column': col,
                         'display': f'{ree} (ppm)',

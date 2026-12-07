@@ -225,7 +225,11 @@ def render_full_2d(frame, samples, lat_col, lon_col, color_col, settings):
     lons = [p[0] for p in pts]; lats = [p[1] for p in pts]
 
     # Heatmap
-    if settings.get('heatmap') and HAS_SCIPY and len(pts) > 3:
+    # A KDE needs spread in both directions: >3 points and >=3 distinct
+    # locations that are not all on one line (PetDB samples often share coordinates).
+    _uniq = np.unique(np.round(np.column_stack([lons, lats]), 6), axis=0)
+    _ok = (len(_uniq) >= 3 and np.linalg.matrix_rank(_uniq - _uniq.mean(axis=0)) >= 2)
+    if settings.get('heatmap') and HAS_SCIPY and len(pts) > 3 and _ok:
         try:
             xi = np.linspace(min(lons), max(lons), 80)
             yi = np.linspace(min(lats), max(lats), 80)
@@ -235,7 +239,7 @@ def render_full_2d(frame, samples, lat_col, lon_col, color_col, settings):
             ax.imshow(zi, extent=[min(lons), max(lons), min(lats), max(lats)],
                       origin='lower', cmap='hot', alpha=0.4, zorder=1, **kw)
         except Exception as e:
-            print(f"Heatmap error: {e}")
+            print(f"Heatmap skipped: {e}")
 
     # Points
     colors = [COLOR_MAP.get(p[2].get(color_col, ''), '#95A5A6') if color_col else '#3498DB' for p in pts]

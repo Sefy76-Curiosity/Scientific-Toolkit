@@ -1,7 +1,7 @@
 """
 ADVANCED SPECTROSCOPY SUITE v1.4 – Batch, Pass/Fail, Diagnostics
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Author: DeepSeek
+Author: Claude
 """
 
 PLUGIN_INFO = {
@@ -11,7 +11,7 @@ PLUGIN_INFO = {
     "field": "Spectroscopy",
     "icon": "⚡",
     "version": "1.5.0",
-    "author": "Sefy Levy & DeepSeek",
+    "author": "Sefy Levy & Claude",
     "description": "Hyper · Wizard · Apply · Batch · Kinetics · Diagnostics",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "joblib"],
     "optional": ["scikit-learn", "plotly", "spectral"],
