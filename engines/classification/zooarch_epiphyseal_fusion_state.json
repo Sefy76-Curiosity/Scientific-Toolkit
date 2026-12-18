@@ -1,0 +1,70 @@
+{
+  "scheme_name": "Epiphyseal Fusion State Recorded (fused / fusing / unfused)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Colours each specimen by the fusion state recorded in the 'epifusion' (or 'fusion') column. It reports the recorded state only. What an unfused or fused epiphysis means for age depends on the element and the taxon, so no age is assigned here; use the suite's fusion tab for that. Empty cells stay unclassified.",
+  "category": "zooarchaeology",
+  "icon": "🦴",
+  "requires_fields": [
+    "epifusion"
+  ],
+  "classifications": [
+    {
+      "name": "UNFUSED",
+      "color": "#fb8c00",
+      "rules": [
+        {
+          "field": "epifusion",
+          "operator": "text_in",
+          "values": [
+            "unfused",
+            "u",
+            "open",
+            "not fused"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "FUSING (PARTIAL)",
+      "color": "#fbc02d",
+      "rules": [
+        {
+          "field": "epifusion",
+          "operator": "text_in",
+          "values": [
+            "fusing",
+            "partial",
+            "partially fused",
+            "in fusion",
+            "fusion line visible"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "FUSED",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "epifusion",
+          "operator": "text_in",
+          "values": [
+            "fused",
+            "f",
+            "closed",
+            "yes"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Fusion_State_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

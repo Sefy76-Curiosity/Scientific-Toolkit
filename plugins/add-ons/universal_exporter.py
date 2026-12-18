@@ -198,7 +198,6 @@ class UniversalExporterPlugin:
             'netcdf': "Note: In NetCDF export, numeric missing values are replaced with 0, strings with empty string.",
             'hdf5': "Note: Columns with mixed data types will be stored as strings. A warning will appear if detected.",
             'geotiff': "Note: GeoTIFF exports the first numeric column as a raster grid.",
-            'bufr': "Note: BUFR export is a placeholder - requires eccodes library.",
         }
         self.format_note_var.set(notes.get(fmt, ""))
 

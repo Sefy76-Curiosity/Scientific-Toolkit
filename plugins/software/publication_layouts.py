@@ -23,7 +23,7 @@ PLUGIN_INFO = {
     "icon": "📐",
     "version": "2.0.0",
     "requires": ["matplotlib", "numpy", "pillow", "seaborn"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -272,6 +272,9 @@ class PublicationLayoutsPlugin:
 
         # Layout management
         self.current_layout = FigureLayout()
+        self._undo_stack = []      # earlier states (oldest first); the last item is the current state
+        self._redo_stack = []
+        self._restoring = False
         self.layouts = []
         self.selected_panel = None
         self.drag_start = None
@@ -1252,8 +1255,49 @@ class PublicationLayoutsPlugin:
     # ============================================================================
     # PREVIEW UPDATE
     # ============================================================================
+    # ---- undo / redo: snapshots of the layout plus the size/colour controls ----------------
+    def _snapshot(self):
+        return json.dumps({
+            'layout': self.current_layout.to_dict(),
+            'width': self.width_var.get(), 'height': self.height_var.get(),
+            'dpi': self.dpi_var.get(), 'bg': self.bg_color_var.get(),
+            'name': self.name_var.get(),
+        }, sort_keys=True, default=str)
+
+    def _record_state(self):
+        """Remember the current state when it differs from the last one (called after every committed change)."""
+        if self._restoring or getattr(self, 'drag_start', None) is not None:
+            return
+        try:
+            snap = self._snapshot()
+        except Exception:
+            return
+        if self._undo_stack and self._undo_stack[-1] == snap:
+            return
+        self._undo_stack.append(snap)
+        self._redo_stack.clear()
+        if len(self._undo_stack) > 100:
+            del self._undo_stack[0]
+
+    def _restore_state(self, snap):
+        data = json.loads(snap)
+        self._restoring = True
+        try:
+            self.current_layout = FigureLayout.from_dict(data['layout'])
+            self.selected_panel = None
+            self.width_var.set(data['width'])
+            self.height_var.set(data['height'])
+            self.dpi_var.set(data['dpi'])
+            self.bg_color_var.set(data['bg'])
+            self.name_var.set(data['name'])
+            self._update_panel_list()
+            self._update_preview()
+        finally:
+            self._restoring = False
+
     def _update_preview(self):
         """Update the preview canvas"""
+        self._record_state()
         self.preview_ax.clear()
         self.preview_ax.set_xlim(0, 1)
         self.preview_ax.set_ylim(0, 1)
@@ -1569,12 +1613,23 @@ class PublicationLayoutsPlugin:
         self._update_preview()
 
     def _undo(self):
-        """Undo last action (placeholder)"""
-        self.status_var.set("Undo not implemented")
+        """Go back one change."""
+        if len(self._undo_stack) < 2:
+            self.status_var.set("Nothing to undo")
+            return
+        self._redo_stack.append(self._undo_stack.pop())
+        self._restore_state(self._undo_stack[-1])
+        self.status_var.set(f"↩ Undone ({len(self._undo_stack) - 1} earlier state(s) left)")
 
     def _redo(self):
-        """Redo last action (placeholder)"""
-        self.status_var.set("Redo not implemented")
+        """Re-apply the change that was undone."""
+        if not self._redo_stack:
+            self.status_var.set("Nothing to redo")
+            return
+        snap = self._redo_stack.pop()
+        self._undo_stack.append(snap)
+        self._restore_state(snap)
+        self.status_var.set("↪ Redone")
 
 
 # ============================================================================

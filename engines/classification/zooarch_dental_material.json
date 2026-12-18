@@ -1,0 +1,79 @@
+{
+  "scheme_name": "Dental Material Present (teeth / jaws)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Finds the specimens that can carry dental ageing evidence, from the 'element' text (and 'portion' for jaws): jaw with teeth in place, jaw, or isolated tooth/teeth. Descriptive inventory only; it does not assign an age. Wear and eruption stages must be recorded separately (see the Zooarchaeology Dental Ageing Readiness protocol).",
+  "category": "zooarchaeology",
+  "icon": "🦷",
+  "requires_fields": [
+    "element"
+  ],
+  "classifications": [
+    {
+      "name": "JAW WITH TEETH RECORDED",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "mandible",
+            "maxilla",
+            "jaw"
+          ]
+        },
+        {
+          "field": "portion",
+          "operator": "text_contains",
+          "values": [
+            "teeth",
+            "tooth",
+            "molar",
+            "premolar",
+            "incisor"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "JAW (MANDIBLE / MAXILLA)",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "mandible",
+            "maxilla",
+            "jaw"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "ISOLATED TOOTH / TEETH",
+      "color": "#1565c0",
+      "rules": [
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "tooth",
+            "teeth",
+            "molar",
+            "premolar",
+            "incisor"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Dental_Material_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

@@ -1,0 +1,99 @@
+{
+  "scheme_name": "Burning Colour (recorded)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups the burning colour written in a 'burning_colour' column: unburnt, brown, black (charred/carbonised), grey, white (calcined). Descriptive only: it reports the colour the analyst recorded and infers no temperature. The extent of burning (a separate 'burning_extent' column) is not scored here. Empty cells stay unclassified because empty means not examined.",
+  "category": "zooarchaeology",
+  "icon": "🔥",
+  "requires_fields": [
+    "burning_colour"
+  ],
+  "classifications": [
+    {
+      "name": "UNBURNT",
+      "color": "#9e9e9e",
+      "rules": [
+        {
+          "field": "burning_colour",
+          "operator": "text_in",
+          "values": [
+            "unburnt",
+            "unburned",
+            "none",
+            "no",
+            "natural"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BROWN",
+      "color": "#8d6e63",
+      "rules": [
+        {
+          "field": "burning_colour",
+          "operator": "text_contains",
+          "values": [
+            "brown"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BLACK (CHARRED)",
+      "color": "#212121",
+      "rules": [
+        {
+          "field": "burning_colour",
+          "operator": "text_contains",
+          "values": [
+            "black",
+            "charred",
+            "carbonised",
+            "carbonized"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "GREY",
+      "color": "#78909c",
+      "rules": [
+        {
+          "field": "burning_colour",
+          "operator": "text_contains",
+          "values": [
+            "grey",
+            "gray"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "WHITE (CALCINED)",
+      "color": "#eceff1",
+      "rules": [
+        {
+          "field": "burning_colour",
+          "operator": "text_contains",
+          "values": [
+            "white",
+            "calcined"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Burning_Colour_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

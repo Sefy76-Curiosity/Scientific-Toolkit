@@ -297,6 +297,8 @@ class RightPanel:
                 protocol_items.append(display)
 
             self.protocol_list.sort(key=lambda x: x[0])
+            if self.protocol_list:
+                self.protocol_list.insert(0, ("🔁 Run All Protocols", "__ALL__"))
 
             if protocol_items:
                 self.protocol_combo['values'] = [p[0] for p in self.protocol_list]
@@ -334,6 +336,10 @@ class RightPanel:
             messagebox.showwarning("No Data", "No samples loaded", parent=self.app.root)
             return
 
+        if protocol_id == "__ALL__":
+            self._run_all_protocols(samples)
+            return
+
         total = len(samples)
         self.app.center.show_progress('protocol', 0, total, f"Running {protocol_display}...")
 
@@ -357,6 +363,37 @@ class RightPanel:
         except Exception as e:
             self.app.center.show_error('protocol', str(e)[:50])
             messagebox.showerror("Protocol Error", f"Failed to run protocol: {e}", parent=self.app.root)
+
+    def _run_all_protocols(self, samples):
+        """Run every loaded protocol, one after the other, on all samples.
+
+        Each protocol writes its own output columns into the rows, so a protocol that does not apply to the
+        data (missing fields) simply adds its own 'not recorded' / review results. A failing protocol is
+        reported and does not stop the others.
+        """
+        protocols = [(d, pid) for d, pid in self.protocol_list if pid != "__ALL__"]
+        total = len(protocols)
+        done, failed = [], []
+        for i, (display, pid) in enumerate(protocols):
+            self.app.center.show_progress('protocol', i, total, f"Running {display} ({i + 1}/{total})...")
+            try:
+                self.app.protocol_engine.run_protocol(samples, pid)
+                done.append(display)
+            except Exception as e:
+                failed.append((display, str(e)[:120]))
+            try:
+                self.app.root.update_idletasks()
+            except Exception:
+                pass
+        try:
+            self.app.center._refresh()
+        except Exception:
+            pass
+        self.app.center.show_operation_complete('protocol', f"Ran {len(done)}/{total} protocols on {len(samples)} samples")
+        msg = f"Ran {len(done)} of {total} protocols on {len(samples)} samples."
+        if failed:
+            msg += "\n\nFailed:\n" + "\n".join(f"• {n}: {e}" for n, e in failed)
+        (messagebox.showwarning if failed else messagebox.showinfo)("Run All Protocols", msg, parent=self.app.root)
 
     # ============ SCROLL SYNC ============
 
@@ -1002,7 +1039,9 @@ class RightPanel:
         ]),
         "spatial":        ("GIS & Spatial",         "🗺️", [("latitude", 3), ("longitude", 3), ("easting", 3), ("northing", 3), ("utm", 3)]),
         "archaeology":    ("Archaeology",           "🏺", [("length_mm", 3), ("width_mm", 3), ("platform", 2), ("lithic", 3), ("artifact", 3)]),
-        "zooarch":        ("Zooarchaeology",        "🦴", [("taxon", 3), ("nisp", 3), ("mni", 3), ("faunal", 3)]),
+        "zooarch":        ("Zooarchaeology",        "🦴", [("taxon", 3), ("nisp", 3), ("mni", 3), ("faunal", 3),
+                                                            ("epifusion", 2), ("weathering", 2), ("cut_marks", 2),
+                                                            ("root_etching", 2), ("completeness_pct", 1), ("portion", 1)]),
         "spectroscopy":   ("Spectroscopy",          "🔬", [
             ("technique", 2), ("ftir", 3), ("raman", 3), ("uv-vis", 3), ("nir", 2),
             ("peak_positions", 3), ("peaks", 2), ("peak", 1), ("compound", 2),
@@ -1530,20 +1569,13 @@ class FieldPanelBase:
 
     def on_sample_double_click(self, sample_idx):
         """
-        Handle double-click on a sample in the HUD.
-        Override this method in field-specific panels to provide custom behavior.
-        By default, shows a simple info message about the sample.
+        Double-click on a sample in the table/HUD: open the full row (notes, classification, every field).
+        Field panels may override this for something more specific.
         """
         samples = self.app.data_hub.get_all()
-        if sample_idx < len(samples):
-            sample = samples[sample_idx]
-            sample_id = sample.get('Sample_ID', f'Sample {sample_idx+1}')
-            messagebox.showinfo(
-                f"{self.PANEL_ICON} {self.PANEL_NAME}",
-                f"Double-clicked on sample: {sample_id}\n\n"
-                f"Override 'on_sample_double_click' in {self.__class__.__name__} "
-                f"to provide custom behavior."
-            )
+        if 0 <= sample_idx < len(samples):
+            from ui.row_detail_dialog import RowDetailDialog
+            RowDetailDialog(self.app.root, self.app, samples, sample_idx, getattr(self, 'PANEL_ICON', '🔎'))
 
     def _build_ui(self):
         self._summary_outer, self._summary_body = self._make_section(
@@ -1696,8 +1728,17 @@ class FieldPanelBase:
     def _find_column(self, samples, *fragments):
         if not samples:
             return None
-        for key in samples[0].keys():
-            kl = key.lower()
+        # Rows only carry the columns they have values for, so look at the columns of many rows,
+        # not just the first one (a first row without e.g. 'side' hid the column for everything).
+        keys = list(samples[0].keys())
+        seen = set(keys)
+        for row in samples[1:2000]:
+            for key in row.keys():
+                if key not in seen:
+                    seen.add(key)
+                    keys.append(key)
+        for key in keys:
+            kl = str(key).lower()
             for frag in fragments:
                 if frag in kl:
                     return key

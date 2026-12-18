@@ -204,6 +204,25 @@ class ProtocolEngine:
         if op == "is_not_null":
             return not (sval is None or sval == "" or str(sval).lower() == "nan")
 
+        # Text comparison (case and surrounding spaces ignored): text_equals / text_in / text_not_equals
+        if isinstance(op, str) and op.startswith("text_"):
+            wanted = cond.get("values", value)
+            if not isinstance(wanted, (list, tuple)):
+                wanted = [wanted]
+            wanted = {' '.join(str(w).split()).lower() for w in wanted if w is not None}
+            if sval is None or str(sval).strip() == "" or str(sval).strip().lower() == "nan":
+                return False
+            have = ' '.join(str(sval).split()).lower()
+            if op in ("text_equals", "text_in"):
+                return have in wanted
+            if op == "text_contains":
+                return any(w and w in have for w in wanted)
+            if op == "text_not_contains":
+                return not any(w and w in have for w in wanted)
+            if op == "text_not_equals":
+                return have not in wanted
+            return False
+
         # Equality / inequality: support both numeric and string
         if op in ("==", "!="):
             sval_num, value_num = self._to_float_or_none(sval), self._to_float_or_none(value)

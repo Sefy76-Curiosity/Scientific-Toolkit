@@ -865,6 +865,12 @@ When reporting an issue, please include:
 This toolkit implements published scientific methods developed by researchers worldwide.
 See [CITATIONS.md](documentation/CITATIONS.md) for the complete list of 200+ references.
 
+Zooarchaeology data credits: the OsteoID Bone Calculator uses OsteoID measurements
+(Garvin, Dunn & Sholts 2021, doi:10.5061/dryad.73n5tb2z0; Garvin et al. 2022, doi:10.3390/biology11010025;
+[boneidentification.com](https://boneidentification.com)); taxon names follow the GBIF Backbone Taxonomy
+(doi:10.15468/39omei, CC BY 4.0); taxon photographs come from iNaturalist observers under their own open licences.
+Details in [CITATIONS.md](documentation/CITATIONS.md).
+
 Built with: NumPy, Pandas, Matplotlib, ttkbootstrap, SciPy, Scikit-learn, Emcee,
 PySerial, GeoPandas, and the entire open-source Python scientific computing ecosystem.
 

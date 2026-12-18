@@ -27,6 +27,18 @@ def generate_explanation_text(app, scheme_name, classification_name, sample):
         clean_scheme_name = clean_scheme_name.replace(emoji, '')
     clean_scheme_name = clean_scheme_name.strip()
 
+    # Preferred path: ask the classification engine itself what it saw and decided
+    try:
+        engine = getattr(app, 'classification_engine', None)
+        if engine is not None and hasattr(engine, 'explain_sample'):
+            sid = engine.find_scheme_id(clean_scheme_name)
+            if sid is not None:
+                info = engine.explain_sample(sample, sid)
+                if info:
+                    return build_explanation_text(info, sample, classification_name)
+    except Exception as _e:   # fall back to the older generator below
+        print(f"explanation: engine path failed ({_e}); using fallback")
+
     # Helper to get a value from sample with multiple possible keys
     def get_field_value(field_name):
         possible_keys = {
@@ -201,6 +213,184 @@ def generate_explanation_text(app, scheme_name, classification_name, sample):
     return "\n".join(lines)
 
 
+def _plain_rule(r):
+    """One rule as a short sentence."""
+    return f"{r['field']} {r['expected']}"
+
+
+def build_explanation_text(info, sample, classification_name=None):
+    """Readable, rule-by-rule account of a classification, built from engine.explain_sample()."""
+    W = 56
+    result = info.get('result') or classification_name or ''
+    classes = info.get('classes', [])
+    L = ["=" * W, f"📋 {info.get('scheme_name','')}", f"🎯 Result: {result}"]
+    if info.get('confidence') not in (None, ''):
+        L.append(f"📈 Confidence: {info['confidence']}")
+    L.append("=" * W)
+    L.append("")
+
+    sid = sample.get('Sample_ID', '')
+    if sid:
+        L.append(f"🔖 Specimen: {sid}")
+    # fields this scheme reads, with this specimen's recorded values
+    seen = []
+    for c in classes:
+        for r in c['rules']:
+            if r['field'] not in seen:
+                seen.append(r['field'])
+    if seen:
+        L.append("🗂 Fields this scheme reads, and what this specimen has:")
+        for f in seen:
+            v = sample.get(f)
+            shown = "(empty)" if v is None or str(v).strip() == '' or str(v).strip().lower() == 'nan' else str(v).strip()
+            L.append(f"     {f}: {shown}")
+        L.append("")
+
+    if info.get('description'):
+        L.append("📌 What this scheme does:")
+        L.append(f"   {info['description']}")
+        L.append("")
+
+    winner = next((c for c in classes if c.get('is_result')), None)
+    if winner:
+        L.append(f"✅ Why this specimen is '{winner['name']}'")
+        if winner.get('description'):
+            L.append(f"   {winner['description']}")
+        joiner = "ALL of" if winner['logic'] == 'AND' else ("ANY of" if winner['logic'] == 'OR' else "")
+        if winner['rules']:
+            L.append(f"   Rule: {joiner} the following must hold ({len(winner['rules'])} test"
+                     f"{'s' if len(winner['rules']) != 1 else ''}):")
+        else:
+            L.append("   Fallback class: used when no other class matched.")
+        for i, r in enumerate(winner['rules'], 1):
+            mark = "✓" if r['passed'] else "✗"
+            L.append(f"   {i}. {r['field']} {r['expected']}")
+            L.append(f"        this specimen: {r['actual'] if r['actual'] is not None else '(empty)'}   {mark}")
+            if r['note']:
+                L.append(f"        note: {r['note']}")
+        if winner.get('confidence') is not None:
+            L.append(f"   Confidence assigned to this class: {winner['confidence']}")
+        L.append("")
+        idx = classes.index(winner)
+        earlier = classes[:idx]
+        later = classes[idx + 1:]
+    else:
+        L.append(f"⚠ No class of this scheme matched this specimen ({result}).")
+        L.append("")
+        earlier, later = classes, []
+
+    if earlier:
+        L.append("🔎 Classes checked first and why they did not match:" if winner else
+                 "🔎 Every class of the scheme and why it did not match:")
+        for c in earlier:
+            failing = [r for r in c['rules'] if not r['passed']]
+            L.append(f"   • {c['name']}  [{c['logic']}]")
+            for r in failing[:4]:
+                if r['note']:
+                    L.append(f"        {r['field']} {r['expected']} — {r['note']}")
+                else:
+                    L.append(f"        {r['field']} {r['expected']} — this specimen: {r['actual']}")
+            if len(failing) > 4:
+                L.append(f"        … and {len(failing) - 4} more failed test(s)")
+        L.append("")
+    if later:
+        L.append(f"ℹ {len(later)} further class(es) were not tested because the engine stops at the first match: "
+                 + ", ".join(c['name'] for c in later))
+        L.append("")
+
+    L.append("=" * W)
+    L.append(f"📚 Reference: {info.get('reference') or 'none recorded in the scheme file'}")
+    meta = []
+    if info.get('author'):
+        meta.append(f"Author: {info['author']}")
+    if info.get('version'):
+        meta.append(f"Scheme version: {info['version']}")
+    if info.get('date_created'):
+        meta.append(f"Created: {info['date_created']}")
+    if meta:
+        L.append("👤 " + "   ·   ".join(meta))
+    L.append("=" * W)
+    return "\n".join(L)
+
+
+
+_NOTE_KEYS = ('Notes', 'notes', 'Note', 'note', 'NOTES', 'Comments', 'comments', 'Remarks', 'remarks')
+
+
+def sample_notes(sample):
+    """The free-text notes of a specimen ('' when there are none)."""
+    for k in _NOTE_KEYS:
+        v = sample.get(k) if hasattr(sample, 'get') else None
+        if v is not None and str(v).strip() and str(v).strip().lower() != 'nan':
+            return str(v).strip()
+    return ''
+
+
+class NotesToggle:
+    """A '📝 Notes' button for a dialog header plus a panel that opens below the header and shows
+    the specimen's whole note text (wrapped, scrollable).  Pack `.button` yourself; set `.before`
+    to the widget the panel should open above; call set_sample() whenever the specimen changes."""
+
+    def __init__(self, button_parent, panel_parent, before=None):
+        self.panel_parent = panel_parent
+        self.before = before
+        self.open = False
+        self.text = ''
+        self.button = ttk.Button(button_parent, text="📝 Notes", command=self.toggle,
+                                 bootstyle="secondary", width=11)
+        self.panel = ttk.Frame(panel_parent)
+        inner = ttk.LabelFrame(self.panel, text="Notes", padding=6)
+        inner.pack(fill=BOTH, expand=True)
+        self.widget = tk.Text(inner, wrap=tk.WORD, height=7, font=("TkDefaultFont", 11),
+                              relief=tk.FLAT, bd=0, padx=6, pady=4)
+        try:
+            style = ttk.Style.get_instance()
+            self.widget.configure(bg=style.colors.get('dark'), fg=style.colors.get('light'))
+        except Exception:
+            pass
+        sb = ttk.Scrollbar(inner, orient="vertical", command=self.widget.yview)
+        self.widget.configure(yscrollcommand=sb.set)
+        self.widget.pack(side=LEFT, fill=BOTH, expand=True)
+        sb.pack(side=RIGHT, fill=Y)
+        # Left/Right inside the notes must move the cursor, not switch specimen
+        for key in ("<Left>", "<Right>"):
+            self.widget.bind(key, lambda e: "break")
+
+    def set_sample(self, sample):
+        self.text = sample_notes(sample)
+        self.widget.configure(state=tk.NORMAL)
+        self.widget.delete("1.0", tk.END)
+        self.widget.insert(tk.END, self.text)
+        self.widget.configure(state=tk.DISABLED)
+        if self.text:
+            self.button.configure(state=NORMAL)
+            n = len(self.text)
+            self.button.configure(text=("📝 Notes ▾" if self.open else "📝 Notes ▸"))
+        else:
+            self.button.configure(text="📝 No notes", state=DISABLED)
+            self._hide()
+
+    def toggle(self):
+        if not self.text:
+            return
+        if self.open:
+            self._hide()
+        else:
+            self.open = True
+            kw = {'fill': X, 'pady': (0, 8)}
+            if self.before is not None:
+                kw['before'] = self.before
+            self.panel.pack(**kw)
+        self.button.configure(text=("📝 Notes ▾" if self.open else "📝 Notes ▸"))
+
+    def _hide(self):
+        self.open = False
+        try:
+            self.panel.pack_forget()
+        except Exception:
+            pass
+
+
 def _fallback_explanation_text(sample, classification, error_msg=None):
     """Fallback explanation when scheme loading fails."""
     lines = []
@@ -285,6 +475,9 @@ class AllSchemesDetailDialog:
         )
         self.sample_label.pack(side=LEFT, expand=True, padx=10)
 
+        self.notes = NotesToggle(header, main)
+        self.notes.button.pack(side=LEFT, padx=(0, 6))
+
         self.next_btn = ttk.Button(
             header,
             text="Next ▶",
@@ -299,6 +492,8 @@ class AllSchemesDetailDialog:
         # Content area
         self.content_frame = ttk.Frame(main)
         self.content_frame.pack(fill=BOTH, expand=True)
+        self.notes.before = self.content_frame
+        self.notes.set_sample(self.samples[self.current_index])
 
         # Status bar
         status_frame = ttk.Frame(main)
@@ -313,8 +508,8 @@ class AllSchemesDetailDialog:
         self.status_label.pack(side=LEFT)
 
         # Bindings
-        self.window.bind("<Left>", lambda e: self._prev_sample())
-        self.window.bind("<Right>", lambda e: self._next_sample())
+        self.window.bind("<Left>", lambda e: self._key_nav(-1))
+        self.window.bind("<Right>", lambda e: self._key_nav(1))
         self.window.bind("<Escape>", lambda e: self._handle_escape())
 
         self._center_window()
@@ -331,24 +526,23 @@ class AllSchemesDetailDialog:
         return f"Sample: {sample_id}  ({self.current_index + 1} of {total})"
 
     def _update_nav_buttons(self):
+        """Back (detail view only), Previous and Next sit left/right of the sample label in both views."""
+        for b in (self.back_btn, self.prev_btn, self.next_btn):
+            b.pack_forget()
         if self.detail_mode:
-            self.prev_btn.pack_forget()
-            self.next_btn.pack_forget()
-            self.back_btn.pack(side=LEFT, padx=2)
-        else:
-            self.back_btn.pack_forget()
-            self.prev_btn.pack(side=LEFT, padx=2)
-            self.next_btn.pack(side=RIGHT, padx=2)
+            self.back_btn.pack(side=LEFT, padx=2, before=self.sample_label)
+        self.prev_btn.pack(side=LEFT, padx=2, before=self.sample_label)
+        self.next_btn.pack(side=RIGHT, padx=2)
+        self.prev_btn.configure(state=NORMAL if self.current_index > 0 else DISABLED)
+        self.next_btn.configure(
+            state=NORMAL if self.current_index < len(self.samples) - 1 else DISABLED)
 
-            if self.current_index > 0:
-                self.prev_btn.configure(state=NORMAL)
-            else:
-                self.prev_btn.configure(state=DISABLED)
-
-            if self.current_index < len(self.samples) - 1:
-                self.next_btn.configure(state=NORMAL)
-            else:
-                self.next_btn.configure(state=DISABLED)
+    def _refresh_header(self):
+        """Everything that names the current specimen: header, window title, notes, buttons."""
+        self.sample_label.configure(text=self._get_header_text())
+        self.window.title(f"All Schemes: {self._get_sample_id()}")
+        self.notes.set_sample(self.samples[self.current_index])
+        self._update_nav_buttons()
 
     def _handle_escape(self):
         if self.detail_mode:
@@ -359,10 +553,24 @@ class AllSchemesDetailDialog:
     def _show_overview(self):
         """Show overview table of all schemes"""
         self.detail_mode = False
-        self._update_nav_buttons()
+        self._refresh_header()
 
         for widget in self.content_frame.winfo_children():
             widget.destroy()
+
+        results_list = None
+        if 0 <= self.current_index < len(self.all_results):
+            results_list = self.all_results[self.current_index]
+        if results_list is None:
+            ttk.Label(
+                self.content_frame,
+                text=("This specimen was not part of the last 'Run All Schemes' run\n"
+                      "(the run used only the selected rows).\n\n"
+                      "Run it again on 'All Rows' to see every scheme for this specimen."),
+                justify=CENTER, font=("TkDefaultFont", 11), bootstyle="warning"
+            ).pack(expand=True, pady=40)
+            self.status_label.configure(text="⚠️ no classification results for this specimen")
+            return
 
         # Create table
         columns = ("Scheme", "Classification", "Confidence")
@@ -396,7 +604,6 @@ class AllSchemesDetailDialog:
         self.tree.bind("<Double-1>", self._on_scheme_double_click)
 
         # Populate data
-        results_list = self.all_results[self.current_index]
         matched = 0
 
         for scheme_name, classification, confidence in results_list:
@@ -451,7 +658,7 @@ class AllSchemesDetailDialog:
     def _show_detail(self):
         """Show detailed explanation for selected scheme"""
         self.detail_mode = True
-        self._update_nav_buttons()
+        self._refresh_header()
 
         for widget in self.content_frame.winfo_children():
             widget.destroy()
@@ -544,15 +751,35 @@ class AllSchemesDetailDialog:
         """Return to overview from detail view"""
         self._show_overview()
 
+    def _goto(self, new_index):
+        """Show another specimen: header, notes, results and (in the detail view) the same scheme."""
+        if not (0 <= new_index < len(self.samples)) or new_index == self.current_index:
+            return
+        self.current_index = new_index
+        if self.detail_mode and self.current_scheme:
+            row = None
+            if 0 <= new_index < len(self.all_results) and self.all_results[new_index]:
+                row = next((r for r in self.all_results[new_index] if r[0] == self.current_scheme), None)
+            if row and str(row[1]) not in ('UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', ''):
+                self.current_classification = row[1]
+                self._show_detail()
+                return
+        self._show_overview()
+
     def _prev_sample(self):
-        if self.current_index > 0 and not self.detail_mode:
-            self.current_index -= 1
-            self._show_overview()
+        self._goto(self.current_index - 1)
 
     def _next_sample(self):
-        if self.current_index < len(self.samples) - 1 and not self.detail_mode:
-            self.current_index += 1
-            self._show_overview()
+        self._goto(self.current_index + 1)
+
+    def _key_nav(self, delta):
+        """Arrow keys switch specimen, unless the cursor is in a text box or entry."""
+        try:
+            if isinstance(self.window.focus_get(), (tk.Text, tk.Entry, ttk.Entry)):
+                return
+        except Exception:
+            pass
+        self._goto(self.current_index + delta)
 
     def _center_window(self):
         self.window.update_idletasks()

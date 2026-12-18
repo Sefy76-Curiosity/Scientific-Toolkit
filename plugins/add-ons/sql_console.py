@@ -43,9 +43,15 @@ class SQLConsolePlugin:
         df.to_sql('samples', self.conn, index=False, if_exists='replace')
 
         # Create indexes for faster queries
+        # Only index columns the loaded table really has (a zooarchaeology table has neither
+        # Auto_Classification before a scheme is run, nor Zr_ppm), and never let an index stop the plugin.
         cursor = self.conn.cursor()
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_classification ON samples(Auto_Classification)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_zr ON samples(Zr_ppm)')
+        for col, name in (('Auto_Classification', 'idx_classification'), ('Zr_ppm', 'idx_zr')):
+            if col in df.columns:
+                try:
+                    cursor.execute(f'CREATE INDEX IF NOT EXISTS {name} ON samples("{col}")')
+                except sqlite3.Error:
+                    pass
         self.conn.commit()
 
     def _refresh_database(self):

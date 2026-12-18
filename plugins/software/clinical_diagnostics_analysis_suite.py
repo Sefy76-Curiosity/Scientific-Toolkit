@@ -23,7 +23,7 @@ PLUGIN_INFO = {
     "field": "Clinical Diagnostics & Molecular Biology",
     "icon": "🧬✨",
     "version": "2.0.0",
-    "author": "Sefy Levy & Claude & Community",
+    "author": "Sefy Levy & DeepSeek & Community",
     "description": "qPCR · ΔΔCt · ELISA · Flow · ddPCR · HRM · Reference Ranges — Now with Smart Assistant, Recipes, Publication Tools, Uncertainty Integration",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["lmfit", "sklearn", "statsmodels", "flowkit", "fcsparser"],
@@ -2051,8 +2051,7 @@ class FlowCytometryAnalyzer:
         """Load FCS file.
 
         Tries fcsparser first (pip install fcsparser), then FlowIO,
-        then falls back to synthetic demo data with a warning.
-        Install fcsparser for real FCS support: pip install fcsparser
+        then a built-in reader for FCS 2.0/3.0/3.1 list-mode files.
         """
         # Attempt 1: fcsparser (most common)
         try:
@@ -2092,31 +2091,65 @@ class FlowCytometryAnalyzer:
         except Exception as e:
             raise RuntimeError(f"FlowIO failed to read {path}: {e}")
 
-        # Fallback: synthetic demo data — warns the user
-        import warnings as _warnings
-        _warnings.warn(
-            "Neither fcsparser nor FlowIO is installed. "
-            "Displaying SYNTHETIC DEMO DATA instead of your file. "
-            "Install fcsparser:  pip install fcsparser",
-            UserWarning, stacklevel=2
-        )
-        n_events = 10000
-        n_channels = 6
-        data = np.zeros((n_events, n_channels))
-        for i in range(n_events):
-            if i < 3000:
-                data[i, :2] = np.random.normal([1e5, 1e4], [2e4, 2e3])
-            elif i < 6000:
-                data[i, :2] = np.random.normal([5e4, 5e4], [1e4, 1e4])
-            else:
-                data[i, :2] = np.random.normal([1e4, 1e5], [2e3, 2e4])
+        # Attempt 3: built-in reader for FCS 2.0 / 3.0 / 3.1 (no extra packages needed)
+        return cls._read_fcs_builtin(path)
 
-        return {
-            "data": data,
-            "channels": ["FSC-A", "SSC-A", "FL1-A", "FL2-A", "FL3-A", "FL4-A"],
-            "n_events": n_events,
-            "_source": "synthetic_demo"
-        }
+    @staticmethod
+    def _read_fcs_builtin(path):
+        """Read an FCS file directly from the format specification (list-mode, F / D / I data)."""
+        with open(path, "rb") as fh:
+            blob = fh.read()
+        version = blob[:6].decode("ascii", "replace")
+        if not version.startswith("FCS"):
+            raise ValueError(f"{os.path.basename(str(path))} is not an FCS file (header says '{version}').")
+
+        def _off(lo, hi):
+            txt = blob[lo:hi].decode("ascii", "replace").strip()
+            return int(txt) if txt else 0
+        t0, t1 = _off(10, 18), _off(18, 26)
+        d0, d1 = _off(26, 34), _off(34, 42)
+        delim = chr(blob[t0])
+        parts = blob[t0 + 1:t1 + 1].decode("latin-1").split(delim)
+        # a doubled delimiter inside a value is an escaped delimiter; keep it simple and rejoin empty tokens
+        kv, i = {}, 0
+        while i + 1 < len(parts):
+            if parts[i] == "":
+                i += 1
+                continue
+            kv[parts[i].strip().upper()] = parts[i + 1].strip()
+            i += 2
+        if d0 == 0 and d1 == 0:
+            d0, d1 = int(kv.get("$BEGINDATA", 0)), int(kv.get("$ENDDATA", 0))
+        mode = kv.get("$MODE", "L").upper()
+        if mode != "L":
+            raise ValueError(f"FCS mode '{mode}' is not supported (only list mode 'L').")
+        npar, ntot = int(kv["$PAR"]), int(kv["$TOT"])
+        dtype_code = kv.get("$DATATYPE", "F").upper()
+        order = kv.get("$BYTEORD", "1,2,3,4").replace(" ", "")
+        endian = "<" if order.startswith("1") else ">"
+        if dtype_code in ("F", "D"):
+            dt = np.dtype(endian + ("f4" if dtype_code == "F" else "f8"))
+            raw = np.frombuffer(blob, dtype=dt, count=ntot * npar, offset=d0)
+            data = raw.reshape(ntot, npar).astype(float)
+        elif dtype_code == "I":
+            bits = {int(kv[f"$P{j}B"]) for j in range(1, npar + 1)}
+            if len(bits) != 1 or bits.pop() not in (8, 16, 32, 64):
+                raise ValueError("Integer FCS data with mixed or unusual bit widths is not supported.")
+            nb = int(kv["$P1B"]) // 8
+            dt = np.dtype(endian + {1: "u1", 2: "u2", 4: "u4", 8: "u8"}[nb])
+            raw = np.frombuffer(blob, dtype=dt, count=ntot * npar, offset=d0)
+            data = raw.reshape(ntot, npar).astype(np.uint64)
+            for j in range(npar):                      # PnR below 2^bits means unused high bits: mask them
+                rng = int(float(kv.get(f"$P{j + 1}R", 0)) or 0)
+                if 0 < rng < 2 ** (8 * nb):
+                    mask = (1 << int(np.ceil(np.log2(rng)))) - 1
+                    data[:, j] &= np.uint64(mask)
+            data = data.astype(float)
+        else:
+            raise ValueError(f"FCS $DATATYPE '{dtype_code}' is not supported.")
+        channels = [kv.get(f"$P{j}N", f"P{j}") for j in range(1, npar + 1)]
+        return {"data": data, "channels": channels, "n_events": ntot,
+                "meta": kv, "_source": f"builtin {version.strip()}"}
 
 
 # ============================================================================

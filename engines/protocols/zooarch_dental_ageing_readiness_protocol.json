@@ -1,0 +1,144 @@
+{
+  "protocol_name": "Zooarchaeology Dental Ageing Readiness Protocol",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Inventories dental material and checks whether the data needed to age it has been recorded. Step 1 marks specimens whose 'element' is a tooth, jaw (mandible/maxilla) or similar. Step 2 checks the columns wear_stage, MWS, tooth_wear or eruption. It does NOT assign an age: stage definitions and age ranges must come from the original method (Payne 1973 and 1987 for sheep/goat; Grant 1982; Greenfield & Arnold 2008). Empty cells mean not recorded.",
+  "icon": "🦷",
+  "requires_fields": [
+    "Sample_ID",
+    "element"
+  ],
+  "stages": [
+    {
+      "id": "dental_material",
+      "name": "Dental Material Screening",
+      "type": "rule_stage",
+      "rules_logic": "OR",
+      "rules": [
+        {
+          "label": "DENTAL",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "element",
+              "operator": "text_contains",
+              "values": [
+                "tooth",
+                "teeth",
+                "molar",
+                "premolar",
+                "incisor",
+                "mandible",
+                "maxilla",
+                "jaw"
+              ]
+            }
+          ],
+          "outputs": {
+            "Dental_Material": "YES"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ageing_data",
+      "name": "Ageing Data Check",
+      "type": "rule_stage",
+      "rules_logic": "OR",
+      "rules": [
+        {
+          "label": "HAS_DATA",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Dental_Material",
+              "operator": "==",
+              "value": "YES"
+            },
+            {
+              "field": "wear_stage",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Dental_Ageing_Data": "WEAR STAGE RECORDED"
+          }
+        },
+        {
+          "label": "HAS_MWS",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Dental_Material",
+              "operator": "==",
+              "value": "YES"
+            },
+            {
+              "field": "MWS",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Dental_Ageing_Data": "WEAR STAGE RECORDED"
+          }
+        },
+        {
+          "label": "HAS_TOOTH_WEAR",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Dental_Material",
+              "operator": "==",
+              "value": "YES"
+            },
+            {
+              "field": "tooth_wear",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Dental_Ageing_Data": "WEAR STAGE RECORDED"
+          }
+        },
+        {
+          "label": "HAS_ERUPTION",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Dental_Material",
+              "operator": "==",
+              "value": "YES"
+            },
+            {
+              "field": "eruption",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Dental_Ageing_Data": "ERUPTION RECORDED"
+          }
+        },
+        {
+          "label": "MISSING",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Dental_Material",
+              "operator": "==",
+              "value": "YES"
+            }
+          ],
+          "outputs": {
+            "Dental_Ageing_Data": "NOT RECORDED - RECORD WEAR/ERUPTION TO AGE THIS",
+            "Flag_For_Review": "YES",
+            "Review_Reason": "Dental material without recorded wear or eruption stage"
+          }
+        }
+      ]
+    }
+  ],
+  "final_outputs": {
+    "primary_classification_field": "Dental_Ageing_Data",
+    "flag_field": "Flag_For_Review"
+  }
+}

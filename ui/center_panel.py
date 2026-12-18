@@ -19,6 +19,7 @@ import threading
 import time
 from ui.all_schemes_detail_dialog import generate_explanation_text
 from ui import row_style
+from ui import text_direction as td
 from ui.column_fit import ColumnFitter
 
 class CenterPanel:
@@ -92,6 +93,19 @@ class CenterPanel:
         """Build center panel with tabs"""
         self.notebook = ttk.Notebook(self.frame, bootstyle="dark")
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+        # Area that replaces the notebook while a tool (e.g. the zooarchaeology suite) is open inside the window.
+        # It always carries a visible way back to the table.
+        self.embed_host = ttk.Frame(self.frame, bootstyle="dark")
+        _bar = ttk.Frame(self.embed_host, bootstyle="dark")
+        _bar.pack(fill=tk.X, padx=2, pady=2)
+        self.embed_back_btn = ttk.Button(_bar, text="◀  Back to Data Table", command=self.hide_embedded,
+                                         bootstyle="primary")
+        self.embed_back_btn.pack(side=tk.LEFT, padx=2)
+        self.embed_title_lbl = ttk.Label(_bar, text="", bootstyle="light", font=("Arial", 10, "bold"))
+        self.embed_title_lbl.pack(side=tk.LEFT, padx=12)
+        self.embed_area = ttk.Frame(self.embed_host, bootstyle="dark")
+        self.embed_area.pack(fill=tk.BOTH, expand=True)
 
         # Tab 1: Data Table
         self.table_tab = ttk.Frame(self.notebook, bootstyle="dark")
@@ -227,6 +241,10 @@ class CenterPanel:
         # Columns fit their content and the window; manual drags are kept.
         self.fitter = ColumnFitter(self.tree)
         self._fit_sig = None
+        self._selection_listeners = []   # callables(rows, source) told whenever the selection changes
+        self._embedded_current = None    # tool shown in place of the table (see show_embedded)
+        self._logical_cells = {}      # row iid -> the cells as stored (the tree shows them reordered for RTL)
+        self._default_anchor = {}     # column -> its normal alignment (RTL columns are right-aligned)
 
     def _setup_copy_paste(self):
         """Setup keyboard shortcuts for copy/paste"""
@@ -931,6 +949,8 @@ class CenterPanel:
         self.tree.delete(*self.tree.get_children())
 
         # Insert new items with null checks
+        self._logical_cells = {}
+        page_logical = []
         for i, sample in enumerate(samples):
             # 🔐 Null check for sample
             if sample is None:
@@ -964,10 +984,16 @@ class CenterPanel:
 
             item_id = f"row_{actual_idx}"
             try:
-                self.tree.insert("", tk.END, iid=item_id, values=tuple(values), tags=(tag,))
+                # Tk draws text left to right, so right-to-left text is reordered for display only; the stored
+                # (logical) text is kept for editing, copying, sorting and saving.
+                self._logical_cells[item_id] = tuple(values)
+                page_logical.append(values)
+                self.tree.insert("", tk.END, iid=item_id, values=tuple(td.visual(v) for v in values), tags=(tag,))
             except tk.TclError:
                 # Item might already exist, skip
                 pass
+
+        self._align_rtl_columns(final_cols, page_logical)
 
         sig = (tuple(final_cols), total)
         if sig != self._fit_sig:
@@ -991,7 +1017,7 @@ class CenterPanel:
                 self.tree.column(col, width=30, anchor=tk.CENTER, stretch=False)
             else:
                 display_name = self._get_display_name(col)
-                self.tree.heading(col, text=display_name, anchor=tk.CENTER)
+                self.tree.heading(col, text=td.visual(display_name), anchor=tk.CENTER)
 
                 if col in priority_order[:2]:
                     self.tree.column(col, width=150, anchor=tk.W, minwidth=100)
@@ -1005,6 +1031,27 @@ class CenterPanel:
                     self.tree.column(col, width=50, anchor=tk.CENTER, minwidth=40)
                 else:
                     self.tree.column(col, width=100, anchor=tk.CENTER, minwidth=60)
+            self._default_anchor[col] = str(self.tree.column(col, "anchor"))
+
+    def _align_rtl_columns(self, columns, rows):
+        """Right-align a column when most of its visible cells are right-to-left text (Hebrew, Arabic ...)."""
+        for ci, col in enumerate(columns):
+            if col == "☐":
+                continue
+            rtl = td.is_rtl_dominant(r[ci] for r in rows if ci < len(r))
+            want = tk.E if rtl else self._default_anchor.get(col, tk.CENTER)
+            try:
+                if str(self.tree.column(col, "anchor")) != str(want):
+                    self.tree.column(col, anchor=want)
+            except tk.TclError:
+                pass
+
+    def _logical_value(self, item, col_idx, fallback=""):
+        """The cell text as stored (not the reordered display text)."""
+        cells = self._logical_cells.get(item)
+        if cells is not None and 0 <= col_idx < len(cells):
+            return cells[col_idx]
+        return fallback
 
     def _get_row_tag(self, actual_idx, sample):
         """Tag (= colour) for a row: its best *specific* classification."""
@@ -1175,7 +1222,7 @@ class CenterPanel:
         self._notify_selection_changed()
         self._refresh()
 
-    def _notify_selection_changed(self):
+    def _notify_selection_changed(self, source=None):
         """Notify all listeners of selection change, including active field panels."""
         count = len(self.selected_rows)
 
@@ -1198,6 +1245,13 @@ class CenterPanel:
 
         # ── NEW: push selection to any active field panel ──────────────────
         self._notify_field_panel_selection(self.selected_rows)
+
+        # tools that registered with add_selection_listener (the zooarchaeology suite, ...)
+        for cb in list(self._selection_listeners):
+            try:
+                cb(set(self.selected_rows), source)
+            except Exception as exc:                      # a broken listener must not break the table
+                print(f"selection listener failed: {exc}")
 
     def _notify_field_panel_selection(self, selected_rows):
         """
@@ -1223,6 +1277,105 @@ class CenterPanel:
                     self.app.right.on_selection_changed(set(selected_rows))
                 except Exception:
                     pass
+
+    # ------------------------------------------------------------------
+    # One selection for the whole application
+    # ------------------------------------------------------------------
+    def add_selection_listener(self, callback):
+        """callback(rows: set[int], source) is called after every selection change."""
+        if callback not in self._selection_listeners:
+            self._selection_listeners.append(callback)
+
+    def remove_selection_listener(self, callback):
+        if callback in self._selection_listeners:
+            self._selection_listeners.remove(callback)
+
+    def set_selection(self, rows, source=None, reveal=True):
+        """Select rows from anywhere (a tool's own specimen list, a plot ...). The table, the right-hand panel and every
+        listening tool follow. With a single row the table moves to the page that shows it (when the table is
+        hidden behind a tool, it does so as soon as you come back to it)."""
+        rows = {int(r) for r in rows}
+        if rows == self.selected_rows:
+            return
+        self.selected_rows = rows
+        if len(rows) == 1:
+            self._anchor_idx = next(iter(rows))
+        if reveal and len(rows) == 1 and self._embedded_current is None:
+            self.reveal_row(next(iter(rows)))          # refreshes the table, which also notifies
+            return
+        if self._embedded_current is None:
+            self._sync_selection_visuals()
+        self._notify_selection_changed(source=source)
+
+    def _page_of(self, idx):
+        """Page of the table that shows data row `idx`; a filter that hides the row is cleared. None if unknown."""
+        try:
+            all_samples = self.app.data_hub.get_all()
+            results = getattr(self.app.right, 'classification_results', [])
+            order = [i for i, _ in self._process_filtering(
+                all_samples, results, self.search_var.get().lower().strip(), self.filter_var.get())]
+            if idx not in order:
+                self.search_var.set("")
+                self.filter_var.set("All")
+                order = list(range(len(all_samples)))
+            return order.index(idx) // self.page_size
+        except Exception as exc:
+            print(f"page lookup failed: {exc}")
+            return None
+
+    def reveal_row(self, idx):
+        """Show the page that holds data row `idx` and scroll to it."""
+        page = self._page_of(idx)
+        if page is None:
+            return
+        if page != self.current_page:
+            self.current_page = page
+            self._refresh()
+        else:
+            self._sync_selection_visuals()
+            self._notify_selection_changed()
+        item = f"row_{idx}"
+        try:
+            if self.tree.exists(item):
+                self.tree.see(item)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Tools shown inside this window instead of the table
+    # ------------------------------------------------------------------
+    def show_embedded(self, win):
+        """Show `win` (an ui.embedded_window.EmbeddedWindow) in place of the notebook."""
+        self._embedded_current = win
+        for child in self.embed_area.winfo_children():
+            child.pack_forget()
+        win.pack(fill=tk.BOTH, expand=True)
+        try:
+            self.embed_title_lbl.config(text=win.title())
+        except Exception:
+            pass
+        self.notebook.pack_forget()
+        self.embed_host.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+    def hide_embedded(self):
+        """Back to the data table. The tool keeps its state and reopens where it was."""
+        if self._embedded_current is None and not self.embed_host.winfo_ismapped():
+            return
+        self._embedded_current = None
+        self.embed_host.pack_forget()
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+        if len(self.selected_rows) == 1:                  # show the specimen that was picked inside the tool
+            page = self._page_of(next(iter(self.selected_rows)))
+            if page is not None:
+                self.current_page = page
+        self._refresh()
+        if len(self.selected_rows) == 1:
+            try:
+                item = f"row_{next(iter(self.selected_rows))}"
+                if self.tree.exists(item):
+                    self.tree.see(item)
+            except Exception:
+                pass
 
     def get_selected_indices(self):
         return list(self.selected_rows)
@@ -1357,9 +1510,9 @@ class CenterPanel:
             display_name = self._get_display_name(col)
             if col == self.sort_column:
                 indicator = " ↑" if not self.sort_reverse else " ↓"
-                self.tree.heading(col, text=display_name + indicator)
+                self.tree.heading(col, text=td.visual(display_name) + indicator)
             else:
-                self.tree.heading(col, text=display_name)
+                self.tree.heading(col, text=td.visual(display_name))
 
     def clear_sort(self):
         """Clear sorting and restore natural order"""
@@ -1711,7 +1864,7 @@ class CenterPanel:
         col_name = columns[col_idx]
         values = self.tree.item(item, "values")
         if col_idx < len(values):
-            current = values[col_idx]
+            current = self._logical_value(item, col_idx, values[col_idx])
             self._create_edit_popup(event, item, col_name, current, sample_idx)
 
     def _create_edit_popup(self, event, item, col_name, current_value, sample_idx):
@@ -1747,7 +1900,7 @@ class CenterPanel:
             col_idx = int(column[1:]) - 1
             if 0 <= col_idx < len(values):
                 self.tree.clipboard_clear()
-                self.tree.clipboard_append(str(values[col_idx]))
+                self.tree.clipboard_append(str(self._logical_value(item, col_idx, values[col_idx])))
         except (ValueError, IndexError):
             pass
 

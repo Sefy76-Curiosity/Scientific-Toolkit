@@ -1,0 +1,110 @@
+{
+  "scheme_name": "Pathology Recorded (keyword groups)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Reads the free-text 'pathology' column and groups what was written by the terms it contains: joint disease, healed trauma, infection/inflammation, dental disease. A specimen takes the FIRST group that applies. Any other non-empty entry (except 'no', 'none', 'absent') is 'PATHOLOGY RECORDED (OTHER)'. An empty cell stays unclassified: empty means not recorded, not 'healthy'. This is keyword matching on the analyst's own words - it makes no diagnosis, so every hit should be checked against the bone. The joint/trauma/infection grouping mirrors the broad syndromes used for animal joint disease (osteoarthrosis, osteochondrosis, infectious and traumatic arthropathy).",
+  "reference": "O'Connor, T. (2008). On the differential diagnosis of arthropathy in bovids. Documenta Archaeobiologae, pp. 165-186 (https://eprints.whiterose.ac.uk/46974). Syndrome grouping as summarised at https://www.york.ac.uk/archaeology/research/current-projects/former-research/vertebrate-palaeopathology",
+  "category": "zooarchaeology",
+  "icon": "🩺",
+  "requires_fields": [
+    "pathology"
+  ],
+  "classifications": [
+    {
+      "name": "JOINT DISEASE TERMS",
+      "color": "#6a1b9a",
+      "rules": [
+        {
+          "field": "pathology",
+          "operator": "text_contains",
+          "values": [
+            "osteoarthrosis",
+            "osteoarthritis",
+            "arthropathy",
+            "osteochondrosis",
+            "eburnation",
+            "osteophyte"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.8
+    },
+    {
+      "name": "HEALED TRAUMA TERMS",
+      "color": "#1565c0",
+      "rules": [
+        {
+          "field": "pathology",
+          "operator": "text_contains",
+          "values": [
+            "healed",
+            "callus"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.8
+    },
+    {
+      "name": "INFECTION / INFLAMMATION TERMS",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "pathology",
+          "operator": "text_contains",
+          "values": [
+            "periostitis",
+            "periosteal",
+            "osteomyelitis",
+            "abscess",
+            "infection"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.8
+    },
+    {
+      "name": "DENTAL DISEASE TERMS",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "pathology",
+          "operator": "text_contains",
+          "values": [
+            "caries",
+            "calculus",
+            "dental disease",
+            "malocclusion"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.8
+    },
+    {
+      "name": "PATHOLOGY RECORDED (OTHER)",
+      "color": "#8d6e63",
+      "rules": [
+        {
+          "field": "pathology",
+          "operator": "text_not_equals",
+          "values": [
+            "no",
+            "none",
+            "n/a",
+            "na",
+            "absent",
+            "nil",
+            "-"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.5
+    }
+  ],
+  "output_column_name": "Pathology_Group",
+  "field": "Zooarchaeology & Taphonomy"
+}

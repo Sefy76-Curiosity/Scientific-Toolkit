@@ -21,6 +21,7 @@ PLUGIN_INFO = {
 
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, scrolledtext
+import re
 import numpy as np
 import pandas as pd
 from datetime import datetime
@@ -1163,53 +1164,82 @@ class LAICPMSProPlugin:
         self.upb_canvas.draw()
         self.upb_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
-    def _calculate_upb_ages(self):
-        """Calculate U-Pb ages and plot Concordia"""
-        try:
-            # This would contain actual U-Pb calculations
-            # For demonstration, create synthetic Concordia
+    @staticmethod
+    def _isotope_key(name):
+        """'206Pb', 'Pb206', 'Pb-206', '238U' ... -> ('Pb', 206) or None."""
+        m = re.match(r"^\s*(\d{1,3})\s*[-_ ]?\s*([A-Za-z]{1,2})\s*$", str(name)) or \
+            re.match(r"^\s*([A-Za-z]{1,2})\s*[-_ ]?\s*(\d{1,3})\s*$", str(name))
+        if not m:
+            return None
+        g = m.groups()
+        return (g[1].capitalize(), int(g[0])) if g[0].isdigit() else (g[0].capitalize(), int(g[1]))
 
+    def _upb_spot_ratios(self):
+        """
+        Blank-corrected ratios per Sample_ID from the processed results.
+        Returns list of (sample_id, 238U/206Pb, 207Pb/206Pb). Raw ratios: NOT corrected for
+        down-hole or instrument fractionation (no reference-material bracketing is applied here).
+        """
+        out = []
+        if self.results_df is None or self.results_df.empty:
+            return out
+        for sid, grp in self.results_df.groupby('Sample_ID'):
+            val = {}
+            for _i, r in grp.iterrows():
+                key = self._isotope_key(r['Element'])
+                if key:
+                    val[key] = float(r['Mean_cps']) - float(r['Baseline_mean'])
+            pb206, pb207, u238 = val.get(('Pb', 206)), val.get(('Pb', 207)), val.get(('U', 238))
+            if pb206 and pb207 and u238 and pb206 > 0 and pb207 > 0 and u238 > 0:
+                out.append((sid, u238 / pb206, pb207 / pb206))
+        return out
+
+    def _calculate_upb_ages(self):
+        """Tera-Wasserburg concordia (238U/206Pb vs 207Pb/206Pb) with the measured spot ratios."""
+        try:
             self.upb_ax.clear()
 
-            # Generate Concordia curve
-            t = np.linspace(0, 4500, 200)  # Age in Ma
-            l238 = 1.55125e-10  # decay constant
+            # Concordia curve (Steiger & Jaeger 1977 decay constants)
+            l238 = 1.55125e-10
             l235 = 9.8485e-10
-
-            # U decay
             u238_u235 = 137.818
-            pb206_u238 = np.exp(l238 * t * 1e6) - 1
-            pb207_u235 = np.exp(l235 * t * 1e6) - 1
-            pb207_pb206 = pb207_u235 / pb206_u238 / u238_u235
+            t = np.linspace(50, 4500, 400)               # Ma; t = 0 is excluded (x -> infinity)
+            r206_238 = np.exp(l238 * t * 1e6) - 1        # 206Pb*/238U
+            r207_235 = np.exp(l235 * t * 1e6) - 1        # 207Pb*/235U
+            x_curve = 1.0 / r206_238                     # 238U/206Pb*
+            y_curve = (r207_235 / r206_238) / u238_u235  # 207Pb*/206Pb*
+            self.upb_ax.plot(x_curve, y_curve, 'k-', linewidth=2, label='Concordia')
+            for age in [500, 1000, 1500, 2000, 2500, 3000, 4000]:
+                i = int(np.argmin(np.abs(t - age)))
+                self.upb_ax.plot(x_curve[i], y_curve[i], 'ko', markersize=3)
+                self.upb_ax.annotate(f'{age} Ma', (x_curve[i], y_curve[i]), fontsize=8,
+                                     xytext=(4, 4), textcoords='offset points')
 
-            # Plot Concordia
-            self.upb_ax.plot(pb206_u238, pb207_pb206, 'k-', linewidth=2, label='Concordia')
-
-            # Add age ticks
-            for age in [500, 1000, 1500, 2000, 2500, 3000]:
-                idx = np.argmin(np.abs(t - age))
-                self.upb_ax.annotate(f'{age} Ma', (pb206_u238[idx], pb207_pb206[idx]),
-                                    fontsize=8, ha='center')
-
-            # Plot sample data (placeholder)
-            if self.results_df is not None:
-                # This would use actual measured ratios
-                np.random.seed(42)
-                n = min(10, len(self.results_df))
-                x = np.random.normal(0.5, 0.1, n)
-                y = np.random.normal(0.7, 0.05, n)
-                self.upb_ax.scatter(x, y, c='red', s=50, alpha=0.7,
-                                  edgecolors='black', label='Samples')
+            pts = self._upb_spot_ratios()
+            if pts:
+                self.upb_ax.scatter([p[1] for p in pts], [p[2] for p in pts], c='red', s=50, alpha=0.8,
+                                    edgecolors='black', label='Measured (uncorrected raw ratios)', zorder=5)
+                for sid, xr, yr in pts:
+                    self.upb_ax.annotate(str(sid), (xr, yr), fontsize=7, xytext=(4, -9), textcoords='offset points')
+                self._log_message(f"✅ Concordia generated with {len(pts)} measured spot(s). Ratios are raw "
+                                  "(no reference-material correction applied).")
+            elif self.results_df is None:
+                self._log_message("ℹ️ Concordia drawn without data: process a run first.")
+            else:
+                self._log_message("ℹ️ No spot plotted: the processed data need 206Pb, 207Pb and 238U "
+                                  "(element names such as 206Pb / Pb206).")
+                messagebox.showinfo("U-Pb", "The processed results do not contain 206Pb, 207Pb and 238U, so no "
+                                    "sample point can be plotted. The concordia curve is shown for reference.",
+                                    parent=self.window)
 
             self.upb_ax.set_xlabel('238U/206Pb')
             self.upb_ax.set_ylabel('207Pb/206Pb')
-            self.upb_ax.set_title('U-Pb Concordia Diagram')
+            self.upb_ax.set_title('Tera-Wasserburg Concordia')
+            self.upb_ax.set_xlim(0, 60)
+            self.upb_ax.set_ylim(0, 1.0)
             self.upb_ax.grid(True, alpha=0.3)
             self.upb_ax.legend()
-
             self.upb_canvas.draw()
-            self._log_message("✅ U-Pb Concordia generated")
-
         except Exception as e:
             messagebox.showerror("U-Pb Error", str(e))
 

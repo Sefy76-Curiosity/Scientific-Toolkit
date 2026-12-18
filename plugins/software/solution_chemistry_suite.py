@@ -70,8 +70,9 @@ try:
     from scipy.optimize import curve_fit, least_squares, minimize, fsolve
     from scipy.interpolate import interp1d, griddata
     from scipy.stats import linregress
-    from scipy.integrate import trapz
-    from scipy.constants import R, F  # Gas constant, Faraday constant
+    from scipy.integrate import trapezoid as trapz
+    from scipy.constants import R, physical_constants
+    F = physical_constants['Faraday constant'][0]   # scipy.constants has no plain 'F'
     HAS_SCIPY = True
 except ImportError:
     HAS_SCIPY = False
@@ -365,7 +366,7 @@ class SpeciationAnalyzer:
     }
 
     # Davies equation parameters
-    DAVIES_A = 0.5
+    DAVIES_A = 0.5085   # Debye-Hueckel A at 25 C (same as A_DEBYE)
     DAVIES_B = 0.3
 
     @classmethod
@@ -379,7 +380,9 @@ class SpeciationAnalyzer:
             concentrations: molalities of ions (mol/kg)
             charges: charges of ions
         """
-        I = 0.5 * np.sum(concentrations * charges**2)
+        concentrations = np.asarray(concentrations, dtype=float)
+        charges = np.asarray(charges, dtype=float)
+        I = 0.5 * np.sum(concentrations * charges ** 2)
         return I
 
     @classmethod
@@ -469,10 +472,20 @@ class SpeciationAnalyzer:
     @classmethod
     def adjust_ph_for_charge_balance(cls, concentrations, charges, pKa_pairs=None):
         """
-        Adjust pH to achieve charge balance by adding/removing H+
+        pH at which H⁺ and OH⁻ alone balance the charge of the other ions.
+
+        Net charge of the listed ions (eq/L) N = Σ z_i c_i. Electroneutrality  [H⁺] − Kw/[H⁺] + N = 0
+        gives [H⁺] = (−N + sqrt(N² + 4 Kw)) / 2 with Kw = 1e-14 (25 °C, activities ≈ concentrations).
+        Weak-acid/base equilibria (pKa_pairs) are not included. Returns None if no positive [H⁺] solves it.
         """
-        # Simplified: would solve full speciation in production
-        return 7.0
+        c = np.asarray(concentrations, dtype=float)
+        z = np.asarray(charges, dtype=float)
+        N = float(np.sum(c * z))
+        Kw = 1e-14
+        H = (-N + np.sqrt(N * N + 4 * Kw)) / 2.0
+        if H <= 0:
+            return None
+        return float(-np.log10(H))
 
     @classmethod
     def carbonate_speciation(cls, total_C, pH, temperature=25):
@@ -617,7 +630,7 @@ class TitrationAnalyzer:
         """
         if method == "derivative":
             # Find peaks in first derivative
-            deriv = cls.first_derivative(volume, pH)
+            deriv = np.abs(cls.first_derivative(volume, pH))   # |dpH/dV|: works for rising and falling curves
 
             if HAS_SCIPY:
                 peaks, _ = find_peaks(deriv, height=np.max(deriv)*0.1)
@@ -941,19 +954,19 @@ class WQIAnalyzer:
     """
 
     # Hardness classification (mg/L as CaCO₃)
-    HARDNESS_CLASSES = [
+    HARDNESS_CLASSES = [          # lower bound inclusive, upper bound exclusive
         (0, 60, "Soft"),
-        (61, 120, "Moderately hard"),
-        (121, 180, "Hard"),
-        (181, float('inf'), "Very hard")
+        (60, 120, "Moderately hard"),
+        (120, 180, "Hard"),
+        (180, float('inf'), "Very hard")
     ]
 
     # Salinity hazard (EC in µS/cm)
     SALINITY_CLASSES = [
         (0, 250, "Low (C1)"),
-        (251, 750, "Medium (C2)"),
-        (751, 2250, "High (C3)"),
-        (2251, float('inf'), "Very high (C4)")
+        (250, 750, "Medium (C2)"),
+        (750, 2250, "High (C3)"),
+        (2250, float('inf'), "Very high (C4)")
     ]
 
     # Sodium hazard (SAR)
@@ -969,14 +982,14 @@ class WQIAnalyzer:
         """
         Calculate total hardness
 
-        Hardness (mg/L as CaCO₃) = 2.5[Ca] + 4.1[Mg]  (when [Ca] and [Mg] in mg/L)
+        Hardness (mg/L as CaCO₃) = 2.497[Ca] + 4.118[Mg]  (when [Ca] and [Mg] in mg/L)
         """
         if as_caco3:
             # Convert from mg/L as CaCO₃ (assumes inputs already in that form)
             return Ca + Mg
         else:
             # Convert from mg/L of ion
-            return 2.5 * Ca + 4.1 * Mg
+            return 2.497 * Ca + 4.118 * Mg
 
     @classmethod
     def sar(cls, Na, Ca, Mg):
@@ -1050,19 +1063,12 @@ class WQIAnalyzer:
         return (HCO3 + CO3) - (Ca + Mg)
 
     @classmethod
-    def chlorinity(cls, Cl):
+    def salinity(cls, chlorinity_g_kg):
         """
-        Chlorinity (g/kg) - for seawater
+        Salinity (g/kg) from chlorinity (g/kg): S = 1.80655 x Cl  (Knudsen / UNESCO 1966).
+        Valid for seawater-type waters only.
         """
-        return Cl * 1.80655  # Approximate conversion
-
-    @classmethod
-    def salinity(cls, Cl):
-        """
-        Salinity from chlorinity (UNESCO)
-        """
-        Cl_gkg = cls.chlorinity(Cl) / 1000  # Convert to g/kg
-        return 1.80655 * Cl_gkg
+        return 1.80655 * chlorinity_g_kg
 
     @classmethod
     def tds_from_ec(cls, EC, factor=0.65):
@@ -1083,7 +1089,7 @@ class WQIAnalyzer:
         """
         # Find salinity class
         for low, high, sal_class in cls.SALINITY_CLASSES:
-            if low <= EC <= high:
+            if low <= EC < high:
                 salinity = sal_class.split()[1].strip('()')
                 break
         else:
@@ -1091,7 +1097,7 @@ class WQIAnalyzer:
 
         # Find sodium class
         for low, high, sod_class in cls.SODIUM_CLASSES:
-            if low <= SAR <= high:
+            if low <= SAR < high:
                 sodium = sod_class.split()[1].strip('()')
                 break
         else:
@@ -1100,33 +1106,30 @@ class WQIAnalyzer:
         return f"{salinity}-{sodium}"
 
     @classmethod
-    def langelier_index(cls, pH, Ca, HCO3, TDS, T):
+    def saturation_ph(cls, Ca_hardness_CaCO3, Alk_CaCO3, TDS, T_C):
         """
-        Langelier Saturation Index for calcium carbonate scaling
-
-        LSI = pH - pHs
-        where pHs is saturation pH
+        pHs of the Langelier approximation:
+            pHs = (9.3 + A + B) - (C + D)
+            A = (log10 TDS - 1) / 10
+            B = -13.12 log10(T[C] + 273) + 34.55
+            C = log10(Ca hardness, mg/L as CaCO3) - 0.4
+            D = log10(alkalinity, mg/L as CaCO3)
         """
-        # Simplified calculation
         A = (np.log10(TDS) - 1) / 10
-        B = -13.12 * np.log10(T + 273) + 34.55
-        C = np.log10(Ca * 1000) - 0.4  # Ca in mg/L as CaCO₃
-        D = np.log10(HCO3)
-
-        pHs = (9.3 + A + B) - (C + D)
-
-        return pH - pHs
+        B = -13.12 * np.log10(T_C + 273) + 34.55
+        C = np.log10(Ca_hardness_CaCO3) - 0.4
+        D = np.log10(Alk_CaCO3)
+        return (9.3 + A + B) - (C + D)
 
     @classmethod
-    def ryers_index(cls, pH, Ca, HCO3):
-        """
-        Ryznar Stability Index
+    def langelier_index(cls, pH, Ca_hardness_CaCO3, Alk_CaCO3, TDS, T_C):
+        """Langelier Saturation Index LSI = pH - pHs  (Ca hardness and alkalinity in mg/L as CaCO3)."""
+        return pH - cls.saturation_ph(Ca_hardness_CaCO3, Alk_CaCO3, TDS, T_C)
 
-        RSI = 2 * pHs - pH
-        """
-        # Simplified
-        pHs = 11.5 - 0.3 * np.log10(Ca * HCO3)
-        return 2 * pHs - pH
+    @classmethod
+    def ryznar_index(cls, pH, Ca_hardness_CaCO3, Alk_CaCO3, TDS, T_C):
+        """Ryznar Stability Index RSI = 2 pHs - pH."""
+        return 2 * cls.saturation_ph(Ca_hardness_CaCO3, Alk_CaCO3, TDS, T_C) - pH
 
     @classmethod
     def load_water_data(cls, path):
@@ -1159,27 +1162,22 @@ class SaturationAnalyzer:
     """
 
     # Solubility products at 25°C (log K)
+    # log10 K (25 C) of the dissolution reactions, from the USGS PHREEQC database phreeqc.dat
+    # (github.com/usgs-coupled/phreeqc3, database/phreeqc.dat). Only phases checked against it are listed.
     LOG_K = {
-        "Calcite": -8.48,
-        "Aragonite": -8.34,
+        "Calcite": -8.45,
+        "Aragonite": -8.336,
         "Dolomite": -17.09,
-        "Gypsum": -4.58,
-        "Anhydrite": -4.36,
-        "Halite": 1.58,  # Actually log K = 1.58 (supersaturated)
-        "Sylvite": -0.90,
-        "Quartz": -3.98,
-        "Amorphous Silica": -2.71,
-        "Gibbsite": -33.9,  # Al(OH)₃
-        "Goethite": -44.2,  # FeOOH
-        "Hematite": -42.7,  # Fe₂O₃
-        "Pyrite": -18.5,  # FeS₂
-        "Fluorite": -10.6,  # CaF₂
-        "Barite": -9.97,  # BaSO₄
-        "Celestite": -6.63,  # SrSO₄
-        "Hydroxyapatite": -58.3,  # Ca₅(PO₄)₃OH
-        "Fluorapatite": -60.4,
-        "Chalcedony": -3.55,
-        "Cristobalite": -3.33
+        "Gypsum": -4.55,
+        "Anhydrite": -4.25,
+        "Halite": 1.57,
+        "Sylvite": 0.9,
+    }
+    # Reaction enthalpies (kcal/mol) given explicitly in kcal in phreeqc.dat; used for the van't Hoff correction.
+    DELTA_H_KCAL = {
+        "Calcite": -3.15,
+        "Aragonite": -2.589,
+        "Dolomite": -9.436,
     }
 
     @classmethod
@@ -1220,7 +1218,7 @@ class SaturationAnalyzer:
         log_K_25 = cls.LOG_K["Calcite"]
         if temperature != 25:
             # ΔH for calcite dissolution ≈ -3.2 kcal/mol
-            dH = -3200  # cal/mol
+            dH = cls.DELTA_H_KCAL["Calcite"] * 1000  # cal/mol (PHREEQC database)
             R_cal = 1.987  # cal/mol·K
             T_kelvin = temperature + 273.15
             T_ref = 298.15
@@ -1290,8 +1288,12 @@ class SaturationAnalyzer:
 
         log K(T) = log K(25°C) + (ΔH / (R ln(10))) * (1/298.15 - 1/T)
         """
-        # Would need enthalpy data for each mineral
-        return log_K_25
+        # Van 't Hoff with the PHREEQC reaction enthalpy; minerals without a verified enthalpy are left at 25 C
+        dH = cls.DELTA_H_KCAL.get(mineral)
+        if dH is None:
+            return log_K_25
+        T_K = T + 273.15
+        return log_K_25 + (dH * 1000.0) / (1.987 * np.log(10)) * (1 / 298.15 - 1 / T_K)
 
     @classmethod
     def load_mineral_data(cls, path):
@@ -1400,10 +1402,17 @@ class MixingAnalyzer:
 
         b = np.array([sample[t] for t in tracers])
 
+        # Each tracer is scaled by its range among the end-members, otherwise a tracer with large numbers
+        # (e.g. Cl in mg/L) swamps one with small numbers (e.g. δ18O) and the optimiser stalls.
+        span = A.max(axis=1) - A.min(axis=1)
+        span[span == 0] = 1.0
+        A_s = A / span[:, None]
+        b_s = b / span
+
         # Solve non-negative least squares with sum constraint
         # Using scipy.optimize.minimize
         def objective(f):
-            return np.sum((A @ f - b) ** 2)
+            return np.sum((A_s @ f - b_s) ** 2)
 
         def constraint_sum(f):
             return np.sum(f) - 1
@@ -1416,7 +1425,7 @@ class MixingAnalyzer:
 
         try:
             result = minimize(objective, f0, method='SLSQP',
-                            bounds=bounds, constraints=constraints)
+                            bounds=bounds, constraints=constraints, options={'ftol': 1e-14, 'maxiter': 500})
 
             if result.success:
                 fractions = result.x
@@ -1473,14 +1482,14 @@ class MixingAnalyzer:
             for em in end_members:
                 perturbed_em = {}
                 for t in tracers:
-                    error = np.random.normal(0, error_distributions[t] * em[t])
-                    perturbed_em[t] = max(0, em[t] + error)
+                    error = np.random.normal(0, error_distributions[t] * abs(em[t]))
+                    perturbed_em[t] = em[t] + error
                 perturbed_ems.append(perturbed_em)
 
             perturbed_sample = {}
             for t in tracers:
-                error = np.random.normal(0, error_distributions[t] * sample[t])
-                perturbed_sample[t] = max(0, sample[t] + error)
+                error = np.random.normal(0, error_distributions[t] * abs(sample[t]))
+                perturbed_sample[t] = sample[t] + error
 
             # Solve mixing
             result = cls.mass_balance_mixing(perturbed_ems, perturbed_sample, tracers)
@@ -1532,6 +1541,8 @@ class ReagentWaterAnalyzer:
     """
 
     # ASTM D1193 specifications
+    # NOTE: these limits could NOT be verified against the published ASTM D1193 / ISO 3696 tables (not
+    # openly available). check_astm_grade / check_iso_grade are therefore not offered in the UI.
     ASTM_SPECS = {
         "Type I": {
             "resistivity_Mohm_cm": (18.0, float('inf')),
@@ -1656,25 +1667,24 @@ class ReagentWaterAnalyzer:
         return grades_met
 
     @classmethod
-    def toc_from_uv(cls, uv_absorbance, path_length=1, factor=100):
+    def toc_from_uv(cls, uv_absorbance, factor, path_length=1):
         """
-        Estimate TOC from UV absorbance at 254 nm
-
-        TOC (µg/L) = UV_abs * factor
+        TOC (µg/L) = UV absorbance(254 nm) x factor / path length.
+        The factor is instrument- and water-specific and must come from the user's own calibration.
         """
+        if factor is None:
+            raise ValueError("A calibration factor is required (no universal UV254-to-TOC factor exists).")
         return uv_absorbance * factor / path_length
 
     @classmethod
-    def silica_from_molybdate(cls, absorbance, standard_curve=None):
+    def silica_from_molybdate(cls, absorbance, standard_curve):
         """
-        Calculate silica from molybdate blue method
+        Silica from the molybdate-blue method using the user's calibration line A = slope x C + intercept.
         """
-        if standard_curve is not None:
-            slope, intercept = standard_curve
-            return (absorbance - intercept) / slope
-        else:
-            # Approximate conversion
-            return absorbance * 100  # µg/L
+        if standard_curve is None:
+            raise ValueError("A standard curve (slope, intercept) is required.")
+        slope, intercept = standard_curve
+        return (absorbance - intercept) / slope
 
     @classmethod
     def bacterial_count(cls, colonies, dilution, volume_plated):
@@ -1693,6 +1703,854 @@ class ReagentWaterAnalyzer:
 
         # Expected format: rows are tests, columns are parameters
         return df.iloc[0].to_dict()
+
+
+# ============================================================================
+# CALCULATION CORE (no GUI) - used by the seven tabs, testable on its own
+# ============================================================================
+# Molar masses (g/mol, IUPAC standard atomic weights) and ion charges
+MOLAR_MASS = {"Ca": 40.078, "Mg": 24.305, "Na": 22.990, "K": 39.098, "Cl": 35.45,
+              "SO4": 96.06, "HCO3": 61.017, "CO3": 60.009}
+CHARGE = {"Ca": 2, "Mg": 2, "Na": 1, "K": 1, "Cl": -1, "SO4": -2, "HCO3": -1, "CO3": -2}
+CATIONS = ["Ca", "Mg", "Na", "K"]
+ANIONS = ["Cl", "SO4", "HCO3", "CO3"]
+
+# Column names accepted from the main table. Only mg/L spellings are listed on purpose: a column in
+# meq/L or mmol/L must never be read as mg/L.
+_ION_ALIASES = {
+    "Ca": ["ca", "camgl", "camg/l", "calcium", "ca2", "caconcmgl"],
+    "Mg": ["mg", "mgmgl", "mgmg/l", "magnesium", "mg2"],
+    "Na": ["na", "namgl", "namg/l", "sodium"],
+    "K": ["k", "kmgl", "kmg/l", "potassium"],
+    "Cl": ["cl", "clmgl", "clmg/l", "chloride"],
+    "SO4": ["so4", "so4mgl", "so4mg/l", "sulfate", "sulphate"],
+    "HCO3": ["hco3", "hco3mgl", "hco3mg/l", "bicarbonate"],
+    "CO3": ["co3", "co3mgl", "co3mg/l", "carbonate"],
+    "pH": ["ph"],
+    "EC": ["ec", "ecuscm", "conductivity", "ecμscm", "ecµscm", "ecus/cm"],
+    "TDS": ["tds", "tdsmgl", "tdsmg/l"],
+    "T": ["t", "tc", "tempc", "temperaturec", "temperature", "temp"],
+}
+
+
+def _norm(name):
+    return re.sub(r"[^a-z0-9/µμ]", "", str(name).lower().replace("(", "").replace(")", "").replace("_", ""))
+
+
+def find_value(sample, key, extra_aliases=()):
+    """Numeric value of a sample column matching one of the accepted spellings, else None."""
+    wanted = {_norm(a) for a in list(_ION_ALIASES.get(key, [key])) + list(extra_aliases)}
+    for col, val in sample.items():
+        if _norm(col) in wanted:
+            try:
+                v = float(str(val).replace(",", "."))
+                if np.isfinite(v):
+                    return v
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def to_meq(ions_mgL):
+    """mg/L -> meq/L for the major ions (missing ions count as 0)."""
+    return {k: ions_mgL.get(k, 0.0) / MOLAR_MASS[k] * abs(CHARGE[k]) for k in MOLAR_MASS}
+
+
+def to_molar(ions_mgL):
+    """mg/L -> mol/L."""
+    return {k: ions_mgL.get(k, 0.0) / 1000.0 / MOLAR_MASS[k] for k in MOLAR_MASS}
+
+
+def piper_xy(cat_pct, an_pct):
+    """
+    Plot coordinates for the three parts of a Piper diagram (unit triangle side, height h = sqrt(3)/2).
+      cat_pct = (Ca, Mg, Na+K) in % meq   -> left triangle,  Ca bottom-left, Na+K bottom-right, Mg top
+      an_pct  = (Cl, SO4, HCO3+CO3) in %  -> right triangle, HCO3 bottom-left, Cl bottom-right, SO4 top
+      diamond: bottom = Na+K & HCO3, left = Ca+Mg & HCO3, right = Na+K & (Cl+SO4), top = Ca+Mg & (Cl+SO4)
+    """
+    h = np.sqrt(3) / 2
+    ca, mg, nak = [v / 100.0 for v in cat_pct]
+    cl, so4, hco3 = [v / 100.0 for v in an_pct]
+    cat_xy = (nak + 0.5 * mg, h * mg)
+    an_xy = (1.2 + cl + 0.5 * so4, h * so4)
+    bx, by = 1.1, h + 0.1                      # bottom vertex of the diamond
+    s = cl + so4                               # anion axis (towards the right vertex)
+    t = ca + mg                                # cation axis (towards the left vertex)
+    dia_xy = (bx + 0.5 * s - 0.5 * t, by + h * s + h * t)
+    return cat_xy, an_xy, dia_xy
+
+
+def draw_piper(ax, rows):
+    """rows: list of dict(label, cat=(Ca,Mg,NaK)%, an=(Cl,SO4,HCO3)%). Draws frame + points."""
+    h = np.sqrt(3) / 2
+    bx, by = 1.1, h + 0.1
+    kw = dict(color="0.35", lw=1.0)
+    # triangles
+    ax.plot([0, 1, 0.5, 0], [0, 0, h, 0], **kw)
+    ax.plot([1.2, 2.2, 1.7, 1.2], [0, 0, h, 0], **kw)
+    # diamond
+    ax.plot([bx, bx + 0.5, bx, bx - 0.5, bx], [by, by + h, by + 2 * h, by + h, by], **kw)
+    # 20 % grid lines
+    for f in (0.2, 0.4, 0.6, 0.8):
+        ax.plot([f / 2, 1 - f / 2], [h * f, h * f], color="0.8", lw=0.5)               # left triangle
+        ax.plot([1.2 + f / 2, 2.2 - f / 2], [h * f, h * f], color="0.8", lw=0.5)       # right triangle
+        ax.plot([bx - 0.5 * f + 0.0, bx - 0.5 * f + 0.5], [by + h * f, by + h * f + h], color="0.85", lw=0.5)
+        ax.plot([bx + 0.5 * f, bx + 0.5 * f - 0.5], [by + h * f, by + h * f + h], color="0.85", lw=0.5)
+    # labels
+    ax.text(0, -0.05, "Ca", ha="center", va="top", fontsize=8)
+    ax.text(1, -0.05, "Na+K", ha="center", va="top", fontsize=8)
+    ax.text(0.5, h + 0.02, "Mg", ha="center", va="bottom", fontsize=8)
+    ax.text(1.2, -0.05, "HCO₃+CO₃", ha="center", va="top", fontsize=8)
+    ax.text(2.2, -0.05, "Cl", ha="center", va="top", fontsize=8)
+    ax.text(1.7, h + 0.02, "SO₄", ha="center", va="bottom", fontsize=8)
+    cmap = plt.get_cmap("tab10") if HAS_MPL else None
+    for i, r in enumerate(rows):
+        c1, c2, c3 = piper_xy(r["cat"], r["an"])
+        col = cmap(i % 10) if cmap else "C0"
+        for (x, y) in (c1, c2, c3):
+            ax.plot(x, y, "o", color=col, ms=5, mec="k", mew=0.4)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def piper_for_ions(ions_mgL):
+    """% meq/L cation and anion triples plus the water type, for one sample (mg/L)."""
+    meq = to_meq(ions_mgL)
+    ca, mg, nak = PiperStiffAnalyzer.normalize_cations(meq["Ca"], meq["Mg"], meq["Na"], meq["K"])
+    cl, so4, hco3 = PiperStiffAnalyzer.normalize_anions(meq["Cl"], meq["SO4"], meq["HCO3"], meq["CO3"])
+    return {"cat": (ca, mg, nak), "an": (cl, so4, hco3),
+            "type": PiperStiffAnalyzer.water_type(ca, mg, nak, cl, so4, hco3), "meq": meq}
+
+
+def water_quality(ions, pH=None, EC=None, TDS=None, T=25.0, tds_factor=0.65):
+    """Irrigation / hardness / scaling indices for one sample. ions in mg/L."""
+    meq = to_meq(ions)
+    out = {}
+    hard = WQIAnalyzer.hardness(ions.get("Ca", 0), ions.get("Mg", 0), as_caco3=False)
+    out["Hardness (mg/L CaCO3)"] = hard
+    out["Hardness class"] = next((n for lo, hi, n in WQIAnalyzer.HARDNESS_CLASSES if lo <= hard < hi), "")
+    out["SAR"] = WQIAnalyzer.sar(meq["Na"], meq["Ca"], meq["Mg"])
+    out["Na %"] = WQIAnalyzer.sodium_percentage(meq["Na"], meq["K"], meq["Ca"], meq["Mg"])
+    out["Kelley ratio"] = WQIAnalyzer.kelleys_ratio(meq["Na"], meq["Ca"], meq["Mg"])
+    out["Mg hazard (%)"] = WQIAnalyzer.magnesium_hazard(meq["Mg"], meq["Ca"])
+    out["Permeability index (%)"] = WQIAnalyzer.permeability_index(meq["Na"], meq["HCO3"], meq["Ca"], meq["Mg"], meq["Cl"])
+    out["RSC (meq/L)"] = WQIAnalyzer.residual_sodium_carbonate(meq["HCO3"], meq["CO3"], meq["Ca"], meq["Mg"])
+    if EC is not None:
+        if TDS is None:
+            TDS = WQIAnalyzer.tds_from_ec(EC, tds_factor)
+            out["TDS from EC (mg/L)"] = TDS
+        out["USSL class"] = WQIAnalyzer.irrigation_water_class(out["SAR"], EC)
+    if pH is not None and ions.get("Ca", 0) > 0 and ions.get("HCO3", 0) + ions.get("CO3", 0) > 0 and TDS:
+        ca_h = ions["Ca"] * 2.497                                        # mg/L Ca -> mg/L as CaCO3
+        alk = ions.get("HCO3", 0) * 0.8202 + ions.get("CO3", 0) * 1.6679   # -> mg/L as CaCO3
+        out["Alkalinity (mg/L CaCO3)"] = alk
+        out["LSI"] = WQIAnalyzer.langelier_index(pH, ca_h, alk, TDS, T)
+        out["RSI"] = WQIAnalyzer.ryznar_index(pH, ca_h, alk, TDS, T)
+    return out
+
+
+def saturation_state(ions, pH, T=25.0):
+    """
+    Saturation indices (calcite, aragonite, dolomite, gypsum, anhydrite, halite) from major ions in mg/L.
+    Davies activity coefficients; free CO3 from HCO3 and pH (K2 = 10^-10.329, PHREEQC database).
+    Ion pairs / complexes are NOT modelled, so SIs of sulfate- and carbonate-rich waters are approximate.
+    """
+    mol = to_molar(ions)
+    if mol["HCO3"] <= 0 and mol["CO3"] > 0:       # only CO3 given: derive HCO3
+        mol["HCO3"] = mol["CO3"] * 10 ** (-pH) / 10 ** (-10.329)
+    I = SpeciationAnalyzer.ionic_strength([mol[k] for k in CHARGE], [CHARGE[k] for k in CHARGE])
+    g1 = SpeciationAnalyzer.davies(I, 1)
+    g2 = SpeciationAnalyzer.davies(I, 2)
+    a = {"Ca": mol["Ca"] * g2, "Mg": mol["Mg"] * g2, "Na": mol["Na"] * g1, "Cl": mol["Cl"] * g1,
+         "SO4": mol["SO4"] * g2, "HCO3": mol["HCO3"] * g1}
+    aH = 10 ** (-pH)
+    a["CO3"] = (10 ** -10.329) * a["HCO3"] / aH
+    def _si(iap, mineral):
+        if iap <= 0:
+            return None
+        log_k = SaturationAnalyzer.temperature_correction(mineral, T, SaturationAnalyzer.LOG_K[mineral])
+        return float(np.log10(iap) - log_k)
+    res = {
+        "Calcite": _si(a["Ca"] * a["CO3"], "Calcite"),
+        "Aragonite": _si(a["Ca"] * a["CO3"], "Aragonite"),
+        "Dolomite": _si(a["Ca"] * a["Mg"] * a["CO3"] ** 2, "Dolomite"),
+        "Gypsum": _si(a["Ca"] * a["SO4"], "Gypsum"),
+        "Anhydrite": _si(a["Ca"] * a["SO4"], "Anhydrite"),
+        "Halite": _si(a["Na"] * a["Cl"], "Halite"),
+    }
+    return {"SI": res, "I": I, "gamma1": g1, "gamma2": g2, "activities": a}
+
+
+def parse_matrix(text):
+    """Parse pasted text (comma, semicolon, tab or space separated) into rows of floats; header lines skipped."""
+    rows = []
+    for line in str(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p for p in re.split(r"[;,\t ]+", line) if p != ""]
+        try:
+            rows.append([float(p.replace(",", ".")) for p in parts])
+        except ValueError:
+            continue                                  # header / text line
+    return rows
+
+
+
+# ============================================================================
+# TABS (generic form-driven tab: every tab is a list of operations on the engines above)
+# ============================================================================
+_ION_FIELDS = [("Ca", "Ca (mg/L)", "80"), ("Mg", "Mg (mg/L)", "20"), ("Na", "Na (mg/L)", "30"),
+               ("K", "K (mg/L)", "3"), ("Cl", "Cl (mg/L)", "40"), ("SO4", "SO₄ (mg/L)", "60"),
+               ("HCO3", "HCO₃ (mg/L)", "250"), ("CO3", "CO₃ (mg/L)", "0")]
+
+
+def _ions_from(vals):
+    return {k: _num(vals.get(k, "0"), 0.0) for k, _l, _d in _ION_FIELDS}
+
+
+def _num(txt, default=None):
+    """float from an entry string (comma decimal accepted); default for empty text."""
+    t = str(txt).strip().replace(",", ".")
+    if t == "":
+        if default is None:
+            raise ValueError("a required field is empty")
+        return default
+    return float(t)
+
+
+def _fmt_table(rows, header):
+    widths = [max(len(str(r[i])) for r in [header] + rows) for i in range(len(header))]
+    line = lambda r: "  ".join(str(c).ljust(widths[i]) for i, c in enumerate(r))
+    return "\n".join([line(header), "  ".join("-" * w for w in widths)] + [line(r) for r in rows])
+
+
+# ---------------------------------------------------------------- 1 SPECIATION
+def _op_ionic(vals, tab):
+    ions = _ions_from(vals)
+    mol = to_molar(ions)
+    I = SpeciationAnalyzer.ionic_strength([mol[k] for k in CHARGE], [CHARGE[k] for k in CHARGE])
+    rows = []
+    for k in CHARGE:
+        if mol[k] > 0:
+            z = abs(CHARGE[k])
+            rows.append([k, CHARGE[k], f"{mol[k]:.3e}", f"{SpeciationAnalyzer.davies(I, z):.4f}",
+                         f"{SpeciationAnalyzer.debye_huckel(I, z, SpeciationAnalyzer.ION_SIZES.get(_ION_KEY.get(k, ''), 4.0)):.4f}"])
+    txt = f"Ionic strength I = {I:.5f} mol/L  (from the major ions entered, mol/L used as molality)\n\n"
+    txt += _fmt_table(rows, ["Ion", "z", "mol/L", "γ Davies", "γ ext. Debye-Hückel"])
+    txt += "\n\nDavies is considered valid up to about I = 0.5 mol/L; the extended Debye-Hückel to about 0.1."
+    if I > 0.5:
+        txt += f"\n⚠ I = {I:.2f} is above 0.5: these coefficients are outside the validity range (use Pitzer/PHREEQC)."
+    return {"text": txt, "row": {"I_mol_L": I, "gamma_1_Davies": SpeciationAnalyzer.davies(I, 1),
+                                  "gamma_2_Davies": SpeciationAnalyzer.davies(I, 2)}}
+
+
+_ION_KEY = {"Ca": "Ca2+", "Mg": "Mg2+", "Na": "Na+", "K": "K+", "Cl": "Cl-", "SO4": "SO4-2",
+            "HCO3": "HCO3-", "CO3": "CO3-2"}
+
+
+def _op_charge_balance(vals, tab):
+    ions = _ions_from(vals)
+    meq = to_meq(ions)
+    cat = sum(meq[k] for k in CATIONS)
+    an = sum(meq[k] for k in ANIONS)
+    cbe = SpeciationAnalyzer.charge_balance_error([cat], [an])
+    verdict = "within ±5 % (commonly accepted)" if abs(cbe) <= 5 else "outside ±5 %: check the analysis"
+    txt = (f"Σ cations = {cat:.3f} meq/L\nΣ anions  = {an:.3f} meq/L\n"
+           f"Charge balance error = {cbe:+.2f} %  → {verdict}")
+    return {"text": txt, "row": {"cations_meq_L": cat, "anions_meq_L": an, "CBE_percent": cbe}}
+
+
+def _op_carbonate(vals, tab):
+    dic = _num(vals["dic"]) / 1000.0
+    pH = _num(vals["pH"]); T = _num(vals["T"], 25.0)
+    r = SpeciationAnalyzer.carbonate_speciation(dic, pH, T)
+    txt = (f"DIC = {dic * 1000:.3f} mmol/L, pH {pH:.2f}, {T:g} °C (constants pK1 6.35, pK2 10.33 at 25 °C"
+           f"{', linear temperature shift applied' if T != 25 else ''})\n\n"
+           f"H₂CO₃*: {r['H2CO3'] * 1000:.4f} mmol/L ({r['H2CO3'] / dic * 100:.1f} %)\n"
+           f"HCO₃⁻ : {r['HCO3'] * 1000:.4f} mmol/L ({r['HCO3'] / dic * 100:.1f} %)\n"
+           f"CO₃²⁻ : {r['CO3'] * 1000:.4f} mmol/L ({r['CO3'] / dic * 100:.1f} %)")
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        ph = np.linspace(2, 12, 200)
+        d = [SpeciationAnalyzer.carbonate_speciation(1.0, x, T) for x in ph]
+        for key, lab in (("H2CO3", "H₂CO₃*"), ("HCO3", "HCO₃⁻"), ("CO3", "CO₃²⁻")):
+            ax.plot(ph, [x[key] * 100 for x in d], label=lab)
+        ax.axvline(pH, color="k", ls="--", lw=1)
+        ax.set_xlabel("pH"); ax.set_ylabel("% of DIC"); ax.legend(); ax.grid(alpha=0.3)
+        ax.set_title("Carbonate species distribution")
+    return {"text": txt, "plot": plot}
+
+
+def _op_phosphate(vals, tab):
+    tp = _num(vals["tp"]) / 1000.0; pH = _num(vals["pH"])
+    r = SpeciationAnalyzer.phosphate_speciation(tp, pH)
+    txt = f"Total P = {tp * 1000:.4f} mmol/L, pH {pH:.2f} (pK 2.15 / 7.20 / 12.35 at 25 °C)\n\n"
+    txt += "\n".join(f"{k:6s}: {v * 1000:.5f} mmol/L ({v / tp * 100:.2f} %)" for k, v in r.items())
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        ph = np.linspace(0, 14, 300)
+        d = [SpeciationAnalyzer.phosphate_speciation(1.0, x) for x in ph]
+        for k in ("H3PO4", "H2PO4", "HPO4", "PO4"):
+            ax.plot(ph, [x[k] * 100 for x in d], label=k)
+        ax.axvline(pH, color="k", ls="--", lw=1)
+        ax.set_xlabel("pH"); ax.set_ylabel("% of total P"); ax.legend(); ax.grid(alpha=0.3)
+    return {"text": txt, "plot": plot}
+
+
+# ---------------------------------------------------------------- 2 TITRATION
+def _titration_data(vals):
+    rows = parse_matrix(vals["data"])
+    rows = [r[:2] for r in rows if len(r) >= 2]
+    if len(rows) < 5:
+        raise ValueError("Enter at least 5 lines of 'volume_mL  pH' (or load a CSV).")
+    arr = np.array(sorted(rows, key=lambda r: r[0]), dtype=float)
+    return arr[:, 0], arr[:, 1]
+
+
+def _op_equivalence(vals, tab):
+    v, ph = _titration_data(vals)
+    V0 = _num(vals["V0"]); N = _num(vals["N"])
+    d1 = TitrationAnalyzer.find_equivalence_points(v, ph, "derivative")
+    d2 = TitrationAnalyzer.find_equivalence_points(v, ph, "second_derivative")
+    lines = [f"{len(v)} points, titrant {N:g} N, sample {V0:g} mL", ""]
+    lines.append("Maximum of |dpH/dV| (inflection):")
+    for e in d1:
+        lines.append(f"   V_eq = {e:.3f} mL   →  {e * N * 50044 / V0:.1f} mg/L as CaCO₃")
+    if not d1:
+        lines.append("   none found")
+    lines.append("Zero crossings of d²pH/dV² (interpolated):")
+    for e in d2:
+        lines.append(f"   V_eq = {e:.3f} mL   →  {e * N * 50044 / V0:.1f} mg/L as CaCO₃")
+    if not d2:
+        lines.append("   none found")
+    lines.append("\nAlkalinity (mg/L CaCO₃) = V_eq × N × 50044 / V_sample. Noisy data give spurious zero crossings;"
+                 " check the plot.")
+    def plot(fig):
+        ax = fig.add_subplot(211); ax2 = fig.add_subplot(212, sharex=ax)
+        ax.plot(v, ph, "o-", ms=3); ax.set_ylabel("pH"); ax.grid(alpha=0.3)
+        ax2.plot(v, np.abs(TitrationAnalyzer.first_derivative(v, ph)), "r-")
+        for e in d1:
+            ax2.axvline(e, color="k", ls="--", lw=1)
+        ax2.set_xlabel("titrant volume (mL)"); ax2.set_ylabel("|dpH/dV|"); ax2.grid(alpha=0.3)
+    return {"text": "\n".join(lines), "plot": plot}
+
+
+def _op_gran(vals, tab):
+    v, ph = _titration_data(vals)
+    V0 = _num(vals["V0"]); N = _num(vals["N"]); lim = _num(vals["phmax"], 3.5)
+    F = TitrationAnalyzer.gran_plot(v, ph, V0, acid_strength="strong")
+    sel = ph <= lim
+    if sel.sum() < 3:
+        raise ValueError(f"Fewer than 3 points with pH ≤ {lim:g}: raise the limit or add data below that pH.")
+    slope, icpt = np.polyfit(v[sel], F[sel], 1)
+    if slope == 0:
+        raise ValueError("Gran line is flat.")
+    veq = -icpt / slope
+    r2 = np.corrcoef(v[sel], F[sel])[0, 1] ** 2
+    alk = veq * N * 50044 / V0
+    txt = (f"Gran function F = (V₀+V)·10^(−pH) over the {int(sel.sum())} points with pH ≤ {lim:g}\n"
+           f"linear fit: slope {slope:.4g}, intercept {icpt:.4g}, R² = {r2:.4f}\n"
+           f"Equivalence volume (F = 0): {veq:.3f} mL\nAlkalinity = {alk:.1f} mg/L as CaCO₃")
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        ax.plot(v[sel], F[sel], "o", label="points used")
+        ax.plot(v[~sel], F[~sel], "o", color="0.7", label="not used")
+        xx = np.array([v[sel].min(), veq]); ax.plot(xx, slope * xx + icpt, "r-")
+        ax.axhline(0, color="k", lw=0.5); ax.set_xlabel("titrant volume (mL)"); ax.set_ylabel("Gran function F")
+        ax.legend(); ax.grid(alpha=0.3)
+    return {"text": txt, "plot": plot}
+
+
+def _op_pm_alk(vals, tab):
+    N = _num(vals["N"]); Vs = _num(vals["Vs"])
+    vp = _num(vals["Vp"], 0.0); vm = _num(vals["Vm"])
+    P = TitrationAnalyzer.p_alkalinity(vp, N, Vs); M = TitrationAnalyzer.m_alkalinity(vm, N, Vs)
+    txt = (f"P alkalinity (to pH 8.3): {P:.1f} mg/L as CaCO₃\nM (total) alkalinity (to pH 4.5): {M:.1f} mg/L as CaCO₃\n"
+           f"Volumes are cumulative titrant volumes from the start.")
+    return {"text": txt, "row": {"P_alk": P, "M_alk": M}}
+
+
+def _op_bicarb(vals, tab):
+    pH = _num(vals["pH"]); alk = _num(vals["alk"]) / 50044.0           # mg/L CaCO3 -> eq/L
+    r = TitrationAnalyzer.bicarbonate_carbonate(pH, alk)
+    txt = (f"pH {pH:.2f}, total alkalinity {alk * 50044:.1f} mg/L as CaCO₃\n"
+           f"HCO₃⁻ = {r['HCO3'] * MOLAR_MASS['HCO3'] * 1000:.1f} mg/L\n"
+           f"CO₃²⁻ = {r['CO3'] * MOLAR_MASS['CO3'] * 1000:.2f} mg/L\n"
+           "(OH⁻ and H⁺ contributions to alkalinity are neglected, so use for pH ≈ 6–10.)")
+    return {"text": txt}
+
+
+# ---------------------------------------------------------------- 3 PIPER / STIFF
+def _op_piper_one(vals, tab):
+    ions = _ions_from(vals)
+    p = piper_for_ions(ions)
+    txt = (f"Cations %meq  Ca {p['cat'][0]:.1f}  Mg {p['cat'][1]:.1f}  Na+K {p['cat'][2]:.1f}\n"
+           f"Anions %meq   Cl {p['an'][0]:.1f}  SO₄ {p['an'][1]:.1f}  HCO₃+CO₃ {p['an'][2]:.1f}\n"
+           f"Water type: {p['type']}")
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        draw_piper(ax, [{"cat": p["cat"], "an": p["an"]}])
+    return {"text": txt, "plot": plot, "row": {"Ca_pct": p["cat"][0], "Mg_pct": p["cat"][1], "NaK_pct": p["cat"][2],
+                                                  "Cl_pct": p["an"][0], "SO4_pct": p["an"][1], "HCO3CO3_pct": p["an"][2],
+                                                  "water_type": p["type"]}}
+
+
+def _op_piper_all(vals, tab):
+    rows, labels, skipped = [], [], 0
+    for i, smp in enumerate(tab.samples):
+        ions = {k: find_value(smp, k) for k in MOLAR_MASS}
+        if sum(v is not None for v in ions.values()) < 5:
+            skipped += 1
+            continue
+        ions = {k: (v or 0.0) for k, v in ions.items()}
+        p = piper_for_ions(ions)
+        rows.append({"cat": p["cat"], "an": p["an"]})
+        labels.append((str(smp.get("Sample_ID", i)), p["type"]))
+    if not rows:
+        raise ValueError("No sample in the main table has the major-ion columns (Ca, Mg, Na, K, Cl, SO4, HCO3 in mg/L).")
+    txt = f"{len(rows)} samples plotted ({skipped} skipped: fewer than 5 ion columns)\n\n"
+    txt += _fmt_table([[a, b] for a, b in labels], ["Sample", "Water type"])
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        draw_piper(ax, rows)
+    return {"text": txt, "plot": plot}
+
+
+def _op_stiff(vals, tab):
+    ions = _ions_from(vals)
+    meq = to_meq(ions)
+    cat = [meq["Na"] + meq["K"], meq["Ca"], meq["Mg"]]
+    an = [meq["Cl"], meq["HCO3"] + meq["CO3"], meq["SO4"]]
+    x, y = PiperStiffAnalyzer.stiff_coordinates(cat, an)
+    txt = (f"meq/L   Na+K {cat[0]:.3f}  Ca {cat[1]:.3f}  Mg {cat[2]:.3f}   |   Cl {an[0]:.3f}  HCO₃+CO₃ {an[1]:.3f}  SO₄ {an[2]:.3f}\n"
+           f"Sum of axes (|cations|+|anions|): {PiperStiffAnalyzer.stiff_area(cat, an):.3f} meq/L")
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        ax.fill(x, y, alpha=0.4); ax.plot(x, y, "k-")
+        ax.axvline(0, color="k", lw=1)
+        ax.set_yticks([2, 1, 0]); ax.set_yticklabels(["Na+K | Cl", "Ca | HCO₃", "Mg | SO₄"])
+        ax.set_xlabel("meq/L  (cations left, anions right)"); ax.grid(alpha=0.3)
+    return {"text": txt, "plot": plot}
+
+
+# ---------------------------------------------------------------- 4 WATER QUALITY
+_WQ_EXTRA = [("pH", "pH", "7.5"), ("EC", "EC (µS/cm)", "600"), ("TDS", "TDS (mg/L, blank = 0.65×EC)", ""),
+             ("T", "Temperature (°C)", "25")]
+
+
+def _op_wq(vals, tab):
+    ions = _ions_from(vals)
+    pH = _num(vals["pH"], None) if str(vals.get("pH", "")).strip() else None
+    EC = _num(vals["EC"], None) if str(vals.get("EC", "")).strip() else None
+    TDS = _num(vals["TDS"], None) if str(vals.get("TDS", "")).strip() else None
+    T = _num(vals["T"], 25.0)
+    q = water_quality(ions, pH, EC, TDS, T)
+    rows = [[k, f"{v:.3f}" if isinstance(v, (float, np.floating)) else v] for k, v in q.items()]
+    txt = _fmt_table(rows, ["Index", "Value"])
+    notes = ["", "Notes:",
+             "• SAR, %Na, Kelley, Mg hazard, PI, RSC use meq/L computed from the mg/L entered.",
+             "• LSI > 0 scale-forming, < 0 corrosive/dissolving; RSI < 6.2 scale-forming, > 6.8 corrosive.",
+             "• The USSL class uses the EC and SAR bands only (Richards 1954 diagram simplified)."]
+    return {"text": txt + "\n" + "\n".join(notes), "row": q}
+
+
+# ---------------------------------------------------------------- 5 SATURATION
+def _op_saturation(vals, tab):
+    ions = _ions_from(vals)
+    pH = _num(vals["pH"]); T = _num(vals["T"], 25.0)
+    st = saturation_state(ions, pH, T)
+    si = st["SI"]
+    rows = [[m, "n/a" if v is None else f"{v:+.2f}",
+             "supersaturated" if (v is not None and v > 0.1) else ("near equilibrium" if (v is not None and v > -0.1) else "undersaturated")]
+            for m, v in si.items()]
+    txt = f"Ionic strength {st['I']:.4f} mol/L, γ(z=1) {st['gamma1']:.3f}, γ(z=2) {st['gamma2']:.3f} (Davies)\n\n"
+    txt += _fmt_table(rows, ["Mineral", "SI", "State"])
+    sp = SaturationAnalyzer.scaling_potential({k: v for k, v in si.items() if v is not None})
+    if sp:
+        txt += "\n\nScaling potential: " + ", ".join(f"{d['mineral']} ({d['risk']})" for d in sp)
+    txt += ("\n\nLog K from the USGS PHREEQC database (phreeqc.dat), 25 °C; van't Hoff correction only for calcite,"
+            " aragonite and dolomite.\nNo ion pairs/complexes are modelled, so SI of sulfate- or carbonate-rich waters"
+            " is approximate.")
+    if st["I"] > 0.5:
+        txt += f"\n⚠ I = {st['I']:.2f} mol/L exceeds the Davies range (≈0.5): results are not reliable."
+    row = {f"SI_{k}": v for k, v in si.items()}
+    row["I_mol_L"] = st["I"]
+    def plot(fig):
+        ax = fig.add_subplot(111)
+        names = [k for k, v in si.items() if v is not None]
+        vv = [si[k] for k in names]
+        ax.barh(names, vv, color=["#c62828" if x > 0.1 else ("#f9a825" if x > -0.1 else "#1e88e5") for x in vv])
+        ax.axvline(0, color="k", lw=1); ax.set_xlabel("saturation index"); ax.grid(alpha=0.3, axis="x")
+    return {"text": txt, "row": row, "plot": plot}
+
+
+# ---------------------------------------------------------------- 6 MIXING
+def _mixing_inputs(vals):
+    import csv
+    from io import StringIO
+    rd = [r for r in csv.reader(StringIO(vals["ems"].strip()), delimiter=",") if any(c.strip() for c in r)]
+    if len(rd) < 3:
+        raise ValueError("End-members: first line = header (name,tracer1,tracer2,...), then one line per end-member.")
+    hdr = [c.strip() for c in rd[0]][1:]
+    ems = []
+    for r in rd[1:]:
+        ems.append({t: float(r[i + 1].replace(",", ".")) for i, t in enumerate(hdr)})
+    sline = [c for c in re.split(r"[;,\s]+", vals["sample"].strip()) if c]
+    if len(sline) != len(hdr):
+        raise ValueError(f"Sample needs {len(hdr)} values (one per tracer: {', '.join(hdr)}).")
+    sample = {t: float(sline[i].replace(",", ".")) for i, t in enumerate(hdr)}
+    return hdr, ems, sample, [r[0].strip() for r in rd[1:]]
+
+
+def _op_mix2(vals, tab):
+    hdr, ems, sample, names = _mixing_inputs(vals)
+    if len(ems) != 2:
+        raise ValueError("Two-component mixing needs exactly 2 end-members.")
+    rows = []
+    for t in hdr:
+        f1, f2 = MixingAnalyzer.two_component_mix(ems[0][t], ems[1][t], sample[t], t)
+        rows.append([t, "n/a" if f1 is None else f"{f1:.3f}", "n/a" if f2 is None else f"{f2:.3f}",
+                     MixingAnalyzer.conservative_tracer_test(t, ems, sample)[1]])
+    txt = f"Fraction of {names[0]} (f1) and {names[1]} (f2) from each tracer:\n\n"
+    txt += _fmt_table(rows, ["Tracer", "f1", "f2", "Range check"])
+    txt += "\n\nConsistent fractions across tracers support conservative mixing; fractions outside 0–1 mean the sample is outside the end-members."
+    return {"text": txt}
+
+
+def _op_mix3(vals, tab):
+    hdr, ems, sample, names = _mixing_inputs(vals)
+    if len(ems) != 3 or len(hdr) < 2:
+        raise ValueError("Exact three-component mixing needs 3 end-members and at least 2 tracers (the first two are used).")
+    r = MixingAnalyzer.three_component_mix(hdr, ems, sample, hdr[:2])
+    if r is None:
+        return {"text": "No physical solution: the sample lies outside the triangle of the end-members for the two tracers "
+                        f"{hdr[0]} and {hdr[1]} (or the end-members are collinear)."}
+    txt = (f"Tracers used: {hdr[0]}, {hdr[1]}\n" + "\n".join(f"{names[i]}: {r['f' + str(i + 1)] * 100:.1f} %" for i in range(3)))
+    if len(hdr) > 2:
+        txt += "\n\n(Further tracers are ignored here; use 'Least squares' to use them all.)"
+    return {"text": txt}
+
+
+def _op_mixls(vals, tab):
+    hdr, ems, sample, names = _mixing_inputs(vals)
+    r = MixingAnalyzer.mass_balance_mixing(ems, sample, hdr)
+    if r is None:
+        return {"text": "The least-squares solver did not converge."}
+    rows = [[names[i], f"{r['fractions'][i] * 100:.1f} %"] for i in range(len(names))]
+    rows2 = [[hdr[i], f"{r['residuals'][i]:+.4g}"] for i in range(len(hdr))]
+    txt = _fmt_table(rows, ["End-member", "Fraction"]) + "\n\nResiduals (sample − modelled):\n" + _fmt_table(rows2, ["Tracer", "Residual"])
+    txt += f"\nRMSE {r['rmse']:.4g}"
+    if len(ems) > len(hdr) + 1:
+        txt += "\n⚠ Fewer tracers than end-members − 1: the solution is not unique."
+    return {"text": txt}
+
+
+def _op_mixmc(vals, tab):
+    hdr, ems, sample, names = _mixing_inputs(vals)
+    rel = _num(vals["relerr"], 5.0) / 100.0
+    n = int(_num(vals["n"], 1000))
+    mc = MixingAnalyzer.monte_carlo_uncertainty(ems, sample, hdr, n_iterations=n, error_distributions={t: rel for t in hdr})
+    if mc is None:
+        return {"text": "No Monte Carlo draw produced a solution."}
+    rows = [[names[i], f"{mc['mean'][i] * 100:.1f}", f"{mc['std'][i] * 100:.1f}",
+             f"{mc['percentiles'][0][i] * 100:.1f} – {mc['percentiles'][1][i] * 100:.1f}"] for i in range(len(names))]
+    txt = (f"{n} draws, {rel * 100:g} % relative (1σ) error on every end-member and sample value\n\n"
+           + _fmt_table(rows, ["End-member", "mean %", "σ %", "95 % interval %"]))
+    return {"text": txt}
+
+
+# ---------------------------------------------------------------- 7 REAGENT WATER
+def _op_resist(vals, tab):
+    txt = ""
+    if str(vals.get("rho", "")).strip():
+        rho = _num(vals["rho"])
+        txt += f"{rho:g} MΩ·cm  =  {ReagentWaterAnalyzer.resistivity_to_conductivity(rho) / 1000:.5g} µS/cm\n"
+    if str(vals.get("cond", "")).strip():
+        c = _num(vals["cond"])
+        txt += f"{c:g} µS/cm  =  {ReagentWaterAnalyzer.conductivity_to_resistivity(c) / 1000:.5g} MΩ·cm\n"
+    if not txt:
+        raise ValueError("Enter a resistivity or a conductivity.")
+    return {"text": txt.strip()}
+
+
+def _op_plate(vals, tab):
+    col = _num(vals["col"]); dil = _num(vals["dil"]); vol = _num(vals["vol"])
+    if dil < 1:
+        raise ValueError("Dilution factor must be ≥ 1 (1 = undiluted, 1000 = a 10⁻³ dilution).")
+    cfu = ReagentWaterAnalyzer.bacterial_count(col, dil, vol)
+    return {"text": f"{col:g} colonies, dilution factor {dil:g}, {vol:g} mL plated\n"
+                    f"→ {cfu:.4g} CFU/mL\n(Counts outside 25–250 colonies per plate are statistically weak.)"}
+
+
+def _op_silica(vals, tab):
+    A = _num(vals["A"]); slope = _num(vals["slope"]); icpt = _num(vals["icpt"], 0.0)
+    c = ReagentWaterAnalyzer.silica_from_molybdate(A, (slope, icpt))
+    return {"text": f"A = {A:g} → concentration = {c:.4g} (units of your standard curve)"}
+
+
+def _op_toc(vals, tab):
+    if not str(vals.get("factor", "")).strip():
+        raise ValueError("Enter your own calibration factor (µg/L TOC per unit of UV254 absorbance); "
+                         "no universal factor exists, so none is assumed.")
+    A = _num(vals["A"]); fac = _num(vals["factor"]); L = _num(vals["L"], 1.0)
+    return {"text": f"TOC ≈ {ReagentWaterAnalyzer.toc_from_uv(A, fac, L):.4g} µg/L  (UV254 × factor / path length, your calibration)"}
+
+
+# --- operation tables:  (title, [(key, label, default[, 'text']) ...], function, rowwise?)
+def _ions_plus(*extra):
+    return list(_ION_FIELDS) + list(extra)
+
+TAB_SPECS = {
+    "speciation": ("🧪 Speciation", [
+        ("Ionic strength & activity coefficients", _ions_plus(), _op_ionic, True),
+        ("Charge balance", _ions_plus(), _op_charge_balance, True),
+        ("Carbonate species vs pH", [("dic", "DIC (mmol/L)", "4"), ("pH", "pH", "7.5"), ("T", "Temperature (°C)", "25")], _op_carbonate, False),
+        ("Phosphate species vs pH", [("tp", "Total P (mmol/L)", "0.1"), ("pH", "pH", "7.0")], _op_phosphate, False),
+    ]),
+    "titration": ("📈 Titration", [
+        ("Equivalence points & alkalinity", [("V0", "Sample volume (mL)", "100"), ("N", "Titrant normality (eq/L)", "0.1"),
+                                              ("data", "Data: volume (mL) and pH, one pair per line", "", "text")], _op_equivalence, False),
+        ("Gran function alkalinity", [("V0", "Sample volume (mL)", "100"), ("N", "Titrant normality (eq/L)", "0.1"),
+                                      ("phmax", "Use points with pH ≤", "3.5"),
+                                      ("data", "Data: volume (mL) and pH, one pair per line", "", "text")], _op_gran, False),
+        ("P / M alkalinity", [("N", "Titrant normality (eq/L)", "0.02"), ("Vs", "Sample volume (mL)", "100"),
+                              ("Vp", "Titrant volume to pH 8.3 (mL)", "0"), ("Vm", "Titrant volume to pH 4.5 (mL)", "")], _op_pm_alk, False),
+        ("HCO₃⁻ / CO₃²⁻ from pH and alkalinity", [("pH", "pH", "8.3"), ("alk", "Total alkalinity (mg/L as CaCO₃)", "150")], _op_bicarb, False),
+    ]),
+    "piper": ("🔷 Piper / Stiff", [
+        ("Piper diagram (this sample)", _ions_plus(), _op_piper_one, True),
+        ("Piper diagram (all samples in the main table)", [], _op_piper_all, False),
+        ("Stiff diagram (this sample)", _ions_plus(), _op_stiff, False),
+    ]),
+    "wqi": ("🌾 Water quality", [
+        ("Hardness, SAR, %Na, PI, RSC, LSI, RSI, USSL class", _ions_plus(*_WQ_EXTRA), _op_wq, True),
+    ]),
+    "saturation": ("🧂 Saturation", [
+        ("Saturation indices (calcite, aragonite, dolomite, gypsum, anhydrite, halite)",
+         _ions_plus(("pH", "pH", "7.5"), ("T", "Temperature (°C)", "25")), _op_saturation, True),
+    ]),
+    "mixing": ("🔀 Mixing", [
+        ("Two end-members (per tracer)", [("ems", "End-members: header 'name,tracer1,tracer2…' then one line each", "name,Cl,d18O\nRiver,10,-9\nSea,19000,0", "text"),
+                                          ("sample", "Sample values in tracer order", "9500 -4.5")], _op_mix2, False),
+        ("Three end-members, two tracers (exact)", [("ems", "End-members: header 'name,tracer1,tracer2…' then one line each", "name,Cl,d18O\nRain,2,-8\nGroundwater,60,-6\nSea,19000,0", "text"),
+                                                    ("sample", "Sample values in tracer order", "5000 -5")], _op_mix3, False),
+        ("Least squares (≥ 2 tracers, fractions ≥ 0, Σ = 1)", [("ems", "End-members: header 'name,tracer1,tracer2…' then one line each", "name,Cl,d18O\nRain,2,-8\nGroundwater,60,-6\nSea,19000,0", "text"),
+                                                              ("sample", "Sample values in tracer order", "5000 -5")], _op_mixls, False),
+        ("Monte Carlo uncertainty", [("ems", "End-members: header 'name,tracer1,tracer2…' then one line each", "name,Cl,d18O\nRain,2,-8\nGroundwater,60,-6\nSea,19000,0", "text"),
+                                     ("sample", "Sample values in tracer order", "5000 -5"),
+                                     ("relerr", "Relative error 1σ (%)", "5"), ("n", "Draws", "1000")], _op_mixmc, False),
+    ]),
+    "reagent": ("💦 Reagent water", [
+        ("Resistivity ↔ conductivity", [("rho", "Resistivity (MΩ·cm)", "18.2"), ("cond", "Conductivity (µS/cm)", "")], _op_resist, False),
+        ("Plate count (CFU/mL)", [("col", "Colonies counted", "42"), ("dil", "Dilution factor (1 = undiluted, 1000 = 10⁻³)", "1"), ("vol", "Volume plated (mL)", "1")], _op_plate, False),
+        ("Silica by molybdate blue (your standard curve)", [("A", "Absorbance", "0.250"), ("slope", "Curve slope (absorbance per unit)", "0.0100"), ("icpt", "Curve intercept", "0.000")], _op_silica, False),
+        ("TOC from UV254 (your calibration)", [("A", "UV254 absorbance", "0.010"), ("factor", "Calibration factor (µg/L per absorbance)", ""), ("L", "Path length (cm)", "1")], _op_toc, False),
+    ]),
+}
+
+
+class FormTab(AnalysisTab):
+    """Tab made of a list of operations. Inputs can be filled from the selected main-table row."""
+
+    def __init__(self, parent, app, ui_queue, key, owner):
+        self.key = key
+        self.owner = owner
+        title, ops = TAB_SPECS[key]
+        self.ops = ops
+        self.entries = {}
+        self._manual_rows = None
+        self._fig = None
+        self._canvas = None
+        self._last_rows = None
+        super().__init__(parent, app, ui_queue, title)
+        self._build_form_area()
+
+    # -- data awareness
+    def _sample_has_data(self, sample):
+        if self.key == "mixing":
+            return False
+        return sum(find_value(sample, k) is not None for k in list(MOLAR_MASS) + ["pH", "EC"]) >= 3
+
+    def _load_sample_data(self, idx):
+        self._fill_from_sample()
+
+    def _manual_import(self):
+        path = filedialog.askopenfilename(title="Load CSV", filetypes=[("CSV", "*.csv *.txt"), ("All", "*.*")])
+        if not path:
+            return
+        try:
+            df = pd.read_csv(path)
+            self.samples = df.to_dict("records")
+            self.manual_label.config(text=f"{Path(path).name}: {len(self.samples)} rows")
+            ids = [f"{i}: {s.get('Sample_ID', s.get('Sample', i))}" for i, s in enumerate(self.samples)]
+            self.sample_combo['values'] = ids
+            self._manual_rows = self.samples
+            self.selector_frame.pack(fill=tk.X, padx=5, pady=5)
+            if ids:
+                self.sample_combo.set(ids[0])
+                self.selected_sample_idx = 0
+                self._fill_from_sample()
+        except Exception as e:
+            messagebox.showerror("Load", f"Could not read the file:\n{e}")
+
+    def _switch_import_mode(self):
+        if self.import_mode_var.get() == "auto":
+            self._manual_rows = None          # back to the main table
+        super()._switch_import_mode()
+
+    # -- UI
+    def _build_form_area(self):
+        top = tk.Frame(self.content_frame, bg="white")
+        top.pack(fill=tk.X)
+        tk.Label(top, text="Calculation:", bg="white", font=("Arial", 9, "bold")).pack(side=tk.LEFT, padx=4)
+        self.op_combo = ttk.Combobox(top, state="readonly", width=70, values=[o[0] for o in self.ops])
+        self.op_combo.pack(side=tk.LEFT, padx=4)
+        self.op_combo.current(0)
+        self.op_combo.bind("<<ComboboxSelected>>", lambda e: self._build_form())
+
+        body = tk.PanedWindow(self.content_frame, orient=tk.HORIZONTAL, sashrelief=tk.RAISED)
+        body.pack(fill=tk.BOTH, expand=True, pady=4)
+        self.form_frame = tk.Frame(body, bg="white")
+        right = tk.Frame(body, bg="white")
+        body.add(self.form_frame, minsize=300)
+        body.add(right, minsize=400)
+
+        self.result_text = tk.Text(right, height=14, font=("Courier", 9), wrap="none")
+        self.result_text.pack(fill=tk.X)
+        self.plot_frame = tk.Frame(right, bg="white")
+        self.plot_frame.pack(fill=tk.BOTH, expand=True)
+        self._build_form()
+
+    def _build_form(self):
+        for w in self.form_frame.winfo_children():
+            w.destroy()
+        self.entries = {}
+        name, fields, func, rowwise = self.ops[self.op_combo.current()]
+        for f in fields:
+            key, label, default = f[0], f[1], f[2]
+            kind = f[3] if len(f) > 3 else "entry"
+            tk.Label(self.form_frame, text=label, bg="white", anchor="w", font=("Arial", 8)).pack(fill=tk.X, padx=4, pady=(4, 0))
+            if kind == "text":
+                w = tk.Text(self.form_frame, height=8, width=34, font=("Courier", 9))
+                w.insert("1.0", default)
+                w.pack(fill=tk.X, padx=4)
+                if key == "data":
+                    ttk.Button(self.form_frame, text="📂 Load volume/pH CSV…",
+                               command=lambda w=w: self._load_titration_file(w)).pack(anchor="w", padx=4, pady=2)
+            else:
+                var = tk.StringVar(value=default)
+                w = ttk.Entry(self.form_frame, textvariable=var, width=18)
+                w.var = var
+                w.pack(anchor="w", padx=4)
+            self.entries[key] = w
+        bar = tk.Frame(self.form_frame, bg="white")
+        bar.pack(fill=tk.X, pady=8, padx=4)
+        ttk.Button(bar, text="⬇ Fill from selected sample", command=self._fill_from_sample).pack(fill=tk.X, pady=1)
+        ttk.Button(bar, text="▶ Calculate", command=self._run).pack(fill=tk.X, pady=1)
+        if rowwise:
+            ttk.Button(bar, text="📊 Calculate all samples → CSV", command=self._run_all).pack(fill=tk.X, pady=1)
+
+    def _values(self):
+        vals = {}
+        for k, w in self.entries.items():
+            vals[k] = w.get("1.0", "end").strip() if isinstance(w, tk.Text) else w.var.get()
+        return vals
+
+    def _fill_from_sample(self):
+        idx = self.selected_sample_idx
+        if idx is None or idx >= len(self.samples):
+            return
+        s = self.samples[idx]
+        n = 0
+        for k, w in self.entries.items():
+            if isinstance(w, tk.Text):
+                continue
+            v = find_value(s, k)
+            if v is not None:
+                w.var.set(f"{v:g}")
+                n += 1
+        self.status_label.config(text=f"{n} field(s) filled from sample {s.get('Sample_ID', idx)} "
+                                      f"(columns read as mg/L; pH, EC in their usual units)")
+
+    def _load_titration_file(self, widget):
+        path = filedialog.askopenfilename(title="Titration data", filetypes=[("CSV", "*.csv *.txt"), ("All", "*.*")])
+        if not path:
+            return
+        try:
+            d = TitrationAnalyzer.load_titration(path)
+            widget.delete("1.0", "end")
+            widget.insert("1.0", "\n".join(f"{a:g} {b:g}" for a, b in zip(d["volume"], d["pH"])))
+        except Exception as e:
+            messagebox.showerror("Titration", f"Could not read the file:\n{e}")
+
+    # -- run
+    def _run(self):
+        name, fields, func, rowwise = self.ops[self.op_combo.current()]
+        try:
+            res = func(self._values(), self)
+        except Exception as e:
+            self.result_text.delete("1.0", "end")
+            self.result_text.insert("1.0", f"⚠ {e}")
+            self._clear_plot()
+            return
+        self.result_text.delete("1.0", "end")
+        self.result_text.insert("1.0", res.get("text", ""))
+        self._clear_plot()
+        if res.get("plot") and HAS_MPL:
+            fig = Figure(figsize=(5.5, 4.5), dpi=100)
+            res["plot"](fig)
+            fig.tight_layout()
+            self._canvas = FigureCanvasTkAgg(fig, master=self.plot_frame)
+            self._canvas.draw()
+            self._canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+            self._fig = fig
+        self.status_label.config(text=f"✅ {name}")
+
+    def _clear_plot(self):
+        for w in self.plot_frame.winfo_children():
+            w.destroy()
+        self._canvas = None
+        self._fig = None
+
+    def _run_all(self):
+        name, fields, func, rowwise = self.ops[self.op_combo.current()]
+        if not self.samples:
+            messagebox.showinfo("Samples", "No samples in the main table.")
+            return
+        base = self._values()
+        out, skipped = [], 0
+        for i, smp in enumerate(self.samples):
+            vals = dict(base)
+            got = 0
+            for k, w in self.entries.items():
+                if isinstance(w, tk.Text):
+                    continue
+                v = find_value(smp, k)
+                if v is not None:
+                    vals[k] = f"{v:g}"; got += 1
+                elif k in MOLAR_MASS:
+                    vals[k] = "0"
+            if got < 3:
+                skipped += 1
+                continue
+            try:
+                res = func(vals, self)
+            except Exception:
+                skipped += 1
+                continue
+            row = {"Sample_ID": smp.get("Sample_ID", i)}
+            row.update(res.get("row", {}))
+            out.append(row)
+        if not out:
+            messagebox.showwarning("Calculate all", "No sample had enough usable columns.")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")],
+                                            initialfile=f"{self.key}_results.csv")
+        if path:
+            pd.DataFrame(out).to_csv(path, index=False)
+            self.status_label.config(text=f"✅ {len(out)} sample(s) written to {Path(path).name} ({skipped} skipped)")
+
 
 
 # ============================================================================
@@ -1751,8 +2609,18 @@ class SolutionChemistrySuite:
         notebook = ttk.Notebook(self.window, style="Solution.TNotebook")
         notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-        # Create all 7 tabs (would be implemented here)
-        # For brevity, showing tab placeholders
+        self.tabs = {}
+        for key in ("speciation", "titration", "piper", "wqi", "saturation", "mixing", "reagent"):
+            try:
+                tab = FormTab(notebook, self.app, self.ui_queue, key, self)
+                notebook.add(tab.frame, text=TAB_SPECS[key][0])
+                self.tabs[key] = tab
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                err = tk.Frame(notebook)
+                tk.Label(err, text=f"Tab could not be built:\n{e}", fg=C_WARN).pack(padx=20, pady=20)
+                notebook.add(err, text=TAB_SPECS[key][0])
 
         # Footer
         footer = tk.Frame(self.window, bg=C_LIGHT, height=25)

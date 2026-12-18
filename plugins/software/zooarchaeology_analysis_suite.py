@@ -26,6 +26,7 @@ PLUGIN_INFO = {
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import json
+import re
 import csv
 import os
 import gzip
@@ -35,6 +36,23 @@ import queue
 from collections import Counter
 import math
 import warnings
+
+try:                                    # every taxon in the data, merged spellings, class of animal
+    from engines import zooarch_taxa as TX
+except Exception:                       # the suite still works without it (reference taxa only)
+    TX = None
+try:                                    # photos of taxa (iNaturalist, cached on disk)
+    from engines import zooarch_taxa_photos as TP
+except Exception:
+    TP = None
+try:                                    # OsteoID bone photos, viewed from their site, never stored
+    from engines import zooarch_osteoid_site as OSITE
+except Exception:
+    OSITE = None
+try:
+    from PIL import Image as PILImage, ImageTk as PILImageTk
+except Exception:                       # no Pillow: the Taxa dialog says so instead of showing photos
+    PILImage = PILImageTk = None
 warnings.filterwarnings('ignore')
 
 # Optional imports with fallbacks
@@ -156,6 +174,91 @@ FUSION_STAGES = {
 
 SIDES = ["Left", "Right", "Axial", "Unknown"]
 
+
+# ── Taxon recognition ────────────────────────────────────────────────────────
+# Specimen sheets record taxa as scientific names, abbreviations or common names
+# ("gallus domesticus", "ovis/capra", "Bos taurus", "sus").  These helpers turn any of them
+# into (a) the entry of the Age tab's taxon list and (b) the genus used to find reference
+# standards in the database.  Matching is by whole words, so a stray suffix such as
+# "gallus domesticus coracoid" or the typo "Aves indert." still resolves.
+
+_AGE_TAXON_RULES = [
+    # (regex of whole words, Age-tab choice, note shown to the user or '')
+    (r"gallus|chicken|fowl|junglefowl|hen|cock|rooster",          "Chicken",     ""),
+    (r"anser|goose|geese",                                        "Goose",       ""),
+    (r"anas|duck|mallard",                                        "Duck",        ""),
+    (r"aves|avian|bird|columba|pigeon|dove|phasianidae|galliformes", "Other Bird", ""),
+    (r"cervus|red deer",                                          "Red Deer",    ""),
+    (r"dama|fallow",                                              "Fallow Deer", ""),
+    (r"pisces|fish|lates|siluriformes|cyprinidae|sparidae|clarias|tilapia", "Fish", ""),
+    (r"felis|cat",                                                "Cat",         ""),
+    (r"canis|dog|wolf",                                           "Dog",         ""),
+    (r"equus|horse|equid|caballus",                               "Horse",       ""),
+    (r"asinus|donkey|ass",                                        "Donkey",      ""),
+    (r"sus|pig|boar|suid",                                        "Pig",         ""),
+    (r"bos|bovine|bovid|cattle|cow|ox|aurochs",                   "Cattle",      ""),
+]
+
+
+def resolve_age_taxon(raw):
+    """Return (Age-tab taxon, note).  ('', '') when the record names no taxon the tab covers."""
+    text = str(raw or "").lower()
+    if not text.strip():
+        return "", ""
+    words = set(re.findall(r"[a-z]+", text))
+    def has(pattern):
+        return any(w in words for w in pattern.split("|") if " " not in w) or \
+               any(w in text for w in pattern.split("|") if " " in w)
+    ovis = has("ovis|sheep")
+    capra = has("capra|goat")
+    if ovis and capra or has("caprine|ovicaprid|caprini|ovicaprine"):
+        return "Sheep", "recorded as sheep/goat: sheep timings are shown; check the goat entry if it matters"
+    if ovis:
+        return "Sheep", ""
+    if capra:
+        return "Goat", ""
+    for pattern, choice, note in _AGE_TAXON_RULES:
+        if has(pattern):
+            if choice == "Horse" and has("equus") and not has("caballus|horse"):
+                note = "recorded as Equus (equid): horse entry shown"
+            return choice, note
+    return "", ""
+
+
+_GENUS_ALIASES = {
+    "cattle": "bos", "bovine": "bos", "cow": "bos", "ox": "bos", "aurochs": "bos",
+    "sheep": "ovis", "goat": "capra", "caprine": "ovis capra", "ovicaprid": "ovis capra",
+    "caprini": "ovis capra", "pig": "sus", "boar": "sus", "horse": "equus", "donkey": "equus",
+    "equid": "equus", "dog": "canis", "wolf": "canis", "chicken": "gallus", "fowl": "gallus",
+    "rabbit": "oryctolagus", "gazelle": "gazella", "deer": "cervus",
+}
+
+
+def taxon_genera(raw, known_genera=()):
+    """Set of genus names (lower case) a taxon string refers to."""
+    out = set()
+    for w in re.findall(r"[a-z]+", str(raw or "").lower()):
+        if w in _GENUS_ALIASES:
+            out.update(_GENUS_ALIASES[w].split())
+        elif w in known_genera or w in ("gallus", "anser", "anas", "felis"):
+            out.add(w)
+    return out
+
+
+def _norm_side(raw):
+    """Map a recorded side ('right', 'R', 'dx', 'sin', 'midline', empty ...) to Left / Right /
+    Axial / Unknown, the only keys the MNI tallies know. Anything unrecognised is Unknown."""
+    if raw is None:
+        return 'Unknown'
+    t = str(raw).strip().lower().rstrip('.')
+    if t in ('left', 'l', 'lt', 'sin', 'sinistral', 'sinister', 'izq', 'gauche'):
+        return 'Left'
+    if t in ('right', 'r', 'rt', 'dx', 'dex', 'dextral', 'der', 'droit', 'droite'):
+        return 'Right'
+    if t in ('axial', 'ax', 'midline', 'medial', 'median'):
+        return 'Axial'
+    return 'Unknown'
+
 # ============================================================================
 # TAXON LIST (common zooarch taxa)
 # ============================================================================
@@ -178,6 +281,18 @@ TAXA = [
 # ============================================================================
 # THREAD-SAFE UI QUEUE
 # ============================================================================
+
+
+def _truthy(value, default=False):
+    """Yes/no cells arrive as text ('yes', 'no', 'present'); bool('no') would be True."""
+    if value is None or value == '':
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == value and value != 0
+    return str(value).strip().lower() in ('true', '1', 'yes', 'y', 'present', 'x')
+
 
 class ThreadSafeUI:
     def __init__(self, root):
@@ -436,12 +551,33 @@ class AnalysisTab:
         self.ui_queue = ui_queue
         self.frame = ttk.Frame(parent)
         self.samples = []
-        self.selected_indices = set()
+        self.selected_indices = set()   # several rows picked in the table = analyse just those; none = everything
+        self.focus_idx = None           # exactly one row picked = "the current specimen"
+
+    def set_selection_state(self, selected_rows):
+        """Store the table's selection (no redraw). Returns True when the analysed subset changed."""
+        rows = set(selected_rows or ())
+        subset = rows if len(rows) > 1 else set()
+        changed = subset != self.selected_indices
+        self.selected_indices = subset
+        self.focus_idx = next(iter(rows)) if len(rows) == 1 else None
+        return changed
 
     def on_selection_changed(self, selected_rows: set):
-        """Called when selection changes in main table."""
-        self.selected_indices = selected_rows
-        self.refresh()
+        """Called when the selection changes anywhere (table, another tab, right-hand panel)."""
+        subset_changed = self.set_selection_state(selected_rows)
+        self._on_selection(self.focus_idx, subset_changed)
+
+    def _on_selection(self, focus_idx, subset_changed):
+        """Default: redraw only when the set of analysed specimens changed. Per-specimen tabs override this."""
+        if subset_changed:
+            self.refresh()
+
+    def push_selection(self, idx):
+        """The user chose specimen `idx` inside this tab: make it the selection everywhere else too."""
+        center = getattr(self.app, 'center', None)
+        if center is not None and hasattr(center, 'set_selection'):
+            center.set_selection({idx}, source=self)
 
     def refresh(self):
         """Refresh tab with current data."""
@@ -633,18 +769,20 @@ class AssemblageTab(AnalysisTab):
         portions = {}
 
         indices = self.selected_indices if self.selected_indices else range(len(self.samples))
+        cmap = TX.canonical_map(self.samples) if TX else {}
 
         for i in indices:
             if i >= len(self.samples):
                 continue
             sample = self.samples[i]
             taxon = sample.get('taxon') or sample.get('species') or 'Unknown'
+            taxon = cmap.get(TX.clean(taxon), taxon) if TX else taxon
             count = int(float(sample.get('count', 1))) if sample.get('count') else 1
             nisp[taxon] += count
 
             # Track elements with sides and portions for MNI
             element = sample.get('element') or sample.get('bone')
-            side = sample.get('side', 'Unknown')
+            side = _norm_side(sample.get('side'))
             portion = sample.get('portion', 'Unknown')
 
             if element:
@@ -733,13 +871,15 @@ class AssemblageTab(AnalysisTab):
         mni_data = {}
         indices = self.selected_indices if self.selected_indices else range(len(self.samples))
 
+        cmap = TX.canonical_map(self.samples) if TX else {}
         for i in indices:
             if i >= len(self.samples):
                 continue
             sample = self.samples[i]
             taxon = sample.get('taxon') or sample.get('species') or 'Unknown'
+            taxon = cmap.get(TX.clean(taxon), taxon) if TX else taxon
             element = sample.get('element') or sample.get('bone')
-            side = sample.get('side', 'Unknown')
+            side = _norm_side(sample.get('side'))
             portion = sample.get('portion', 'Unknown')
 
             if not element:
@@ -843,6 +983,7 @@ class AssemblageTab(AnalysisTab):
         # Get taxon occurrences
         taxa = []
         indices = self.selected_indices if self.selected_indices else range(len(self.samples))
+        cmap = TX.canonical_map(self.samples) if TX else {}
 
         for i in indices:
             if i >= len(self.samples):
@@ -850,7 +991,7 @@ class AssemblageTab(AnalysisTab):
             sample = self.samples[i]
             taxon = sample.get('taxon') or sample.get('species')
             if taxon:
-                taxa.append(taxon)
+                taxa.append(TX.canonical(taxon, cmap) if TX else taxon)
 
         if not taxa:
             return
@@ -1361,13 +1502,19 @@ class IndividualTab(AnalysisTab):
         list_frame = ttk.LabelFrame(left, text="Select Specimen", padding=5)
         list_frame.pack(fill=tk.BOTH, expand=True, pady=2)
 
-        self.specimen_list = tk.Listbox(list_frame, height=15, font=("Courier", 8), width=30)
-        self.specimen_list.pack(side=tk.LEFT, fill=tk.Y)
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.specimen_list = tk.Listbox(list_frame, height=15, font=("Courier", 8), width=30,
+                                        exportselection=False, activestyle='none')
+        self.specimen_list.grid(row=0, column=0, sticky='nsew')
         self.specimen_list.bind('<<ListboxSelect>>', self._on_specimen_selected)
 
         list_scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.specimen_list.yview)
-        self.specimen_list.configure(yscrollcommand=list_scrollbar.set)
-        list_scrollbar.pack(side=tk.LEFT, fill=tk.Y)
+        list_hscroll = ttk.Scrollbar(list_frame, orient="horizontal", command=self.specimen_list.xview)
+        self.specimen_list.configure(yscrollcommand=list_scrollbar.set,
+                                     xscrollcommand=list_hscroll.set)
+        list_scrollbar.grid(row=0, column=1, sticky='ns')
+        list_hscroll.grid(row=1, column=0, sticky='ew')
 
         nav_frame = ttk.Frame(left)
         nav_frame.pack(fill=tk.X, pady=2)
@@ -1387,7 +1534,12 @@ class IndividualTab(AnalysisTab):
         self.taph_frame = ttk.Frame(self.right_notebook)
         self.right_notebook.add(self.taph_frame, text="Taphonomy")
 
-        taph_canvas = tk.Canvas(self.taph_frame, highlightthickness=0)
+        try:
+            _taph_bg = ttk.Style().lookup('TFrame', 'background')
+        except Exception:
+            _taph_bg = ''
+        taph_canvas = tk.Canvas(self.taph_frame, highlightthickness=0, borderwidth=0,
+                                **({'bg': _taph_bg} if _taph_bg else {}))
         taph_vsb = ttk.Scrollbar(self.taph_frame, orient="vertical", command=taph_canvas.yview)
         taph_canvas.configure(yscrollcommand=taph_vsb.set)
         taph_vsb.pack(side=tk.RIGHT, fill=tk.Y)
@@ -1395,88 +1547,123 @@ class IndividualTab(AnalysisTab):
 
         taph_inner = ttk.Frame(taph_canvas)
         taph_canvas_window = taph_canvas.create_window((0, 0), window=taph_inner, anchor="nw")
-        taph_inner.bind("<Configure>", lambda e: taph_canvas.configure(
-            scrollregion=taph_canvas.bbox("all")))
-        taph_canvas.bind("<Configure>", lambda e: taph_canvas.itemconfig(
-            taph_canvas_window, width=e.width))
+        try:      # shared behaviour: themed background, scrolls only when needed, wheel over the panel
+            from ui import panel_scroll as _panel_scroll
+            _panel_scroll.install(taph_canvas, taph_inner)
+        except Exception:
+            taph_inner.bind("<Configure>", lambda e: taph_canvas.configure(
+                scrollregion=taph_canvas.bbox("all")))
+            taph_canvas.bind("<Configure>", lambda e: taph_canvas.itemconfig(
+                taph_canvas_window, width=e.width))
 
         taph_main = ttk.Frame(taph_inner)
         taph_main.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
 
         taph_body = ttk.Frame(taph_main)
         taph_body.pack(fill=tk.BOTH, expand=True)
-        taph_body.columnconfigure(0, weight=1)
-        taph_body.columnconfigure(1, weight=1)
 
-        left_col = ttk.Frame(taph_body)
-        left_col.grid(row=0, column=0, sticky='nsew', padx=(0, 4))
+        FONT_NAME = ("TkDefaultFont", 10, "bold")
+        FONT_DESC = ("TkDefaultFont", 10)
+        _style = ttk.Style()
 
-        weather_lf = ttk.LabelFrame(left_col, text="Weathering Stage  (Behrensmeyer 1978)", padding=6)
-        weather_lf.pack(fill=tk.X, pady=(0, 6))
+        def _legible(color):
+            """Return the colour, nudged toward white (dark theme) or black (light theme) until it has
+            enough contrast against the theme background, so near-black or pale options stay readable."""
+            try:
+                bg = _style.lookup('TFrame', 'background') or '#222222'
+                def rgb(c):
+                    r, g, b = taph_body.winfo_rgb(c)
+                    return r / 65535.0, g / 65535.0, b / 65535.0
+                def lum(c):
+                    def f(v):
+                        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+                    r, g, b = (f(v) for v in rgb(c))
+                    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+                def contrast(c1, c2):
+                    a, b2 = sorted((lum(c1), lum(c2)), reverse=True)
+                    return (a + 0.05) / (b2 + 0.05)
+                target = '#ffffff' if lum(bg) < 0.5 else '#000000'
+                tr, tg, tb = rgb(target)
+                r, g, b = rgb(color)
+                cur = color
+                for step in range(1, 21):
+                    if contrast(cur, bg) >= 4.5:
+                        break
+                    k = step / 20.0
+                    cur = '#%02x%02x%02x' % tuple(int(255 * (v + (t - v) * k))
+                                                   for v, t in ((r, tr), (g, tg), (b, tb)))
+                return cur
+            except Exception:
+                return color
 
+        def _opt_style(kind, color=None):
+            """ttk style for an option's label: bold, optionally coloured. None if styling fails."""
+            base = 'TRadiobutton' if kind == 'radio' else 'TCheckbutton'
+            name = f"Taph{color.lstrip('#') if color else 'Plain'}.{base}"
+            try:
+                cfg = {'font': FONT_NAME}
+                if color:
+                    color = _legible(color)
+                    cfg['foreground'] = color
+                    name = f"Taph{color.lstrip('#')}.{base}"
+                _style.configure(name, **cfg)
+                return name
+            except Exception:
+                return None
+
+        def _section(title):
+            lf = ttk.LabelFrame(taph_body, text=title, padding=(12, 8))
+            lf.pack(fill=tk.X, pady=(0, 12))
+            return lf
+
+        def _option(parent, kind, text, desc, var, value=None, color=None):
+            """One row: the choice on the left, its explanation to the right (wraps to the width)."""
+            row = ttk.Frame(parent)
+            row.pack(fill=tk.X, pady=4)
+            row.columnconfigure(0, minsize=210)
+            row.columnconfigure(1, weight=1)
+            kw = {}
+            st = _opt_style(kind, color)
+            if st:
+                kw['style'] = st
+            if kind == 'radio':
+                ctl = ttk.Radiobutton(row, text=text, variable=var, value=value,
+                                      command=self._update_taph_summary, **kw)
+            else:
+                ctl = ttk.Checkbutton(row, text=text, variable=var,
+                                      command=self._update_taph_summary, **kw)
+            ctl.grid(row=0, column=0, sticky='nw', padx=(0, 14))
+            if desc:
+                lbl = ttk.Label(row, text=desc, font=FONT_DESC, justify=tk.LEFT, wraplength=420)
+                lbl.grid(row=0, column=1, sticky='nw')
+
+                def _fit(event, _l=lbl):
+                    _l.configure(wraplength=max(220, event.width - 250))
+                row.bind('<Configure>', _fit)
+            return row
+
+        # --- Weathering ---
+        weather_lf = _section("Weathering Stage  (Behrensmeyer 1978)")
         self.weather_var = tk.IntVar(value=-1)
         for stage, (label, desc, color) in self._BEHRENSMEYER.items():
-            row_f = ttk.Frame(weather_lf)
-            row_f.pack(fill=tk.X, pady=1)
-            rb = tk.Radiobutton(row_f, text=f"  {label}", variable=self.weather_var,
-                                value=stage, command=self._update_taph_summary,
-                                font=("Arial", 8, "bold"), fg=color,
-                                activeforeground=color, selectcolor="#f0f0f0",
-                                anchor='w', width=9)
-            rb.pack(side=tk.LEFT)
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=220, justify=tk.LEFT, anchor='w').pack(side=tk.LEFT, fill=tk.X)
+            _option(weather_lf, 'radio', label, desc, self.weather_var, stage, color)
+        _option(weather_lf, 'radio', "Not recorded", "", self.weather_var, -1)
 
-        nr_row = ttk.Frame(weather_lf)
-        nr_row.pack(fill=tk.X, pady=(4, 0))
-        tk.Radiobutton(nr_row, text="  Not recorded", variable=self.weather_var,
-                       value=-1, command=self._update_taph_summary,
-                       font=("Arial", 8), foreground="gray").pack(side=tk.LEFT)
-
-        burn_lf = ttk.LabelFrame(left_col, text="Burning Stage", padding=6)
-        burn_lf.pack(fill=tk.X, pady=(0, 6))
-
+        # --- Burning ---
+        burn_lf = _section("Burning Stage")
         self.burning_var = tk.StringVar(value="none")
         for key, (label, desc, color) in self._BURNING.items():
-            row_f = ttk.Frame(burn_lf)
-            row_f.pack(fill=tk.X, pady=1)
-            rb = tk.Radiobutton(row_f, text=f"  {label}", variable=self.burning_var,
-                                value=key, command=self._update_taph_summary,
-                                font=("Arial", 8, "bold"), fg=color,
-                                activeforeground=color, selectcolor="#f0f0f0",
-                                anchor='w', width=12)
-            rb.pack(side=tk.LEFT)
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=200, justify=tk.LEFT, anchor='w').pack(side=tk.LEFT, fill=tk.X)
+            _option(burn_lf, 'radio', label, desc, self.burning_var, key, color)
 
-        surf_lf = ttk.LabelFrame(left_col, text="Surface Preservation Quality", padding=6)
-        surf_lf.pack(fill=tk.X, pady=(0, 6))
-
+        # --- Surface preservation ---
+        surf_lf = _section("Surface Preservation Quality")
         self.surf_qual_var = tk.IntVar(value=0)
         for score, (label, desc, color) in self._SURF_QUAL.items():
-            row_f = ttk.Frame(surf_lf)
-            row_f.pack(fill=tk.X, pady=1)
-            rb = tk.Radiobutton(row_f, text=f"  {label}", variable=self.surf_qual_var,
-                                value=score, command=self._update_taph_summary,
-                                font=("Arial", 8, "bold"), fg=color,
-                                activeforeground=color, selectcolor="#f0f0f0",
-                                anchor='w', width=14)
-            rb.pack(side=tk.LEFT)
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=195, justify=tk.LEFT, anchor='w').pack(side=tk.LEFT, fill=tk.X)
+            _option(surf_lf, 'radio', label, desc, self.surf_qual_var, score, color)
+        _option(surf_lf, 'radio', "Not recorded", "", self.surf_qual_var, 0)
 
-        nr2_row = ttk.Frame(surf_lf)
-        nr2_row.pack(fill=tk.X, pady=(4, 0))
-        tk.Radiobutton(nr2_row, text="  Not recorded", variable=self.surf_qual_var,
-                       value=0, command=self._update_taph_summary,
-                       font=("Arial", 8), foreground="gray").pack(side=tk.LEFT)
-
-        right_col = ttk.Frame(taph_body)
-        right_col.grid(row=0, column=1, sticky='nsew', padx=(4, 0))
-
-        butch_lf = ttk.LabelFrame(right_col, text="Butchery Marks", padding=6)
-        butch_lf.pack(fill=tk.X, pady=(0, 6))
-
+        # --- Butchery ---
+        butch_lf = _section("Butchery Marks")
         butch_types = [
             ('cut_marks',        'Cut marks',
              'Fine parallel incisions from stone/metal blade — skinning, filleting, disarticulation'),
@@ -1489,59 +1676,35 @@ class IndividualTab(AnalysisTab):
         ]
         self.butchery_vars = {}
         for key, label, desc in butch_types:
-            row_f = ttk.Frame(butch_lf)
-            row_f.pack(fill=tk.X, pady=2)
             var = tk.BooleanVar()
             self.butchery_vars[key] = var
-            tk.Checkbutton(row_f, text=f"  {label}", variable=var,
-                           command=self._update_taph_summary,
-                           font=("Arial", 8, "bold"), anchor='w').pack(side=tk.LEFT, anchor='n')
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=230, justify=tk.LEFT).pack(side=tk.LEFT, padx=(4, 0))
-
+            _option(butch_lf, 'check', label, desc, var)
         bn_row = ttk.Frame(butch_lf)
-        bn_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(bn_row, text="Location/notes:", font=("Arial", 7)).pack(side=tk.LEFT)
+        bn_row.pack(fill=tk.X, pady=(8, 0))
+        bn_row.columnconfigure(1, weight=1)
+        ttk.Label(bn_row, text="Location / notes:", font=FONT_DESC).grid(row=0, column=0, sticky='w', padx=(0, 10))
         self.butchery_notes_var = tk.StringVar()
-        ttk.Entry(bn_row, textvariable=self.butchery_notes_var, width=28
-                  ).pack(side=tk.LEFT, padx=4, fill=tk.X, expand=True)
+        ttk.Entry(bn_row, textvariable=self.butchery_notes_var).grid(row=0, column=1, sticky='ew')
 
-        gnaw_lf = ttk.LabelFrame(right_col, text="Gnawing", padding=6)
-        gnaw_lf.pack(fill=tk.X, pady=(0, 6))
-
+        # --- Gnawing ---
+        gnaw_lf = _section("Gnawing")
         gnaw_types = [
             ('none',      'None',              "No gnawing present",                         "#9e9e9e"),
             ('carnivore', 'Carnivore gnawing',
-             'Pits, scores, crenulated edges, furrows — dog/wolf/hyaena',                     "#c62828"),
+             'Pits, scores, crenulated edges, furrows — dog/wolf/hyaena',                     "#e57373"),
             ('rodent',    'Rodent gnawing',
-             'Paired parallel grooves with flat bases — mouse, rat, rabbit',                  "#6a1fa2"),
+             'Paired parallel grooves with flat bases — mouse, rat, rabbit',                  "#ba68c8"),
             ('both',      'Both present',
-             'Carnivore and rodent gnawing recorded on same element',                         "#1565c0"),
+             'Carnivore and rodent gnawing recorded on same element',                         "#64b5f6"),
         ]
         self.gnawing_var = tk.StringVar(value='none')
         for key, label, desc, color in gnaw_types:
-            row_f = ttk.Frame(gnaw_lf)
-            row_f.pack(fill=tk.X, pady=1)
-            rb = tk.Radiobutton(row_f, text=f"  {label}", variable=self.gnawing_var,
-                                value=key, command=self._update_taph_summary,
-                                font=("Arial", 8, "bold"), fg=color,
-                                activeforeground=color, selectcolor="#f0f0f0",
-                                anchor='w', width=18)
-            rb.pack(side=tk.LEFT)
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=175, justify=tk.LEFT).pack(side=tk.LEFT)
-
-        tp_row = ttk.Frame(gnaw_lf)
-        tp_row.pack(fill=tk.X, pady=(4, 0))
+            _option(gnaw_lf, 'radio', label, desc, self.gnawing_var, key, color)
         self.tooth_pits_var = tk.BooleanVar()
-        tk.Checkbutton(tp_row, text="  Tooth pits present",
-                       variable=self.tooth_pits_var,
-                       command=self._update_taph_summary,
-                       font=("Arial", 8)).pack(side=tk.LEFT)
+        _option(gnaw_lf, 'check', "Tooth pits present", "", self.tooth_pits_var)
 
-        surf_mod_lf = ttk.LabelFrame(right_col, text="Surface Modifications", padding=6)
-        surf_mod_lf.pack(fill=tk.X, pady=(0, 6))
-
+        # --- Surface modifications ---
+        surf_mod_lf = _section("Surface Modifications")
         surf_mods = [
             ('root_etching',       'Root etching',
              'Dendritic branching marks from plant roots / fungi'),
@@ -1560,27 +1723,14 @@ class IndividualTab(AnalysisTab):
         ]
         self.surf_mod_vars = {}
         for key, label, desc in surf_mods:
-            row_f = ttk.Frame(surf_mod_lf)
-            row_f.pack(fill=tk.X, pady=1)
             var = tk.BooleanVar()
             self.surf_mod_vars[key] = var
-            tk.Checkbutton(row_f, text=f"  {label}", variable=var,
-                           command=self._update_taph_summary,
-                           font=("Arial", 8, "bold"), anchor='w').pack(side=tk.LEFT, anchor='n')
-            tk.Label(row_f, text=desc, font=("Arial", 7), foreground="#555",
-                     wraplength=220, justify=tk.LEFT).pack(side=tk.LEFT, padx=(4, 0))
+            _option(surf_mod_lf, 'check', label, desc, var)
 
-        bot_frame = ttk.Frame(taph_main)
-        bot_frame.pack(fill=tk.X, pady=(6, 0))
-        bot_frame.columnconfigure(0, weight=1)
-        bot_frame.columnconfigure(1, weight=2)
-
-        frag_lf = ttk.LabelFrame(bot_frame, text="Fragmentation / Completeness", padding=6)
-        frag_lf.grid(row=0, column=0, sticky='nsew', padx=(0, 4))
-
-        fc_row = ttk.Frame(frag_lf)
-        fc_row.pack(fill=tk.X, pady=2)
-        ttk.Label(fc_row, text="Portion:", width=10).pack(side=tk.LEFT)
+        # --- Fragmentation / completeness ---
+        frag_lf = _section("Fragmentation / Completeness")
+        frag_lf.columnconfigure(1, weight=1)
+        ttk.Label(frag_lf, text="Portion:", font=FONT_DESC).grid(row=0, column=0, sticky='w', padx=(0, 10), pady=4)
         self.fragmentation_var = tk.StringVar(value="")
         frag_opts = [
             "", "Complete", "Nearly complete (>75%)",
@@ -1588,38 +1738,33 @@ class IndividualTab(AnalysisTab):
             "Distal epiphysis", "Shaft fragment", "Proximal + shaft",
             "Distal + shaft", "Epiphysis only", "Fragment (<25%)", "Other",
         ]
-        ttk.Combobox(fc_row, textvariable=self.fragmentation_var,
-                     values=frag_opts, width=22, state="readonly"
-                     ).pack(side=tk.LEFT, padx=2)
-
+        ttk.Combobox(frag_lf, textvariable=self.fragmentation_var, values=frag_opts,
+                     width=28, state="readonly").grid(row=0, column=1, sticky='w', pady=4)
+        ttk.Label(frag_lf, text="Completeness:", font=FONT_DESC).grid(row=1, column=0, sticky='w', padx=(0, 10), pady=4)
         comp_row = ttk.Frame(frag_lf)
-        comp_row.pack(fill=tk.X, pady=2)
-        ttk.Label(comp_row, text="Completeness:", width=10).pack(side=tk.LEFT)
+        comp_row.grid(row=1, column=1, sticky='w', pady=4)
         self.completeness_var = tk.StringVar(value="")
-        ttk.Entry(comp_row, textvariable=self.completeness_var, width=6).pack(side=tk.LEFT, padx=2)
-        ttk.Label(comp_row, text="%  (0–100)", font=("Arial", 7),
-                  foreground="gray").pack(side=tk.LEFT)
+        ttk.Entry(comp_row, textvariable=self.completeness_var, width=7).pack(side=tk.LEFT)
+        ttk.Label(comp_row, text="  %  (0–100)", font=FONT_DESC).pack(side=tk.LEFT)
 
-        summ_lf = ttk.LabelFrame(bot_frame, text="Taphonomic Summary", padding=6)
-        summ_lf.grid(row=0, column=1, sticky='nsew', padx=(4, 0))
-
+        # --- Summary ---
+        summ_lf = _section("Taphonomic Summary")
         self.taph_summary_text = tk.Text(
-            summ_lf, height=5, font=("Arial", 8),
+            summ_lf, height=8, font=("TkDefaultFont", 10),
             wrap=tk.WORD, state=tk.DISABLED,
-            bg="#fafafa", relief=tk.FLAT, borderwidth=1)
+            bg="#fafafa", fg="#222222", relief=tk.FLAT, borderwidth=1, padx=8, pady=6)
         self.taph_summary_text.pack(fill=tk.BOTH, expand=True)
 
-        self.taph_summary_text.tag_configure("header",  font=("Arial", 8, "bold"))
+        self.taph_summary_text.tag_configure("header",  font=("TkDefaultFont", 10, "bold"))
         self.taph_summary_text.tag_configure("good",    foreground="#2e7d32")
         self.taph_summary_text.tag_configure("warn",    foreground="#e65100")
         self.taph_summary_text.tag_configure("bad",     foreground="#b71c1c")
-        self.taph_summary_text.tag_configure("neutral", foreground="#555")
+        self.taph_summary_text.tag_configure("neutral", foreground="#555555")
 
-        notes_lf = ttk.LabelFrame(taph_main, text="Taphonomic Notes (free text)", padding=4)
-        notes_lf.pack(fill=tk.X, pady=(6, 0))
+        # --- Notes ---
+        notes_lf = _section("Taphonomic Notes (free text)")
         self.taph_notes_var = tk.StringVar()
-        ttk.Entry(notes_lf, textvariable=self.taph_notes_var, font=("Arial", 8)
-                  ).pack(fill=tk.X)
+        ttk.Entry(notes_lf, textvariable=self.taph_notes_var).pack(fill=tk.X)
 
         # Backward-compat dummy vars for taphonomy
         self.burn_var     = tk.BooleanVar()
@@ -2232,8 +2377,9 @@ class IndividualTab(AnalysisTab):
 
         if group == 'bird':
             tk.Label(self._s3_inner,
-                     text='Birds: no growth plate fusion in mammalian sense.\n'
-                          'Record pneumatization state in notes below.',
+                     text='Birds: long bones have no separate epiphyses (Doherty et al. 2021, citing\n'
+                          'Silver 1969); use ossification/porosity of the bone ends, proximal\n'
+                          'tarsometatarsus fusion and spur state. See the Chicken & MAU report.',
                      font=('Arial', 8, 'italic'), foreground='gray',
                      justify=tk.LEFT).pack(anchor='w', padx=4, pady=3)
             r = ttk.Frame(self._s3_inner); r.pack(fill=tk.X, pady=2)
@@ -2918,16 +3064,26 @@ class IndividualTab(AnalysisTab):
         if hasattr(self, 'lsi_taxon_var') and self.lsi_taxon_var.get():
             self._on_taxon_selected()
 
+    def _open_taxa_for(self, var):
+        """Camera button: open the Taxa dialog on the taxon that is chosen in this box (photo, names, classification)."""
+        opener = getattr(self, 'open_taxa', None)
+        if opener:
+            opener(var.get() or None)
+
     def _build_single_tab(self, parent):
         cfg = ttk.Frame(parent)
         cfg.pack(fill=tk.X, padx=8, pady=(6, 2))
 
         ttk.Label(cfg, text="Taxon:", font=("Arial", 9, "bold")).grid(row=0, column=0, sticky='w', padx=(0, 2))
         self.lsi_taxon_var = tk.StringVar()
-        self.lsi_taxon_combo = ttk.Combobox(cfg, textvariable=self.lsi_taxon_var,
-                                             values=sorted(self.taxon_references.keys()) if self.taxon_references else [],
+        tbox = ttk.Frame(cfg)
+        tbox.grid(row=0, column=1, sticky='ew', padx=(0, 5))
+        self.lsi_taxon_combo = ttk.Combobox(tbox, textvariable=self.lsi_taxon_var,
+                                             values=self._taxon_choices(),
                                              width=15, state="readonly")
-        self.lsi_taxon_combo.grid(row=0, column=1, sticky='ew', padx=(0, 5))
+        self.lsi_taxon_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(tbox, text="📷", width=3,
+                   command=lambda: self._open_taxa_for(self.lsi_taxon_var)).pack(side=tk.LEFT, padx=(2, 0))
         self.lsi_taxon_combo.bind('<<ComboboxSelected>>', self._on_taxon_selected)
 
         ttk.Label(cfg, text="Reference:", font=("Arial", 9, "bold")).grid(row=0, column=2, sticky='w', padx=(0, 2))
@@ -3067,10 +3223,14 @@ class IndividualTab(AnalysisTab):
         current_col += 1
 
         self.batch_taxon_var = tk.StringVar()
-        self.batch_taxon_combo = ttk.Combobox(ctrl, textvariable=self.batch_taxon_var,
-                                               values=sorted(self.taxon_references.keys()) if self.taxon_references else [],
+        bbox = ttk.Frame(ctrl)
+        bbox.grid(row=0, column=current_col, padx=(0, 8), sticky='ew')
+        self.batch_taxon_combo = ttk.Combobox(bbox, textvariable=self.batch_taxon_var,
+                                               values=self._taxon_choices(),
                                                width=14, state="readonly")
-        self.batch_taxon_combo.grid(row=0, column=current_col, padx=(0, 8), sticky='ew')
+        self.batch_taxon_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(bbox, text="📷", width=3,
+                   command=lambda: self._open_taxa_for(self.batch_taxon_var)).pack(side=tk.LEFT, padx=(2, 0))
         self.batch_taxon_combo.bind('<<ComboboxSelected>>', self._on_batch_taxon_selected)
         current_col += 1
 
@@ -3147,16 +3307,41 @@ class IndividualTab(AnalysisTab):
     # THESAURUS-BASED NORMALIZATION
     # ============================================================================
 
+    def _taxon_index(self):
+        """lower-case variant -> canonical taxon, built from the database thesaurus
+        (which maps each canonical name to a LIST of variants)."""
+        idx = getattr(self, '_taxon_index_cache', None)
+        th = getattr(self, 'taxon_thesaurus', None) or {}
+        if idx is not None and getattr(self, '_taxon_index_src', None) is th:
+            return idx
+        idx = {}
+        for canon, variants in th.items():
+            idx[str(canon).lower()] = canon
+            if isinstance(variants, (list, tuple)):
+                for v in variants:
+                    if v:
+                        idx.setdefault(str(v).lower(), canon)
+            elif isinstance(variants, str):          # older files: variant -> standard
+                idx[str(canon).lower()] = variants
+        self._taxon_index_cache, self._taxon_index_src = idx, th
+        return idx
+
     def _normalize_taxon(self, raw_taxon):
-        if not raw_taxon or not hasattr(self, 'taxon_thesaurus'):
+        if not raw_taxon:
             return raw_taxon
-        raw_lower = raw_taxon.lower().strip()
-        if raw_lower in self.taxon_thesaurus:
-            return self.taxon_thesaurus[raw_lower]
-        for variant, standard in self.taxon_thesaurus.items():
-            if variant in raw_lower or raw_lower in variant:
-                return standard
-        return raw_taxon
+        return self._taxon_index().get(str(raw_taxon).lower().strip(), raw_taxon)
+
+    def _db_taxa_for(self, raw_taxon):
+        """Reference-database taxa that belong to the genus (or genera) the record names."""
+        refs = getattr(self, 'taxon_references', {})
+        exact = str(self._normalize_taxon(raw_taxon) or '').lower().strip()
+        for t in refs:                                   # a full binomial that matches exactly
+            if t.lower() == exact or t.lower() == str(raw_taxon or '').lower().strip():
+                return [t]
+        known = {t.split()[0].lower() for t in refs if t}
+        genera = taxon_genera(self._normalize_taxon(raw_taxon), known) | taxon_genera(raw_taxon, known)
+        return sorted(t for t in getattr(self, 'taxon_references', {})
+                      if t.split()[0].lower() in genera)
 
     def _normalize_element(self, raw_element):
         if not raw_element or not hasattr(self, 'element_thesaurus'):
@@ -3231,8 +3416,55 @@ class IndividualTab(AnalysisTab):
             self._load_unified_database()
         return bool(self.taxon_references)
 
+    # ── taxon selectors: every taxon in the data, not only those with a reference standard ───────────────
+    def _taxon_choices(self):
+        """Reference-database taxa first, then every other taxon recorded in the table."""
+        refs = list(getattr(self, 'taxon_references', {}) or {})
+        if TX is None:
+            return sorted(refs)
+        choices, counts, extra = TX.merge_choices(refs, getattr(self, 'samples', []) or [])
+        self._taxon_counts = counts
+        self._taxa_without_reference = extra
+        return choices
+
+    def _refresh_taxon_choices(self):
+        choices = self._taxon_choices()
+        for name in ('lsi_taxon_combo', 'batch_taxon_combo'):
+            combo = getattr(self, name, None)
+            if combo is not None:
+                combo['values'] = choices
+
+    def _no_reference_text(self, taxon):
+        """Why LSI cannot be calculated for a taxon that is in the data but has no reference standard."""
+        n = getattr(self, '_taxon_counts', {}).get(taxon)
+        in_data = f" ({n} specimens in the table)" if n else ""
+        near = self._db_taxa_for(taxon)
+        hint = (f" Standards exist for {', '.join(near)} - choose one of those to compare against it."
+                if near else "")
+        book = get_taxon_book()
+        entry, _how = book.lookup(taxon) if book else (None, "")
+        if entry and entry['kind'] == 'taxon' and entry['name'].lower() != str(taxon).lower():
+            in_data += f", recognised as {entry['name']}" + (f" ({entry['family']})" if entry.get('family') else "")
+        elif entry and entry['kind'] == 'category':
+            in_data += f", a recording category ({entry.get('note', '')})" if entry.get('note') else ", a recording category"
+        return (f"'{taxon}'{in_data} has no reference standard animal in the database, so no LSI can be "
+                f"calculated for it.{hint}")
+
+    def _clear_reference_boxes(self):
+        for combo, var in (('lsi_ref_combo', 'lsi_ref_var'), ('lsi_element_combo', None),
+                           ('batch_ref_combo', 'batch_ref_var')):
+            c = getattr(self, combo, None)
+            if c is not None:
+                c['values'] = []
+                c.set('')
+
     def _on_taxon_selected(self, event=None):
         taxon = self.lsi_taxon_var.get()
+        if taxon and taxon not in self.taxon_references:
+            self._clear_reference_boxes()
+            if hasattr(self, 'ref_metadata'):
+                self.ref_metadata.config(text=self._no_reference_text(taxon))
+            return
         if not taxon or taxon not in self.taxon_references:
             return
         refs = self.taxon_references[taxon]
@@ -3537,32 +3769,40 @@ class IndividualTab(AnalysisTab):
             self._calculate_lsi_zoolog()
 
     def _auto_select_from_specimen(self):
-        if self.current_specimen_idx is None:
-            return
-        if self.current_specimen_idx >= len(self.samples):
+        if self.current_specimen_idx is None or self.current_specimen_idx >= len(self.samples):
             return
         sample    = self.samples[self.current_specimen_idx]
-        raw_taxon = (sample.get('taxon') or sample.get('species') or '').lower()
-        normalized = self._normalize_taxon(raw_taxon)
-        if normalized != raw_taxon:
-            for db_taxon in self.taxon_references.keys():
-                if normalized in db_taxon or db_taxon.lower() in normalized.lower():
-                    if hasattr(self, 'lsi_taxon_var'):
-                        self.lsi_taxon_var.set(db_taxon)
-                        self._on_taxon_selected()
-                    if hasattr(self, 'batch_taxon_var'):
-                        self.batch_taxon_var.set(db_taxon)
-                        self._on_batch_taxon_selected()
-                    return
-        for db_taxon in self.taxon_references.keys():
-            if raw_taxon in db_taxon.lower() or db_taxon.lower() in raw_taxon:
-                if hasattr(self, 'lsi_taxon_var'):
-                    self.lsi_taxon_var.set(db_taxon)
-                    self._on_taxon_selected()
-                if hasattr(self, 'batch_taxon_var'):
-                    self.batch_taxon_var.set(db_taxon)
-                    self._on_batch_taxon_selected()
-                break
+        raw_taxon = (sample.get('taxon') or sample.get('species') or '')
+        candidates = self._db_taxa_for(raw_taxon)
+        recorded = (TX.canonical(raw_taxon, TX.canonical_map(self.samples)) if TX else str(raw_taxon).strip())
+        choices = list(self.lsi_taxon_combo['values']) if hasattr(self, 'lsi_taxon_combo') else []
+        hint = ''
+
+        def put(taxon):
+            for var_name, handler in (('lsi_taxon_var', '_on_taxon_selected'),
+                                      ('batch_taxon_var', '_on_batch_taxon_selected')):
+                if hasattr(self, var_name):
+                    if taxon:
+                        getattr(self, var_name).set(taxon)
+                        getattr(self, handler)()
+                    else:                      # never leave the previous specimen's taxon showing
+                        getattr(self, var_name).set('')
+                        self._clear_reference_boxes()
+
+        if len(candidates) == 1:
+            put(candidates[0])
+        elif len(candidates) > 1:
+            put('')
+            hint = (f"'{raw_taxon}' fits {', '.join(candidates)} - choose the reference taxon yourself "
+                    f"(the record does not say which)")
+        elif recorded and recorded in choices:
+            put(recorded)                      # in the data, no reference standard: say so (set by the handler)
+        else:
+            put('')
+            if str(raw_taxon).strip():
+                hint = f"No reference standard for '{raw_taxon}' in the database"
+        if hint and hasattr(self, 'ref_metadata'):
+            self.ref_metadata.config(text=hint)
 
     def _refresh_batch_group_options(self):
         if not hasattr(self, 'batch_group_combo'):
@@ -3584,6 +3824,11 @@ class IndividualTab(AnalysisTab):
         if not hasattr(self, 'batch_taxon_var'):
             return
         taxon = self.batch_taxon_var.get()
+        if taxon and taxon not in self.taxon_references:
+            self._clear_reference_boxes()
+            if hasattr(self, 'batch_ref_meta_label'):
+                self.batch_ref_meta_label.config(text=self._no_reference_text(taxon))
+            return
         if not taxon or taxon not in self.taxon_references:
             return
         refs = self.taxon_references[taxon]
@@ -3613,6 +3858,9 @@ class IndividualTab(AnalysisTab):
             return
         taxon_sel = self.batch_taxon_var.get()
         ref_sel   = self.batch_ref_var.get()
+        if taxon_sel and taxon_sel not in self.taxon_references:
+            messagebox.showinfo("Batch LSI", self._no_reference_text(taxon_sel))
+            return
         if not taxon_sel or not ref_sel:
             messagebox.showwarning("Batch LSI", "Select Taxon and Reference Standard first.")
             return
@@ -3639,11 +3887,15 @@ class IndividualTab(AnalysisTab):
 
         self._refresh_batch_group_options()
 
+        wanted_genus = taxon_sel.split()[0].lower() if taxon_sel else ''
+
         def taxon_match(sp_taxon):
             if not sp_taxon:
                 return False
-            st = sp_taxon.lower()
-            tt = taxon_sel.lower()
+            if wanted_genus in taxon_genera(self._normalize_taxon(sp_taxon), {wanted_genus}) | \
+                    taxon_genera(sp_taxon, {wanted_genus}):
+                return True
+            st, tt = str(sp_taxon).lower(), taxon_sel.lower()
             return (tt in st) or (st in tt)
 
         results = []
@@ -3857,7 +4109,7 @@ class IndividualTab(AnalysisTab):
                 if any(x in key for x in ['weather','burn','butcher','gnaw','root','surface','frag','taph']):
                     print(f"  {key}: {value}")
 
-        w = sample.get('weathering', sample.get('weathering_stage', -1))
+        w = sample.get('weathering', sample.get('Weathering', sample.get('weathering_stage', -1)))
         try:
             w = int(w)
             if w not in range(6):
@@ -3869,7 +4121,9 @@ class IndividualTab(AnalysisTab):
         burning = sample.get('burning_stage', '')
         if not burning:
             legacy = sample.get('burning', False)
-            if str(legacy).lower() in ('true','1','yes','scorched'):
+            if _truthy(legacy) and str(legacy).lower() not in ('carbonised','carbonized','charred','calcined','white','burnt'):
+                burning = 'scorched'
+            elif str(legacy).lower() in ('true','1','yes','scorched'):
                 burning = 'scorched'
             elif str(legacy).lower() in ('carbonised','carbonized','charred'):
                 burning = 'carbonised'
@@ -3882,12 +4136,9 @@ class IndividualTab(AnalysisTab):
         self.burning_var.set(burning)
         self.burn_var.set(burning != 'none')
 
-        legacy_butchery = bool(sample.get('butchery', False))
+        legacy_butchery = _truthy(sample.get('butchery', False))
         for key in self.butchery_vars:
-            val = sample.get(key, False)
-            if isinstance(val, str):
-                val = val.lower() in ('true','1','yes','present')
-            self.butchery_vars[key].set(bool(val))
+            self.butchery_vars[key].set(_truthy(sample.get(key, False)))
         if legacy_butchery and not any(v.get() for v in self.butchery_vars.values()):
             self.butchery_vars['cut_marks'].set(True)
         self.butchery_var.set(any(v.get() for v in self.butchery_vars.values()))
@@ -3900,14 +4151,11 @@ class IndividualTab(AnalysisTab):
             gnawing = 'none'
         self.gnawing_var.set(gnawing)
         self.gnaw_var.set(gnawing != 'none')
-        self.tooth_pits_var.set(bool(sample.get('tooth_pits', False)))
+        self.tooth_pits_var.set(_truthy(sample.get('tooth_pits', False)))
 
         for key in self.surf_mod_vars:
-            val = sample.get(key, False)
-            if isinstance(val, str):
-                val = val.lower() in ('true','1','yes','present')
-            self.surf_mod_vars[key].set(bool(val))
-        if sample.get('root_etching', False):
+            self.surf_mod_vars[key].set(_truthy(sample.get(key, False)))
+        if _truthy(sample.get('root_etching', False)):
             self.surf_mod_vars['root_etching'].set(True)
         self.root_var.set(self.surf_mod_vars['root_etching'].get())
 
@@ -4007,22 +4255,44 @@ class IndividualTab(AnalysisTab):
     # ============================================================================
 
     def _update_ui(self):
+        self._refresh_taxon_choices()
         self.specimen_list.delete(0, tk.END)
         indices = self.selected_indices if self.selected_indices else range(len(self.samples))
+        shown = []
         for i in sorted(indices):
             if i >= len(self.samples):
                 continue
+            shown.append(i)
             sample   = self.samples[i]
             sample_id = sample.get('Sample_ID', f"Spec{i}")
-            taxon    = sample.get('taxon', '?')[:15]
-            element  = sample.get('element', sample.get('bone', '?'))[:10]
-            label    = f"{i:3d}: {sample_id[:10]:10} - {taxon:15} - {element:10}"
+            taxon    = str(sample.get('taxon') or sample.get('species') or '?')
+            element  = str(sample.get('element') or sample.get('bone') or '?')
+            label    = f"{i:3d}: {str(sample_id)[:12]:12} - {taxon:22} - {element}"
             self.specimen_list.insert(tk.END, label)
-        if self.specimen_list.size() > 0:
-            self.specimen_list.selection_set(0)
+        self._listed = shown
+        if shown:
+            # the specimen picked in the table first, else the one this tab already had, else the first
+            want = self.focus_idx if self.focus_idx in shown else (
+                self.current_specimen_idx if self.current_specimen_idx in shown else shown[0])
+            pos = shown.index(want)
+            self.specimen_list.selection_set(pos)
+            self.specimen_list.see(pos)
             self._on_specimen_selected()
 
-    def _on_specimen_selected(self, event=None):
+    def _on_selection(self, focus_idx, subset_changed):
+        """The table's selection changed: show the same specimen here (without telling the table again)."""
+        if subset_changed:
+            self.refresh()
+        elif focus_idx is not None and focus_idx != self.current_specimen_idx:
+            shown = getattr(self, '_listed', [])
+            if focus_idx in shown:
+                pos = shown.index(focus_idx)
+                self.specimen_list.selection_clear(0, tk.END)
+                self.specimen_list.selection_set(pos)
+                self.specimen_list.see(pos)
+                self._on_specimen_selected()
+
+    def _on_specimen_selected(self, event=None, user=False):
         selection = self.specimen_list.curselection()
         if not selection:
             return
@@ -4033,27 +4303,41 @@ class IndividualTab(AnalysisTab):
         else:
             actual_idx = idx
 
+        changed = actual_idx != self.current_specimen_idx
         self.current_specimen_idx = actual_idx
         if actual_idx >= len(self.samples):
             return
+        # a click (or Prev/Next) is the user's choice: the table, the right-hand panel and every other tool follow.
+        # Programmatic selection (opening the tab, following the table) never writes back.
+        # (When the table has several rows selected this list shows only those; browsing within them leaves that
+        # selection alone.)
+        if (user or event is not None) and changed and not self.selected_indices:
+            self.push_selection(actual_idx)
 
         sample = self.samples[actual_idx]
 
         self.specimen_summary.delete(1.0, tk.END)
         self.specimen_summary.insert(1.0,
             f"ID: {sample.get('Sample_ID', 'N/A')}\n"
-            f"Taxon: {sample.get('taxon', 'Unknown')}\n"
-            f"Element: {sample.get('element', 'Unknown')} ({sample.get('side', '')})"
+            f"Taxon: {sample.get('taxon') or 'not recorded'}\n"
+            f"Element: {sample.get('element') or 'not recorded'}"
+            + (f" ({sample.get('side')})" if sample.get('side') else "")
         )
 
         # ── Age tab: set taxon, rebuild all 6 sections, load data ─────────────
-        taxon_raw = sample.get('taxon', '')
-        for t in ['Cattle','Sheep','Goat','Pig','Horse','Red Deer','Fallow Deer',
-                  'Dog','Cat','Chicken','Goose','Duck','Other Bird','Fish','Other']:
-            if t.lower() in taxon_raw.lower():
-                self.age_taxon_var.set(t)
-                self._on_age_taxon_changed()
-                break
+        taxon_raw = sample.get('taxon') or sample.get('species') or ''
+        age_taxon, age_note = resolve_age_taxon(taxon_raw)
+        self.age_taxon_var.set(age_taxon or 'Other')
+        self._on_age_taxon_changed()
+        try:
+            base = self._age_taxon_info.cget('text')
+            if age_note:
+                self._age_taxon_info.config(text=(base + '\n' if base else '') + age_note)
+            elif not age_taxon and str(taxon_raw).strip():
+                self._age_taxon_info.config(
+                    text=f"'{taxon_raw}' is not a taxon this tab has age data for")
+        except Exception:
+            pass
 
         # Fusion state + element
         fusion = sample.get('fusion', '')
@@ -4144,14 +4428,14 @@ class IndividualTab(AnalysisTab):
         if sel and sel[0] > 0:
             self.specimen_list.selection_clear(0, tk.END)
             self.specimen_list.selection_set(sel[0] - 1)
-            self._on_specimen_selected()
+            self._on_specimen_selected(user=True)
 
     def _next_specimen(self):
         sel = self.specimen_list.curselection()
         if sel and sel[0] < self.specimen_list.size() - 1:
             self.specimen_list.selection_clear(0, tk.END)
             self.specimen_list.selection_set(sel[0] + 1)
-            self._on_specimen_selected()
+            self._on_specimen_selected(user=True)
 
     def _save_to_specimen(self):
         if self.current_specimen_idx is None:
@@ -4737,6 +5021,29 @@ class IdentityTab(AnalysisTab):
         # IMPORTANT: Trigger the search to update results
         self._perform_search()
 
+    def _show_osteoid_photo(self):
+        """Show the OsteoID photo of the chosen species and bone in the panel under the calculator."""
+        panel = getattr(self, "osteoid_photo", None)
+        if OSITE is None or panel is None:
+            messagebox.showinfo("OsteoID", "The OsteoID photo module is not installed.")
+            return
+        common = (self.common_name_var.get() or "").strip()
+        bone = (self.bone_var.get() or "").strip()
+        if not common or not bone:
+            messagebox.showinfo("OsteoID photo", "Choose a common name and a bone type first.")
+            return
+        panel.show(common, bone)
+
+    def _copy_osteoid_citations(self):
+        text = OSITE.CITE_ALL if OSITE else ""
+        try:
+            top = self.frame.winfo_toplevel()
+            top.clipboard_clear()
+            top.clipboard_append(text)
+            self.osteoid_status.config(text="Citations copied to the clipboard")
+        except Exception:
+            messagebox.showinfo("Citations", text)
+
     def _on_common_name_type(self, *args):
         """Handle typing in common name field."""
         if not self.osteoid_loaded:
@@ -5279,6 +5586,8 @@ class IdentityTab(AnalysisTab):
                                        values=[], width=20)
         self.bone_combo.pack(side=tk.LEFT, padx=2)
         self.bone_combo.bind('<<ComboboxSelected>>', self._perform_search)
+        ttk.Button(bone_frame, text="🖼 Photo", width=9,
+                   command=self._show_osteoid_photo).pack(side=tk.LEFT, padx=2)
 
         # Separator
         ttk.Separator(input_frame, orient='horizontal').pack(fill=tk.X, pady=10)
@@ -5322,6 +5631,18 @@ class IdentityTab(AnalysisTab):
         ttk.Label(note_frame,
                  text="Type to filter - dropdowns update automatically. Results appear in the 'Results' tab.",
                  font=("Arial", 7, "italic"), foreground="gray").pack()
+        cite_frame = ttk.Frame(calc_frame)
+        cite_frame.pack(fill=tk.X, padx=5, pady=2)
+        cite_lbl = ttk.Label(cite_frame, text=(OSITE.CITE_SHORT if OSITE else
+                             "Measurements: OsteoID (Garvin, Dunn & Sholts 2021, doi:10.5061/dryad.73n5tb2z0)."),
+                             font=("Arial", 7), foreground="gray", justify=tk.CENTER, wraplength=360)
+        cite_lbl.pack(fill=tk.X)
+        cite_frame.bind('<Configure>', lambda e, l=cite_lbl: l.config(wraplength=max(200, e.width - 10)))
+        ttk.Button(cite_frame, text="📋 Copy full citations", command=self._copy_osteoid_citations
+                   ).pack(pady=2)
+        if OSITE is not None:
+            self.osteoid_photo = OsteoIDPhotoPanel(calc_frame)
+            self.osteoid_photo.frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=(2, 5))
 
         # === TAB 2: RESULTS & VISUALIZATION ===
         results_frame = ttk.Frame(self.right_notebook)
@@ -5653,13 +5974,19 @@ class EcologyTab(AnalysisTab):
             self.cp_var.set(sample.get('ftir_carbonate', ''))
 
             # Set taxon for TDF
-            taxon = sample.get('taxon', '').lower()
-            if 'sheep' in taxon or 'cattle' in taxon or 'deer' in taxon or 'pig' in taxon:
-                self.tdf_taxon_var.set('Mammal')
-            elif 'bird' in taxon or 'chicken' in taxon or 'goose' in taxon:
-                self.tdf_taxon_var.set('Bird')
-            elif 'fish' in taxon:
-                self.tdf_taxon_var.set('Fish')
+            taxon = str(sample.get('taxon') or sample.get('species') or '').lower()
+            tdf_class = TX.taxon_class_with_book(taxon, get_taxon_book()) if TX else ''
+            if tdf_class not in ('Mammal', 'Bird', 'Fish'):
+                tdf_class = ''
+            if not tdf_class:
+                if 'sheep' in taxon or 'cattle' in taxon or 'deer' in taxon or 'pig' in taxon:
+                    tdf_class = 'Mammal'
+                elif 'bird' in taxon or 'chicken' in taxon or 'goose' in taxon:
+                    tdf_class = 'Bird'
+                elif 'fish' in taxon:
+                    tdf_class = 'Fish'
+            if tdf_class:
+                self.tdf_taxon_var.set(tdf_class)
             self._update_tissue_options()
 
         except Exception as e:
@@ -5817,6 +6144,973 @@ class EcologyTab(AnalysisTab):
 # MAIN PLUGIN CLASS
 # ============================================================================
 
+# ============================================================================
+# TAB 5: CHICKEN, MNE / MAU / MNI  (was the "Chicken & MAU Report" add-on)
+# ============================================================================
+
+class ChickenTab(AnalysisTab):
+    """Chicken element counts (NISP, MNE, MAU, %MAU, MNI), wing:leg ratio, ageing/sex notes."""
+
+    def __init__(self, parent, app, ui_queue):
+        super().__init__(parent, app, ui_queue)
+        bar = ttk.Frame(self.frame, padding=6)
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="Refresh", command=self.refresh).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Save report (.txt)...", command=self._save_txt).pack(side=tk.LEFT, padx=6)
+        ttk.Button(bar, text="Export MAU table (.csv)...", command=self._save_csv).pack(side=tk.LEFT)
+        box = ttk.Frame(self.frame)
+        box.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        box.rowconfigure(0, weight=1)
+        box.columnconfigure(0, weight=1)
+        self.out = tk.Text(box, wrap="none", font=("Consolas", 10))
+        self.out.grid(row=0, column=0, sticky="nsew")
+        vs = ttk.Scrollbar(box, orient="vertical", command=self.out.yview)
+        hs = ttk.Scrollbar(box, orient="horizontal", command=self.out.xview)
+        self.out.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
+        vs.grid(row=0, column=1, sticky="ns")
+        hs.grid(row=1, column=0, sticky="ew")
+
+    def _rows(self):
+        return list(self.app.data_hub.get_all()) if hasattr(self.app, 'data_hub') else []
+
+    def report_text(self, rows=None):
+        from engines import zooarch_chicken as C
+        return C.build_report(self._rows() if rows is None else rows)
+
+    def write_mau_csv(self, path, rows=None):
+        from engines import zooarch_chicken as C
+        table, _skipped = C.mne_table(self._rows() if rows is None else rows)
+        cols = ["element", "group", "NISP", "MNE", "divisor", "MAU", "pctMAU", "MNI_blind",
+                "MNE_left", "MNE_right", "divisor_status", "divisor_source"]
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(cols)
+            for r in table:
+                w.writerow(["" if r.get(c) is None else
+                            (f"{r[c]:.3f}" if isinstance(r[c], float) else r[c]) for c in cols])
+        return len(table)
+
+    def _update_ui(self):
+        if not self._rows():
+            text = "Import a specimen table first."
+        else:
+            try:
+                text = self.report_text()
+            except Exception as e:
+                text = f"Could not build the report: {e}"
+        self.out.delete("1.0", "end")
+        self.out.insert("end", text)
+
+    def _save_txt(self):
+        path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text", "*.txt")],
+                                            initialfile="chicken_mau_report.txt")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.out.get("1.0", "end"))
+
+    def _save_csv(self):
+        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")],
+                                            initialfile="chicken_mau_table.csv")
+        if path:
+            try:
+                n = self.write_mau_csv(path)
+                messagebox.showinfo("Chicken & MAU", f"Wrote {n} elements to:\n{path}")
+            except Exception as e:
+                messagebox.showerror("Chicken & MAU", str(e))
+
+
+# ============================================================================
+# TAB 6: CONTEXT & STATISTICS  (was the "Context & Statistics" add-on)
+# ============================================================================
+
+class ContextStatsTab(AnalysisTab):
+    """Database check, context filter, association test + correspondence analysis, QGIS export."""
+
+    def __init__(self, parent, app, ui_queue):
+        super().__init__(parent, app, ui_queue)
+        from engines import zooarch_stats as Z
+        w = self.frame
+        self._ca = None
+
+        top = ttk.LabelFrame(w, text="1. Database check", padding=6)
+        top.pack(fill="x", padx=8, pady=4)
+        ttk.Button(top, text="Run check", command=self._do_check).pack(side="left")
+        ttk.Label(top, text="  missing locus/basket, repeated records, context links "
+                            "(reports only, changes nothing)").pack(side="left")
+
+        fl = ttk.LabelFrame(w, text="2. Contexts to use (needs a 'context_status' column)", padding=6)
+        fl.pack(fill="x", padx=8, pady=4)
+        self.use_filter = tk.BooleanVar(value=False)
+        ttk.Checkbutton(fl, text="Use only the ticked contexts for tests and export",
+                        variable=self.use_filter).grid(row=0, column=0, columnspan=4, sticky="w")
+        self.status_vars = {}
+        for i, st in enumerate(Z.STATUS_CHOICES):
+            v = tk.BooleanVar(value=st in ("secure Byzantine", "probably Byzantine"))
+            self.status_vars[st] = v
+            ttk.Checkbutton(fl, text=st, variable=v).grid(row=1 + i // 4, column=i % 4, sticky="w", padx=4)
+        self.no_status_lbl = ttk.Label(
+            fl, text="No 'context_status' column in the loaded data - every specimen will be used.",
+            foreground="#a05a00")
+        self.no_status_lbl.grid(row=4, column=0, columnspan=4, sticky="w")
+
+        tf = ttk.LabelFrame(w, text="3. Association test + correspondence analysis", padding=6)
+        tf.pack(fill="x", padx=8, pady=4)
+        self.f1, self.f2 = tk.StringVar(), tk.StringVar()
+        ttk.Label(tf, text="Rows:").grid(row=0, column=0)
+        self.cb1 = ttk.Combobox(tf, textvariable=self.f1, values=[], width=22)
+        self.cb1.grid(row=0, column=1, padx=4)
+        ttk.Label(tf, text="Columns:").grid(row=0, column=2)
+        self.cb2 = ttk.Combobox(tf, textvariable=self.f2, values=[], width=22)
+        self.cb2.grid(row=0, column=3, padx=4)
+        ttk.Button(tf, text="Run test", command=self._do_test).grid(row=0, column=4, padx=6)
+        ttk.Button(tf, text="Plot correspondence analysis", command=self._do_plot).grid(row=0, column=5)
+
+        ex = ttk.LabelFrame(w, text="4. QGIS export (one row per area + locus)", padding=6)
+        ex.pack(fill="x", padx=8, pady=4)
+        self.min_n = tk.IntVar(value=10)
+        ttk.Label(ex, text="Flag loci with fewer than").pack(side="left")
+        ttk.Spinbox(ex, from_=1, to=500, textvariable=self.min_n, width=5).pack(side="left", padx=4)
+        ttk.Label(ex, text="specimens (a toolkit setting, not a published rule)   ").pack(side="left")
+        ttk.Button(ex, text="Export CSV for QGIS...", command=self._do_export).pack(side="left")
+
+        box = ttk.Frame(w)
+        box.pack(fill="both", expand=True, padx=8, pady=6)
+        self.out = tk.Text(box, wrap="word", font=("Consolas", 10))
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.out.yview)
+        self.out.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.out.pack(side="left", fill="both", expand=True)
+
+    # ---- data helpers ----------------------------------------------------
+    def _rows(self):
+        return list(self.app.data_hub.get_all()) if hasattr(self.app, 'data_hub') else []
+
+    def columns(self, rows=None):
+        rows = self._rows() if rows is None else rows
+        seen = []
+        for r in rows[:2000]:
+            for k in r:
+                if k not in seen:
+                    seen.append(k)
+        return seen
+
+    def _chosen(self):
+        if not self.use_filter.get():
+            return None
+        return [st for st, v in self.status_vars.items() if v.get()]
+
+    def _work_rows(self):
+        from engines import zooarch_stats as Z
+        return Z.filter_by_status(self._rows(), self._chosen())
+
+    def database_check_text(self, rows):
+        import import_profiles
+        return "\n".join(import_profiles.qa_report(rows))
+
+    def test_text(self, rows, row_field, col_field):
+        from engines import zooarch_stats as Z
+        (rl, cl, mat), left = Z.contingency(rows, row_field, col_field)
+        res = Z.test_contingency(mat)
+        text = Z.describe_test(res, row_field, col_field, left)
+        ca = None
+        if min(len(rl), len(cl)) >= 2:
+            try:
+                ca = Z.correspondence_analysis(mat, rl, cl)
+                pct = ", ".join(f"axis {i + 1}: {p:.1f}%" for i, p in enumerate(ca['inertia_pct'][:3]))
+                text += f"\n\nCorrespondence analysis - share of inertia: {pct}"
+            except Exception as e:
+                text += f"\n\nCorrespondence analysis not possible: {e}"
+        text += "\n\nCounts:\n" + "\t" + "\t".join(cl) + "\n" + "\n".join(
+            f"{r}\t" + "\t".join(str(v) for v in row) for r, row in zip(rl, mat))
+        return text, ca
+
+    def export_locus_csv(self, rows, path, min_n):
+        from engines import zooarch_stats as Z
+        summ, info = Z.locus_summary(rows, min_n=min_n)
+        Z.write_qgis_csv(summ, path)
+        return info
+
+    # ---- UI ----------------------------------------------------------------
+    def _update_ui(self):
+        rows = self._rows()
+        cols = self.columns(rows)
+        self.cb1.configure(values=cols)
+        self.cb2.configure(values=cols)
+        has_status = any(str(c).lower() == 'context_status' for c in cols)
+        if has_status:
+            self.no_status_lbl.grid_remove()
+        else:
+            self.no_status_lbl.grid()
+
+    def _say(self, text):
+        self.out.delete("1.0", "end")
+        self.out.insert("end", text)
+
+    def _need_data(self):
+        if not self._rows():
+            messagebox.showinfo("Context & Statistics", "Import a specimen table first.")
+            return False
+        return True
+
+    def _do_check(self):
+        if not self._need_data():
+            return
+        try:
+            self._say(self.database_check_text(self._rows()))
+        except Exception as e:
+            messagebox.showerror("Database check", str(e))
+
+    def _do_test(self):
+        if not self._need_data():
+            return
+        if not self.f1.get() or not self.f2.get():
+            messagebox.showinfo("Test", "Choose the two fields first.")
+            return
+        try:
+            rows, dropped = self._work_rows()
+            text, self._ca = self.test_text(rows, self.f1.get(), self.f2.get())
+            head = (f"Specimens used: {len(rows)}"
+                    + (f" ({dropped} left out by the context filter)" if dropped else "") + "\n\n")
+            self._say(head + text)
+        except Exception as e:
+            messagebox.showerror("Test", str(e))
+
+    def _do_plot(self):
+        if self._ca is None:
+            messagebox.showinfo("Plot", "Run a test first (it needs at least a 2 x 2 table).")
+            return
+        try:
+            from matplotlib.figure import Figure
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            ca = self._ca
+            top = tk.Toplevel(self.frame)
+            top.title("Correspondence analysis")
+            fig = Figure(figsize=(6.5, 5.5), dpi=100)
+            ax = fig.add_subplot(111)
+            rc, cc = ca['row_coords'], ca['col_coords']
+            ax.scatter(rc[:, 0], rc[:, 1] if rc.shape[1] > 1 else [0] * len(rc), c="#1565c0", label=self.f1.get())
+            ax.scatter(cc[:, 0], cc[:, 1] if cc.shape[1] > 1 else [0] * len(cc), c="#c62828", marker="^",
+                       label=self.f2.get())
+            for i, l in enumerate(ca['row_labels']):
+                ax.annotate(str(l), (rc[i, 0], rc[i, 1] if rc.shape[1] > 1 else 0), fontsize=8)
+            for i, l in enumerate(ca['col_labels']):
+                ax.annotate(str(l), (cc[i, 0], cc[i, 1] if cc.shape[1] > 1 else 0), fontsize=8)
+            ax.axhline(0, color="#999", lw=0.5)
+            ax.axvline(0, color="#999", lw=0.5)
+            pc = ca['inertia_pct']
+            ax.set_xlabel(f"axis 1 ({pc[0]:.1f}% of inertia)")
+            ax.set_ylabel(f"axis 2 ({pc[1]:.1f}% of inertia)" if len(pc) > 1 else "")
+            ax.legend()
+            c = FigureCanvasTkAgg(fig, master=top)
+            c.draw()
+            c.get_tk_widget().pack(fill="both", expand=True)
+        except Exception as e:
+            messagebox.showerror("Plot", str(e))
+
+    def _do_export(self):
+        if not self._need_data():
+            return
+        try:
+            rows, dropped = self._work_rows()
+            path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")],
+                                                initialfile="faunal_by_locus.csv")
+            if not path:
+                return
+            info = self.export_locus_csv(rows, path, int(self.min_n.get()))
+            self._say(f"Wrote {info['loci']} area+locus rows ({info['specimens']} specimens) to:\n{path}\n"
+                      f"and the column-type file next to it (same name, .csvt).\n"
+                      f"{info['dropped']} specimen(s) not included (context filter or no locus).\n\n"
+                      "In QGIS: Layer > Add Layer > Add Delimited Text Layer (no geometry), then join it to the\n"
+                      "plan layer on Area + Locus. Mark columns give examined count (_ex), count with the mark\n"
+                      "(_yes) and % of the examined specimens (_pct); blank means none were examined.")
+        except Exception as e:
+            messagebox.showerror("QGIS export", str(e))
+
+
+
+# ============================================================================
+# TAXON BOOK + BROWSER  (built-in curated list; full vertebrate list downloaded on demand)
+# ============================================================================
+
+_BOOK = None
+
+
+def _config_dir():
+    return Path(__file__).parent.parent.parent / "config"
+
+
+def get_taxon_book(reload=False):
+    """The shared TaxonBook: curated list that ships with the suite + the full list if it was downloaded."""
+    global _BOOK
+    if _BOOK is not None and not reload:
+        return _BOOK
+    if TX is None:
+        return None
+    book = TX.TaxonBook()
+    try:
+        cur = _config_dir() / "zooarch_taxa_curated.json.gz"
+        if cur.exists():
+            book.load_curated(cur)
+        full = _config_dir() / "taxa" / "taxa_chordata.json.gz"
+        if full.exists():
+            book.load_full(full)
+    except Exception as exc:
+        print(f"Taxon book: {exc}")
+    _BOOK = book
+    return book
+
+
+class OsteoIDPhotoPanel:
+    """The OsteoID photograph of one species+bone, shown inside the calculator tab (no pop-up).
+
+    Fetched from their site when the Photo button is pressed and held in memory only; nothing is written to disk
+    (see engines/zooarch_osteoid_site.py).  The picture is rescaled whenever the panel changes size."""
+
+    HINT = "Press 🖼 Photo to show the OsteoID photograph of the chosen species and bone here."
+
+    def __init__(self, parent):
+        self.common = self.bone = None
+        self.pil = self.tkimg = None
+        self.page = None
+        self._resize_job = None
+        self._token = 0
+        import queue as _q
+        self.q = _q.Queue()
+        self.frame = ttk.Frame(parent)
+
+        bar = ttk.Frame(self.frame)
+        bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(2, 0))
+        self.notice = ttk.Label(bar, text=OSITE.PHOTO_NOTICE, font=("Arial", 7), foreground="gray",
+                                justify=tk.CENTER, wraplength=360)
+        self.notice.pack(fill=tk.X)
+        bar.bind('<Configure>', lambda e: self.notice.config(wraplength=max(200, e.width - 12)))
+        btns = ttk.Frame(bar)
+        btns.pack(pady=3)
+        self.open_btn = ttk.Button(btns, text="🌐 Open this page on OsteoID", command=self._open_page)
+        self.open_btn.pack(side=tk.LEFT, padx=2)
+        ttk.Button(btns, text="✖ Hide photo", command=self.clear).pack(side=tk.LEFT, padx=2)
+
+        self.title_lbl = ttk.Label(self.frame, text="", font=("Arial", 10, "bold"), anchor="center")
+        self.title_lbl.pack(side=tk.TOP, fill=tk.X)
+        self.view = ttk.Label(self.frame, text=self.HINT, anchor="center", justify=tk.CENTER,
+                              font=("Arial", 8), foreground="gray", wraplength=300)
+        self.view.pack(fill=tk.BOTH, expand=True, pady=2)
+        self.view.bind('<Configure>', self._on_resize)
+
+    def clear(self):
+        self._token += 1
+        self.pil = self.tkimg = None
+        self.page = None
+        self.title_lbl.config(text="")
+        self.view.config(image="", text=self.HINT)
+
+    def show(self, common, bone):
+        """Start loading the photo of this species and bone."""
+        self._token += 1
+        self.common, self.bone = common, bone
+        self.pil = self.tkimg = None
+        self.page = OSITE.page_url(common, bone) or OSITE.fallback_url(bone)
+        self.title_lbl.config(text="%s - %s" % (common, bone.split("(")[0]))
+        if PILImage is None:
+            self.view.config(image="", text="Showing pictures needs the Pillow package (pip install pillow).\n"
+                                            "You can still open the page in your browser.")
+            return
+        self.view.config(image="", text="Loading from boneidentification.com ...")
+        threading.Thread(target=self._worker, args=(self._token, common, bone), daemon=True).start()
+        self.frame.after(150, self._poll)
+
+    def _worker(self, token, common, bone):
+        try:
+            self.q.put((token, "ok") + OSITE.fetch_photo(common, bone))
+        except OSITE.SiteError as e:
+            self.q.put((token, "err", str(e)))
+        except Exception as e:                      # never let a thread die silently
+            self.q.put((token, "err", "unexpected problem (%s)" % type(e).__name__))
+
+    def _poll(self):
+        try:
+            if not self.frame.winfo_exists():
+                return
+            msg = self.q.get_nowait()
+        except queue.Empty:
+            self.frame.after(150, self._poll)
+            return
+        except Exception:
+            return
+        if msg[0] != self._token:                   # an older request: ignore it, keep waiting for the newest
+            self.frame.after(150, self._poll)
+            return
+        if msg[1] == "ok":
+            import io
+            _, _, data, self.page, _img = msg
+            try:
+                self.pil = PILImage.open(io.BytesIO(data))
+                self.pil.load()
+            except Exception:
+                self.pil = None
+                self.view.config(image="", text="The picture could not be read.")
+                return
+            self._render()
+        else:
+            self.view.config(image="", text="No photo shown: %s.\nThe button below opens OsteoID in your browser."
+                             % msg[2])
+
+    def _on_resize(self, event):
+        self.view.config(wraplength=max(150, event.width - 12))
+        if self.pil is None:
+            return
+        if self._resize_job:
+            self.frame.after_cancel(self._resize_job)
+        self._resize_job = self.frame.after(120, self._render)
+
+    def _render(self):
+        self._resize_job = None
+        if self.pil is None:
+            return
+        w = max(60, self.view.winfo_width() - 6)
+        h = max(60, self.view.winfo_height() - 6)
+        im = self.pil.copy()
+        im.thumbnail((w, h))
+        self.tkimg = PILImageTk.PhotoImage(im)
+        self.view.config(image=self.tkimg, text="")
+
+    def _open_page(self):
+        import webbrowser
+        webbrowser.open(self.page or OSITE.fallback_url(self.bone or ""))
+
+
+class TaxaBrowser:
+    """Search every known taxon, see how it is classified, download the full vertebrate list, and pick a taxon."""
+
+    FILTERS = ["All", "In my data", "Mammal", "Bird", "Fish", "Reptile", "Amphibian", "Recording categories"]
+
+    PH_W, PH_H = 240, 180                         # size of the photo area
+
+    def __init__(self, suite, focus=None):
+        self.suite = suite
+        self.book = get_taxon_book()
+        self.top = tk.Toplevel(suite.window.winfo_toplevel())
+        self.top.title("🌍 Taxa")
+        self.top.geometry("940x760")
+        self.top.minsize(620, 600)
+        self.photos = TP.PhotoCache(_config_dir() / "taxa" / "photos") if TP else None
+        self._photo_img = None
+        self._photo_token = 0
+        self._photo_done = {}
+        self._bulk = None
+        self._closing = False
+        self.top.bind('<Destroy>', lambda e: setattr(self, '_closing', True) if e.widget is self.top else None)
+        self._busy = False
+        self._progress = {"done": 0, "total": 0, "text": ""}
+        self._rows = {}
+        self._after_id = None
+        self._data_counts = self._count_data()
+        self._build()
+        self._refresh_status()
+        self._search()
+        if focus:
+            self.focus_taxon(focus)
+
+    def focus_taxon(self, name):
+        """Show one taxon: search for it, select it, show its photo."""
+        entry, _how = self.book.lookup(name) if self.book else (None, "")
+        self.f_var.set("All")
+        self.q_var.set(entry["name"] if entry else str(name))
+        self._search()
+        kids = self.tree.get_children()
+        if kids:
+            self.tree.selection_set(kids[0])
+            self.tree.focus(kids[0])
+            self.tree.see(kids[0])
+            self._show_details()
+
+    # ---- data in the table --------------------------------------------------------------------------------
+    def _samples(self):
+        hub = getattr(self.suite.app, 'data_hub', None)
+        return hub.get_all() if hub else []
+
+    def _count_data(self):
+        """{lower-case name the book uses (or the recorded name): number of specimens}"""
+        counts = {}
+        if TX is None:
+            return counts
+        for name, n in TX.taxa_in_data(self._samples()):
+            entry, _ = self.book.lookup(name) if self.book else (None, "")
+            key = (entry["name"] if entry else name).lower()
+            counts[key] = counts.get(key, 0) + n
+        return counts
+
+    # ---- UI -------------------------------------------------------------------------------------------------
+    def _build(self):
+        top = self.top
+        top.columnconfigure(0, weight=1)
+        top.rowconfigure(2, weight=1)
+
+        lists = ttk.LabelFrame(top, text="Taxon lists")
+        lists.grid(row=0, column=0, sticky='ew', padx=8, pady=(8, 4))
+        lists.columnconfigure(0, weight=1)
+        self.curated_lbl = ttk.Label(lists, text="", wraplength=840, justify=tk.LEFT)
+        self.curated_lbl.grid(row=0, column=0, sticky='ew', padx=6, pady=(4, 0))
+        self.full_lbl = ttk.Label(lists, text="", wraplength=840, justify=tk.LEFT)
+        self.full_lbl.grid(row=1, column=0, sticky='ew', padx=6, pady=2)
+        btns = ttk.Frame(lists)
+        btns.grid(row=2, column=0, sticky='ew', padx=6, pady=(2, 2))
+        self.dl_btn = ttk.Button(btns, text="⬇ Download full list", command=self._download)
+        self.dl_btn.pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(btns, text="📂 Load from file…", command=self._load_file).pack(side=tk.LEFT, padx=4)
+        self.rm_btn = ttk.Button(btns, text="🗑 Remove full list", command=self._remove_full)
+        self.rm_btn.pack(side=tk.LEFT, padx=4)
+        self.prog_lbl = ttk.Label(btns, text="")
+        self.prog_lbl.pack(side=tk.LEFT, padx=10)
+
+        self.photo_status = ttk.Label(lists, text="", wraplength=840, justify=tk.LEFT)
+        self.photo_status.grid(row=3, column=0, sticky='ew', padx=6, pady=(4, 0))
+        pbtns = ttk.Frame(lists)
+        pbtns.grid(row=4, column=0, sticky='ew', padx=6, pady=(2, 6))
+        self.bulk_btn = ttk.Button(pbtns, text="📷 Get photos for the taxa in my data", command=self._bulk_photos)
+        self.bulk_btn.pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(pbtns, text="🗑 Clear photos", command=self._clear_photos).pack(side=tk.LEFT, padx=4)
+        self.bulk_lbl = ttk.Label(pbtns, text="")
+        self.bulk_lbl.pack(side=tk.LEFT, padx=10)
+        lists.bind('<Configure>', lambda e: [w.config(wraplength=max(200, e.width - 24))
+                                             for w in (self.curated_lbl, self.full_lbl, self.photo_status)])
+
+        bar = ttk.Frame(top)
+        bar.grid(row=1, column=0, sticky='ew', padx=8, pady=4)
+        bar.columnconfigure(1, weight=1)
+        ttk.Label(bar, text="🔍").grid(row=0, column=0)
+        self.q_var = tk.StringVar()
+        entry = ttk.Entry(bar, textvariable=self.q_var)
+        entry.grid(row=0, column=1, sticky='ew', padx=4)
+        entry.bind('<KeyRelease>', lambda e: self._later())
+        self.f_var = tk.StringVar(value="In my data" if self._data_counts else "All")
+        fb = ttk.Combobox(bar, textvariable=self.f_var, values=self.FILTERS, state='readonly', width=18)
+        fb.grid(row=0, column=2, padx=4)
+        fb.bind('<<ComboboxSelected>>', lambda e: self._search())
+        self.n_lbl = ttk.Label(bar, text="")
+        self.n_lbl.grid(row=0, column=3, padx=6)
+        entry.focus_set()
+
+        mid = ttk.Frame(top)
+        mid.grid(row=2, column=0, sticky='nsew', padx=8, pady=4)
+        mid.columnconfigure(0, weight=1)
+        mid.rowconfigure(0, weight=1)
+        cols = ("name", "rank", "family", "animal", "common", "data")
+        self.tree = ttk.Treeview(mid, columns=cols, show='headings', selectmode='browse', height=12)
+        for c, w, txt in (("name", 220, "Name"), ("rank", 70, "Rank"), ("family", 110, "Family"), ("animal", 80, "Group"),
+                          ("common", 260, "Common names"), ("data", 70, "In data")):
+            self.tree.heading(c, text=txt)
+            self.tree.column(c, width=w, minwidth=40, stretch=(c in ("name", "common")))
+        self.tree.grid(row=0, column=0, sticky='nsew')
+        sb = ttk.Scrollbar(mid, orient='vertical', command=self.tree.yview)
+        sb.grid(row=0, column=1, sticky='ns')
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.bind('<<TreeviewSelect>>', self._show_details)
+        self.tree.bind('<Double-1>', lambda e: self._use())
+
+        dframe = ttk.Frame(top)
+        dframe.grid(row=3, column=0, sticky='ew', padx=8, pady=4)
+        dframe.columnconfigure(1, weight=1)
+        self.photo_box = tk.Frame(dframe, width=self.PH_W + 6, height=self.PH_H + 56)
+        self.photo_box.grid(row=0, column=0, sticky='n', padx=(0, 8))
+        self.photo_box.pack_propagate(False)
+        self.photo_lbl = ttk.Label(self.photo_box, text="", anchor='center', justify=tk.CENTER,
+                                   wraplength=self.PH_W - 10)
+        self.photo_lbl.pack(side=tk.TOP, fill=tk.X, pady=(0, 2))
+        self.credit_lbl = ttk.Label(self.photo_box, text="", anchor='nw', justify=tk.LEFT,
+                                    wraplength=self.PH_W, font=("Arial", 7))
+        self.credit_lbl.pack(side=tk.TOP, fill=tk.X)
+        self.detail = tk.Text(dframe, height=13, wrap='word', state='disabled', font=("Arial", 9))
+        self.detail.grid(row=0, column=1, sticky='nsew')
+
+        foot = ttk.Frame(top)
+        foot.grid(row=4, column=0, sticky='ew', padx=8, pady=(2, 8))
+        ttk.Button(foot, text="✔ Use as taxon in the LSI boxes", command=self._use).pack(side=tk.LEFT)
+        ttk.Button(foot, text="Close", command=self.top.destroy).pack(side=tk.RIGHT)
+
+    # ---- status of the two lists -----------------------------------------------------------------------------
+    def _refresh_status(self):
+        self._update_photo_status()
+        cur = self.book.sources.get("curated") if self.book else None
+        full = self.book.sources.get("full") if self.book else None
+        if cur:
+            self.curated_lbl.config(text=f"Built in: {cur.get('count', 0):,} entries (taxa verified against "
+                                         f"{cur.get('name', 'GBIF Backbone Taxonomy')} {cur.get('doi', '')}, "
+                                         f"{cur.get('verified', '')}; plus recording categories such as Ovis/Capra).")
+        else:
+            self.curated_lbl.config(text="Built-in list not found (config/zooarch_taxa_curated.json.gz).")
+        if full:
+            self.full_lbl.config(text=f"Full list: {full.get('count', 0):,} species installed "
+                                      f"({full.get('name', '')}, {full.get('doi', '')}, {full.get('licence', '')}, "
+                                      f"retrieved {full.get('retrieved', '')}).")
+            self.dl_btn.state(['disabled'])
+            self.rm_btn.state(['!disabled'])
+        else:
+            self.full_lbl.config(text="Full list: not installed. Download it once (about 117,000 species of fish, "
+                                      "amphibians, reptiles, birds and mammals, living and fossil; 3 MB) to search all "
+                                      "of them.")
+            self.dl_btn.state(['!disabled'] if not self._busy else ['disabled'])
+            self.rm_btn.state(['disabled'])
+
+    # ---- search ------------------------------------------------------------------------------------------------
+    def _later(self):
+        if self._after_id:
+            self.top.after_cancel(self._after_id)
+        self._after_id = self.top.after(250, self._search)
+
+    def _search(self):
+        self._after_id = None
+        if not self.book:
+            return
+        mode, query = self.f_var.get(), self.q_var.get()
+        self.tree.delete(*self.tree.get_children())
+        self._rows = {}
+        rows = []                                           # (entry or None, shown name, count)
+        if mode == "In my data":
+            for name, n in (TX.taxa_in_data(self._samples()) if TX else []):
+                entry, _ = self.book.lookup(name)
+                if query and query.lower() not in (name + " " + (entry["name"] if entry else "")).lower():
+                    continue
+                rows.append((entry, name, n))
+        else:
+            animal = mode if mode in ("Mammal", "Bird", "Fish", "Reptile", "Amphibian") else None
+            if query.strip() or animal or mode == "Recording categories":
+                found = self.book.search(query, limit=400, animal=animal)
+                if mode == "Recording categories":
+                    found = [e for e in found if e["kind"] == "category"] if query.strip() else \
+                        [e for e in self.book.entries if e["kind"] == "category"]
+            else:
+                found = [e for e in self.book.entries if e["source"] == "curated" and e["kind"] == "taxon"][:400]
+            for e in found:
+                rows.append((e, e["name"], self._data_counts.get(e["name"].lower(), 0)))
+        for i, (entry, name, n) in enumerate(rows[:400]):
+            iid = f"t{i}"
+            self._rows[iid] = (entry, name, n)
+            if entry:
+                vals = (entry["name"] if name == entry["name"] else f"{name}  →  {entry['name']}",
+                        (entry["rank"] or "").title() if entry["kind"] == "taxon" else "category",
+                        entry.get("family", ""), TX.animal_class(entry) if TX else "",
+                        ", ".join(entry.get("english", [])[:3]), n or "")
+            else:
+                vals = (name, "", "", "", "not in the lists", n or "")
+            self.tree.insert('', tk.END, iid=iid, values=vals)
+        self.n_lbl.config(text=f"{len(rows):,} found" + (" (first 400 shown)" if len(rows) > 400 else ""))
+        self._set_detail("")
+        self._clear_photo("")
+
+    def _set_detail(self, text):
+        self.detail.config(state='normal')
+        self.detail.delete('1.0', tk.END)
+        self.detail.insert('1.0', text)
+        self.detail.config(state='disabled')
+
+    def _show_details(self, event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        entry, name, n = self._rows.get(sel[0], (None, "", 0))
+        self._show_photo(entry, name)
+        if entry:
+            text = self.book.describe(entry)
+            if name.lower() != entry["name"].lower():
+                text = f"Recorded as '{name}' - recognised as {entry['name']}.\n" + text
+            if n:
+                text += f"\nIn your table: {n} specimens."
+            self._set_detail(text)
+        else:
+            self._set_detail(f"'{name}' is not in the lists" + (" - it is still kept as recorded and counted in the "
+                             "suite." if n else "."))
+
+    # ---- photos ---------------------------------------------------------------------------------------------
+    def _clear_photo(self, text=""):
+        self._photo_token += 1
+        self._photo_img = None
+        self.photo_lbl.config(image='', text=text)
+        self.credit_lbl.config(text="")
+
+    def _show_photo(self, entry, name):
+        """Show the cached photo at once; otherwise look it up (after a short pause, so that scrolling through the
+        list does not start a request for every row) and show it when it arrives."""
+        self._clear_photo("")
+        token = self._photo_token
+        if TP is None or self.photos is None:
+            return
+        if PILImage is None:
+            self.photo_lbl.config(text="Photos need the Pillow package (pip install pillow).")
+            return
+        if entry is None:
+            self.photo_lbl.config(text="Not in the lists - no photo.")
+            return
+        if entry["kind"] != "taxon":
+            self.photo_lbl.config(text="Recording category - no photo.")
+            return
+        key = entry.get("key") or name
+        info = self.photos.cached(key)
+        if info:
+            self._render_photo(info)
+            return
+        self.photo_lbl.config(text="Looking for a photo ...")
+        self.top.after(600, lambda: self._start_photo_fetch(token, key, entry))
+
+    def _start_photo_fetch(self, token, key, entry):
+        if self._closing or token != self._photo_token:        # the selection moved on
+            return
+        threading.Thread(target=self._photo_worker, args=(token, key, entry), daemon=True).start()
+        self._poll_photo(token)
+
+    def _photo_worker(self, token, key, entry):
+        try:
+            info = self.photos.fetch(key, entry["name"], entry.get("rank", "SPECIES"), entry.get("aliases"))
+            self._photo_done[token] = ("ok", info)
+        except TP.Offline as exc:
+            self._photo_done[token] = ("offline", str(exc))
+        except Exception as exc:
+            self._photo_done[token] = ("error", str(exc))
+
+    def _poll_photo(self, token):
+        if self._closing or token != self._photo_token:
+            self._photo_done.pop(token, None)
+            return
+        done = self._photo_done.pop(token, None)
+        if done is None:
+            self.top.after(200, lambda: self._poll_photo(token))
+            return
+        kind, info = done
+        if kind == "ok":
+            self._render_photo(info)
+        elif kind == "offline":
+            self.photo_lbl.config(text="No photo: iNaturalist could not be reached (" + info[:80] + "). Photos "
+                                       "you have looked at before stay available without internet.")
+        else:
+            self.photo_lbl.config(text="No photo: " + info[:100])
+        self._update_photo_status()
+
+    def _render_photo(self, info):
+        if info.get("status") != "ok":
+            self.photo_lbl.config(text="No openly licensed photo found (" + info.get("reason", "") + ").")
+            return
+        try:
+            im = PILImage.open(info["file"])
+            im.thumbnail((self.PH_W, self.PH_H))
+            self._photo_img = PILImageTk.PhotoImage(im)
+        except Exception:
+            self.photo_lbl.config(text="The stored photo cannot be read - use 'Clear photos' and try again.")
+            return
+        self.photo_lbl.config(image=self._photo_img, text="")
+        self.credit_lbl.config(text=TP.credit_line(info))
+
+    def _update_photo_status(self):
+        if TP is None or self.photos is None:
+            self.photo_status.config(text="Photos: module not available.")
+            return
+        n, mb = self.photos.count(), self.photos.size_bytes() / 1e6
+        self.photo_status.config(text=f"Photos (iNaturalist, openly licensed, credited under each photo): {n} stored on "
+                                      f"this computer ({mb:.1f} MB) - kept after the first look, so they show without internet.")
+
+    def _bulk_photos(self):
+        if self._bulk and not self._bulk.get("finished"):
+            return
+        if TP is None or PILImage is None:
+            messagebox.showinfo("Photos", "Photos need the Pillow package (pip install pillow).", parent=self.top)
+            return
+        todo, seen = [], set()
+        for name, _n in (TX.taxa_in_data(self._samples()) if TX else []):
+            entry, _how = self.book.lookup(name)
+            if entry and entry["kind"] == "taxon" and entry.get("key") not in seen:
+                seen.add(entry.get("key"))
+                todo.append(entry)
+        if not todo:
+            messagebox.showinfo("Photos", "None of the taxa in the table is in the lists, so there is nothing to look up.",
+                                parent=self.top)
+            return
+        self._bulk = {"total": len(todo), "done": 0, "got": 0, "none": 0, "failed": 0, "finished": False, "error": "",
+                      "last_error": ""}
+        self.bulk_btn.state(['disabled'])
+        threading.Thread(target=self._bulk_worker, args=(todo,), daemon=True).start()
+        self._poll_bulk()
+
+    def _bulk_worker(self, todo):
+        b = self._bulk
+        for entry in todo:
+            if self._closing:
+                break
+            try:
+                info = self.photos.fetch(entry.get("key") or entry["name"], entry["name"], entry.get("rank", "SPECIES"),
+                                         entry.get("aliases"))
+                b["got" if info.get("status") == "ok" else "none"] += 1
+            except TP.Offline as exc:                         # no network: the rest would fail the same way
+                b["error"] = str(exc)
+                break
+            except Exception as exc:                          # one taxon went wrong: carry on with the others
+                b["failed"] += 1
+                b["last_error"] = str(exc)
+            b["done"] += 1
+        b["finished"] = True
+
+    def _poll_bulk(self):
+        b = self._bulk
+        if self._closing:
+            return
+        text = f"{b['done']}/{b['total']} taxa ({b['got']} with a photo, {b['none']} without" + \
+               (f", {b['failed']} failed" if b.get("failed") else "") + ")"
+        if b["finished"]:
+            self.bulk_btn.state(['!disabled'])
+            text += (" - stopped: " + b["error"][:90]) if b["error"] else " - done"
+            self.bulk_lbl.config(text=text)
+            self._update_photo_status()
+            return
+        self.bulk_lbl.config(text=text)
+        self.top.after(400, self._poll_bulk)
+
+    def _clear_photos(self):
+        if not self.photos or not messagebox.askyesno("Photos", "Delete every stored photo? They can be fetched again "
+                                                      "(internet needed).", parent=self.top):
+            return
+        self.photos.clear()
+        self._clear_photo("")
+        self._update_photo_status()
+
+    def _use(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        entry, name, n = self._rows.get(sel[0], (None, "", 0))
+        chosen = entry["name"] if entry else name
+        tab = self.suite.tabs.get('individual')
+        if tab is None:
+            return
+        for var, handler in (('lsi_taxon_var', '_on_taxon_selected'), ('batch_taxon_var', '_on_batch_taxon_selected')):
+            if hasattr(tab, var):
+                getattr(tab, var).set(chosen)
+                getattr(tab, handler)()
+        self.suite.set_status(f"Taxon set to {chosen}", "info")
+
+    # ---- full list: download / load / remove --------------------------------------------------------------------
+    def _target(self):
+        return _config_dir() / "taxa" / "taxa_chordata.json.gz"
+
+    def _urls(self):
+        urls = []
+        try:
+            from engines import zooarch_taxa_download as DL
+            urls += list(DL.DOWNLOAD_URLS)
+        except Exception:
+            pass
+        extra = _config_dir() / "taxa" / "sources.json"          # the user can add mirrors here: ["https://..."]
+        try:
+            if extra.exists():
+                urls = [u for u in json.loads(extra.read_text(encoding="utf-8")) if isinstance(u, str)] + urls
+        except Exception:
+            pass
+        return urls
+
+    def _download(self):
+        if self._busy:
+            return
+        urls = self._urls()
+        if not urls:
+            messagebox.showinfo("Full taxon list",
+                                "No download address is set. Put taxa_chordata.json.gz into the config/taxa folder "
+                                "(or use 'Load from file…'), or add the address to config/taxa/sources.json.",
+                                parent=self.top)
+            return
+        self._busy = True
+        self.dl_btn.state(['disabled'])
+        self._progress = {"done": 0, "total": 0, "text": "Connecting ...", "result": None}
+        threading.Thread(target=self._download_worker, args=(urls,), daemon=True).start()
+        self._poll()
+
+    def _download_worker(self, urls):
+        import urllib.request
+        from engines import zooarch_taxa_download as DL
+        target = self._target()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = str(target) + ".part"
+        errors = []
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": DL.USER_AGENT})
+                with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
+                    self._progress["total"] = int(resp.headers.get("Content-Length") or 0)
+                    while True:
+                        chunk = resp.read(1 << 16)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        self._progress["done"] += len(chunk)
+                        self._progress["text"] = "Downloading ..."
+                data = DL.load(tmp)                                  # must open and have the expected format
+                if data.get("count", 0) < 50000:
+                    raise ValueError("file holds too few species - not the full list")
+                os.replace(tmp, target)
+                self._progress["result"] = ("ok", url)
+                return
+            except Exception as exc:
+                errors.append(f"{url}: {exc}")
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        self._progress["result"] = ("error", "\n".join(errors))
+
+    def _poll(self):
+        pr = self._progress
+        if pr.get("result") is None:
+            if pr["total"]:
+                self.prog_lbl.config(text=f"{pr['text']} {pr['done'] / 1e6:.1f} / {pr['total'] / 1e6:.1f} MB")
+            else:
+                self.prog_lbl.config(text=f"{pr['text']} {pr['done'] / 1e6:.1f} MB")
+            self.top.after(250, self._poll)
+            return
+        self._busy = False
+        kind, info = pr["result"]
+        if kind == "ok":
+            self.book = get_taxon_book(reload=True)
+            self.prog_lbl.config(text="✅ Installed")
+            self._after_book_change()
+        else:
+            self.prog_lbl.config(text="")
+            messagebox.showerror("Download failed", "The full list could not be downloaded:\n\n" + info +
+                                 "\n\nNothing was changed. You can try again, or use 'Load from file…'.", parent=self.top)
+        self._refresh_status()
+
+    def _load_file(self):
+        path = filedialog.askopenfilename(parent=self.top, title="Full taxon list (taxa_chordata.json.gz)",
+                                          filetypes=[("Taxon list", "*.json.gz"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            from engines import zooarch_taxa_download as DL
+            data = DL.load(path)
+            if data.get("count", 0) < 50000:
+                raise ValueError("this file holds too few species to be the full list")
+            import shutil
+            self._target().parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, self._target())
+        except Exception as exc:
+            messagebox.showerror("Full taxon list", f"Could not use that file:\n{exc}", parent=self.top)
+            return
+        self.book = get_taxon_book(reload=True)
+        self._after_book_change()
+        self._refresh_status()
+
+    def _remove_full(self):
+        if not messagebox.askyesno("Full taxon list", "Remove the downloaded full list? The built-in list stays.",
+                                   parent=self.top):
+            return
+        try:
+            self._target().unlink()
+        except OSError:
+            pass
+        self.book = get_taxon_book(reload=True)
+        self._after_book_change()
+        self._refresh_status()
+
+    def _after_book_change(self):
+        self._data_counts = self._count_data()
+        self._search()
+
+
 class ZooarchaeologyAnalysisSuite:
     def __init__(self, main_app):
         self.app = main_app
@@ -5838,9 +7132,35 @@ class ZooarchaeologyAnalysisSuite:
 
         self.ui_queue = ThreadSafeUI(self.window)
         self._build_ui()
+        self._follow_table_selection()
 
         self.window.lift()
         self.window.focus_force()
+
+    # ── one selection for table, right-hand panel and this suite ──────────────────────────────────────────
+    def _follow_table_selection(self):
+        """Start from what is selected in the table now, and keep following it while the window exists."""
+        center = getattr(self.app, 'center', None)
+        if center is None or not hasattr(center, 'add_selection_listener'):
+            return
+        rows = set(getattr(center, 'selected_rows', set()))
+        for tab in self.tabs.values():
+            tab.set_selection_state(rows)
+        self._refresh_all()
+        center.add_selection_listener(self._on_table_selection)
+
+        def _gone(event, w=self.window):
+            if event.widget is w:
+                center.remove_selection_listener(self._on_table_selection)
+        self.window.bind('<Destroy>', _gone, add='+')
+
+    def _on_table_selection(self, rows, source=None):
+        if not (self.window and self.window.winfo_exists()):
+            return
+        for tab in self.tabs.values():
+            if tab is source:
+                continue
+            tab.on_selection_changed(rows)
 
     def set_status(self, message, message_type="info"):
         """Send status message to main app's status bar."""
@@ -5848,6 +7168,15 @@ class ZooarchaeologyAnalysisSuite:
             self.app.center.set_status(message, message_type)
         else:
             print(f"[{message_type}] {message}")
+
+    def select_tab(self, key):
+        """Bring one tab to the front (used by the right-panel report buttons)."""
+        tab = self.tabs.get(key)
+        if tab is not None:
+            try:
+                self.notebook.select(tab.frame)
+            except Exception:
+                pass
 
     def _build_ui(self):
         """Build the main UI."""
@@ -5860,7 +7189,7 @@ class ZooarchaeologyAnalysisSuite:
                 bg="#8B4513", fg="white").pack(side=tk.LEFT, padx=8)
         tk.Label(header, text="ZOOARCHAEOLOGY ANALYSIS SUITE v2.0",
                 font=("Arial", 12, "bold"), bg="#8B4513", fg="white").pack(side=tk.LEFT)
-        tk.Label(header, text="Assemblage · Individual · Identity · Ecology",
+        tk.Label(header, text="Assemblage · Individual · Identity · Ecology · Chicken & MAU · Context & Stats",
                 font=("Arial", 8), bg="#8B4513", fg="#f1c40f").pack(side=tk.LEFT, padx=10)
 
         self.status_var = tk.StringVar(value="Ready")
@@ -5881,6 +7210,8 @@ class ZooarchaeologyAnalysisSuite:
                   command=self._refresh_all).pack(side=tk.LEFT, padx=2, pady=2)
         ttk.Button(toolbar, text="📊 Send to Table",
                   command=self._send_to_table).pack(side=tk.LEFT, padx=2, pady=2)
+        ttk.Button(toolbar, text="🌍 Taxa",
+                  command=self._open_taxa).pack(side=tk.LEFT, padx=2, pady=2)
 
         # Notebook
         style = ttk.Style()
@@ -5894,6 +7225,7 @@ class ZooarchaeologyAnalysisSuite:
         self.notebook.add(self.tabs['assemblage'].frame, text=" 1. ASSEMBLAGE ")
 
         self.tabs['individual'] = IndividualTab(self.notebook, self.app, self.ui_queue)
+        self.tabs['individual'].open_taxa = self._open_taxa
         self.notebook.add(self.tabs['individual'].frame, text=" 2. INDIVIDUAL ")
 
         self.tabs['identity'] = IdentityTab(self.notebook, self.app, self.ui_queue)
@@ -5901,6 +7233,12 @@ class ZooarchaeologyAnalysisSuite:
 
         self.tabs['ecology'] = EcologyTab(self.notebook, self.app, self.ui_queue)
         self.notebook.add(self.tabs['ecology'].frame, text=" 4. ECOLOGY ★ ")
+
+        self.tabs['chicken'] = ChickenTab(self.notebook, self.app, self.ui_queue)
+        self.notebook.add(self.tabs['chicken'].frame, text=" 5. CHICKEN & MAU ")
+
+        self.tabs['context'] = ContextStatsTab(self.notebook, self.app, self.ui_queue)
+        self.notebook.add(self.tabs['context'].frame, text=" 6. CONTEXT & STATS ")
 
         # Status bar
         status_bar = tk.Frame(self.window, bg="#34495e", height=22)
@@ -5913,6 +7251,23 @@ class ZooarchaeologyAnalysisSuite:
 
         # Initial refresh
         self._refresh_all()
+
+    def _open_taxa(self, focus=None):
+        """Taxon browser: search every known taxon, photo, download the full list. focus = taxon to show first."""
+        win = getattr(self, '_taxa_win', None)
+        if win is not None:
+            try:
+                if win.top.winfo_exists():
+                    win.top.lift()
+                    if focus:
+                        win.focus_taxon(focus)
+                    return
+            except Exception:
+                pass
+        if get_taxon_book() is None:
+            messagebox.showinfo("Taxa", "The taxon module (engines/zooarch_taxa.py) is not available.")
+            return
+        self._taxa_win = TaxaBrowser(self, focus=focus)
 
     def _import_csv(self):
         """Import CSV file using main app's import method."""
@@ -5982,6 +7337,10 @@ class ZooarchaeologyAnalysisSuite:
 
         active_tab = self.tabs[tab_names[current_tab_id]]
         selected = active_tab.selected_indices
+        if not selected and getattr(active_tab, 'focus_idx', None) is not None:
+            selected = {active_tab.focus_idx}
+        if not selected and getattr(active_tab, 'current_specimen_idx', None) is not None:
+            selected = {active_tab.current_specimen_idx}
 
         if not selected:
             self.set_status("⚠️ No specimens selected", "warning")
@@ -6006,6 +7365,7 @@ class ZooarchaeologyAnalysisSuite:
 def setup_plugin(main_app):
     """Register plugin with main application."""
     plugin = ZooarchaeologyAnalysisSuite(main_app)
+    main_app._zooarch_suite = plugin   # lets the right panel open it on a given tab
 
     # Add to Advanced menu
     if hasattr(main_app, 'advanced_menu'):

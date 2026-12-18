@@ -1,7 +1,7 @@
 """
 ADVANCED SPECTROSCOPY SUITE v1.4 – Batch, Pass/Fail, Diagnostics
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Author: Claude
+Author: DeepSeek
 """
 
 PLUGIN_INFO = {
@@ -11,7 +11,7 @@ PLUGIN_INFO = {
     "field": "Spectroscopy",
     "icon": "⚡",
     "version": "1.5.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "Hyper · Wizard · Apply · Batch · Kinetics · Diagnostics",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "joblib"],
     "optional": ["scikit-learn", "plotly", "spectral"],
@@ -105,39 +105,114 @@ except ImportError:
     HAS_SPECTRAL = False
 
 # ============================================================================
-# IMPORT ORIGINAL SUITE ENGINES (with fallback stubs)
+# IMPORT ORIGINAL SUITE ENGINES (with real fallback implementations)
 # ============================================================================
+def _import_original_engines():
+    """Load the engines from spectroscopy_analysis_suite.py next to this file (works whatever sys.path is)."""
+    try:
+        from spectroscopy_analysis_suite import LibrarySearchEngine, PreprocessingEngine, CalibrationEngine
+        return LibrarySearchEngine, PreprocessingEngine, CalibrationEngine
+    except ImportError:
+        pass
+    import importlib.util
+    from pathlib import Path as _P
+    sibling = _P(__file__).resolve().parent / "spectroscopy_analysis_suite.py"
+    if not sibling.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("spectroscopy_analysis_suite", sibling)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.LibrarySearchEngine, mod.PreprocessingEngine, mod.CalibrationEngine
+
+
 try:
-    from spectroscopy_analysis_suite import LibrarySearchEngine, PreprocessingEngine, CalibrationEngine
+    _engines = _import_original_engines()
+except Exception:
+    _engines = None
+
+if _engines is not None:
+    LibrarySearchEngine, PreprocessingEngine, CalibrationEngine = _engines
     HAS_ORIGINAL = True
-except ImportError:
+else:
     HAS_ORIGINAL = False
-    # Fallback stubs (minimal functionality)
+
+    # spectroscopy_analysis_suite.py is not available: compact but real implementations of what this suite uses
     class LibrarySearchEngine:
         @staticmethod
         def dot_product(ref, target):
-            return np.dot(ref, target) / (np.linalg.norm(ref)*np.linalg.norm(target) + 1e-10)
+            return np.dot(ref, target) / (np.linalg.norm(ref) * np.linalg.norm(target) + 1e-10)
+
         @staticmethod
         def align_wavelengths(ref_wl, ref_int, target_wl):
+            # same convention as the original engine: (x of the spectrum, its intensities, wanted x) -> see callers
             f = interpolate.interp1d(target_wl, ref_int, bounds_error=False, fill_value=0)
             return f(ref_wl)
+
     class PreprocessingEngine:
         @staticmethod
         def snv(x):
             return (x - np.mean(x)) / (np.std(x) + 1e-10)
+
         @staticmethod
         def savgol(x, window, order):
             from scipy.signal import savgol_filter
             return savgol_filter(x, window, order)
+
+    def _calibration_metrics(y, y_cal, y_cv):
+        ss_tot = np.sum((y - np.mean(y)) ** 2)
+        return {
+            'rmsec': float(np.sqrt(np.mean((y - y_cal) ** 2))),
+            'rmsecv': float(np.sqrt(np.mean((y - y_cv) ** 2))),
+            'r2_cal': float(1 - np.sum((y - y_cal) ** 2) / ss_tot) if ss_tot > 0 else 0.0,
+            'r2_cv': float(1 - np.sum((y - y_cv) ** 2) / ss_tot) if ss_tot > 0 else 0.0,
+            'y_pred_cal': y_cal, 'y_pred_cv': y_cv,
+        }
+
     class CalibrationEngine:
         @staticmethod
-        def pls(X, y, n_comp, cv):
-            return {'rmsec':0, 'rmsecv':0, 'r2_cal':0, 'r2_cv':0, 'model':None,
-                    'scaler_X':None, 'scaler_y':None}
+        def pls(X, y, n_comp=5, cv=10):
+            try:
+                from sklearn.cross_decomposition import PLSRegression
+                from sklearn.preprocessing import StandardScaler
+                from sklearn.model_selection import cross_val_predict
+            except ImportError:
+                return {"error": "scikit-learn is required for PLS (pip install scikit-learn)"}
+            y = np.asarray(y, float)
+            sx, sy = StandardScaler(), StandardScaler()
+            Xs = sx.fit_transform(X)
+            ys = sy.fit_transform(y.reshape(-1, 1)).ravel()
+            m = PLSRegression(n_components=n_comp).fit(Xs, ys)
+            y_cv = cross_val_predict(m, Xs, ys, cv=min(cv, len(X)))
+            inv = lambda v: sy.inverse_transform(np.asarray(v).reshape(-1, 1)).ravel()
+            out = _calibration_metrics(y, inv(m.predict(Xs)), inv(y_cv))
+            out.update({'model': m, 'scaler_X': sx, 'scaler_y': sy, 'n_components': n_comp,
+                        'coefficients': m.coef_.ravel()})
+            return out
+
         @staticmethod
-        def pcr(X, y, n_comp, cv):
-            return {'rmsec':0, 'rmsecv':0, 'r2_cal':0, 'r2_cv':0, 'model':None,
-                    'scaler_X':None, 'scaler_y':None}
+        def pcr(X, y, n_comp=5, cv=10):
+            try:
+                from sklearn.decomposition import PCA
+                from sklearn.linear_model import LinearRegression
+                from sklearn.preprocessing import StandardScaler
+                from sklearn.model_selection import KFold
+            except ImportError:
+                return {"error": "scikit-learn is required for PCR (pip install scikit-learn)"}
+            y = np.asarray(y, float)
+            sx = StandardScaler()
+            Xs = sx.fit_transform(X)
+            pca = PCA(n_components=n_comp)
+            sc = pca.fit_transform(Xs)
+            lr = LinearRegression()
+            y_cv = np.zeros_like(y)
+            for tr, va in KFold(n_splits=min(cv, len(X)), shuffle=True, random_state=42).split(sc):
+                lr.fit(sc[tr], y[tr])
+                y_cv[va] = lr.predict(sc[va])
+            lr.fit(sc, y)
+            out = _calibration_metrics(y, lr.predict(sc), y_cv)
+            out.update({'pca': pca, 'lr': lr, 'scaler_X': sx, 'n_components': n_comp,
+                        'coefficients': pca.components_.T @ lr.coef_})
+            return out
 
 # ============================================================================
 # COLOR PALETTE
@@ -208,11 +283,71 @@ class HyperspectralData:
                 print(f"ENVI load error: {e}")
                 return False
         else:
-            rows, cols, bands = 100, 100, 50
-            self.data = np.random.rand(rows, cols, bands)
-            self.wavelengths = np.linspace(400, 1000, bands)
-            self.metadata = {"description": "Random demo cube (install spectral for real ENVI)"}
-            return True
+            # No 'spectral' package: read the ENVI header and raw binary directly
+            try:
+                self.data, self.wavelengths, self.metadata = self._read_envi_numpy(image_file, header_file)
+                return True
+            except Exception as e:
+                print(f"ENVI load error: {e}")
+                return False
+
+    @staticmethod
+    def _parse_envi_header(header_file):
+        """ENVI .hdr -> dict of lower-cased keys (braced values keep their text)."""
+        text = open(header_file, "r", errors="replace").read()
+        if not text.lstrip().upper().startswith("ENVI"):
+            raise ValueError("Not an ENVI header (first line must be 'ENVI').")
+        meta, key, buf, depth = {}, None, "", 0
+        for line in text.splitlines()[1:]:
+            if depth:
+                buf += " " + line.strip()
+                depth += line.count("{") - line.count("}")
+                if depth <= 0:
+                    meta[key] = buf.strip().strip("{}").strip()
+                    depth = 0
+                continue
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key, v = k.strip().lower(), v.strip()
+            if v.startswith("{") and "}" not in v:
+                buf, depth = v, 1
+            else:
+                meta[key] = v.strip("{}").strip()
+        return meta
+
+    @classmethod
+    def _read_envi_numpy(cls, image_file, header_file):
+        meta = cls._parse_envi_header(header_file)
+        samples, lines, bands = int(meta["samples"]), int(meta["lines"]), int(meta["bands"])
+        dtypes = {"1": "u1", "2": "i2", "3": "i4", "4": "f4", "5": "f8", "12": "u2", "13": "u4",
+                  "14": "i8", "15": "u8"}
+        code = str(int(meta["data type"]))
+        if code not in dtypes:
+            raise ValueError(f"ENVI data type {code} is not supported (complex types are not read).")
+        order = ">" if int(meta.get("byte order", 0)) == 1 else "<"
+        dt = np.dtype(order + dtypes[code])
+        offset = int(meta.get("header offset", 0))
+        raw = np.fromfile(image_file, dtype=dt, offset=offset, count=samples * lines * bands)
+        if raw.size != samples * lines * bands:
+            raise ValueError("Image file is smaller than its header says.")
+        il = meta.get("interleave", "bsq").lower()
+        if il == "bsq":
+            cube = raw.reshape(bands, lines, samples).transpose(1, 2, 0)
+        elif il == "bil":
+            cube = raw.reshape(lines, bands, samples).transpose(0, 2, 1)
+        elif il == "bip":
+            cube = raw.reshape(lines, samples, bands)
+        else:
+            raise ValueError(f"Unknown interleave '{il}'.")
+        if "wavelength" in meta:
+            wl = np.array([float(w) for w in meta["wavelength"].replace("\n", " ").split(",") if w.strip()])
+            if len(wl) != bands:
+                wl = np.arange(bands, dtype=float)
+        else:
+            wl = np.arange(bands, dtype=float)
+        meta["file"] = str(image_file)
+        return cube.astype(float), wl, meta
 
     def get_spectrum(self, row, col):
         if self.data is not None:

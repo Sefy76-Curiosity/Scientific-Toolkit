@@ -1930,63 +1930,81 @@ class LFAAnalyzer:
 
         return None
 
-    @classmethod
-    def cape_lehman(cls, time, signal, thickness_mm):
+    @staticmethod
+    def _rear_response(t, alpha, L, Bi, pulse_s=0.0, N=120):
         """
-        Cape-Lehman model with heat loss correction
+        Rear-face temperature rise (arbitrary scale) of a plate of thickness L after an energy pulse on the
+        front face, with convective/radiative heat loss from BOTH faces (Biot number Bi = hL/k, Cape & Lehman 1963),
+        by finite volumes (N cells) and exact modal time integration. pulse_s > 0 gives a rectangular pulse.
+        """
+        from scipy.linalg import eigh_tridiagonal
+        dx = L / N
+        c = alpha / dx ** 2
+        loss = alpha * Bi / L / dx            # surface loss rate of the first/last cell (1/s)
+        diag = np.full(N, -2.0 * c)
+        diag[0] = -c - loss
+        diag[-1] = -c - loss
+        off = np.full(N - 1, c)
+        lam, V = eigh_tridiagonal(-diag, -off)          # eigenvalues of -A (positive)
+        T0 = np.zeros(N); T0[0] = 1.0                    # energy deposited in the first cell
+        coef = V.T @ T0
+        rear = V[-1, :] * coef
+        t = np.asarray(t, dtype=float)
+        if pulse_s and pulse_s > 0:
+            tt = np.minimum(t, pulse_s)[:, None]
+            # (1/tau) * integral_0^min(t,tau) exp(-lam (t-s)) ds
+            resp = (np.exp(-lam[None, :] * (t[:, None] - tt)) - np.exp(-lam[None, :] * t[:, None])) / (lam[None, :] * pulse_s)
+        else:
+            resp = np.exp(-lam[None, :] * t[:, None])
+        return (resp * rear[None, :]).sum(axis=1)
 
-        More accurate than Parker's method for materials with heat loss
-        Returns corrected thermal diffusivity
+    @classmethod
+    def cape_lehman(cls, time, signal, thickness_mm, pulse_width_ms=0.0):
         """
-        # First get Parker estimate
-        parker = cls.half_time_method(time, signal, thickness_mm)
+        Cape-Lehman heat-loss model, fitted to the measured curve.
+
+        The rear-face response of a plate with equal heat loss from both faces (Biot number Bi) is computed
+        numerically and fitted (least squares on the peak-normalised curve) for the thermal diffusivity alpha
+        and Bi. Bi = 0 reproduces Parker's no-loss solution. An optional rectangular pulse width is accounted for.
+        """
+        from scipy.optimize import least_squares
+        t = np.asarray(time, dtype=float)
+        y = np.asarray(signal, dtype=float)
+        mask = t >= 0
+        t, y = t[mask], y[mask]
+        if len(t) < 10 or np.max(y) <= 0:
+            return None
+        parker = cls.half_time_method(t, y, thickness_mm)
         if parker is None:
             return None
+        L = thickness_mm / 1000.0
+        yn = y / np.max(y)
+        pulse_s = max(0.0, pulse_width_ms) / 1000.0
 
-        # Normalize signal
-        signal_norm = signal / np.max(signal)
+        def model(params):
+            a, bi = np.exp(params[0]), params[1]
+            r = cls._rear_response(t, a, L, bi, pulse_s)
+            m = np.max(r)
+            return r / m if m > 0 else r
 
-        # Find characteristic times
-        t_half = parker['t_half_ms'] / 1000  # convert to seconds
+        def resid(params):
+            return model(params) - yn
 
-        # Cape-Lehman correction factor (simplified)
-        # Based on ratio of signal at 2*t_half to theoretical
-        idx_half = np.argmin(np.abs(time - t_half))
-        idx_double = np.argmin(np.abs(time - 2*t_half))
-
-        if idx_double < len(signal_norm):
-            V_half = signal_norm[idx_half]
-            V_double = signal_norm[idx_double]
-
-            # Theoretical values for no heat loss
-            V_half_theory = 0.5
-            V_double_theory = 0.75
-
-            # Calculate heat loss parameter
-            heat_loss = (V_double_theory - V_double) / V_double_theory
-
-            # Apply correction (simplified Cape-Lehman)
-            correction = 1.0 / (1.0 + 2.5 * heat_loss)
-            alpha_corrected = parker['alpha_m2_s'] * correction
-        else:
-            alpha_corrected = parker['alpha_m2_s']
-
+        x0 = [np.log(parker["alpha_m2_s"]), 0.05]
+        fit = least_squares(resid, x0, bounds=([np.log(parker["alpha_m2_s"]) - 2.0, 0.0],
+                                               [np.log(parker["alpha_m2_s"]) + 2.0, 20.0]))
+        alpha = float(np.exp(fit.x[0]))
+        rms = float(np.sqrt(np.mean(fit.fun ** 2)))
         return {
-            "t_half_ms": parker['t_half_ms'],
-            "alpha_m2_s": alpha_corrected,
-            "alpha_mm2_s": alpha_corrected * 1e6,
-            "heat_loss_param": heat_loss if 'heat_loss' in locals() else 0,
-            "method": "Cape-Lehman (simplified)"
+            "t_half_ms": parker["t_half_ms"],
+            "alpha_m2_s": alpha,
+            "alpha_mm2_s": alpha * 1e6,
+            "heat_loss_param": float(fit.x[1]),
+            "fit_rms": rms,
+            "alpha_parker_mm2_s": parker["alpha_mm2_s"],
+            "fitted_curve": model(fit.x),
+            "method": "Cape-Lehman (fitted: alpha, Bi)",
         }
-
-    @classmethod
-    def pulse_correction(cls, time, signal, pulse_width_ms):
-        """
-        Correct for finite pulse width (ASTM E1461)
-        """
-        # Simplified correction factor
-        # In production, uses convolution with pulse shape
-        return 1.0
 
 
 # ============================================================================
@@ -3322,7 +3340,8 @@ class LFAAnalysisTab(AnalysisTab):
 
         for label, key, default in [("Thickness (mm):", "thick", "2.0"),
                                      ("Density (g/cm³):", "density", "1.0"),
-                                     ("Cp (J/g·K):", "cp", "1.0")]:
+                                     ("Cp (J/g·K):", "cp", "1.0"),
+                                     ("Pulse width (ms):", "pulse", "0")]:
             row = tk.Frame(param_frame, bg="white")
             row.pack(fill=tk.X, pady=2)
             tk.Label(row, text=label, font=("Arial", 8), bg="white", width=14).pack(side=tk.LEFT)
@@ -3354,9 +3373,9 @@ class LFAAnalysisTab(AnalysisTab):
                     bg="white", fg=C_HEADER).pack(side=tk.LEFT, padx=2)
             self.lfa_results[key] = var
 
-        # Cape-Lehman stub notice
-        tk.Label(left, text="⚠️ Cape-Lehman: correction coefficient not yet fitted.",
-                font=("Arial", 7), bg="white", fg=C_WARN).pack(anchor=tk.W, padx=4, pady=2)
+        tk.Label(left, text="Cape-Lehman: α and the heat-loss Biot number are fitted to the whole\n"
+                            "curve (pulse width is used only by this model).",
+                font=("Arial", 7), bg="white", fg="#555", justify=tk.LEFT).pack(anchor=tk.W, padx=4, pady=2)
 
         if HAS_MPL:
             self.lfa_fig = Figure(figsize=(8, 6), dpi=100, facecolor="white")
@@ -3404,9 +3423,13 @@ class LFAAnalysisTab(AnalysisTab):
                 cp        = float(self.lfa_cp.get())
                 model     = self.lfa_model.get()
 
-                result = self.engine.half_time_method(self.time, self.signal, thickness)
+                pulse_ms  = float(self.lfa_pulse.get() or 0)
+                if "Cape" in model:
+                    result = self.engine.cape_lehman(self.time, self.signal, thickness, pulse_ms)
+                else:
+                    result = self.engine.half_time_method(self.time, self.signal, thickness)
                 if result is None:
-                    self.ui_queue.schedule(lambda: messagebox.showerror("Error", "Could not find t½"))
+                    self.ui_queue.schedule(lambda: messagebox.showerror("Error", "Could not find t½ (the signal must rise through half of its maximum)"))
                     return
 
                 # Thermal conductivity λ = α * ρ * Cp
@@ -3418,7 +3441,8 @@ class LFAAnalysisTab(AnalysisTab):
                     self.lfa_results["alpha_mm"].set(f"{result['alpha_mm2_s']:.4f}")
                     self.lfa_results["alpha_m"].set(f"{alpha_m2_s:.4e}")
                     self.lfa_results["lambda_"].set(f"{lambda_W_mK:.3f}")
-                    self.lfa_results["model"].set("Parker" if "Parker" in model else "Cape-Lehman*")
+                    self.lfa_results["model"].set("Parker" if "Parker" in model else
+                                                  f"Cape-Lehman (Bi={result['heat_loss_param']:.3f}, rms={result['fit_rms']:.4f})")
 
                     if HAS_MPL:
                         # Find t½ and mark on normalized plot
@@ -3431,6 +3455,9 @@ class LFAAnalysisTab(AnalysisTab):
                         self.lfa_ax_norm.axvline(result['t_half_ms'], color=C_ACCENT, ls='--', lw=2,
                                                   label=f"t½={result['t_half_ms']:.2f} ms")
                         self.lfa_ax_norm.scatter([result['t_half_ms']], [0.5], s=80, c=C_ACCENT, zorder=5)
+                        if result.get("fitted_curve") is not None:
+                            tm = self.time[self.time >= 0]
+                            self.lfa_ax_norm.plot(tm * 1000, result["fitted_curve"], "r--", lw=1.2, label="Cape-Lehman fit")
                         self.lfa_ax_norm.set_xlabel("Time (ms)", fontsize=8)
                         self.lfa_ax_norm.set_ylabel("Normalized Signal", fontsize=8)
                         self.lfa_ax_norm.legend(fontsize=7)

@@ -1,0 +1,91 @@
+{
+  "scheme_name": "Specimen-to-Context Link Status",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Shows how each specimen was tied to the locus/basket sheet of the workbook at import (column Context_Link). LINKED = locus and basket found in the lookup sheet and the area agrees with the area given in the specimen sheet. The other values mark what needs checking before area-level or context-level comparisons: locus/basket missing, not found in the lookup sheet, found but with no area, or an AREA CONFLICT where the two sheets name different areas (Area_Final is then left blank rather than guessed).",
+  "category": "zooarchaeology",
+  "icon": "🔗",
+  "requires_fields": [
+    "Context_Link"
+  ],
+  "classifications": [
+    {
+      "name": "LINKED",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "Context_Link",
+          "operator": "text_in",
+          "values": [
+            "linked",
+            "linked (lookup only)"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "IN LOOKUP, NO AREA GIVEN",
+      "color": "#fbc02d",
+      "rules": [
+        {
+          "field": "Context_Link",
+          "operator": "text_in",
+          "values": [
+            "in lookup, no area given"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "NOT IN LOOKUP SHEET",
+      "color": "#fb8c00",
+      "rules": [
+        {
+          "field": "Context_Link",
+          "operator": "text_in",
+          "values": [
+            "not in lookup sheet"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "AREA CONFLICT",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "Context_Link",
+          "operator": "text_in",
+          "values": [
+            "area conflict"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "MISSING LOCUS OR BASKET",
+      "color": "#6a1b9a",
+      "rules": [
+        {
+          "field": "Context_Link",
+          "operator": "text_in",
+          "values": [
+            "missing locus or basket"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Context_Link_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

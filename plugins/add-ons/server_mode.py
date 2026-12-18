@@ -353,11 +353,38 @@ class ServerModePlugin:
             return {"results": full_results}
 
         @app.post("/api/import")
-        async def import_file(file: bytes, filename: str = "upload.csv", auth: str = None):
+        async def import_file(data: dict, auth: str = None):
+            """
+            Import CSV text into the toolkit's main table.
+            Body: {"csv": "<file text>", "filename": "upload.csv"}.  It goes through the same importer as the
+            desktop Import button (header detection, column aliases), so results match a normal import.
+            """
             await verify_token(auth)
-            # This is a placeholder – in reality you'd parse CSV and add to data_hub
-            # For now, return a success message
-            return {"status": "imported", "filename": filename}
+            import csv as _csv, io as _io, tempfile as _tf
+            text = data.get("csv")
+            if not isinstance(text, str) or not text.strip():
+                raise HTTPException(400, 'Send JSON like {"csv": "<file text>", "filename": "data.csv"}')
+            if len(text) > 50 * 1024 * 1024:
+                raise HTTPException(413, "File too large (limit 50 MB)")
+            try:
+                n_rows = sum(1 for _ in _csv.reader(_io.StringIO(text))) - 1
+            except _csv.Error as e:
+                raise HTTPException(400, f"Not valid CSV: {e}")
+            if n_rows < 1:
+                raise HTTPException(400, "The CSV has no data rows")
+            safe = Path(str(data.get("filename") or "upload.csv")).name
+            tmp = Path(_tf.mkdtemp()) / (safe if safe.lower().endswith(".csv") else safe + ".csv")
+            tmp.write_text(text, encoding="utf-8")
+
+            def _do_import():       # GUI work must run on the Tk thread
+                left = getattr(self.app, "left", None)
+                if left is not None and hasattr(left, "import_csv"):
+                    left.import_csv(str(tmp), silent=True)
+                    if hasattr(self.app, "center") and hasattr(self.app.center, "_refresh"):
+                        self.app.center._refresh()
+            self.app.after(0, _do_import)
+            await self._broadcast({"type": "import", "filename": tmp.name, "rows": n_rows})
+            return {"status": "imported", "filename": tmp.name, "rows": n_rows}
 
         # WebSocket for live updates
         @app.websocket("/ws")

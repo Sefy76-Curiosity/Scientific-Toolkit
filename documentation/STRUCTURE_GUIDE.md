@@ -8,6 +8,7 @@ scientific-toolkit/
 │
 ├── Scientific-Toolkit.py                       ← Main application (ttkbootstrap UI)
 ├── data_hub.py                                 ← Central data management (observer pattern)
+├── import_profiles.py                          ← Header-row detection + dataset profiles (e.g. zooarchaeology), context-sheet linking, database check
 ├── color_manager.py                            ← Classification color schemes
 ├── update_checker.py                           ← GitLab/GitHub update checker
 │
@@ -57,6 +58,7 @@ scientific-toolkit/
 ├── engines/                                    ← SCIENTIFIC ENGINES
 │   ├── classification_engine.py                ← Rule-based classification (70 schemes)
 │   ├── protocol_engine.py                      ← Multi-stage workflows (JSON-based)
+│   ├── zooarch_stats.py                        ← Chi-square / Fisher / permutation tests, correspondence analysis, per-locus QGIS export
 │   ├── derived_fields.json                     ← Calculated field definitions
 │   │
 │   ├── classification/                         ← 70 CLASSIFICATION SCHEMES (JSON)
@@ -108,7 +110,7 @@ scientific-toolkit/
 │   ├── plugin_manager.py                       ← Plugin management UI (v3.0)
 │   ├── __init__.py
 │   │
-│   ├── add-ons/                                ← 26 ADD-ON PLUGINS
+│   ├── add-ons/                                ← 25 ADD-ON PLUGINS
 │   │   ├── __init__.py
 │   │   ├── toolkit_ai.py                       ← Built-in AI assistant v2.5
 │   │   │                                          Plugin scanning, scheme lookup,
@@ -196,6 +198,7 @@ scientific-toolkit/
 │
 ├── config/                                    ← CONFIGURATION FILES
 │   ├── chemical_elements.json                 ← Column name mappings (58 KB)
+│   ├── import_profiles.json                   ← Archaeology column aliases (animal→taxon, ...) and protected measurement codes
 │   ├── scatter_colors.json                    ← Classification color schemes
 │   ├── user_settings.json                     ← User preferences (auto-created)
 │   ├── recent_files.json                      ← Recent files list (auto-created)

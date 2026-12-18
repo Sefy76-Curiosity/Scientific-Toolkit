@@ -19,6 +19,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Circle as MplCircle
 
 from .right_panel import FieldPanelBase, OK_ICON, WARN_ICON, ERROR_ICON, INFO_ICON
+from . import panel_scroll
 
 
 class StructuralPanel(FieldPanelBase):
@@ -73,7 +74,7 @@ class StructuralPanel(FieldPanelBase):
     # ------------------------------------------------------------------
     def _create_scrollable_container(self):
         """Create a scrollable container for all content."""
-        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.canvas = panel_scroll.make_canvas(self.frame)
         self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
         self.scrollable_frame = ttk.Frame(self.canvas)
 
@@ -94,6 +95,7 @@ class StructuralPanel(FieldPanelBase):
             if self.canvas.winfo_width() > 0:
                 self.canvas.itemconfig(1, width=event.width)
         self.canvas.bind('<Configure>', _configure_canvas)
+        panel_scroll.install(self.canvas, self.scrollable_frame)
 
     def _bind_mousewheel(self):
         """Bind mouse wheel for scrolling."""

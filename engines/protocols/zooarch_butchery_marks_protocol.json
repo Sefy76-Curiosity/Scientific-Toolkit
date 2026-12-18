@@ -1,0 +1,402 @@
+{
+  "protocol_name": "Zooarchaeology Butchery Marks Protocol",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Summarises the butchery evidence RECORDED for each specimen from yes/no columns: cut_marks, chop_marks, percussion_marks, scraping_marks (and a general 'butchery' flag). Reports 'multiple mark types' when two or more are recorded, which the colour scheme alone cannot show. Descriptive only: it does not decide whether marks were made by humans, carnivores or other agents. Specimens with no entry in any of these columns are 'not recorded', which is different from 'no marks'. The mark categories (cut, percussion, scraping) follow Blumenschine, Marean & Capaldo (1996), J. Archaeol. Sci. 23:493-507.",
+  "icon": "🔪",
+  "requires_fields": [
+    "Sample_ID",
+    "cut_marks"
+  ],
+  "stages": [
+    {
+      "id": "butchery_class",
+      "name": "Butchery Evidence Recorded",
+      "type": "rule_stage",
+      "rules_logic": "OR",
+      "rules": [
+        {
+          "label": "MULTIPLE_cut_marks_chop_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "cut_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "chop_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "MULTIPLE_cut_marks_percussion_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "cut_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "percussion_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "MULTIPLE_cut_marks_scraping_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "cut_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "scraping_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "MULTIPLE_chop_marks_percussion_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "chop_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "percussion_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "MULTIPLE_chop_marks_scraping_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "chop_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "scraping_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "MULTIPLE_percussion_marks_scraping_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "percussion_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            },
+            {
+              "field": "scraping_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "MULTIPLE MARK TYPES"
+          }
+        },
+        {
+          "label": "ONLY_cut_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "cut_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "CUT MARKS ONLY"
+          }
+        },
+        {
+          "label": "ONLY_chop_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "chop_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "CHOP MARKS ONLY"
+          }
+        },
+        {
+          "label": "ONLY_percussion_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "percussion_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "PERCUSSION MARKS ONLY"
+          }
+        },
+        {
+          "label": "ONLY_scraping_marks",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "scraping_marks",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "SCRAPING MARKS ONLY"
+          }
+        },
+        {
+          "label": "UNSPECIFIED",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "butchery",
+              "operator": "text_in",
+              "values": [
+                "yes",
+                "y",
+                "present",
+                "true",
+                "1"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "BUTCHERY RECORDED (TYPE NOT SPECIFIED)"
+          }
+        },
+        {
+          "label": "EXAMINED_NONE",
+          "conditions_logic": "OR",
+          "conditions": [
+            {
+              "field": "cut_marks",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "n",
+                "absent",
+                "false",
+                "0",
+                "none"
+              ]
+            },
+            {
+              "field": "chop_marks",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "n",
+                "absent",
+                "false",
+                "0",
+                "none"
+              ]
+            },
+            {
+              "field": "percussion_marks",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "n",
+                "absent",
+                "false",
+                "0",
+                "none"
+              ]
+            },
+            {
+              "field": "scraping_marks",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "n",
+                "absent",
+                "false",
+                "0",
+                "none"
+              ]
+            },
+            {
+              "field": "butchery",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "n",
+                "absent",
+                "false",
+                "0",
+                "none"
+              ]
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "NO BUTCHERY MARKS RECORDED"
+          }
+        }
+      ]
+    },
+    {
+      "id": "not_recorded",
+      "name": "Not Recorded Screening",
+      "type": "rule_stage",
+      "rules_logic": "OR",
+      "rules": [
+        {
+          "label": "NOT_RECORDED",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Butchery_Class",
+              "operator": "is_null"
+            }
+          ],
+          "outputs": {
+            "Butchery_Class": "NOT RECORDED",
+            "Flag_For_Review": "NO"
+          }
+        }
+      ]
+    }
+  ],
+  "final_outputs": {
+    "primary_classification_field": "Butchery_Class",
+    "flag_field": "Flag_For_Review"
+  }
+}

@@ -640,6 +640,108 @@ class LibrarySearchEngine:
                     })
             return library
 
+
+def parse_jcamp_dx(jdx_text):
+    """
+    Parse an uncompressed JCAMP-DX spectrum -> (x, y) numpy arrays sorted by x, or (None, None).
+    Handles ##XYDATA=(X++(Y..Y)) using FIRSTX/LASTX/NPOINTS for the spacing (not a fixed step),
+    ##XYPOINTS/##PEAK TABLE=(XY..XY) pairs, and the XFACTOR / YFACTOR scale factors.
+    """
+    if not jdx_text:
+        return None, None
+    hdr, lines = {}, jdx_text.splitlines()
+    for ln in lines:
+        if ln.startswith("##") and "=" in ln:
+            k, v = ln[2:].split("=", 1)
+            hdr[k.strip().upper().replace(" ", "").replace("_", "")] = v.strip()
+
+    def num(key, default):
+        try:
+            return float(hdr[key])
+        except Exception:
+            return default
+    xf, yf = num("XFACTOR", 1.0), num("YFACTOR", 1.0)
+    firstx, lastx, npts = num("FIRSTX", None), num("LASTX", None), num("NPOINTS", None)
+    xs, ys, mode = [], [], None
+    for ln in lines:
+        t = ln.strip()
+        if t.startswith("##"):
+            key = t[2:].split("=", 1)[0].strip().upper().replace(" ", "").replace("_", "")
+            mode = "xydata" if key == "XYDATA" else ("pairs" if key in ("XYPOINTS", "PEAKTABLE") else None)
+            continue
+        if not mode or not t or t.startswith("$$"):
+            continue
+        tok = t.replace(",", " ").replace(";", " ").split()
+        try:
+            vals = [float(v) for v in tok]
+        except ValueError:
+            continue       # compressed (SQZ/DIF) lines are not supported: skipped, caught by the length check
+        if mode == "xydata":
+            xs.append(vals[0] * xf)
+            ys.append([v * yf for v in vals[1:]])
+        else:
+            for i in range(0, len(vals) - 1, 2):
+                xs.append(vals[i] * xf)
+                ys.append([vals[i + 1] * yf])
+    if not xs:
+        return None, None
+    if hdr.get("XYDATA") is not None or mode == "xydata" or any(len(r) > 1 for r in ys):
+        flat_y = [v for row in ys for v in row]
+        n = len(flat_y)
+        if firstx is None or lastx is None:
+            return None, None
+        n_expected = int(npts) if npts else n
+        if n != n_expected:
+            return None, None            # incomplete read (e.g. compressed data): do not guess
+        x = np.linspace(firstx * xf, lastx * xf, n) if n > 1 else np.array([firstx * xf])
+        y = np.array(flat_y, dtype=float)
+    else:
+        x = np.array(xs, dtype=float)
+        y = np.array([r[0] for r in ys], dtype=float)
+    order = np.argsort(x)
+    return x[order], y[order]
+
+
+def load_local_spectral_library(paths):
+    """
+    Build a spectral library [{'wl','int','name','metadata'}] from the user's own files:
+    JCAMP-DX (.jdx/.dx/.jcm), two-column CSV/TXT (x, intensity; name = file name),
+    long-format CSV (Spectrum_ID, Wavelength, Intensity) or JSON.  Returns (library, skipped_names).
+    """
+    lib, skipped = [], []
+    for path in paths:
+        path = str(path)
+        low = path.lower()
+        name = Path(path).stem
+        try:
+            if low.endswith((".jdx", ".dx", ".jcm")):
+                text = open(path, "r", errors="replace").read()
+                m = re.search(r"##TITLE=\s*(.+)", text)
+                x, y = parse_jcamp_dx(text)
+                if x is None:
+                    skipped.append(Path(path).name)
+                    continue
+                lib.append({'wl': x, 'int': y, 'name': (m.group(1).strip() if m else name),
+                            'metadata': {'file': Path(path).name}})
+            elif low.endswith(".json"):
+                lib.extend(LibrarySearchEngine.load_spectral_library(path))
+            else:
+                df = pd.read_csv(path)
+                if 'Spectrum_ID' in df.columns:
+                    lib.extend(LibrarySearchEngine.load_spectral_library(path))
+                else:
+                    num = df.select_dtypes(include=[np.number])
+                    if num.shape[1] < 2:
+                        skipped.append(Path(path).name)
+                        continue
+                    d = num.iloc[:, :2].dropna().sort_values(num.columns[0])
+                    lib.append({'wl': d.iloc[:, 0].values, 'int': d.iloc[:, 1].values, 'name': name,
+                                'metadata': {'file': Path(path).name}})
+        except Exception:
+            skipped.append(Path(path).name)
+    return lib, skipped
+
+
 # ============================================================================
 # ENGINE 1B — NIST WEBBOOK SPECTRAL LIBRARY with name-free matching
 # ============================================================================
@@ -704,46 +806,8 @@ class NISTWebbookEngine:
 
     @classmethod
     def _parse_jcamp(cls, jdx_text):
-        """Parse JCAMP-DX into numpy arrays"""
-        if not jdx_text:
-            return None, None
-
-        x_vals = []
-        y_vals = []
-
-        lines = jdx_text.splitlines()
-        reading_xy = False
-
-        for line in lines:
-            line = line.strip()
-
-            if line.startswith("##XYDATA"):
-                reading_xy = True
-                continue
-
-            if reading_xy:
-                if line.startswith("##"):
-                    break
-
-                parts = line.replace(",", " ").split()
-                if len(parts) >= 2:
-                    try:
-                        x = float(parts[0])
-                        for y in parts[1:]:
-                            y_vals.append(float(y))
-                            x_vals.append(x)
-                            x += 1
-                    except:
-                        continue
-
-        if not x_vals:
-            return None, None
-
-        x_array = np.array(x_vals, dtype=float)
-        y_array = np.array(y_vals, dtype=float)
-
-        sort_idx = np.argsort(x_array)
-        return x_array[sort_idx], y_array[sort_idx]
+        """Parse JCAMP-DX text into (x, y) arrays; see parse_jcamp_dx()."""
+        return parse_jcamp_dx(jdx_text)
 
     @classmethod
     def _cache_spectrum(cls, name, wl, intensity):
@@ -1379,7 +1443,7 @@ class LibrarySearchTab(AnalysisTab):
 
         self.lib_source = tk.StringVar(value="builtin")
 
-        builtin_rb = tk.Radiobutton(source_row, text="Built-in Demo",
+        builtin_rb = tk.Radiobutton(source_row, text="My library (JCAMP / CSV / JSON)",
                                    variable=self.lib_source, value="builtin",
                                    bg="white", command=self._toggle_library_source)
         builtin_rb.pack(side=tk.LEFT, padx=2)
@@ -1580,8 +1644,14 @@ class LibrarySearchTab(AnalysisTab):
             self._search_builtin()
 
     def _search_builtin(self):
-        """Search built-in demo library"""
-        self.status_label.config(text="🔄 Searching built-in library...")
+        """Search the user's own reference library (loaded from JCAMP-DX / CSV / JSON files)."""
+        if not self.library:
+            self.library = self._load_user_library()
+            if not self.library:
+                self.status_label.config(text="No reference library loaded. Choose reference spectra to search.")
+                return
+            self.status_label.config(text=f"Loaded {len(self.library)} reference spectra")
+        self.status_label.config(text="🔄 Searching your reference library...")
 
         self.progress_label.config(text="")
         self.progress_bar['value'] = 0
@@ -1589,7 +1659,7 @@ class LibrarySearchTab(AnalysisTab):
         def worker():
             try:
                 if not self.library:
-                    self.library = self._generate_demo_library()
+                    raise RuntimeError("No reference library loaded.")
 
                 metric_map = {
                     "Dot Product": "dot_product",
@@ -1612,7 +1682,7 @@ class LibrarySearchTab(AnalysisTab):
 
                     for i, r in enumerate(results, 1):
                         self.search_tree.insert("", tk.END, values=(
-                            i, r['name'], f"{r['similarity']:.1f}%", "Built-in"
+                            i, r['name'], f"{r['similarity']:.1f}%", "My library"
                         ))
 
                     if HAS_MPL and results:
@@ -1834,10 +1904,30 @@ class LibrarySearchTab(AnalysisTab):
 
         self._show_match_from_selection(selection[0])
 
-        if source == "Built-in":
+        if source == "My library":
             self.action_button.config(text="📥 Use Selected Match", state=tk.NORMAL)
         else:
             self.action_button.config(text="📥 Download Full Spectrum", state=tk.NORMAL)
+
+    def _save_selected_nist_spectrum(self, item_id):
+        """Save the full spectrum of the selected NIST match to a CSV file."""
+        item = self.search_tree.item(item_id)
+        values = item['values']
+        try:
+            rank = int(re.findall(r'\d+', str(values[0]))[0])
+            match = self.nist_match_results[rank - 1]
+            wl, inten = np.asarray(match['wl']), np.asarray(match['int'])
+        except Exception:
+            messagebox.showinfo("Save spectrum", "No full spectrum is available for this match yet.")
+            return
+        name = str(match.get('name', 'nist_match'))
+        safe = re.sub(r'[^\w\s-]', '', name).strip().replace(' ', '_') or 'nist_match'
+        path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile=f"{safe}.csv",
+                                            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        pd.DataFrame({'Wavelength': wl, 'Intensity': inten}).to_csv(path, index=False)
+        self.status_label.config(text=f"Saved {len(wl)} points of '{name}' to {Path(path).name}")
 
     def _show_match_from_selection(self, item_id):
         """Show the match from a tree selection"""
@@ -1866,7 +1956,7 @@ class LibrarySearchTab(AnalysisTab):
 
         match = None
 
-        if source == "Built-in":
+        if source == "My library":
             if not hasattr(self, 'results') or not self.results:
                 return
 
@@ -1885,7 +1975,7 @@ class LibrarySearchTab(AnalysisTab):
                 'similarity': match_meta['similarity'],
                 'wl': lib_entry['wl'],
                 'int': lib_entry['int'],
-                'source': 'Built-in'
+                'source': 'My library'
             }
 
         else:
@@ -1968,30 +2058,23 @@ class LibrarySearchTab(AnalysisTab):
 
         source = values[3] if len(values) > 3 else values[2]
 
-        if source == "Built-in":
+        if source == "My library":
             self._show_match_from_selection(selection[0])
         else:
-            messagebox.showinfo("Info", "Download full spectrum from NIST - to be implemented")
+            self._save_selected_nist_spectrum(selection[0])
 
-    def _generate_demo_library(self):
-        """Generate synthetic library for demo"""
-        library = []
-        base_wl = np.linspace(200, 800, 300)
-        compounds = ["Benzene", "Toluene", "Ethanol", "Acetone", "Water", "Phenol", "Naphthalene"]
-        for i, name in enumerate(compounds):
-            intensity = np.zeros_like(base_wl)
-            for j in range(np.random.randint(2, 5)):
-                center = np.random.uniform(250, 750)
-                width = np.random.uniform(20, 80)
-                intensity += np.exp(-((base_wl - center) / width) ** 2) * np.random.uniform(0.5, 1.0)
-            intensity += np.random.normal(0, 0.02, len(base_wl))
-            library.append({
-                'wl': base_wl,
-                'int': intensity,
-                'name': name,
-                'metadata': {'cas': f"123-45-{i}", 'class': 'organic'}
-            })
-        return library
+    def _load_user_library(self):
+        """Ask for the user's own reference spectra (JCAMP-DX, CSV, JSON) and build the library."""
+        paths = filedialog.askopenfilenames(
+            title="Select reference spectra (JCAMP-DX, CSV, JSON)",
+            filetypes=[("Spectra", "*.jdx *.dx *.jcm *.csv *.txt *.json"), ("All files", "*.*")])
+        if not paths:
+            return []
+        lib, skipped = load_local_spectral_library(paths)
+        if skipped:
+            messagebox.showwarning("Library",
+                                   f"{len(skipped)} file(s) could not be read as spectra:\n" + "\n".join(skipped[:10]))
+        return lib
 
 # ============================================================================
 # ENGINE 2 — QUANTITATIVE CALIBRATION (ASTM E1655; Martens & Næs 1989)
@@ -4721,9 +4804,9 @@ class ContaminantIDTab(AnalysisTab):
         lib_frame.pack(fill=tk.X, padx=4, pady=4)
 
         tk.Label(lib_frame, text="Library:", bg="white").pack(anchor=tk.W, padx=4)
-        self.lib_source = tk.StringVar(value="Built-in Demo")
+        self.lib_source = tk.StringVar(value="My library files")
         ttk.Combobox(lib_frame, textvariable=self.lib_source,
-                     values=["Built-in Demo", "Custom CSV"], width=15).pack(fill=tk.X, padx=4, pady=2)
+                     values=["My library files"], width=15).pack(fill=tk.X, padx=4, pady=2)
         ttk.Button(lib_frame, text="Load Library", command=self._load_library).pack(pady=2)
 
         # Parameters
@@ -4770,39 +4853,19 @@ class ContaminantIDTab(AnalysisTab):
             NavigationToolbar2Tk(self.cont_canvas, right).update()
 
     def _load_library(self):
-        if self.lib_source.get() == "Custom CSV":
-            path = filedialog.askopenfilename(title="Load Spectral Library",
-                                              filetypes=[("CSV", "*.csv"), ("JSON", "*.json")])
-            if path:
-                try:
-                    self.library = LibrarySearchEngine.load_spectral_library(path)
-                    self.status_label.config(text=f"Loaded {len(self.library)} library entries")
-                except Exception as e:
-                    messagebox.showerror("Error", str(e))
-        else:
-            # Generate demo library
-            self.library = self._generate_demo_library()
-            self.status_label.config(text="Using built-in demo library")
-
-    def _generate_demo_library(self):
-        # Similar to LibrarySearchTab's demo library
-        library = []
-        base_wl = np.linspace(200, 800, 300)
-        compounds = ["Benzene", "Toluene", "Ethanol", "Acetone", "Water", "Phenol", "Naphthalene"]
-        for i, name in enumerate(compounds):
-            intensity = np.zeros_like(base_wl)
-            for j in range(np.random.randint(2, 5)):
-                center = np.random.uniform(250, 750)
-                width = np.random.uniform(20, 80)
-                intensity += np.exp(-((base_wl - center) / width) ** 2) * np.random.uniform(0.5, 1.0)
-            intensity += np.random.normal(0, 0.02, len(base_wl))
-            library.append({
-                'wl': base_wl,
-                'int': intensity,
-                'name': name,
-                'metadata': {}
-            })
-        return library
+        paths = filedialog.askopenfilenames(
+            title="Load reference spectra (JCAMP-DX, CSV, JSON)",
+            filetypes=[("Spectra", "*.jdx *.dx *.jcm *.csv *.txt *.json"), ("All files", "*.*")])
+        if not paths:
+            return
+        try:
+            self.library, skipped = load_local_spectral_library(paths)
+            msg = f"Loaded {len(self.library)} library entries"
+            if skipped:
+                msg += f" ({len(skipped)} file(s) unreadable)"
+            self.status_label.config(text=msg)
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
 
     def _update_plot(self):
         if not HAS_MPL or self.sample_wl is None or not hasattr(self, 'cont_ax_orig'):  # ← guard

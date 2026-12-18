@@ -1,0 +1,111 @@
+{
+  "scheme_name": "Butchery Marks Recorded (cut / chop / percussion / scraping)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Colours each specimen by the butchery mark type recorded as 'yes' in cut_marks, chop_marks, percussion_marks or scraping_marks (or the general 'butchery' flag). A specimen takes the FIRST that applies in that order; run the Zooarchaeology Butchery Marks protocol to see specimens with several mark types. Specimens with no 'yes' stay unclassified. Descriptive only: it does not attribute marks to humans or carnivores.",
+  "reference": "Mark categories: Blumenschine, R.J., Marean, C.W. & Capaldo, S.D. (1996). Blind tests of inter-analyst correspondence and accuracy in the identification of cut marks, percussion marks, and carnivore tooth marks on bone surfaces. Journal of Archaeological Science 23(4): 493-507. https://doi.org/10.1006/jasc.1996.0047",
+  "category": "zooarchaeology",
+  "icon": "🔪",
+  "requires_fields": [
+    "cut_marks"
+  ],
+  "classifications": [
+    {
+      "name": "CUT MARKS",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "cut_marks",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "CHOP MARKS",
+      "color": "#6a1b9a",
+      "rules": [
+        {
+          "field": "chop_marks",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "PERCUSSION MARKS",
+      "color": "#1565c0",
+      "rules": [
+        {
+          "field": "percussion_marks",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SCRAPING MARKS",
+      "color": "#00838f",
+      "rules": [
+        {
+          "field": "scraping_marks",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BUTCHERY (TYPE NOT SPECIFIED)",
+      "color": "#8d6e63",
+      "rules": [
+        {
+          "field": "butchery",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.6
+    }
+  ],
+  "output_column_name": "Butchery_Mark_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

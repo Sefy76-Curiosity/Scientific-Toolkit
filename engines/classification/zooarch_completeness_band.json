@@ -1,0 +1,84 @@
+{
+  "scheme_name": "Completeness Band (recorded %, toolkit bands)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups the recorded percentage of the element present (column '%', mapped to completeness_pct on import of a zooarchaeology sheet) into five simple bands: 100, 75-99, 50-74, 25-49, under 25. These bands are the toolkit's own descriptive grouping, not a published standard. Empty cells stay unclassified.",
+  "category": "zooarchaeology",
+  "icon": "📏",
+  "requires_fields": [
+    "completeness_pct"
+  ],
+  "classifications": [
+    {
+      "name": "COMPLETE (100%)",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "completeness_pct",
+          "operator": ">=",
+          "value": 100
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "75-99% PRESENT",
+      "color": "#7cb342",
+      "rules": [
+        {
+          "field": "completeness_pct",
+          "operator": "between",
+          "min": 75,
+          "max": 99.999
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "50-74% PRESENT",
+      "color": "#fbc02d",
+      "rules": [
+        {
+          "field": "completeness_pct",
+          "operator": "between",
+          "min": 50,
+          "max": 74.999
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "25-49% PRESENT",
+      "color": "#fb8c00",
+      "rules": [
+        {
+          "field": "completeness_pct",
+          "operator": "between",
+          "min": 25,
+          "max": 49.999
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "UNDER 25% PRESENT",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "completeness_pct",
+          "operator": "between",
+          "min": 0,
+          "max": 24.999
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Completeness_Band",
+  "field": "Zooarchaeology & Taphonomy"
+}

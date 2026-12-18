@@ -17,7 +17,7 @@ PLUGIN_INFO = {
     "field": "Geophysics",
     "icon": "🌍",
     "version": "2.0.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "38 devices · Python 3.13 ready · Real hardware · No placeholders",
     "requires": [
         "numpy",
@@ -1684,7 +1684,7 @@ class OpenADMSTotalStationDriver:
 
             # Total stations often have very high precision
             pos.fix_type = "Total Station"
-            pos.satellites = 1  # Not applicable, but placeholder
+            pos.satellites = 0  # a total station does not use satellites
 
             return pos
 
@@ -3347,7 +3347,7 @@ class AuxiliaryTab:
                         f"Longitude: {pos.longitude:.7f}\n"
                         f"Altitude:  {pos.altitude_m:.2f} m\n"
                         f"Fix:       {pos.fix_type}\n"
-                        f"Satellites: {pos.satellites}\n"
+                        f"Satellites: {'n/a' if pos.fix_type == 'Total Station' else pos.satellites}\n"
                         f"HDOP:      {pos.hdop:.2f}"
                     )
 

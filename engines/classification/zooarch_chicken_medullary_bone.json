@@ -1,0 +1,56 @@
+{
+  "scheme_name": "Chicken Medullary Bone Recorded (present / absent)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups chicken long bones by the medullary bone you recorded in column 'medullary_bone'. Medullary bone is a calcium store that builds up in laying hens, so its presence indicates a laying female; its absence does not identify a male (see Doherty et al. 2021, citing Driver 1982). Blank or 'not checked' = not examined.",
+  "category": "zooarchaeology",
+  "icon": "🐔",
+  "requires_fields": [
+    "medullary_bone"
+  ],
+  "output_column_name": "Chicken_Medullary_Bone",
+  "field": "Zooarchaeology & Taphonomy",
+  "classifications": [
+    {
+      "name": "MEDULLARY BONE PRESENT (LAYING HEN)",
+      "color": "#c2185b",
+      "rules": [
+        {
+          "field": "medullary_bone",
+          "operator": "text_in",
+          "values": [
+            "present",
+            "yes",
+            "y",
+            "seen",
+            "observed"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "Medullary bone seen: a laying female."
+    },
+    {
+      "name": "MEDULLARY BONE ABSENT",
+      "color": "#757575",
+      "rules": [
+        {
+          "field": "medullary_bone",
+          "operator": "text_in",
+          "values": [
+            "absent",
+            "no",
+            "n",
+            "none",
+            "not present"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "Not seen. This does not make the bird a male: only some hens carry medullary bone at death."
+    }
+  ],
+  "reference": "Doherty, S.P. et al. 2021. Estimating the age of domestic fowl (Gallus gallus domesticus) cockerels through spur development. International Journal of Osteoarchaeology 31(5):770-781. doi:10.1002/oa.2988"
+}

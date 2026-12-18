@@ -57,6 +57,7 @@ Each `.json` file is a classification scheme that can be loaded and run by the t
 - `==` - Equal to
 - `!=` - Not equal to
 - `between` - Between min and max (inclusive)
+- `text_equals` / `text_in` / `text_not_equals` / `text_contains` / `text_not_contains` - Compare a text cell (case and surrounding spaces ignored), e.g. `{"field": "frctr", "operator": "text_in", "values": ["fresh", "green"]}`
 
 ## 📊 Available Fields
 

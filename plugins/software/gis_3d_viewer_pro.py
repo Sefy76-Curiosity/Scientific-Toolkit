@@ -409,7 +409,7 @@ def render_srtm_terrain(frame, samples, lat_col, lon_col, color_col, settings):
 
     bounds = get_bounds(pts)
 
-    # Build terrain from SRTM-style synthetic DEM or fetch real tile
+    # Real terrain tiles (None if offline: points are drawn without terrain)
     terrain_data = _get_srtm_data(bounds)
     loading.destroy()
 
@@ -455,46 +455,74 @@ def render_srtm_terrain(frame, samples, lat_col, lon_col, color_col, settings):
 
 # ── SRTM helpers ──────────────────────────────────────────────────────────────
 
+def _tile_xy(lat, lon, z):
+    """Web-Mercator tile coordinates (fractional) for a lat/lon at zoom z."""
+    n = 2 ** z
+    x = (lon + 180.0) / 360.0 * n
+    lat_r = math.radians(max(min(lat, 85.0511), -85.0511))
+    y = (1.0 - math.asinh(math.tan(lat_r)) / math.pi) / 2.0 * n
+    return x, y
+
+
+def _decode_terrarium(rgb):
+    """Terrarium PNG (uint8 H x W x 3) -> elevation in metres."""
+    rgb = rgb.astype(float)
+    return rgb[..., 0] * 256.0 + rgb[..., 1] + rgb[..., 2] / 256.0 - 32768.0
+
+
+def _fetch_terrarium_tile(z, x, y):
+    """Download one AWS/Mapzen Terrarium elevation tile (open data, no key needed) -> uint8 array 256x256x3."""
+    from PIL import Image
+    url = f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+    req = urllib.request.Request(url, headers={"User-Agent": "ScientificToolkit/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return np.array(Image.open(io.BytesIO(r.read())).convert("RGB"))
+
+
+def _terrarium_grid(bounds, fetch_tile=_fetch_terrarium_tile, res=120, max_tiles=36):
+    """Real elevation grid for the bounds, mosaicked from Terrarium tiles. Returns (lon_grid, lat_grid, elev)."""
+    lat0, lat1 = bounds['min_lat'], bounds['max_lat']
+    lon0, lon1 = bounds['min_lon'], bounds['max_lon']
+    if lat1 - lat0 < 1e-3:
+        lat0, lat1 = lat0 - 0.005, lat1 + 0.005
+    if lon1 - lon0 < 1e-3:
+        lon0, lon1 = lon0 - 0.005, lon1 + 0.005
+    # highest zoom (<= 12) that keeps the tile count manageable
+    for z in range(12, 0, -1):
+        xa, ya = _tile_xy(lat1, lon0, z)
+        xb, yb = _tile_xy(lat0, lon1, z)
+        nx, ny = int(xb) - int(xa) + 1, int(yb) - int(ya) + 1
+        if nx * ny <= max_tiles:
+            break
+    tiles = {}
+    for tx in range(int(xa), int(xb) + 1):
+        for ty in range(int(ya), int(yb) + 1):
+            tiles[(tx, ty)] = _decode_terrarium(fetch_tile(z, tx, ty))
+    ts = next(iter(tiles.values())).shape[0]
+    mosaic = np.full((ny * ts, nx * ts), np.nan)
+    for (tx, ty), arr in tiles.items():
+        mosaic[(ty - int(ya)) * ts:(ty - int(ya) + 1) * ts, (tx - int(xa)) * ts:(tx - int(xa) + 1) * ts] = arr
+    lons_v = np.linspace(lon0, lon1, res)
+    lats_v = np.linspace(lat0, lat1, res)
+    # sample the mosaic at each grid node (bilinear)
+    px = np.array([(_tile_xy(lat1, lo, z)[0] - int(xa)) * ts for lo in lons_v])
+    py = np.array([(_tile_xy(la, lon0, z)[1] - int(ya)) * ts for la in lats_v])
+    from scipy.ndimage import map_coordinates
+    PX, PY = np.meshgrid(px, py)
+    elev = map_coordinates(mosaic, [PY - 0.5, PX - 0.5], order=1, mode='nearest')
+    lon_grid, lat_grid = np.meshgrid(lons_v, lats_v)
+    return lon_grid, lat_grid, elev
+
+
 def _get_srtm_data(bounds):
-    """Try to fetch a real SRTM tile, fall back to synthetic DEM."""
+    """Real terrain (AWS/Mapzen Terrarium tiles, built from SRTM and other open DEMs).
+    Returns None when it cannot be downloaded: no terrain is invented."""
     if bounds is None:
         return None
-    clat = bounds['center_lat']; clon = bounds['center_lon']
-
-    # Try OpenTopography / SRTM via public URL
     try:
-        if HAS_REQUESTS:
-            url = (f"https://portal.opentopography.org/API/globaldem?"
-                   f"demtype=SRTMGL3&south={bounds['min_lat']:.4f}&north={bounds['max_lat']:.4f}"
-                   f"&west={bounds['min_lon']:.4f}&east={bounds['max_lon']:.4f}&outputFormat=GTiff")
-            # This requires an API key in production – fall through to synthetic
-    except Exception:
-        pass
-
-    # Synthetic realistic terrain (fractal noise)
-    try:
-        res = 60
-        lons_v = np.linspace(bounds['min_lon'], bounds['max_lon'], res)
-        lats_v = np.linspace(bounds['min_lat'], bounds['max_lat'], res)
-        lon_grid, lat_grid = np.meshgrid(lons_v, lats_v)
-
-        # Multi-octave noise for realistic-looking terrain
-        np.random.seed(int(abs(clat * 100 + clon * 100)) % 9999)
-        elev = np.zeros((res, res))
-        amp, freq = 800, 1.0
-        for _ in range(5):
-            noise = np.random.randn(res, res)
-            from scipy.ndimage import gaussian_filter as gf
-            elev += gf(noise, sigma=res/freq) * amp
-            amp *= 0.5; freq *= 2
-        elev -= elev.min()
-        # Adjust for approximate real-world elevation of region
-        base = max(0, clat * 20)
-        elev = elev / elev.max() * 1500 + base
-
-        return lon_grid, lat_grid, elev
+        return _terrarium_grid(bounds)
     except Exception as e:
-        print(f"SRTM synthetic error: {e}")
+        print(f"Terrain download failed ({e}); showing points without terrain.")
         return None
 
 def _hillshade(elev, azimuth=315, altitude=45):

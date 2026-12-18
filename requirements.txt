@@ -27,6 +27,7 @@ pandas>=1.3.0                # Data manipulation and analysis
 matplotlib>=3.4.0            # Plotting and visualization
 ttkbootstrap>=1.10.0         # Modern themed UI framework (required)
 packaging>=21.0              # Version parsing (update checker)
+arabic-reshaper>=3.0.0       # Optional: joins Arabic/Persian/Urdu letters for display (Hebrew needs nothing extra)
 
 
 # ------------------------------------------------------------

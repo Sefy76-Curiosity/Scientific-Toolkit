@@ -21,6 +21,22 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from .right_panel import FieldPanelBase, OK_ICON, WARN_ICON, ERROR_ICON, INFO_ICON
+from . import panel_scroll
+
+
+
+def _is_yes(value):
+    """Yes/no cells arrive as text: 'no' must not count as a present modification."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == value and value != 0
+    v = str(value).strip().lower()
+    if v in ('', 'no', 'n', 'none', 'false', '0', 'absent', 'nan', 'na', 'n/a', '-'):
+        return False
+    return True
 
 
 class ZooarchPanel(FieldPanelBase):
@@ -79,7 +95,7 @@ class ZooarchPanel(FieldPanelBase):
     # ------------------------------------------------------------------
     def _create_scrollable_container(self):
         """Create a scrollable container for all content."""
-        self.canvas = tk.Canvas(self.frame, borderwidth=0, highlightthickness=0)
+        self.canvas = panel_scroll.make_canvas(self.frame)
         self.scrollbar = ttk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
         self.scrollable_frame = ttk.Frame(self.canvas)
 
@@ -100,6 +116,7 @@ class ZooarchPanel(FieldPanelBase):
             if self.canvas.winfo_width() > 0:
                 self.canvas.itemconfig(1, width=event.width)
         self.canvas.bind('<Configure>', _configure_canvas)
+        panel_scroll.install(self.canvas, self.scrollable_frame)
 
     def _bind_mousewheel(self):
         """Bind mouse wheel for scrolling."""
@@ -201,8 +218,9 @@ class ZooarchPanel(FieldPanelBase):
 
         # Taphonomy columns
         burning_col = self._find_column(self.samples, 'burning', 'burn')
-        butchery_col = self._find_column(self.samples, 'butchery', 'cutmarks')
+        butchery_col = self._find_column(self.samples, 'butchery', 'cutmarks', 'cut_marks')
         gnawing_col = self._find_column(self.samples, 'gnawing', 'gnaw')
+        weathering_col = self._find_column(self.samples, 'weathering', 'wthr')
 
         for i, sample in enumerate(self.samples):
             specimen = {
@@ -221,6 +239,7 @@ class ZooarchPanel(FieldPanelBase):
                 'burning': None,
                 'butchery': None,
                 'gnawing': None,
+                'weathering': None,
                 'raw_data': sample
             }
 
@@ -302,6 +321,15 @@ class ZooarchPanel(FieldPanelBase):
                 val = sample.get(gnawing_col)
                 if val:
                     specimen['gnawing'] = str(val)
+
+            if weathering_col:
+                val = sample.get(weathering_col)
+                try:
+                    stage = int(float(val))
+                    if 0 <= stage <= 5:
+                        specimen['weathering'] = stage
+                except (TypeError, ValueError):
+                    pass
 
             self.specimen_summary.append(specimen)
 
@@ -461,8 +489,39 @@ class ZooarchPanel(FieldPanelBase):
         # CAROUSEL CONTROLS (at bottom)
         self._add_carousel_controls(carousel_container)
 
+        # REPORTS: open directly, no Plugin Manager needed
+        rep = ttk.LabelFrame(container, text="Suite reports", padding=5)
+        rep.pack(fill="x", padx=5, pady=2)
+        ttk.Button(rep, text="🐔 Chicken, MNE / MAU / MNI report",
+                   command=lambda: self._open_suite_tab("chicken")).pack(fill="x", pady=1)
+        ttk.Button(rep, text="📊 Context & statistics",
+                   command=lambda: self._open_suite_tab("context")).pack(fill="x", pady=1)
+
         # Start carousel
         self._start_carousel()
+
+    def _open_suite_tab(self, key):
+        """Open the Zooarchaeology Analysis Suite on one of its tabs ('chicken' or 'context')."""
+        import importlib.util
+        from pathlib import Path
+        from tkinter import messagebox
+        try:
+            suite = getattr(self.app, '_zooarch_suite', None)
+            if suite is None:
+                path = Path("plugins") / "software" / "zooarchaeology_analysis_suite.py"
+                if not path.exists():
+                    messagebox.showerror("Suite missing", f"{path} was not found.", parent=self.app.root)
+                    return
+                spec = importlib.util.spec_from_file_location("zooarchaeology_analysis_suite", path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                suite = mod.ZooarchaeologyAnalysisSuite(self.app)
+                self.app._zooarch_suite = suite
+            suite.show_interface()
+            suite._refresh_all()
+            suite.select_tab(key)
+        except Exception as e:
+            messagebox.showerror("Zooarchaeology Suite", f"Could not open the suite:\n{e}", parent=self.app.root)
 
     def _create_cards(self):
         """Create 3 condensed rotating cards."""
@@ -668,20 +727,24 @@ class ZooarchPanel(FieldPanelBase):
 
         # Taph - count modifications
         burning = sum(1 for i in indices if i < len(self.specimen_summary) and
-                     self.specimen_summary[i].get('burning'))
+                     _is_yes(self.specimen_summary[i].get('burning')))
         butchery = sum(1 for i in indices if i < len(self.specimen_summary) and
-                      self.specimen_summary[i].get('butchery'))
+                      _is_yes(self.specimen_summary[i].get('butchery')))
         gnawing = sum(1 for i in indices if i < len(self.specimen_summary) and
-                     self.specimen_summary[i].get('gnawing'))
+                     _is_yes(self.specimen_summary[i].get('gnawing')))
 
         self.card2_taph.config(
             text=f"• Taph: 🔥{burning} 🥩{butchery} 🐕{gnawing}"
         )
 
         # Weathering stages
-        weathering_counts = {'1':0, '2':0, '3':0, '4':0, '5':0}
+        weathering_counts = {'0':0, '1':0, '2':0, '3':0, '4':0, '5':0}
         for i in indices:
             if i < len(self.specimen_summary):
+                stage_val = self.specimen_summary[i].get('weathering')
+                if stage_val is not None:
+                    weathering_counts[str(stage_val)] += 1
+                    continue
                 mod = self.specimen_summary[i].get('modification', '')
                 if 'weather' in str(mod).lower():
                     for stage in weathering_counts:

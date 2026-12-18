@@ -21,7 +21,7 @@ PLUGIN_INFO = {
     "version": "2.0.0",
     "requires": ["simplekml", "numpy", "scipy", "pillow"],
     "optional_requires": ["earthengine-api", "exifread"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -365,7 +365,7 @@ class GoogleEarthProPlugin:
         options = [
             ("All samples", "all"),
             ("Only samples from Quartz", "quartz_only"),
-            ("Selected samples (not implemented)", "selected")
+            ("Selected rows in the main table", "selected")
         ]
 
         send_var = tk.StringVar(value="all")
@@ -393,7 +393,23 @@ class GoogleEarthProPlugin:
             elif send_var.get() == "quartz_only":
                 samples_to_send = [s for s in self.samples if s.get('_from_quartz')]
             else:
-                samples_to_send = self.samples[:10]  # Placeholder for selected
+                # rows ticked/selected in the main data table
+                try:
+                    chosen = sorted(self.app.center.get_selected_indices())
+                except Exception:
+                    chosen = []
+                if not chosen:
+                    messagebox.showinfo("Send to Quartz GIS",
+                                        "No rows are selected in the main table.", parent=dialog)
+                    return
+                all_rows = self.app.data_hub.get_all()
+                ids = {str(all_rows[i].get('Sample_ID')) for i in chosen if i < len(all_rows)}
+                samples_to_send = [x for x in self.samples if str(x.get('Sample_ID')) in ids]
+                if not samples_to_send:
+                    messagebox.showinfo("Send to Quartz GIS",
+                                        "None of the selected rows are in the Google Earth sample list.",
+                                        parent=dialog)
+                    return
 
             # Create records for main app
             records = []

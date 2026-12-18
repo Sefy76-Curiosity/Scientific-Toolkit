@@ -638,6 +638,60 @@ Unraveling the effects of potassium metasomatism in sedimentary rocks and paleos
 
 ---
 
+## 🐑 Zooarchaeology: Species Identification, Taxa & Photos
+
+### OsteoID (bone measurements and bone photographs)
+
+The Identity tab's *OsteoID Bone Calculator* uses the OsteoID reference measurements (`config/osteoid_database.json.gz`).
+**Please cite the dataset, and the paper or the website, whenever you use its results.**
+
+**Garvin, H., Dunn, R., & Sholts, S. (2021).**  
+Postcranial osteometric data from human and 27 North American faunal species [Dataset]. Dryad.  
+DOI: [10.5061/dryad.73n5tb2z0](https://doi.org/10.5061/dryad.73n5tb2z0)
+
+**Garvin, H.M., Dunn, R., Sholts, S.B., Litten, M.S., Mohamed, M., Kuttickat, N., & Skantz, N. (2022).**  
+Forensic Tools for Species Identification of Skeletal Remains: Metrics, Statistics, and OsteoID.  
+*Biology*, 11(1), 25. DOI: [10.3390/biology11010025](https://doi.org/10.3390/biology11010025)
+
+**OsteoID Bone Identification.** [boneidentification.com](https://boneidentification.com)
+
+**Original sources inside the data.** OsteoID combines measurements from many earlier studies, and each specimen row
+carries its own `Citation` field. The most frequent sources in the bundled file are:
+Auerbach, B.M., *Goldman Osteometric Data Set* (https://web.utk.edu/~auerbach/GOLD.htm);
+Knoest, J.J.T., *On the Morphology of the Domesticated Dog in Medieval Norway: An Osteometric Study* (Master's thesis, University of Bergen);
+Saulsman, B., *Long Bone Morphometrics for Human from Non-human Discrimination* (Master's thesis, The University of Western Australia);
+Davis, S.J.M., *Measurements of a group of adult female Shetland sheep skeletons from a single flock: a baseline for zooarchaeologists* (J. Archaeol. Sci.).
+If your result rests on one species or collection, cite the original source listed for those rows too.
+
+**Photographs.** The photographs belong to OsteoID. The suite never bundles or stores them: the 🖼 *Photo* button shows the
+photo of one species and bone straight from the OsteoID website while you look at it, with its credit and a link back.
+OsteoID's FAQ allows educational use with credit and does not allow use that results in commercial gain; Scientific Toolkit
+is free and non-commercial, and you must keep it that way if you use these photos.
+See [OSTEOID.md](../docs/OSTEOID.md).
+
+**Implemented in:** `plugins/software/zooarchaeology_analysis_suite.py`, `engines/zooarch_osteoid_site.py`
+
+### Taxon list (GBIF Backbone Taxonomy)
+
+**GBIF Secretariat.** GBIF Backbone Taxonomy. Checklist dataset.  
+DOI: [10.15468/39omei](https://doi.org/10.15468/39omei). Licence: CC BY 4.0.
+
+The built-in curated taxon list (`config/zooarch_taxa_curated.json.gz`) was checked against, and the optional full list
+(downloaded from the *Taxa* dialog) was built from, this checklist.
+
+**Implemented in:** `engines/zooarch_taxa.py`, `engines/zooarch_taxa_download.py`, `scripts/build_curated_taxa.py`
+
+### Taxon photographs (iNaturalist)
+
+The *Taxa* dialog can fetch one example photograph per taxon from the iNaturalist public API and keep it in a local cache.
+Each photograph belongs to the observer who took it and carries its own open licence (CC0, CC BY, CC BY-SA, CC BY-NC,
+CC BY-NC-SA); the credit and licence are stored with the photo and shown under it. Photos with all rights reserved or
+"no derivatives" licences are never used.
+
+**Implemented in:** `engines/zooarch_taxa_photos.py`
+
+---
+
 ## 🦴 Bioarchaeology & Forensic Taphonomy
 
 ### Bone Collagen Quality (C:N Ratio)

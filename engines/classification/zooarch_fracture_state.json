@@ -1,0 +1,77 @@
+{
+  "scheme_name": "Recorded Fracture State (fresh / dry / mixed)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Colours each specimen by the fracture state recorded in the sheet (column 'frctr' or 'fracture'): fresh (green-bone) fracture, dry-bone fracture, mixed, or complete (no fracture). It reports what was recorded; it does not infer the state from measurements. Values it does not recognise stay unclassified.",
+  "reference": "The fresh-versus-dry fracture distinction is discussed in Villa, P. & Mahieu, E. (1991). Breakage patterns of human long bones. Journal of Human Evolution 21(1): 27-48. https://doi.org/10.1016/0047-2484(91)90034-S",
+  "category": "zooarchaeology",
+  "icon": "🦴",
+  "requires_fields": [
+    "frctr"
+  ],
+  "classifications": [
+    {
+      "name": "FRESH FRACTURE",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "frctr",
+          "operator": "text_in",
+          "values": [
+            "fresh",
+            "green"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "DRY FRACTURE",
+      "color": "#8d6e63",
+      "rules": [
+        {
+          "field": "frctr",
+          "operator": "text_in",
+          "values": [
+            "dry"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "MIXED FRACTURE STATE",
+      "color": "#fb8c00",
+      "rules": [
+        {
+          "field": "frctr",
+          "operator": "text_in",
+          "values": [
+            "mixed"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "COMPLETE (NO FRACTURE)",
+      "color": "#1565c0",
+      "rules": [
+        {
+          "field": "frctr",
+          "operator": "text_in",
+          "values": [
+            "complete"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Fracture_State_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

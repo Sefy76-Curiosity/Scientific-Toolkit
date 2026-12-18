@@ -434,6 +434,196 @@ class ClassificationEngine:
 
         return cleaned
 
+    def _rule_field_value(self, rule, sample_norm, cleaned_errors, derived):
+        """Return (value, found) for the field referenced by rule."""
+        field = rule.get('field', '')
+
+        if str(rule.get('operator', '')).startswith('text_'):
+            # Text comparison (e.g. recorded fracture state 'fresh'/'dry'): case and
+            # surrounding spaces are ignored; an empty cell counts as missing.
+            raw = sample_norm.get(field)
+            if raw is None or str(raw).strip() == '' or str(raw).strip().lower() == 'nan':
+                return None, False
+            return str(raw).strip().lower(), True
+
+        def _num(v):
+            """Text cells: '' / non-numeric text = missing, numeric text = number."""
+            if isinstance(v, str):
+                t = v.strip()
+                if not t:
+                    return None, False
+                try:
+                    return float(t), True
+                except ValueError:
+                    return None, False
+            return v, True
+
+        if field in sample_norm:
+            val, ok = _num(sample_norm[field])
+            if ok:
+                return val, True
+            return None, False
+        if field in cleaned_errors:
+            val, ok = _num(cleaned_errors[field])
+            if ok:
+                return val, True
+            return None, False
+        if field in derived:
+            return derived[field], True
+        
+        # Try evaluating as a formula (e.g., "Zr_ppm/Y_ppm", "Na2O_wt+K2O_wt",
+        # "Al2O3_wt/(CaO_wt+Na2O_wt+K2O_wt)") when the field name contains
+        # operators that can't be a literal variable name.
+        if field and any(op in field for op in '+-*/()'):
+            try:
+                # Build eval context from available numeric values
+                eval_context = {}
+                for k, v in sample_norm.items():
+                    try:
+                        eval_context[k] = float(v)
+                    except (ValueError, TypeError):
+                        pass
+                for k, v in derived.items():
+                    if v is not None:
+                        try:
+                            eval_context[k] = float(v)
+                        except (ValueError, TypeError):
+                            pass
+                result = SafeFormulaEvaluator.evaluate(field, eval_context)
+                return result, True
+            except Exception:
+                pass
+        
+        return None, False
+
+    # ------------------------------------------------------------------
+    # Explanations: what the engine saw and decided, rule by rule
+    # ------------------------------------------------------------------
+    _KNOWN_OPERATORS = {'>', '<', '>=', '<=', '==', 'between', 'not_between',
+                        'text_equals', 'text_in', 'text_not_equals',
+                        'text_contains', 'text_not_contains'}
+
+    @staticmethod
+    def _fmt(v):
+        if v is None:
+            return None
+        if isinstance(v, float):
+            return f"{v:.4f}".rstrip('0').rstrip('.')
+        return str(v)
+
+    def _expected_text(self, rule):
+        op = rule.get('operator', '')
+        if op == 'between' or op == 'not_between':
+            if 'min' in rule and 'max' in rule:
+                lo, hi = rule['min'], rule['max']
+            else:
+                v = rule.get('value')
+                lo, hi = (v[0], v[1]) if isinstance(v, (list, tuple)) and len(v) == 2 else ('?', '?')
+            word = 'between' if op == 'between' else 'NOT between'
+            return f"{word} {self._fmt(lo)} and {self._fmt(hi)}"
+        if op.startswith('text_'):
+            wanted = rule.get('values', rule.get('value'))
+            if not isinstance(wanted, (list, tuple)):
+                wanted = [wanted]
+            listed = ', '.join(f"'{w}'" for w in wanted if w is not None)
+            word = {'text_equals': 'is', 'text_in': 'is one of', 'text_not_equals': 'is not one of',
+                    'text_contains': 'contains any of', 'text_not_contains': 'contains none of'}.get(op, op)
+            return f"{word} {listed}"
+        v = rule.get('value')
+        return f"{op} {self._fmt(v) if not isinstance(v, str) else v}"
+
+    def explain_sample(self, sample: Dict, scheme_id: str) -> Dict[str, Any]:
+        """
+        Re-run a scheme on one sample and report every rule of every class, using the same
+        field reading and rule checks as classify_sample. Returns a dict:
+          scheme_name, description, reference, author, result, confidence, classes=[
+            {name, logic, description, confidence, matched, is_result,
+             rules=[{field, operator, expected, actual, found, passed, note}]}]
+        """
+        if scheme_id not in self.schemes:
+            return {}
+        sample_norm = self._normalize_sample(sample) or {}
+        cleaned_errors = self._clean_error_fields(sample_norm)
+        derived = self._compute_derived_fields(sample_norm)
+        scheme = self.schemes[scheme_id]
+        result_name, result_conf, _c, _d = self.classify_sample(sample, scheme_id)
+
+        classes = []
+        for cl in (scheme.get('classifications') or scheme.get('rules') or []):
+            logic = cl.get('logic', 'AND')
+            rules_out = []
+            for rule in cl.get('rules', []):
+                op = rule.get('operator', '')
+                val, found = self._rule_field_value(rule, sample_norm, cleaned_errors, derived)
+                note = ''
+                passed = None
+                shown_rule = rule
+                if op not in self._KNOWN_OPERATORS:
+                    note = (f"operator '{op}' is not supported by the classification engine, "
+                            f"so this rule can never pass")
+                    passed = False
+                elif found:
+                    resolved = self._resolve_rule_value(rule, sample_norm, derived)
+                    if resolved is None:
+                        note = "the threshold formula could not be computed for this sample"
+                        passed = False
+                    else:
+                        shown_rule = resolved
+                        passed = bool(self.evaluate_rule_with_value(val, resolved))
+                else:
+                    note = "field is empty or missing for this sample"
+                    passed = False
+                raw = sample_norm.get(rule.get('field', ''))
+                actual = self._fmt(val) if found else None
+                if found and op.startswith('text_') and raw is not None:
+                    actual = str(raw).strip()          # show the cell as recorded, not lower-cased
+                rules_out.append({
+                    'field': rule.get('field', ''),
+                    'operator': op,
+                    'expected': self._expected_text(shown_rule),
+                    'actual': actual,
+                    'found': bool(found),
+                    'passed': passed,
+                    'note': note,
+                })
+            if logic == 'DEFAULT' and not rules_out:
+                matched = True
+            elif logic == 'OR':
+                matched = any(r['passed'] for r in rules_out)
+            else:
+                matched = bool(rules_out) and all(r['passed'] for r in rules_out)
+            classes.append({
+                'name': cl.get('name', ''),
+                'logic': logic,
+                'description': cl.get('description', ''),
+                'confidence': cl.get('confidence_score'),
+                'priority': cl.get('priority'),
+                'matched': matched,
+                'rules': rules_out,
+            })
+        # the class the engine returned is the first one that matched
+        for c in classes:
+            c['is_result'] = (c['name'] == result_name and c['matched'])
+        return {
+            'scheme_name': scheme.get('scheme_name', scheme_id),
+            'description': scheme.get('description', ''),
+            'reference': scheme.get('reference', ''),
+            'author': scheme.get('author', ''),
+            'version': scheme.get('version', ''),
+            'date_created': scheme.get('date_created', ''),
+            'requires_fields': scheme.get('requires_fields', []),
+            'result': result_name,
+            'confidence': result_conf,
+            'classes': classes,
+        }
+
+    def find_scheme_id(self, scheme_name: str):
+        """scheme id for a displayed scheme name (None if unknown)."""
+        for sid, sch in self.schemes.items():
+            if sch.get('scheme_name') == scheme_name:
+                return sid
+        return None
+
     def classify_sample(self, sample: Dict, scheme_id: str) -> Tuple[str, float, str, Dict]:
         """
         Classify a single sample.
@@ -475,58 +665,7 @@ class ClassificationEngine:
                 return (name, confidence, color, derived)
 
             def _get_field_value(rule):
-                """Return (value, found) for the field referenced by rule."""
-                field = rule.get('field', '')
-
-                def _num(v):
-                    """Text cells: '' / non-numeric text = missing, numeric text = number."""
-                    if isinstance(v, str):
-                        t = v.strip()
-                        if not t:
-                            return None, False
-                        try:
-                            return float(t), True
-                        except ValueError:
-                            return None, False
-                    return v, True
-
-                if field in sample_norm:
-                    val, ok = _num(sample_norm[field])
-                    if ok:
-                        return val, True
-                    return None, False
-                if field in cleaned_errors:
-                    val, ok = _num(cleaned_errors[field])
-                    if ok:
-                        return val, True
-                    return None, False
-                if field in derived:
-                    return derived[field], True
-                
-                # Try evaluating as a formula (e.g., "Zr_ppm/Y_ppm", "Na2O_wt+K2O_wt",
-                # "Al2O3_wt/(CaO_wt+Na2O_wt+K2O_wt)") when the field name contains
-                # operators that can't be a literal variable name.
-                if field and any(op in field for op in '+-*/()'):
-                    try:
-                        # Build eval context from available numeric values
-                        eval_context = {}
-                        for k, v in sample_norm.items():
-                            try:
-                                eval_context[k] = float(v)
-                            except (ValueError, TypeError):
-                                pass
-                        for k, v in derived.items():
-                            if v is not None:
-                                try:
-                                    eval_context[k] = float(v)
-                                except (ValueError, TypeError):
-                                    pass
-                        result = SafeFormulaEvaluator.evaluate(field, eval_context)
-                        return result, True
-                    except Exception:
-                        pass
-                
-                return None, False
+                return self._rule_field_value(rule, sample_norm, cleaned_errors, derived)
 
             if logic == 'OR':
                 # Pass if ANY rule matches
@@ -608,6 +747,8 @@ class ClassificationEngine:
         Returns a copy of the rule with a numeric value, or None if it cannot be
         computed for this sample (missing inputs).
         """
+        if str(rule.get('operator', '')).startswith('text_'):
+            return rule
         v = rule.get('value')
         if not isinstance(v, str):
             return rule
@@ -640,6 +781,24 @@ class ClassificationEngine:
             return False
 
         operator = rule.get('operator', '')
+
+        if operator.startswith('text_'):
+            # text_equals: value is one string; text_in: 'values' is a list; text_not_equals
+            wanted = rule.get('values', rule.get('value'))
+            if not isinstance(wanted, (list, tuple)):
+                wanted = [wanted]
+            wanted = {' '.join(str(w).split()).lower() for w in wanted if w is not None}
+            have = ' '.join(str(sample_value).split()).lower()
+            if operator in ('text_equals', 'text_in'):
+                return have in wanted
+            if operator == 'text_contains':
+                return any(w and w in have for w in wanted)
+            if operator == 'text_not_contains':
+                return not any(w and w in have for w in wanted)
+            if operator == 'text_not_equals':
+                return have not in wanted
+            print(f"      Unknown operator: {operator}")
+            return False
 
         try:
             if operator == '>':

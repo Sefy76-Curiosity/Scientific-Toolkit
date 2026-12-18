@@ -24,7 +24,7 @@ PLUGIN_INFO = {
     "category": "software",
     "icon": "🧪",
     "version": "2.3.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "Peak integration · Kovats indices · AMDIS · NMR FID · Standard curves · Resolution · Peak purity · matchms · nmrglue",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
     "optional": ["lmfit", "sklearn", "peakutils", "matchms", "nmrglue", "DBDIpy"],
@@ -1098,14 +1098,151 @@ class MSDeconvolutionAnalyzer:
             })
         return components
 
+    # ------------------------------------------------------------------
+    # Real GC-MS / LC-MS file readers (no synthetic data)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _to_matrix(scan_times, scan_mz, scan_int):
+        """Bin centroided scans onto a unit-m/z grid -> (matrix[n_scans, n_masses], mz_axis)."""
+        all_mz = np.concatenate([m for m in scan_mz if len(m)]) if any(len(m) for m in scan_mz) else np.array([])
+        if all_mz.size == 0:
+            raise ValueError("The file contains no mass-spectral data points.")
+        lo, hi = int(np.floor(all_mz.min() + 0.5)), int(np.floor(all_mz.max() + 0.5))
+        mz_axis = np.arange(lo, hi + 1, dtype=float)
+        mat = np.zeros((len(scan_times), len(mz_axis)))
+        for i, (m, v) in enumerate(zip(scan_mz, scan_int)):
+            if len(m):
+                idx = np.floor(np.asarray(m) + 0.5).astype(int) - lo
+                np.add.at(mat[i], idx, np.asarray(v, dtype=float))
+        return mat, mz_axis
+
+    @classmethod
+    def _load_andi_cdf(cls, path):
+        """ANDI-MS (AIA) netCDF file, written by most GC-MS software (ASTM E2077)."""
+        from scipy.io import netcdf_file
+        f = netcdf_file(str(path), "r", mmap=False)
+        try:
+            v = f.variables
+            for need in ("scan_index", "mass_values", "intensity_values", "scan_acquisition_time"):
+                if need not in v:
+                    raise ValueError(f"Not an ANDI-MS file: variable '{need}' missing.")
+            idx = np.array(v["scan_index"][:], dtype=int)
+            mass = np.array(v["mass_values"][:], dtype=float)
+            inten = np.array(v["intensity_values"][:], dtype=float)
+            t = np.array(v["scan_acquisition_time"][:], dtype=float)
+            if "point_count" in v:
+                counts = np.array(v["point_count"][:], dtype=int)
+            else:
+                counts = np.diff(np.append(idx, len(mass)))
+            for name in ("mass_values", "intensity_values"):  # honour scale_factor if the writer set one
+                var = v[name]
+                sf = getattr(var, "scale_factor", None)
+                if sf is not None:
+                    if name == "mass_values":
+                        mass = mass * float(np.ravel(sf)[0])
+                    else:
+                        inten = inten * float(np.ravel(sf)[0])
+        finally:
+            f.close()
+        mzs = [mass[i:i + c] for i, c in zip(idx, counts)]
+        its = [inten[i:i + c] for i, c in zip(idx, counts)]
+        time_min = t / 60.0   # the ANDI-MS standard stores acquisition time in seconds
+        return time_min, mzs, its
+
+    @classmethod
+    def _load_mzml(cls, path):
+        """Minimal mzML reader: MS1 spectra, zlib / uncompressed, 32- or 64-bit float arrays."""
+        import base64, zlib
+        import xml.etree.ElementTree as ET
+        times, mzs, its = [], [], []
+        for _ev, el in ET.iterparse(str(path), events=("end",)):
+            tag = el.tag.split("}")[-1]
+            if tag != "spectrum":
+                continue
+            cv = {c.get("name"): c.get("value") for c in el.iter() if c.tag.split("}")[-1] == "cvParam"}
+            if cv.get("ms level") not in (None, "1"):
+                el.clear()
+                continue
+            t = None
+            for sc in el.iter():
+                if sc.tag.split("}")[-1] == "cvParam" and sc.get("name") == "scan start time":
+                    t = float(sc.get("value"))
+                    if sc.get("unitName", "minute").startswith("sec"):
+                        t /= 60.0
+            arrays = {}
+            for ba in el.iter():
+                if ba.tag.split("}")[-1] != "binaryDataArray":
+                    continue
+                names = {c.get("name") for c in ba if c.tag.split("}")[-1] == "cvParam"}
+                raw = None
+                for ch in ba:
+                    if ch.tag.split("}")[-1] == "binary":
+                        raw = base64.b64decode(ch.text or "")
+                if raw is None:
+                    continue
+                if "zlib compression" in names:
+                    raw = zlib.decompress(raw)
+                dt = "<f8" if "64-bit float" in names else "<f4"
+                arr = np.frombuffer(raw, dtype=dt).astype(float)
+                if "m/z array" in names:
+                    arrays["mz"] = arr
+                elif "intensity array" in names:
+                    arrays["int"] = arr
+            if "mz" in arrays and "int" in arrays:
+                times.append(t if t is not None else float(len(times)))
+                mzs.append(arrays["mz"])
+                its.append(arrays["int"])
+            el.clear()
+        if not times:
+            raise ValueError("No MS1 spectra with m/z and intensity arrays were found in the mzML file.")
+        return np.array(times), mzs, its
+
+    @classmethod
+    def _load_matrix_csv(cls, path):
+        """CSV: first column = time, header row = m/z values, cells = intensities."""
+        import csv as _csv
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            rows = list(_csv.reader(fh))
+        header = rows[0]
+        try:
+            mz = np.array([float(h) for h in header[1:]])
+        except ValueError:
+            raise ValueError("CSV header must be the m/z values (first cell = time column name).")
+        body = np.array([[float(x) if x != "" else 0.0 for x in r] for r in rows[1:] if r], dtype=float)
+        return body[:, 0], body[:, 1:], mz
+
     @classmethod
     def load_agilent_ms(cls, path):
-        # Placeholder – in production, parse Agilent .D folders
-        n_scans, n_masses = 1000, 100
-        data = np.random.rand(n_scans, n_masses) * 1000
-        time = np.linspace(0, 30, n_scans)
-        mz = np.linspace(50, 550, n_masses)
-        return {"data": data, "time": time, "mz": mz, "metadata": {"file": Path(path).name}}
+        """
+        Load a GC-MS / LC-MS run as {"data": scans x masses, "time": minutes, "mz": axis, "metadata": {...}}.
+        Supports ANDI/netCDF (.cdf, .nc), mzML, CSV matrices and Agilent .D folders (needs `pip install rainbow-api`).
+        Raises a clear error instead of inventing data when a file cannot be read.
+        """
+        p = Path(path)
+        ext = p.suffix.lower()
+        if p.is_dir() or ext == ".d":
+            try:
+                import rainbow as rb
+            except ImportError:
+                raise ImportError("Reading Agilent .D folders needs the 'rainbow-api' package "
+                                  "(pip install rainbow-api). Alternatively export the run as ANDI .cdf or mzML.")
+            dd = rb.read(str(p))
+            df = dd.get_file("data.ms")
+            data = np.asarray(df.data, dtype=float)
+            return {"data": data, "time": np.asarray(df.xlabels, dtype=float),
+                    "mz": np.asarray(df.ylabels, dtype=float), "metadata": {"file": p.name, "format": "Agilent .D"}}
+        if ext in (".cdf", ".nc"):
+            t, mzs, its = cls._load_andi_cdf(p)
+            mat, mz_axis = cls._to_matrix(t, mzs, its)
+            return {"data": mat, "time": t, "mz": mz_axis, "metadata": {"file": p.name, "format": "ANDI-MS netCDF"}}
+        if ext in (".mzml",):
+            t, mzs, its = cls._load_mzml(p)
+            mat, mz_axis = cls._to_matrix(t, mzs, its)
+            return {"data": mat, "time": t, "mz": mz_axis, "metadata": {"file": p.name, "format": "mzML"}}
+        if ext in (".csv", ".txt"):
+            t, mat, mz = cls._load_matrix_csv(p)
+            return {"data": mat, "time": t, "mz": mz, "metadata": {"file": p.name, "format": "CSV matrix"}}
+        raise ValueError(f"Unsupported file type '{ext}'. Use .cdf (ANDI-MS), .mzML, a .D folder or a CSV matrix.")
 
 
 # ============================================================================
@@ -1129,15 +1266,23 @@ class MSDeconvolutionTab(AnalysisTab):
     def _manual_import(self):
         path = filedialog.askopenfilename(
             title="Load MS data",
-            filetypes=[("mzML", "*.mzml"), ("mzXML", "*.mzxml"),
-                       ("Agilent", "*.D"), ("All files", "*.*")])
+            filetypes=[("MS data", "*.cdf *.nc *.mzML *.mzml *.csv"),
+                       ("ANDI-MS netCDF", "*.cdf *.nc"), ("mzML", "*.mzML *.mzml"),
+                       ("CSV matrix", "*.csv"), ("All files", "*.*")])
+        if not path:
+            # Agilent .D is a folder, not a file
+            path = filedialog.askdirectory(title="...or choose an Agilent .D folder")
         if not path:
             return
         self._load_ms_file(path)
 
     def _load_ms_file(self, path):
-        # For now, use synthetic data; in production, use pymzml or matchms
-        data = MSDeconvolutionAnalyzer.load_agilent_ms(path)
+        try:
+            data = MSDeconvolutionAnalyzer.load_agilent_ms(path)
+        except Exception as e:
+            messagebox.showerror("Load MS file", str(e))
+            self.status_label.config(text=f"Could not load {Path(path).name}")
+            return
         self.data_matrix = data["data"]
         self.time_axis = data["time"]
         self.mz_axis = data["mz"]

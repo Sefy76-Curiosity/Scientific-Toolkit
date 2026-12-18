@@ -1,0 +1,74 @@
+{
+  "scheme_name": "Bone Surface Modifications Recorded (yes/no flags)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Flags specimens that have a recorded 'yes' for cut marks, burning or root etching. A specimen takes the FIRST that applies, in this order: cut marks, burnt, root etching - so a bone that is both burnt and root-etched shows as BURNT. Specimens with no 'yes' stay unclassified (a recorded 'no' is not the same as not examined). Descriptive only; it makes no interpretation.",
+  "category": "zooarchaeology",
+  "icon": "🔪",
+  "requires_fields": [
+    "cut_marks",
+    "burning",
+    "root_etching"
+  ],
+  "classifications": [
+    {
+      "name": "CUT MARKS RECORDED",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "cut_marks",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BURNT",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "burning",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "ROOT ETCHING RECORDED",
+      "color": "#558b2f",
+      "rules": [
+        {
+          "field": "root_etching",
+          "operator": "text_in",
+          "values": [
+            "yes",
+            "y",
+            "present",
+            "true",
+            "1"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Surface_Modification_Class",
+  "field": "Zooarchaeology & Taphonomy"
+}

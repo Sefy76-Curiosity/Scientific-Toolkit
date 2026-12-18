@@ -298,6 +298,14 @@ class PluginManager(tk.Toplevel):
         self._save_ui_state()
         self.destroy()
 
+    def _safe_close(self):
+        """Close the window if it is still open (it may already have been closed)."""
+        try:
+            if self.winfo_exists():
+                self._on_close()
+        except tk.TclError:
+            pass
+
     def _safe_grab(self):
         try:
             self.grab_set()
@@ -1072,13 +1080,23 @@ class PluginManager(tk.Toplevel):
             if hasattr(self.app, "_report_plugin_errors"):
                 self.app._report_plugin_errors(parent=self)
 
+        # Loading plugins can open dialogs (missing packages, plugin errors) and the window may be
+        # closed or rebuilt while they are up, so check it is still there before touching its widgets.
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
         if changes > 0:
             self.status_var.set(f"✅ Applied {changes} changes")
-            self.action_btn.configure(text="✅ DONE", bootstyle=SUCCESS)
-            self.after(1500, self._on_close)
+            try:
+                self.action_btn.configure(text="✅ DONE", bootstyle=SUCCESS)
+            except tk.TclError:
+                pass
+            self.after(1500, self._safe_close)
         else:
             self.status_var.set("⚡ No changes")
-            self.after(500, self._on_close)
+            self.after(500, self._safe_close)
 
     # ── Merge logic ───────────────────────────────────────────────────
     def _get_merged_plugins(self, category: str) -> List[Dict]:

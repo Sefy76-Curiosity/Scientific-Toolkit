@@ -1,0 +1,57 @@
+{
+  "scheme_name": "Chicken Bone-End Ossification Recorded (porous / ossified)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups chicken long bones by the ossification you recorded in column 'ossification'. Bird long bones have no separate epiphyses, so the mammal fused/unfused scheme does not apply; the bone ends are porous while the bird is growing and ossified at maturity (Doherty et al. 2021, p. 770; the proximal tarsometatarsus is fully ossified between about 3 and 6 months depending on breed, Table 1 and p. 771). Blank = not examined.",
+  "category": "zooarchaeology",
+  "icon": "🐔",
+  "requires_fields": [
+    "ossification"
+  ],
+  "output_column_name": "Chicken_Ossification",
+  "field": "Zooarchaeology & Taphonomy",
+  "classifications": [
+    {
+      "name": "POROUS / UNOSSIFIED (IMMATURE)",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "ossification",
+          "operator": "text_contains",
+          "values": [
+            "porous",
+            "unossified",
+            "not ossified",
+            "unfused",
+            "immature",
+            "juvenile"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "Bone ends still porous or unossified: a growing bird."
+    },
+    {
+      "name": "OSSIFIED (MATURE)",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "ossification",
+          "operator": "text_contains",
+          "values": [
+            "ossified",
+            "fused",
+            "mature",
+            "adult",
+            "smooth"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "Bone ends ossified: a mature bird (older than roughly 3-6 months, depending on breed)."
+    }
+  ],
+  "reference": "Doherty, S.P. et al. 2021. Estimating the age of domestic fowl (Gallus gallus domesticus) cockerels through spur development. International Journal of Osteoarchaeology 31(5):770-781. doi:10.1002/oa.2988"
+}

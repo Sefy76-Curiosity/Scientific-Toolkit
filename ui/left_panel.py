@@ -104,28 +104,37 @@ class LeftPanel:
         return result
 
     def _detect_encoding(self, filepath):
-        """Detect file encoding using chardet"""
+        """Pick the encoding of a text file.
+        The whole file is tried as UTF-8 first (a plain-ASCII file is valid UTF-8 too), then
+        chardet on the whole file, then common single-byte encodings. Looking only at the first
+        10 KB was wrong: a file that is ASCII for 10 KB and then has one accented letter or dash
+        was reported as 'ascii' and failed to decode later."""
         try:
             with open(filepath, 'rb') as f:
-                raw_data = f.read(10000)  # Read first 10KB for detection
-                result = chardet.detect(raw_data)
-                encoding = result.get('encoding', 'utf-8')
-                confidence = result.get('confidence', 0)
-
-                if confidence > 0.7:
-                    return encoding
-                else:
-                    # Fallback encodings in order of likelihood
-                    for enc in ['utf-8', 'latin-1', 'cp1252', 'iso-8859-1']:
-                        try:
-                            with open(filepath, 'r', encoding=enc) as test_f:
-                                test_f.read(1000)
-                            return enc
-                        except Exception:
-                            continue
-                    return 'utf-8'  # Default fallback
+                raw_data = f.read()
         except Exception:
-            return 'utf-8'  # Default fallback
+            return 'utf-8'
+        for enc in ('utf-8-sig', 'utf-8'):
+            try:
+                raw_data.decode(enc)
+                return enc
+            except UnicodeDecodeError:
+                pass
+        try:
+            result = chardet.detect(raw_data[:200000])
+            enc, conf = result.get('encoding'), result.get('confidence', 0) or 0
+            if enc and conf > 0.7 and enc.lower() not in ('ascii',):
+                raw_data.decode(enc)
+                return enc
+        except Exception:
+            pass
+        for enc in ('cp1252', 'latin-1'):
+            try:
+                raw_data.decode(enc)
+                return enc
+            except UnicodeDecodeError:
+                continue
+        return 'utf-8'
 
     def _build_ui(self):
         """Build left panel UI with proper spacing"""
@@ -309,6 +318,7 @@ class LeftPanel:
                 return
             silent = False   # when user picks a single file, show dialogs
 
+        self._import_silent = bool(silent)
         try:
             ext = path.lower()
             rows = []
@@ -354,7 +364,24 @@ class LeftPanel:
         rows = []
         ext = path.lower()
         engine = 'odf' if ext.endswith('.ods') else None
-        df = pd.read_excel(path, engine=engine)
+
+        # Read without a header first: some sheets start with a row of group labels
+        # ("excavation information", "measurements", ...) above the real column names.
+        try:
+            import import_profiles
+        except Exception as e:
+            import_profiles = None
+            print(f"⚠️ import_profiles unavailable: {e}")
+        raw_df = pd.read_excel(path, engine=engine, header=None, dtype=object)
+        header_row = 0
+        if import_profiles is not None and len(raw_df):
+            header_row = import_profiles.pick_header_row(raw_df.head(4).values.tolist())
+        if header_row:
+            print(f"ℹ️ {Path(path).name}: row {header_row} is a group-label row - using row {header_row + 1} as column names")
+            self.app.center.show_progress('import', 0, 1, f"Using row {header_row + 1} as column names")
+        df = pd.read_excel(path, engine=engine, header=header_row)
+        # drop columns that have neither a name nor any data
+        df = df.loc[:, [not (str(c).startswith('Unnamed:') and df[c].isna().all()) for c in df.columns]]
 
         total_rows = len(df)
         self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
@@ -364,19 +391,182 @@ class LeftPanel:
             row_dict = {}
             for col in df.columns:
                 val = row[col]
-                row_dict[col] = '' if pd.isna(val) else str(val).strip()
+                row_dict[str(col)] = '' if pd.isna(val) else str(val).strip()
             data_rows.append(row_dict)
 
-        for i, raw_row in enumerate(data_rows):
-            if i % 10 == 0 or i == total_rows - 1:
-                self.app.center.show_progress('import', i+1, total_rows,
-                                            f"Processing row {i+1}")
+        self._import_lookup = None
+        if import_profiles is not None:
+            try:
+                self._import_lookup = import_profiles.read_context_lookup(path, engine)
+            except Exception as e:
+                print(f"⚠️ Context lookup sheet not read: {e}")
+        self._begin_profile(df.columns)
+        try:
+            for i, raw_row in enumerate(data_rows):
+                if i % 10 == 0 or i == total_rows - 1:
+                    self.app.center.show_progress('import', i+1, total_rows,
+                                                f"Processing row {i+1}")
 
-            clean_row = self._normalize_row(raw_row, rows)
-            if clean_row:
-                rows.append(clean_row)
+                clean_row = self._normalize_row(raw_row, rows)
+                if clean_row:
+                    rows.append(clean_row)
+            self._end_profile(rows)
+        finally:
+            self._import_profile = None
 
         return rows
+
+    # ------------------------------------------------------------------
+    # Import profiles (e.g. zooarchaeology): see import_profiles.py
+    # ------------------------------------------------------------------
+    def _begin_profile(self, columns):
+        self._import_profile = None
+        try:
+            import import_profiles
+            prof = import_profiles.detect_profile([str(c) for c in columns])
+            self._import_profile = prof
+            if prof:
+                print(f"ℹ️ Recognised a {prof} dataset - archaeology columns are mapped, not read as chemistry")
+        except Exception as e:
+            print(f"⚠️ Import profile detection skipped: {e}")
+
+    def _end_profile(self, rows):
+        prof = getattr(self, '_import_profile', None)
+        if not prof:
+            return
+        try:
+            import import_profiles
+            rep = import_profiles.harmonise_labels(rows, import_profiles.label_columns(prof))
+            for col, n in rep.items():
+                print(f"ℹ️ {col}: {n} spelling variant(s) differing only in case/spacing were merged")
+            groups = import_profiles.suggest_label_merges(rows, import_profiles.label_columns(prof))
+            if groups:
+                decisions = self._ask_label_merges(groups)
+                if decisions:
+                    n = import_profiles.apply_label_merges(rows, decisions)
+                    print(f"ℹ️ {n} cell(s) changed by the spelling merges you approved")
+        except Exception as e:
+            print(f"⚠️ Label harmonising skipped: {e}")
+        try:
+            import import_profiles
+            lookup = getattr(self, '_import_lookup', None)
+            if lookup:
+                st = import_profiles.link_context(rows, lookup)
+                print(f"ℹ️ Linked specimens to the locus/basket sheet found in the workbook "
+                      f"({len(lookup)} lookup rows) - new columns: Area_Letter, Area_Lookup, Area_Final, Context_Link")
+            for line in import_profiles.qa_report(rows):
+                print(f"ℹ️ {line}")
+        except Exception as e:
+            print(f"⚠️ Context link / database check skipped: {e}")
+        self._import_lookup = None
+
+    def _ask_label_merges(self, groups):
+        """Modal dialog: tick the suggested merges to apply and choose the spelling to keep.
+        Returns [(column, [old spellings], final spelling)] - empty if cancelled."""
+        try:
+            parent = self.frame.winfo_toplevel()
+            dlg = tk.Toplevel(parent)
+        except Exception as e:
+            print(f"⚠️ Spelling-merge dialog unavailable: {e}")
+            return []
+        dlg.withdraw()                      # build hidden, size to the content, then show
+        dlg.title("Possible spelling variants")
+        dlg.transient(parent)
+        # everything lives in one themed frame so the window matches the app (no grey/dark patches)
+        body = ttk.Frame(dlg, padding=10)
+        body.pack(fill="x", anchor="n")
+        ttk.Label(body, text=("These labels look like the same thing spelled differently. Tick the merges "
+                              "you want and pick the spelling to keep (you can also type your own). "
+                              "Nothing is changed unless you tick it; your original file is never modified."),
+                  wraplength=700, justify="left").pack(anchor="w", pady=(0, 8))
+
+        # the window is only as big as its content; a scrollbar appears only for long lists
+        need_scroll = len(groups) > 10
+        outer = ttk.Frame(body)
+        outer.pack(fill="x")
+        if need_scroll:
+            try:
+                bg = ttk.Style().lookup("TFrame", "background") or None
+            except Exception:
+                bg = None
+            canvas = tk.Canvas(outer, highlightthickness=0, height=10, **({"bg": bg} if bg else {}))
+            sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+            inner = ttk.Frame(canvas)
+            inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"),
+                                                                 width=inner.winfo_reqwidth()))
+            canvas.create_window((0, 0), window=inner, anchor="nw")
+            canvas.configure(yscrollcommand=sb.set)
+            canvas.pack(side="left", fill="x", expand=True)
+            sb.pack(side="right", fill="y")
+            _wheel = lambda e: canvas.yview_scroll(-1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1, "units")
+            for _seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                canvas.bind(_seq, _wheel)
+                inner.bind(_seq, _wheel)
+        else:
+            inner = ttk.Frame(outer)
+            inner.pack(fill="x")
+
+        for c, h in enumerate(("Merge", "Column", "Spellings found (count)", "Keep as", "Why")):
+            ttk.Label(inner, text=h, font=("Segoe UI", 9, "bold")).grid(row=0, column=c, sticky="w", padx=6, pady=2)
+        rows_ui = []
+        for i, g in enumerate(groups, start=1):
+            use = tk.BooleanVar(value=False)
+            keep = tk.StringVar(value=g["suggested"])
+            found = "  |  ".join(f"{v!r} ({n})" for v, n in g["variants"])
+            choices = [v for v, _ in g["variants"]]
+            if g["suggested"] not in choices:
+                choices.append(g["suggested"])
+            ttk.Checkbutton(inner, variable=use).grid(row=i, column=0, padx=6, pady=2)
+            ttk.Label(inner, text=g["column"]).grid(row=i, column=1, sticky="w", padx=6)
+            ttk.Label(inner, text=found, wraplength=260, justify="left").grid(row=i, column=2, sticky="w", padx=6)
+            ttk.Combobox(inner, textvariable=keep, values=choices, width=28).grid(row=i, column=3, padx=6)
+            ttk.Label(inner, text=g["reason"], wraplength=200, justify="left").grid(row=i, column=4, sticky="w", padx=6)
+            rows_ui.append((g, use, keep))
+
+        result = {"d": []}
+
+        def _collect(all_rows):
+            out = []
+            for g, use, keep in rows_ui:
+                if all_rows or use.get():
+                    final = keep.get().strip()
+                    if final:
+                        olds = [v for v, _ in g["variants"] if v != final]
+                        if olds:
+                            out.append((g["column"], olds, final))
+            result["d"] = out
+            dlg.destroy()
+
+        bar = ttk.Frame(body)
+        bar.pack(fill="x", pady=(10, 0))
+        ttk.Button(bar, text="Merge ticked", command=lambda: _collect(False)).pack(side="right", padx=4)
+        ttk.Button(bar, text="Merge all suggestions", command=lambda: _collect(True)).pack(side="right", padx=4)
+        ttk.Button(bar, text="Keep all as they are", command=dlg.destroy).pack(side="right", padx=4)
+        try:   # exact size of the content (never stretched); at most 10 rows visible, then a scrollbar
+            dlg.update_idletasks()
+            if need_scroll:
+                row_h = max(1, inner.winfo_reqheight() // (len(groups) + 1))
+                canvas.configure(height=min(inner.winfo_reqheight(), row_h * 11),   # header + 10 rows
+                                 width=inner.winfo_reqwidth())
+                dlg.update_idletasks()
+            w = max(dlg.winfo_reqwidth(), 640)
+            h = dlg.winfo_reqheight()
+            x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 3)
+            dlg.geometry(f"{w}x{h}+{x}+{y}")
+            dlg.resizable(False, False)
+        except Exception as e:
+            print(f"⚠️ Could not size the merge dialog: {e}")
+        try:
+            dlg.deiconify()
+        except Exception:
+            pass
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
+        parent.wait_window(dlg)
+        return result["d"]
 
     def _parse_pptx(self, path):
         """Parse PowerPoint file and extract tables as data rows"""
@@ -605,15 +795,27 @@ class LeftPanel:
         clean_row = {}
         seen_standards = set()
         sample_id_found = False
+        protected = set()
 
-        # Units written in the header ("Cu (ppb)", "SiO2 wt%") are converted exactly to the
-        # standard column (Cu_ppm, SiO2_wt); duplicates of one analyte are merged.
-        try:
-            from unit_standardizer import standardize_row
-            raw_row = {k: (repr(v) if isinstance(v, float) else v)
-                       for k, v in standardize_row(raw_row).items()}
-        except Exception as e:
-            print(f"⚠️ Unit standardizing skipped: {e}")
+        profile = getattr(self, '_import_profile', None)
+        if profile:
+            # Archaeology etc.: map columns to the names the suites read; osteometric codes such as
+            # MS / GL / Bd must not be mistaken for chemistry, so no chemistry/unit handling here.
+            try:
+                import import_profiles
+                raw_row, protected = import_profiles.apply_profile(raw_row, profile)
+            except Exception as e:
+                print(f"⚠️ Import profile skipped: {e}")
+                protected = set()
+        else:
+            # Units written in the header ("Cu (ppb)", "SiO2 wt%") are converted exactly to the
+            # standard column (Cu_ppm, SiO2_wt); duplicates of one analyte are merged.
+            try:
+                from unit_standardizer import standardize_row
+                raw_row = {k: (repr(v) if isinstance(v, float) else v)
+                           for k, v in standardize_row(raw_row).items()}
+            except Exception as e:
+                print(f"⚠️ Unit standardizing skipped: {e}")
 
         for k, v in raw_row.items():
             if not k or not k.strip():
@@ -623,7 +825,7 @@ class LeftPanel:
             if not clean_val:
                 continue
 
-            normalized_key = self.normalize_column_name(raw_key, self.column_mappings)
+            normalized_key = raw_key if raw_key in protected else self.normalize_column_name(raw_key, self.column_mappings)
 
             if normalized_key == 'Sample_ID':
                 if normalized_key not in seen_standards:
@@ -633,8 +835,8 @@ class LeftPanel:
             elif normalized_key in self.column_mappings.values():
                 if normalized_key not in seen_standards:
                     try:
-                        clean_val = clean_val.replace(',', '')
-                        num_val = float(clean_val)
+                        # test a comma-free COPY: the text itself must keep its commas
+                        num_val = float(clean_val.replace(',', ''))
                         clean_row[normalized_key] = num_val
                     except ValueError:
                         clean_row[normalized_key] = clean_val
@@ -642,8 +844,8 @@ class LeftPanel:
             else:
                 if raw_key not in seen_standards:
                     try:
-                        clean_val = clean_val.replace(',', '')
-                        num_val = float(clean_val)
+                        # test a comma-free COPY: the text itself must keep its commas
+                        num_val = float(clean_val.replace(',', ''))
                         clean_row[raw_key] = num_val
                     except ValueError:
                         clean_row[raw_key] = clean_val
@@ -691,7 +893,16 @@ class LeftPanel:
 
                 # Reopen with detected delimiter
                 filtered_file.seek(0)
-                reader = csv.DictReader(filtered_file, delimiter=delimiter)
+                text_all = filtered_file.read()
+                try:   # a leading row of group labels above the real column names is skipped
+                    import import_profiles
+                    trimmed = import_profiles.skip_group_row_csv(text_all, delimiter)
+                    if trimmed != text_all:
+                        print(f"ℹ️ {Path(path).name}: first row is a group-label row - skipped")
+                        text_all = trimmed
+                except Exception as e:
+                    print(f"⚠️ Header-row check skipped: {e}")
+                reader = csv.DictReader(io.StringIO(text_all), delimiter=delimiter)
 
                 if not reader.fieldnames:
                     return rows
@@ -700,14 +911,19 @@ class LeftPanel:
                 total_rows = len(data_rows)
                 self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
 
-                for i, raw_row in enumerate(data_rows):
-                    if i % 10 == 0 or i == total_rows - 1:
-                        self.app.center.show_progress('import', i+1, total_rows,
-                                                    f"Processing row {i+1}")
+                self._begin_profile(reader.fieldnames)
+                try:
+                    for i, raw_row in enumerate(data_rows):
+                        if i % 10 == 0 or i == total_rows - 1:
+                            self.app.center.show_progress('import', i+1, total_rows,
+                                                        f"Processing row {i+1}")
 
-                    clean_row = self._normalize_row(raw_row, rows)
-                    if clean_row:
-                        rows.append(clean_row)
+                        clean_row = self._normalize_row(raw_row, rows)
+                        if clean_row:
+                            rows.append(clean_row)
+                    self._end_profile(rows)
+                finally:
+                    self._import_profile = None
 
         except UnicodeDecodeError:
             # Fallback to binary mode with error handling
@@ -718,10 +934,7 @@ class LeftPanel:
                 filtered_file = io.StringIO(text)
                 reader = csv.DictReader(filtered_file)
                 data_rows = list(reader)
-                for raw_row in data_rows:
-                    clean_row = self._normalize_row(raw_row, rows)
-                    if clean_row:
-                        rows.append(clean_row)
+                self._run_csv_rows(reader.fieldnames, data_rows, rows)
         except csv.Error as e:
             # Try with default settings if sniffing fails
             with open(path, 'r', encoding=encoding) as f:
@@ -729,12 +942,22 @@ class LeftPanel:
                 filtered_file = io.StringIO(''.join(non_comment_lines))
                 reader = csv.DictReader(filtered_file)
                 data_rows = list(reader)
-                for raw_row in data_rows:
-                    clean_row = self._normalize_row(raw_row, rows)
-                    if clean_row:
-                        rows.append(clean_row)
+                self._run_csv_rows(reader.fieldnames, data_rows, rows)
 
         return rows
+
+    def _run_csv_rows(self, fieldnames, data_rows, rows):
+        """Normalise CSV rows WITH dataset-profile handling (used by the fallback read paths,
+        so a fallback never silently drops the zooarchaeology column mapping)."""
+        self._begin_profile(fieldnames or [])
+        try:
+            for raw_row in data_rows:
+                clean_row = self._normalize_row(raw_row, rows)
+                if clean_row:
+                    rows.append(clean_row)
+            self._end_profile(rows)
+        finally:
+            self._import_profile = None
 
     def _add_row(self):
         """Add manual row - preserves column order"""

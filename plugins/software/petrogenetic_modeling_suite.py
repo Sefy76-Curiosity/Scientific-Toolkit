@@ -2,7 +2,7 @@
 Petrogenetic Modeling Suite v2.1
 Complete magma evolution modeling suite with all features implemented
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Author: Sefy Levy & Claude
+Author: Sefy Levy & DeepSeek
 License: CC BY-NC-SA 4.0
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -16,7 +16,7 @@ PLUGIN_INFO = {
     "icon": "🌋",
     "version": "2.1.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "petthermotools", "juliapkg", "openpyxl"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -1157,7 +1157,7 @@ class PetrogeneticModelingSuitePlugin:
         elif "SiO₂ vs Mg#" in diagram_type:
             self._plot_sio2_vs_mg_number(ax)
         else:
-            messagebox.showinfo("Coming Soon", f"{diagram_type} diagram coming in next version!")
+            messagebox.showerror("Diagram", f"Unknown diagram type: {diagram_type}")
             return
 
         # Apply options

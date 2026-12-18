@@ -19,11 +19,34 @@ class ProjectManager:
     """
     Manages project save/load functionality
     """
+    RECENT_FILE = Path("config") / "recent_projects.json"
+    MAX_RECENT = 10
+
     def __init__(self, app):
         self.app = app
         self.current_project_file = None
         self.backup_dir = Path("backups")
         self.backup_dir.mkdir(parents=True, exist_ok=True)
+
+    # ---- recent projects --------------------------------------------------
+    def get_recent_projects(self):
+        """Recent project paths (newest first), dropping files that no longer exist."""
+        try:
+            items = json.loads(self.RECENT_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        return [p for p in items if isinstance(p, str) and Path(p).exists()]
+
+    def _remember_project(self, filepath):
+        """Put a saved/opened project at the top of the recent list."""
+        try:
+            fp = str(Path(filepath).resolve())
+            items = [p for p in self.get_recent_projects() if p != fp]
+            items.insert(0, fp)
+            self.RECENT_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self.RECENT_FILE.write_text(json.dumps(items[:self.MAX_RECENT], indent=2), encoding="utf-8")
+        except Exception as e:
+            print(f"Could not update the recent projects list: {e}")
 
     def save_project(self, filepath: str = None) -> bool:
         """
@@ -93,6 +116,7 @@ class ProjectManager:
                     self.app.auto_save.manual_save_triggered()
 
             self.current_project_file = str(existing)
+            self._remember_project(existing)
 
             # Clean up old backups (keep last 5)
             self._cleanup_old_backups()
@@ -157,6 +181,7 @@ class ProjectManager:
             self._restore_project_data(project_data)
 
             self.current_project_file = filepath
+            self._remember_project(filepath)
             messagebox.showinfo("✅ Success", f"Project loaded from:\n{filepath}")
             return True
 
@@ -412,10 +437,25 @@ class ProjectDialog:
         recent_frame = ttk.LabelFrame(main, text="Recent Projects", padding=10)
         recent_frame.pack(fill=BOTH, expand=True, pady=(20, 10))
 
-        # Placeholder for recent projects list
-        ttk.Label(recent_frame,
-                 text="Recent projects will appear here",
-                 bootstyle="secondary").pack(expand=True)
+        recent = self.project_manager.get_recent_projects()
+        if not recent:
+            ttk.Label(recent_frame, text="No recent projects yet. Saved and opened projects are listed here.",
+                      bootstyle="secondary").pack(expand=True)
+        else:
+            lb_frame = ttk.Frame(recent_frame)
+            lb_frame.pack(fill=BOTH, expand=True)
+            self._recent_paths = recent
+            self._recent_list = tk.Listbox(lb_frame, height=min(8, len(recent)), activestyle="none",
+                                           exportselection=False)
+            sb = ttk.Scrollbar(lb_frame, orient="vertical", command=self._recent_list.yview)
+            self._recent_list.configure(yscrollcommand=sb.set)
+            for pth in recent:
+                self._recent_list.insert(tk.END, f"{Path(pth).name}    —    {Path(pth).parent}")
+            self._recent_list.pack(side=LEFT, fill=BOTH, expand=True)
+            sb.pack(side=RIGHT, fill=Y)
+            self._recent_list.bind("<Double-Button-1>", lambda e: self._open_recent())
+            ttk.Button(recent_frame, text="Open selected", command=self._open_recent,
+                       bootstyle="info-outline").pack(pady=(6, 0))
 
         # Close button
         ttk.Button(main, text="Close", command=self.window.destroy,
@@ -442,6 +482,15 @@ class ProjectDialog:
     def _save_project_as(self):
         """Save project with new filename"""
         if self.project_manager.save_project():
+            self.window.destroy()
+
+    def _open_recent(self):
+        """Open the project selected in the recent list."""
+        sel = self._recent_list.curselection() if hasattr(self, "_recent_list") else ()
+        if not sel:
+            messagebox.showinfo("Recent projects", "Select a project in the list first.", parent=self.window)
+            return
+        if self.project_manager.load_project(self._recent_paths[sel[0]]):
             self.window.destroy()
 
 

@@ -1098,20 +1098,117 @@ class LithicMorphometricsPlugin:
         canvas.draw()
         canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
+    @staticmethod
+    def compute_thickness_profile(outline_points, mm_per_px=None):
+        """
+        Local thickness of a closed 2-D outline (e.g. a vessel-wall or flake section).
+        The outline is filled; local thickness = 2 x (distance to the nearest edge) evaluated along the
+        medial ridge (the pixels that are local maxima of that distance).  Positions are measured along the
+        shape's principal axis.  Returns a dict with 'position', 'thickness' (in mm if mm_per_px else px),
+        'ridge_xy', 'unit' and summary statistics.
+        """
+        import cv2
+        pts = np.asarray(outline_points, dtype=float).reshape(-1, 2)
+        if len(pts) < 3:
+            raise ValueError("The outline needs at least 3 points.")
+        x0, y0 = np.floor(pts.min(axis=0)) - 3
+        shifted = np.round(pts - [x0, y0]).astype(np.int32)
+        w = int(shifted[:, 0].max()) + 4
+        h = int(shifted[:, 1].max()) + 4
+        mask = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(mask, [shifted.reshape(-1, 1, 2)], 255)
+        if mask.sum() == 0:
+            raise ValueError("The outline encloses no area.")
+        dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+        # medial ridge: pixels that are a local maximum of the distance map (3x3) and inside the shape
+        local_max = cv2.dilate(dist, np.ones((3, 3), np.uint8))
+        ridge = (dist >= local_max - 1e-6) & (dist > 1.0)
+        ys, xs = np.nonzero(ridge)
+        if len(xs) < 2:
+            raise ValueError("The shape is too small to measure a thickness profile.")
+        thick_px = 2.0 * dist[ys, xs] - 1.0          # a w-pixel-wide strip has edge distance (w+1)/2
+        xy = np.column_stack([xs + x0, ys + y0]).astype(float)
+        centred = xy - xy.mean(axis=0)
+        _u, _s, vt = np.linalg.svd(centred, full_matrices=False)
+        pos_px = centred @ vt[0]                      # distance along the principal axis
+        order = np.argsort(pos_px)
+        pos_px, thick_px, xy = pos_px[order], thick_px[order], xy[order]
+        k = mm_per_px if mm_per_px else 1.0
+        # bin along the axis so the profile is one value per position (median thickness per bin)
+        nbin = int(max(5, min(60, np.ptp(pos_px) / 2)))
+        edges = np.linspace(pos_px.min(), pos_px.max(), nbin + 1)
+        which = np.clip(np.digitize(pos_px, edges) - 1, 0, nbin - 1)
+        bpos, bthk = [], []
+        for i in range(nbin):
+            sel = which == i
+            if sel.any():
+                bpos.append(pos_px[sel].mean() * k)
+                bthk.append(float(np.median(thick_px[sel])) * k)
+        thk = np.array(bthk)
+        return {'position': np.array(bpos), 'thickness': thk, 'ridge_xy': xy,
+                'unit': 'mm' if mm_per_px else 'px',
+                'min': float(thk.min()), 'max': float(thk.max()),
+                'mean': float(thk.mean()), 'std': float(thk.std()),
+                'cv_percent': float(thk.std() / thk.mean() * 100) if thk.mean() else 0.0}
+
     def _thickness_profile(self):
         """
-        Thickness Profile - Extract vessel wall thickness variation
-        Requires scale reference in image
+        Thickness Profile - local wall/section thickness along the outline's principal axis.
+        Needs an outline (auto or manual); the scale is entered as pixels per mm (blank = pixels).
         """
-        messagebox.showinfo(
-            "Thickness Profile",
-            "Thickness Profile feature in development.\n\n"
-            "Current functionality:\n"
-            "• Manual outline drawing (working)\n"
-            "• Fourier analysis (working)\n"
-            "• Edge damage quantification (working)\n\n"
-            "Thickness measurement will be added in v1.1"
-        )
+        if self.outline_points is None:
+            messagebox.showwarning("Thickness Profile", "Detect or draw an outline first.")
+            return
+        from tkinter import simpledialog
+        txt = simpledialog.askstring(
+            "Scale", "Pixels per millimetre in this image\n(leave blank to measure in pixels):",
+            parent=self.window)
+        if txt is None:
+            return
+        mm_per_px = None
+        if txt.strip():
+            try:
+                ppm = float(txt.replace(",", "."))
+                if ppm <= 0:
+                    raise ValueError
+                mm_per_px = 1.0 / ppm
+            except ValueError:
+                messagebox.showerror("Thickness Profile", "Enter a positive number, e.g. 42.5")
+                return
+        try:
+            res = self.compute_thickness_profile(self.outline_points, mm_per_px)
+        except Exception as e:
+            messagebox.showerror("Thickness Profile", str(e))
+            return
+        self.thickness_result = res
+        u = res['unit']
+        self.status_label.config(text=f"Thickness: mean {res['mean']:.2f} {u}, "
+                                      f"range {res['min']:.2f}-{res['max']:.2f} {u}") \
+            if hasattr(self, 'status_label') and self.status_label is not None else None
+        if not HAS_MATPLOTLIB:
+            messagebox.showinfo("Thickness Profile",
+                                f"Mean {res['mean']:.2f} {u}, min {res['min']:.2f}, max {res['max']:.2f}, "
+                                f"std {res['std']:.2f} ({res['cv_percent']:.1f}% CV)")
+            return
+        win = tk.Toplevel(self.window)
+        win.title("📏 Thickness Profile")
+        win.geometry("820x480")
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9, 4))
+        ax1.plot(self.outline_points[:, 0], self.outline_points[:, 1], 'b-', lw=1.5, alpha=0.6)
+        ax1.scatter(res['ridge_xy'][:, 0], res['ridge_xy'][:, 1], c='r', s=2, label='medial ridge')
+        ax1.set_aspect('equal')
+        ax1.invert_yaxis()
+        ax1.set_title('Outline and measured ridge')
+        ax1.legend(loc='best', fontsize=8)
+        ax2.plot(res['position'], res['thickness'], 'g-o', ms=3)
+        ax2.set_xlabel(f"Position along main axis ({u})")
+        ax2.set_ylabel(f"Local thickness ({u})")
+        ax2.set_title(f"mean {res['mean']:.2f} {u}, CV {res['cv_percent']:.1f}%")
+        ax2.grid(True, alpha=0.3)
+        plt.tight_layout()
+        canvas = FigureCanvasTkAgg(fig, win)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
     def _classify_shape(self):
         """

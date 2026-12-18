@@ -2330,12 +2330,15 @@ class QuartzGISPlugin:
         self.window.bind('<Key-M>', lambda e: self._toggle_measurement())
         self.window.bind('<Escape>', lambda e: self._cancel_measurement())
 
-        # Tab 2: Attribute Table (placeholder - main table is separate window)
+        # Tab 2: Attribute Table (opens the full table window)
         table_tab = tk.Frame(self.notebook)
         self.notebook.add(table_tab, text="📋 Attributes")
 
-        tk.Label(table_tab, text="Click 'Attributes' button in Layers panel to open full table",
-                font=("Arial", 12), fg="gray").pack(expand=True)
+        tk.Label(table_tab, text="Attribute table of the selected layer",
+                font=("Arial", 12), fg="gray").pack(pady=(40, 10))
+        tk.Button(table_tab, text="📋 Open attribute table",
+                  command=self._show_attribute_table,
+                  font=("Arial", 11)).pack()
 
     # ============================================================================
     # NEW METHODS FOR v1.4.0 FEATURES
@@ -2563,17 +2566,28 @@ class QuartzGISPlugin:
         x = xlim[0] + 0.05 * (xlim[1] - xlim[0])
         y = ylim[0] + 0.05 * (ylim[1] - ylim[0])
 
-        # Calculate distance in km (simplified)
-        scale_km = 10  # Placeholder - would need proper calculation
+        # Axes are longitude/latitude in degrees: convert the visible width to km at the map's mid latitude
+        import math
+        mid_lat = (ylim[0] + ylim[1]) / 2.0
+        km_per_deg_lon = 111.320 * math.cos(math.radians(mid_lat))
+        width_km = (xlim[1] - xlim[0]) * km_per_deg_lon
+        if width_km <= 0:
+            return
+        # Round bar length (1, 2 or 5 x 10^n km) closest to, but not above, ~20 % of the map width
+        target = width_km * 0.2
+        mag = 10 ** math.floor(math.log10(target))
+        scale_km = mag
+        for m in (1, 2, 5, 10):
+            if m * mag <= target:
+                scale_km = m * mag
+        bar_length = scale_km / km_per_deg_lon      # degrees of longitude
+        tick = 0.008 * (ylim[1] - ylim[0])
+        label = f'{scale_km:g} km'
 
-        # Draw scale bar
-        bar_length = (scale_km * 1000) / 111000  # Approximate degrees per km
         ax.plot([x, x + bar_length], [y, y], 'k-', linewidth=3)
-        ax.plot([x, x], [y-0.001, y+0.001], 'k-', linewidth=1)
-        ax.plot([x + bar_length, x + bar_length], [y-0.001, y+0.001], 'k-', linewidth=1)
-
-        ax.text(x + bar_length/2, y-0.002, f'{scale_km} km',
-                ha='center', va='top', fontsize=8)
+        ax.plot([x, x], [y - tick, y + tick], 'k-', linewidth=1)
+        ax.plot([x + bar_length, x + bar_length], [y - tick, y + tick], 'k-', linewidth=1)
+        ax.text(x + bar_length / 2, y - 2 * tick, label, ha='center', va='top', fontsize=8)
 
     def _add_north_arrow(self, ax):
         """Add north arrow to map axis"""

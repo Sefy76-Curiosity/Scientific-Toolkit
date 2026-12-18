@@ -1,0 +1,126 @@
+{
+  "scheme_name": "Context Inclusion (secure / probable / separate / excluded)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Colours each specimen by the status of the context it came from, read from a 'context_status' column that the analyst fills in from the excavation cards. The seven statuses follow the context categories of an MSc zooarchaeology proposal (Byzantine rural site): secure Byzantine and probably Byzantine form the main analysis; mixed Byzantine-Early Islamic, secondary fill, disturbed or modern, and undated material is kept separate; excluded material is left out. Write the status in the column as: secure Byzantine / probably Byzantine / mixed Byzantine-Early Islamic / secondary fill / disturbed or modern / undated / excluded. A specimen with an empty status stays unclassified; the toolkit never guesses a context's date.",
+  "category": "zooarchaeology",
+  "icon": "🏺",
+  "requires_fields": [
+    "context_status"
+  ],
+  "classifications": [
+    {
+      "name": "MAIN - SECURE BYZANTINE",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "secure byzantine"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "MAIN - PROBABLY BYZANTINE",
+      "color": "#7cb342",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "probably byzantine",
+            "probable byzantine"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SEPARATE - MIXED BYZANTINE-EARLY ISLAMIC",
+      "color": "#fbc02d",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "mixed byzantine-early islamic",
+            "mixed byzantine–early islamic",
+            "mixed byzantine early islamic",
+            "mixed"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SEPARATE - SECONDARY FILL",
+      "color": "#fb8c00",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "secondary fill"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SEPARATE - DISTURBED OR MODERN",
+      "color": "#c62828",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "disturbed or modern",
+            "disturbed",
+            "modern"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SEPARATE - UNDATED",
+      "color": "#8d6e63",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "undated"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "EXCLUDED",
+      "color": "#616161",
+      "rules": [
+        {
+          "field": "context_status",
+          "operator": "text_in",
+          "values": [
+            "excluded"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ],
+  "output_column_name": "Context_Inclusion",
+  "field": "Zooarchaeology & Taphonomy"
+}

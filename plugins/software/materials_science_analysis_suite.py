@@ -1174,15 +1174,32 @@ class DLSAnalyzer:
         t = tau[mask]
         y = np.log(g1[mask] + 1e-20)
         try:
-            coeffs = np.polyfit(t, y, 2)
+            cov = None
+            try:
+                coeffs, cov = np.polyfit(t, y, 2, cov=True)      # needs more points than parameters + 1
+            except Exception:
+                coeffs = np.polyfit(t, y, 2)
             Gamma = -coeffs[1]
-            mu2 = 2 * coeffs[2] if len(coeffs) > 2 else 0.0
+            mu2 = 2 * coeffs[0]       # ln g1 = c0 - Gamma*t + (mu2/2)*t^2  -> polyfit order: [c2, c1, c0]
             PDI = float(mu2 / (Gamma**2 + 1e-30))
             PDI = max(0.0, min(PDI, 1.0))
         except Exception:
             return None
-        return {"Gamma": float(Gamma), "mu2": float(mu2), "PDI": PDI,
-                "g1": g1, "tau_fit": t, "g1_fit": np.exp(y)}
+        out = {"Gamma": float(Gamma), "mu2": float(mu2), "PDI": PDI,
+               "g1": g1, "tau_fit": t, "g1_fit": np.exp(y)}
+        if cov is not None and np.all(np.isfinite(cov)):
+            # standard errors from the fit covariance; PDI by first-order (delta-method) propagation
+            s_c2, s_c1 = float(np.sqrt(cov[0, 0])), float(np.sqrt(cov[1, 1]))
+            cov_c2c1 = float(cov[0, 1])
+            out["Gamma_err"] = s_c1
+            out["mu2_err"] = 2 * s_c2
+            # PDI = 2*c2 / c1^2 ; dPDI/dc2 = 2/c1^2 ; dPDI/dc1 = -4*c2/c1^3
+            c2, c1 = float(coeffs[0]), float(coeffs[1])
+            if abs(c1) > 1e-30:
+                g2d, g1d = 2.0 / c1 ** 2, -4.0 * c2 / c1 ** 3
+                var = g2d ** 2 * s_c2 ** 2 + g1d ** 2 * s_c1 ** 2 + 2 * g2d * g1d * cov_c2c1
+                out["PDI_err"] = float(np.sqrt(max(var, 0.0)))
+        return out
 
     @classmethod
     def gamma_to_diameter(cls, Gamma, q, eta, T):
@@ -5186,12 +5203,25 @@ class ParticleTab(AnalysisTab):
     # Uncertainty (placeholder)
     # ------------------------------------------------------------------
     def _on_uncertainty(self):
-        if self.cumulants_result:
-            res = self.cumulants_result
-            msg = f"Cumulants fit:\nGamma = {res['Gamma']:.4e} ± ???\nPDI = {res['PDI']:.3f}"
-            messagebox.showinfo("Uncertainty", msg + "\n\n(Full error analysis coming soon)")
-        else:
-            messagebox.showinfo("Uncertainty", "Run cumulants or CONTIN first.")
+        if not self.cumulants_result:
+            messagebox.showinfo("Uncertainty", "Run the cumulants fit first.")
+            return
+        res = self.cumulants_result
+        if "Gamma_err" not in res:
+            messagebox.showinfo("Uncertainty",
+                                "Too few points in the fitted range to estimate the fit covariance "
+                                "(need at least 5 points).")
+            return
+        rel = res["Gamma_err"] / abs(res["Gamma"]) if res["Gamma"] else float("nan")
+        msg = (f"Cumulants fit (2nd order), standard errors from the least-squares covariance:\n\n"
+               f"Gamma = {res['Gamma']:.4e} ± {res['Gamma_err']:.2e} s⁻¹  ({rel * 100:.1f} %)\n"
+               f"mu2 = {res['mu2']:.4e} ± {res['mu2_err']:.2e}\n")
+        if "PDI_err" in res:
+            msg += f"PDI = {res['PDI']:.3f} ± {res['PDI_err']:.3f}\n"
+        msg += (f"\nThe hydrodynamic diameter scales as 1/Gamma, so its relative uncertainty from the fit "
+                f"is the same {rel * 100:.1f} %. Instrument and model (beta, viscosity, temperature) "
+                f"uncertainties are not included.")
+        messagebox.showinfo("Uncertainty", msg)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -5399,10 +5429,15 @@ class ThermalTab(AnalysisTab):
         self.cond_frame = tk.LabelFrame(left, text="Thermal Conductivity", bg="white")
         self.cond_frame.pack(fill=tk.X, padx=4, pady=3)
 
-        tk.Label(self.cond_frame, text="Enter sample dimensions:",
+        tk.Label(self.cond_frame, text="k = α · ρ · c\u209a  (from the α and Cp above)",
                 font=("Arial", 7), bg="white").pack(anchor=tk.W)
-        tk.Label(self.cond_frame, text="(Coming soon)",
-                font=("Arial", 7, "italic"), fg="gray", bg="white").pack(pady=5)
+        dens_row = tk.Frame(self.cond_frame, bg="white")
+        dens_row.pack(fill=tk.X)
+        tk.Label(dens_row, text="Density ρ (g/cm³):", font=("Arial", 7), bg="white").pack(side=tk.LEFT)
+        self.density_var = tk.StringVar(value="")
+        tk.Entry(dens_row, textvariable=self.density_var, width=8, font=("Arial", 8)).pack(side=tk.LEFT, padx=3)
+        ttk.Button(self.cond_frame, text="🧮 Conductivity from α·ρ·Cp",
+                  command=self._calc_conductivity).pack(fill=tk.X, pady=2)
 
         # Results frame
         res_frame = tk.LabelFrame(left, text="Results", bg="white")
@@ -5522,18 +5557,97 @@ class ThermalTab(AnalysisTab):
             if self.project:
                 self.project.add_data('thermal', 'dsc', {'Tm_C': tm})
 
+    @staticmethod
+    def dsc_enthalpy(temp_C, hf_mW, mass_mg, heating_K_min, t_start, t_end):
+        """
+        Enthalpy of a DSC event in J/g: integral of (heat flow - linear baseline) over temperature,
+        divided by the heating rate (dt = dT/beta) and the sample mass.
+        Signed as recorded (the endotherm/exotherm direction depends on the instrument's convention).
+        """
+        T = np.asarray(temp_C, float)
+        q = np.asarray(hf_mW, float)
+        sel = (T >= t_start) & (T <= t_end)
+        if sel.sum() < 3:
+            raise ValueError("Fewer than 3 data points between the chosen temperatures.")
+        T, q = T[sel], q[sel]
+        k = max(1, min(3, len(T) // 4))
+        b0, b1 = q[:k].mean(), q[-k:].mean()
+        baseline = np.interp(T, [T[0], T[-1]], [b0, b1])
+        y = q - baseline
+        area_mW_K = float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(T)))   # trapezoid rule
+        beta_K_s = heating_K_min / 60.0
+        energy_mJ = area_mW_K / beta_K_s            # mW * K / (K/s) = mJ
+        return energy_mJ / mass_mg                  # mJ / mg = J / g
+
+    def _ask_dsc_inputs(self):
+        """Mass, heating rate and integration window. Returns None if cancelled."""
+        mass_default = None
+        try:
+            smp = self.samples[self.current_idx] if hasattr(self, "current_idx") else None
+            if smp:
+                v = self._get_column(smp, "Mass_mg", "mass_mg", "Sample_Mass_mg")
+                mass_default = float(np.mean(v)) if v is not None else None
+        except Exception:
+            mass_default = None
+        prev = getattr(self, "_dsc_inputs", {})
+        mass = simpledialog.askfloat("DSC enthalpy", "Sample mass (mg):", parent=self.frame,
+                                     initialvalue=prev.get("mass", mass_default), minvalue=1e-6)
+        if mass is None:
+            return None
+        beta = simpledialog.askfloat("DSC enthalpy", "Heating rate (K/min):", parent=self.frame,
+                                     initialvalue=prev.get("beta", 10.0), minvalue=1e-6)
+        if beta is None:
+            return None
+        t_lo, t_hi = float(np.min(self.temperature)), float(np.max(self.temperature))
+        t0 = simpledialog.askfloat("DSC enthalpy", f"Integrate from (°C)  [data {t_lo:.0f}–{t_hi:.0f}]:",
+                                   parent=self.frame, initialvalue=prev.get("t0", t_lo))
+        if t0 is None:
+            return None
+        t1 = simpledialog.askfloat("DSC enthalpy", "Integrate to (°C):", parent=self.frame,
+                                   initialvalue=prev.get("t1", t_hi))
+        if t1 is None:
+            return None
+        self._dsc_inputs = {"mass": mass, "beta": beta, "t0": t0, "t1": t1}
+        return self._dsc_inputs
+
     def _calc_enthalpy(self):
         if self.temperature is None or self.heat_flow is None:
             messagebox.showwarning("No Data", "Load DSC data first.")
             return
-        from scipy.integrate import trapezoid
-        dt = np.mean(np.diff(self.temperature))
-        area = trapezoid(self.heat_flow / 1000, dx=dt)
-        mass = 0.010
-        enthalpy = area / mass / 1000
+        inp = self._ask_dsc_inputs()
+        if inp is None:
+            return
+        try:
+            enthalpy = self.dsc_enthalpy(self.temperature, self.heat_flow, inp["mass"], inp["beta"],
+                                         inp["t0"], inp["t1"])
+        except Exception as e:
+            messagebox.showerror("Enthalpy", str(e))
+            return
         self.rv["enthalpy"].set(f"{enthalpy:.2f}")
-        self.status_label.config(text=f"✅ Enthalpy = {enthalpy:.2f} J/g")
-        self.log_action("Enthalpy calculation", {"enthalpy": enthalpy})
+        self.status_label.config(text=f"✅ Enthalpy = {enthalpy:.2f} J/g "
+                                      f"({inp['mass']:g} mg, {inp['beta']:g} K/min, "
+                                      f"{inp['t0']:g}–{inp['t1']:g} °C, linear baseline)")
+        self.log_action("Enthalpy calculation", {"enthalpy": enthalpy, **inp})
+
+    def _calc_conductivity(self):
+        """k [W/(m·K)] = alpha [mm²/s] x density [g/cm³] x Cp [J/(g·K)]   (the unit factors cancel exactly)."""
+        try:
+            alpha = float(self.rv["alpha_mm2s"].get())
+            cp = float(self.rv["Cp_JgK"].get())
+        except ValueError:
+            messagebox.showwarning("Conductivity", "Load a sample with diffusivity (α) and specific heat (Cp) first.")
+            return
+        try:
+            rho = float(self.density_var.get().replace(",", "."))
+            if rho <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Conductivity", "Enter the sample density in g/cm³ (a positive number).")
+            return
+        k = alpha * rho * cp
+        self.rv["k_WmK"].set(f"{k:.3f}")
+        self.status_label.config(text=f"✅ k = {alpha:g} × {rho:g} × {cp:g} = {k:.3f} W/(m·K)")
+        self.log_action("Conductivity from alpha*rho*Cp", {"k": k, "alpha": alpha, "rho": rho, "cp": cp})
 
     def _find_decomposition(self):
         if self.temperature is None or self.weight is None:
@@ -5575,7 +5689,61 @@ class ThermalTab(AnalysisTab):
         self.log_action("DTG calculation", {})
 
     def _on_uncertainty(self):
-        messagebox.showinfo("Uncertainty", "Thermal analysis uncertainty coming soon.")
+        """Monte-Carlo uncertainty of the detected temperatures from the measured noise of the curve."""
+        from scipy.signal import savgol_filter, find_peaks
+        mode = self.test_mode.get()
+        n_mc = 300
+        rng = np.random.default_rng(12345)
+        lines = []
+        T = self.temperature
+        if T is None:
+            messagebox.showinfo("Uncertainty", "Load DSC or TGA data first.")
+            return
+        def _noise(y):
+            w = min(11, (len(y) // 2) * 2 - 1)
+            if w < 5:
+                return None, None
+            sm = savgol_filter(y, w, 2)
+            return sm, float(np.std(y - sm))
+        if mode == "DSC" and self.heat_flow is not None:
+            hf = np.asarray(self.heat_flow, float)
+            sm, sd = _noise(hf)
+            if sm is None:
+                messagebox.showinfo("Uncertainty", "Too few points to estimate the noise.")
+                return
+            tg, tm = [], []
+            for _ in range(n_mc):
+                y = sm + rng.normal(0, sd, len(sm))
+                ys = savgol_filter(y, min(11, (len(y) // 2) * 2 - 1), 2)
+                tg.append(float(T[np.argmin(np.gradient(ys, T))]))
+                pk, _p = find_peaks(y, height=0)
+                if len(pk):
+                    tm.append(float(T[pk[np.argmax(y[pk])]]))
+            lines.append(f"Noise (std of residual from a smoothed curve): {sd:.4g} mW")
+            lines.append(f"Tg  = {np.mean(tg):.1f} ± {np.std(tg):.1f} °C   (method: steepest drop in heat flow)")
+            if tm:
+                lines.append(f"Tm  = {np.mean(tm):.1f} ± {np.std(tm):.1f} °C   (highest peak)")
+        elif mode == "TGA" and self.weight is not None:
+            w_ = np.asarray(self.weight, float)
+            sm, sd = _noise(w_)
+            if sm is None:
+                messagebox.showinfo("Uncertainty", "Too few points to estimate the noise.")
+                return
+            td = []
+            for _ in range(n_mc):
+                y = sm + rng.normal(0, sd, len(sm))
+                idx = np.where(y <= 95)[0]
+                if len(idx):
+                    td.append(float(T[idx[0]]))
+            lines.append(f"Noise (std of residual from a smoothed curve): {sd:.4g} %")
+            if td:
+                lines.append(f"T(5 % mass loss) = {np.mean(td):.1f} ± {np.std(td):.1f} °C")
+        else:
+            messagebox.showinfo("Uncertainty", "Uncertainty is available for DSC and TGA curves.")
+            return
+        lines.append(f"\n{n_mc} Monte-Carlo repeats: the smoothed curve plus noise of the measured size, "
+                     "analysis repeated each time. Instrument calibration and sample effects are not included.")
+        messagebox.showinfo("Uncertainty", "\n".join(lines))
 
 
 # ══════════════════════════════════════════════════════════════════

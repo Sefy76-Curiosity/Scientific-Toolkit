@@ -92,6 +92,7 @@ class IsotopeUncertaintyPro:
         self.sample_results = {}          # sample ID -> distributions
         self.proportion_results = {}      # sample ID -> mixing proportion CIs
         self.mixing_model_func = None     # Stores the mixing equation
+        self.last_three_source = None     # (f1, f2, f3) of the last three-source solve
 
         # UI state
         self.status_indicator = None
@@ -305,10 +306,26 @@ class IsotopeUncertaintyPro:
             return True
 
         elif model_type == 'three_source':
-            # For future expansion
-            def three_source_mixing(*args):
-                # Placeholder for three-isotope mixing
-                return args[0]  # Just pass through for now
+            # Three end-members, two isotopes, proportions summing to 1:
+            #   d13C = f1*e1_13C + f2*e2_13C + f3*e3_13C
+            #   d15N = f1*e1_15N + f2*e2_15N + f3*e3_15N
+            #   1    = f1 + f2 + f3
+            # Exactly determined (3 equations, 3 unknowns). Returns the proportion of end-member 2,
+            # to stay comparable to the binary model; all three are stored in self.last_three_source.
+            def three_source_mixing(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N,
+                                    tdf_13C, tdf_15N, em3_13C=None, em3_15N=None):
+                if em3_13C is None or em3_15N is None:
+                    return np.nan            # third end-member missing: no result rather than a made-up one
+                d13 = target_13C - tdf_13C
+                d15 = target_15N - tdf_15N
+                A = np.array([[em1_13C, em2_13C, em3_13C],
+                              [em1_15N, em2_15N, em3_15N],
+                              [1.0, 1.0, 1.0]], dtype=float)
+                if abs(np.linalg.det(A)) < 1e-9:
+                    return np.nan            # end-members collinear in isotope space
+                f = np.linalg.solve(A, np.array([d13, d15, 1.0]))
+                self.last_three_source = tuple(float(v) for v in f)
+                return float(f[1])
             self.mixing_model_func = three_source_mixing
             return True
 
@@ -954,6 +971,8 @@ class IsotopeUncertaintyPro:
                         em1_15N = None
                         em2_13C = None
                         em2_15N = None
+                        em3_13C = None
+                        em3_15N = None
 
                         if has_mixing and self.external_context:
                             # Extract from context or sample
@@ -964,6 +983,9 @@ class IsotopeUncertaintyPro:
                                     em1_15N = ems[0].get('δ15N', ems[0].get(y_col))
                                     em2_13C = ems[1].get('δ13C', ems[1].get(x_col))
                                     em2_15N = ems[1].get('δ15N', ems[1].get(y_col))
+                                if len(ems) >= 3:
+                                    em3_13C = ems[2].get('δ13C', ems[2].get(x_col))
+                                    em3_15N = ems[2].get('δ15N', ems[2].get(y_col))
 
                             # Also check sample itself for end-member override
                             if 'EM1_δ13C' in sample:
@@ -984,7 +1006,9 @@ class IsotopeUncertaintyPro:
                             'em1_13C': em1_13C,
                             'em1_15N': em1_15N,
                             'em2_13C': em2_13C,
-                            'em2_15N': em2_15N
+                            'em2_15N': em2_15N,
+                            'em3_13C': em3_13C,
+                            'em3_15N': em3_15N
                         })
                     except (ValueError, TypeError):
                         continue
@@ -1047,6 +1071,9 @@ class IsotopeUncertaintyPro:
                                 tdf_15N = self.tdf_info['Δ15N_mean'] if self.tdf_info else 0
 
                             # Calculate proportion
+                            extra = {}
+                            if s.get('em3_13C') is not None and s.get('em3_15N') is not None:
+                                extra = {'em3_13C': s['em3_13C'], 'em3_15N': s['em3_15N']}
                             prop = self.mixing_model_func(
                                 target_13C=x_pert,
                                 target_15N=y_pert,
@@ -1055,7 +1082,9 @@ class IsotopeUncertaintyPro:
                                 em2_13C=s['em2_13C'],
                                 em2_15N=s['em2_15N'],
                                 tdf_13C=tdf_13C,
-                                tdf_15N=tdf_15N
+                                tdf_15N=tdf_15N,
+                                **(extra if self.external_context and
+                                   str(self.external_context.get('model', '')).lower() == 'three_source' else {})
                             )
 
                             per_sample_prop[i].append(prop)

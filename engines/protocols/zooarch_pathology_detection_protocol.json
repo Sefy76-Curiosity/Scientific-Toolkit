@@ -1,0 +1,114 @@
+{
+  "protocol_name": "Zooarchaeology Pathology Detection Protocol",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Looks for pathology in two places: the 'pathology' column and the free-text notes. Specimens with an entry in 'pathology' are reported as recorded there. Specimens whose notes contain a pathology term (e.g. osteoarthrosis, eburnation, healed, callus, periostitis, abscess, caries, lesion) are flagged for review. The word 'fracture' alone is deliberately NOT a trigger, because fracture notes usually describe post-mortem breakage. Keyword detection only: it makes no diagnosis and can miss pathology described in other words.",
+  "icon": "🩺",
+  "requires_fields": [
+    "Sample_ID"
+  ],
+  "stages": [
+    {
+      "id": "pathology_detection",
+      "name": "Pathology Detection",
+      "type": "rule_stage",
+      "rules_logic": "OR",
+      "rules": [
+        {
+          "label": "IN_COLUMN_NONE",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "pathology",
+              "operator": "text_in",
+              "values": [
+                "no",
+                "none",
+                "n/a",
+                "na",
+                "absent",
+                "nil",
+                "-"
+              ]
+            }
+          ],
+          "outputs": {
+            "Pathology_Detection": "RECORDED AS NONE"
+          }
+        },
+        {
+          "label": "IN_COLUMN",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "pathology",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Pathology_Detection": "PATHOLOGY RECORDED IN COLUMN",
+            "Flag_For_Review": "YES",
+            "Review_Reason": "Pathology entry - confirm on the bone"
+          }
+        },
+        {
+          "label": "IN_NOTES",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Notes",
+              "operator": "text_contains",
+              "values": [
+                "osteoarthrosis",
+                "osteoarthritis",
+                "arthropathy",
+                "osteochondrosis",
+                "eburnation",
+                "osteophyte",
+                "healed",
+                "callus",
+                "periostitis",
+                "periosteal",
+                "osteomyelitis",
+                "abscess",
+                "infection",
+                "caries",
+                "calculus",
+                "dental disease",
+                "malocclusion",
+                "pathological",
+                "pathology",
+                "lesion",
+                "exostosis",
+                "deformed",
+                "deformity"
+              ]
+            }
+          ],
+          "outputs": {
+            "Pathology_Detection": "POSSIBLE PATHOLOGY TERM IN NOTES",
+            "Flag_For_Review": "YES",
+            "Review_Reason": "Notes mention a pathology term - check the bone and the wording"
+          }
+        },
+        {
+          "label": "NOTHING",
+          "conditions_logic": "AND",
+          "conditions": [
+            {
+              "field": "Sample_ID",
+              "operator": "is_not_null"
+            }
+          ],
+          "outputs": {
+            "Pathology_Detection": "NONE FOUND"
+          }
+        }
+      ]
+    }
+  ],
+  "final_outputs": {
+    "primary_classification_field": "Pathology_Detection",
+    "flag_field": "Flag_For_Review"
+  }
+}

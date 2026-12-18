@@ -1,0 +1,70 @@
+{
+  "scheme_name": "Chicken Spur State Recorded (none / scar / spur)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups chicken tarsometatarsi by the spur state you recorded in column 'spur'. In known-age cockerels only 14.3% of birds aged 5-6 months had a scar or spur and 84.6% at 18-24 months, so an unspurred tarsometatarsus is NOT evidence of a hen, and spurs also occur in hens (Doherty et al. 2021, Table 3 and text). Blank = not examined.",
+  "category": "zooarchaeology",
+  "icon": "🐔",
+  "requires_fields": [
+    "spur"
+  ],
+  "output_column_name": "Chicken_Spur_State",
+  "field": "Zooarchaeology & Taphonomy",
+  "classifications": [
+    {
+      "name": "NO SPUR OR SCAR",
+      "color": "#9e9e9e",
+      "rules": [
+        {
+          "field": "spur",
+          "operator": "text_in",
+          "values": [
+            "none",
+            "no",
+            "absent",
+            "no spur",
+            "unspurred",
+            "not present"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "Recorded as without spur or scar. Not evidence of a female: cockerels killed at 4-6 months show no spur or scar."
+    },
+    {
+      "name": "SPUR SCAR ONLY",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "spur",
+          "operator": "text_contains",
+          "values": [
+            "scar"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "A spur scar without a spur core."
+    },
+    {
+      "name": "SPUR PRESENT",
+      "color": "#6a1b9a",
+      "rules": [
+        {
+          "field": "spur",
+          "operator": "text_contains",
+          "values": [
+            "spur",
+            "core"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0,
+      "description": "A spur or spur core is recorded. Usually a male (spurs also occur in hens); an older bird in the known-age sample."
+    }
+  ],
+  "reference": "Doherty, S.P. et al. 2021. Estimating the age of domestic fowl (Gallus gallus domesticus) cockerels through spur development. International Journal of Osteoarchaeology 31(5):770-781. doi:10.1002/oa.2988"
+}

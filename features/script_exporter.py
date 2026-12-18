@@ -492,13 +492,17 @@ class ScriptExporter:
         if options.get('include_data'):
             lines.extend(self._generate_python_data_section(options))
 
-        # Filters section
+        # Filters section (text search first)
         if options.get('include_filters'):
-            lines.extend(self._generate_python_filters_section(options))
+            lines.extend(self._generate_python_filters_section(options, "search"))
 
         # Classification section
         if options.get('include_classification'):
             lines.extend(self._generate_python_classification_section(options))
+
+        # Classification filter must come after classification
+        if options.get('include_filters'):
+            lines.extend(self._generate_python_filters_section(options, "class"))
 
         # Plots section
         if options.get('include_plots'):
@@ -521,94 +525,120 @@ class ScriptExporter:
         ]
         return lines
 
-    def _generate_python_filters_section(self, options: Dict) -> List[str]:
-        """Generate Python filters section."""
+    def _generate_python_filters_section(self, options: Dict, part: str = "search") -> List[str]:
+        """
+        Python filters. part='search' = text search (runs on the raw data);
+        part='class' = classification filter (must run AFTER the classification section).
+        """
         lines = []
+        if not hasattr(self.app, 'center'):
+            return lines
+        search = self.app.center.search_var.get()
+        filter_val = self.app.center.filter_var.get()
 
-        if hasattr(self.app, 'center'):
-            search = self.app.center.search_var.get()
-            filter_val = self.app.center.filter_var.get()
-
-            if search or (filter_val and filter_val not in ('All', '')):
-                lines.extend([
-                    "# ── Filters ──────────────────────────────────────────",
-                    "# Active filters from export time"
-                ])
-
-                if search:
-                    lines.extend([
-                        f"search_text = {repr(search)}",
-                        "if search_text:",
-                        "    data = [row for row in data if any(",
-                        "        search_text.lower() in str(v).lower()",
-                        "        for v in row.values()",
-                        "    )]",
-                        f"    print(f'🔍 Search applied: {{len(data)}} samples remain')",
-                        ""
-                    ])
-
-                if filter_val and filter_val not in ('All', ''):
-                    lines.extend([
-                        f"filter_value = {repr(filter_val)}",
-                        "if filter_value:",
-                        "    # Apply filter logic here",
-                        "    # This is a placeholder - customize for your needs",
-                        f"    print(f'🎯 Filter: {{filter_value}}')",
-                        ""
-                    ])
-
+        if part == "search" and search:
+            lines.extend([
+                "# ── Filter: text search ──────────────────────────────",
+                f"search_text = {repr(search)}",
+                "data = [row for row in data if any(",
+                "    search_text.lower().strip() in str(v).lower()",
+                "    for v in row.values() if v is not None",
+                ")]",
+                "print(f'🔍 Search applied: {len(data)} samples remain')",
+                ""
+            ])
+        if part == "class" and filter_val and filter_val not in ('All', ''):
+            lines.extend([
+                "# ── Filter: classification ───────────────────────────",
+                f"filter_value = {repr(filter_val)}",
+                "data = [row for row in data if (row.get('Auto_Classification') or",
+                "                                 row.get('Classification') or '') == filter_value]",
+                "print(f'🎯 Classification filter: {len(data)} samples remain')",
+                ""
+            ])
         return lines
+
+    def _selected_scheme(self):
+        """(display_name, scheme_id) of the scheme chosen in the right panel, or (None, None)."""
+        right = getattr(self.app, 'right', None)
+        if right is None or not hasattr(right, 'scheme_var'):
+            return None, None
+        shown = right.scheme_var.get()
+        if not shown or shown == '🔁 Run All Schemes':
+            return None, None
+        sid = dict(getattr(right, 'scheme_list', []) or []).get(shown)
+        return shown, sid
+
+    def _toolkit_dir(self) -> str:
+        """Folder that contains the toolkit's engines/ package (the repo root)."""
+        return str(Path(__file__).resolve().parent.parent)
 
     def _generate_python_classification_section(self, options: Dict) -> List[str]:
-        """Generate Python classification section."""
-        lines = []
-
-        if hasattr(self.app, 'right') and hasattr(self.app.right, 'scheme_var'):
-            scheme = self.app.right.scheme_var.get()
-            if scheme and scheme != '🔁 Run All Schemes':
-                lines.extend([
-                    "# ── Classification ───────────────────────────────────",
-                    f"selected_scheme = {repr(scheme)}",
-                    "# Note: Full classification requires the Scientific Toolkit engine",
-                    "# To re-run classification, use the ProtocolEngine class",
-                    "",
-                    "# Example:",
-                    "# from protocol_engine import ProtocolEngine",
-                    "# engine = ProtocolEngine()",
-                    "# data = engine.run_protocol(data, selected_scheme)",
-                    ""
-                ])
-
-        return lines
+        """Python code that re-runs the selected scheme with the toolkit's own engine."""
+        shown, sid = self._selected_scheme()
+        if not sid:
+            return []
+        return [
+            "# ── Classification ───────────────────────────────────",
+            f"# Scheme: {shown}",
+            "import sys",
+            f"TOOLKIT_DIR = {repr(self._toolkit_dir())}   # folder that contains engines/",
+            "if TOOLKIT_DIR not in sys.path:",
+            "    sys.path.insert(0, TOOLKIT_DIR)",
+            "from engines.classification_engine import ClassificationEngine",
+            "",
+            "engine = ClassificationEngine()",
+            f"scheme_id = {repr(sid)}",
+            "results = engine.classify_all_samples(data, scheme_id)",
+            "for row, res in zip(data, results):",
+            "    row['Auto_Classification'] = res.get('classification', 'UNCLASSIFIED')",
+            "    row['Auto_Confidence'] = res.get('confidence', 0.0)",
+            "from collections import Counter",
+            "print('🧪 Classification counts:', dict(Counter(r['Auto_Classification'] for r in data)))",
+            ""
+        ]
 
     def _generate_python_plots_section(self, options: Dict) -> List[str]:
-        """Generate Python plots section."""
-        lines = []
-
-        if hasattr(self.app, 'center') and hasattr(self.app.center, 'plot_type_var'):
-            plot_type = self.app.center.plot_type_var.get()
-            if plot_type:
-                lines.extend([
-                    "# ── Plots ────────────────────────────────────────────",
-                    "import matplotlib.pyplot as plt",
-                    "import seaborn as sns",
-                    "",
-                    f"plot_type = {repr(plot_type)}",
-                    "",
-                    "# Configure plot style",
-                    "sns.set_style('whitegrid')",
-                    "plt.figure(figsize=(10, 6))",
-                    "",
-                    f"# Generate {plot_type} plot",
-                    "# Add your plotting code here based on the data structure",
-                    "",
-                    "plt.title(f'{plot_type} Plot')",
-                    "plt.tight_layout()",
-                    "plt.show()",
-                    ""
-                ])
-
-        return lines
+        """Python plot: scatter of the first two numeric columns, coloured by classification if present."""
+        if not (hasattr(self.app, 'center') and hasattr(self.app.center, 'plot_type_var')):
+            return []
+        plot_type = self.app.center.plot_type_var.get()
+        if not plot_type:
+            return []
+        return [
+            "# ── Plot ─────────────────────────────────────────────",
+            "import matplotlib.pyplot as plt",
+            "",
+            f"plot_type = {repr(plot_type)}   # chosen in the toolkit; its own plot code lives in the plugin",
+            "def _is_num(v):",
+            "    try:",
+            "        float(v)",
+            "        return True",
+            "    except (TypeError, ValueError):",
+            "        return False",
+            "",
+            "numeric_cols = [c for c in (data[0].keys() if data else [])",
+            "                if sum(_is_num(r.get(c)) for r in data) >= max(3, len(data) // 2)]",
+            "if len(numeric_cols) >= 2:",
+            "    xc, yc = numeric_cols[0], numeric_cols[1]",
+            "    pts = [(float(r[xc]), float(r[yc]), r.get('Auto_Classification') or r.get('Classification') or 'all')",
+            "           for r in data if _is_num(r.get(xc)) and _is_num(r.get(yc))]",
+            "    fig, ax = plt.subplots(figsize=(8, 6))",
+            "    for lab in sorted({p[2] for p in pts}):",
+            "        sel = [p for p in pts if p[2] == lab]",
+            "        ax.scatter([p[0] for p in sel], [p[1] for p in sel], label=str(lab), s=25, alpha=0.8)",
+            "    ax.set_xlabel(xc)",
+            "    ax.set_ylabel(yc)",
+            "    ax.set_title(f'{plot_type}: {yc} vs {xc}')",
+            "    if len({p[2] for p in pts}) > 1:",
+            "        ax.legend(fontsize=8)",
+            "    ax.grid(True, alpha=0.3)",
+            "    plt.tight_layout()",
+            "    plt.show()",
+            "else:",
+            "    print('Not enough numeric columns for a scatter plot.')",
+            ""
+        ]
 
     def _generate_python_main_section(self, options: Dict) -> List[str]:
         """Generate Python main section."""
@@ -662,38 +692,64 @@ class ScriptExporter:
             search = self.app.center.search_var.get()
             if search:
                 lines.extend([
-                    "# ── Filters ──────────────────────────────────────────",
-                    "# Apply search filter",
-                    f"search_text <- '{search}'",
-                    "data <- data[apply(data, 1, function(row) {",
-                    "    any(grepl(search_text, row, ignore.case=TRUE))",
-                    "}), ]",
+                    "# ── Filter: text search ──────────────────────────────",
+                    f"search_text <- {repr(search)}",
+                    "keep <- apply(data, 1, function(row) any(grepl(search_text, row, ignore.case=TRUE, fixed=TRUE)))",
+                    "data <- data[keep, , drop=FALSE]",
                     "cat('🔍 After search:', nrow(data), 'samples\\n')",
                     ""
                 ])
 
-        # Classification section
+        # Classification section: the R script uses the classes already present in the exported data
         if options.get('include_classification') and hasattr(self.app, 'right'):
-            scheme = self.app.right.scheme_var.get()
-            if scheme and scheme != '🔁 Run All Schemes':
+            shown, _sid = self._selected_scheme()
+            if shown:
                 lines.extend([
                     "# ── Classification ───────────────────────────────────",
-                    f"selected_scheme <- '{scheme}'",
-                    "# Add classification logic here",
+                    f"# Scheme used in the toolkit: {shown}",
+                    "class_col <- intersect(c('Auto_Classification', 'Classification'), names(data))",
+                    "if (length(class_col) > 0) {",
+                    "    print(table(data[[class_col[1]]], useNA='ifany'))",
+                    "} else {",
+                    "    cat('No classification column in the exported data. Run the scheme in the toolkit first.\\n')",
+                    "}",
                     ""
                 ])
 
-        # Plots section
+        # Classification filter (after the classification block)
+        if options.get('include_filters') and hasattr(self.app, 'center'):
+            filter_val = self.app.center.filter_var.get()
+            if filter_val and filter_val not in ('All', ''):
+                lines.extend([
+                    "# ── Filter: classification ───────────────────────────",
+                    f"filter_value <- {repr(filter_val)}",
+                    "class_col <- intersect(c('Auto_Classification', 'Classification'), names(data))",
+                    "if (length(class_col) > 0) data <- data[data[[class_col[1]]] %in% filter_value, , drop=FALSE]",
+                    "cat('🎯 After classification filter:', nrow(data), 'samples\\n')",
+                    ""
+                ])
+
+        # Plots section: scatter of the first two numeric columns
         if options.get('include_plots') and hasattr(self.app, 'center'):
             plot_type = self.app.center.plot_type_var.get()
             if plot_type:
                 lines.extend([
-                    "# ── Plots ────────────────────────────────────────────",
-                    "# Generate plot",
-                    "ggplot(data, aes(x=1:nrow(data), y=value)) +",
-                    "    geom_point() +",
-                    "    labs(title=paste('Plot Type:', 'placeholder')) +",
-                    "    theme_minimal()",
+                    "# ── Plot ─────────────────────────────────────────────",
+                    "library(ggplot2)",
+                    f"plot_type <- {repr(plot_type)}",
+                    "num_cols <- names(data)[sapply(data, function(x) is.numeric(x) || sum(!is.na(suppressWarnings(as.numeric(x)))) >= max(3, nrow(data) / 2))]",
+                    "if (length(num_cols) >= 2) {",
+                    "    xc <- num_cols[1]; yc <- num_cols[2]",
+                    "    d <- data.frame(x = suppressWarnings(as.numeric(data[[xc]])), y = suppressWarnings(as.numeric(data[[yc]])))",
+                    "    cc <- intersect(c('Auto_Classification', 'Classification'), names(data))",
+                    "    d$cls <- if (length(cc) > 0) as.character(data[[cc[1]]]) else 'all'",
+                    "    p <- ggplot(d, aes(x = x, y = y, colour = cls)) + geom_point(alpha = 0.8) +",
+                    "         labs(title = paste0(plot_type, ': ', yc, ' vs ', xc), x = xc, y = yc, colour = NULL) +",
+                    "         theme_minimal()",
+                    "    print(p)",
+                    "} else {",
+                    "    cat('Not enough numeric columns for a scatter plot.\\n')",
+                    "}",
                     ""
                 ])
 

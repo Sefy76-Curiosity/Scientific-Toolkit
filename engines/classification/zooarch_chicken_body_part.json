@@ -1,0 +1,133 @@
+{
+  "scheme_name": "Chicken Body Part (wing / leg / axial / girdle)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups chicken (taxon contains 'gallus' or 'chicken') by the anatomical region of the element: wing (humerus, ulna, radius, carpometacarpus), leg (femur, tibia/tibiotarsus, fibula, tarsometatarsus), axial (vertebrae, ribs, sternum, synsacrum/sacrum, pygostyle, skull, mandible). Girdle bones (scapula, coracoid, furcula, pelvis, ilium, ischium, pubis) are kept as their own class because assigning them to wing, leg or axial is a choice of the recording method; assign them in your own method if it differs. Foot and wing phalanges are left unclassified because the element name alone does not say which. The wing / leg / axial wording comes from the MSc proposal. Perry-Gal et al. 2015 (PNAS 112(32):9849-9854) state only that leg bones, wings and axial parts are all present at Maresha and give no element counts, so the exact element lists here are this toolkit's anatomical reading, not copied from a source. The wing-versus-leg ratio of Ericson (1987) is reported separately in the Chicken & MAU report.",
+  "category": "zooarchaeology",
+  "icon": "🐔",
+  "requires_fields": [
+    "taxon",
+    "element"
+  ],
+  "classifications": [
+    {
+      "name": "CHICKEN - WING",
+      "color": "#1565c0",
+      "rules": [
+        {
+          "field": "taxon",
+          "operator": "text_contains",
+          "values": [
+            "gallus",
+            "chicken",
+            "gallus domesticus"
+          ]
+        },
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "humerus",
+            "ulna",
+            "radius",
+            "carpometacarpus"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "CHICKEN - LEG",
+      "color": "#2e7d32",
+      "rules": [
+        {
+          "field": "taxon",
+          "operator": "text_contains",
+          "values": [
+            "gallus",
+            "chicken",
+            "gallus domesticus"
+          ]
+        },
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "femur",
+            "tibia",
+            "tibiotarsus",
+            "fibula",
+            "tarsometatarsus"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "CHICKEN - AXIAL",
+      "color": "#ef6c00",
+      "rules": [
+        {
+          "field": "taxon",
+          "operator": "text_contains",
+          "values": [
+            "gallus",
+            "chicken",
+            "gallus domesticus"
+          ]
+        },
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "vertebra",
+            "rib",
+            "sternum",
+            "synsacrum",
+            "pygostyle",
+            "skull",
+            "cranium",
+            "mandible",
+            "sacrum"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "CHICKEN - GIRDLE (ASSIGN IN YOUR METHOD)",
+      "color": "#6a1b9a",
+      "rules": [
+        {
+          "field": "taxon",
+          "operator": "text_contains",
+          "values": [
+            "gallus",
+            "chicken",
+            "gallus domesticus"
+          ]
+        },
+        {
+          "field": "element",
+          "operator": "text_contains",
+          "values": [
+            "scapula",
+            "coracoid",
+            "furcula",
+            "pelvis",
+            "ilium",
+            "ischium",
+            "pubis"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.8
+    }
+  ],
+  "output_column_name": "Chicken_Body_Part",
+  "field": "Zooarchaeology & Taphonomy"
+}
