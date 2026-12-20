@@ -23,6 +23,14 @@ except Exception:          # pure functions stay usable without Tk
     tk = ttk = None
 
 try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
+
+try:
     from import_merge import describe_plan
 except Exception:          # pragma: no cover
     def describe_plan(plan):
@@ -220,6 +228,7 @@ class _BaseDialog:
         self.parent = parent
         self.result = None
         self.win = tk.Toplevel(parent)
+        self.win.configure(**theme_colors.bg_kw(self.win))
         self.win.title(title)
         try:
             self.win.resizable(True, True)
@@ -237,7 +246,7 @@ class _BaseDialog:
         ttk.Separator(self.win).pack(side='bottom', fill='x')
         mid = ttk.Frame(self.win)
         mid.pack(side='top', fill='both', expand=True)
-        self.canvas = tk.Canvas(mid, highlightthickness=0, borderwidth=0)
+        self.canvas = tk.Canvas(mid, highlightthickness=0, borderwidth=0, **theme_colors.bg_kw(mid))
         self.vsb = ttk.Scrollbar(mid, orient='vertical', command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.vsb.set)
         self.vsb.pack(side='right', fill='y')

@@ -27,6 +27,14 @@ import tkinter as tk
 from tkinter import messagebox
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
+
+try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
 import json
 import subprocess
 import threading
@@ -242,6 +250,7 @@ class PluginManager(tk.Toplevel):
     # ── Init ──────────────────────────────────────────────────────────
     def __init__(self, parent_app):
         super().__init__(parent_app.root)
+        self.configure(**theme_colors.bg_kw(self))     # a bare Toplevel stays light grey under a dark theme
         self.app           = parent_app
         self.current_canvas = None
 
@@ -594,6 +603,7 @@ class PluginManager(tk.Toplevel):
 
     def _install_deps(self, plugin_name: str, packages: List[str]):
         win = tk.Toplevel(self)
+        win.configure(**theme_colors.bg_kw(win))
         win.title(f"📦 Installing: {plugin_name}")
         win.geometry("620x420")
         win.transient(self)
@@ -743,7 +753,7 @@ class PluginManager(tk.Toplevel):
     def _populate_flat(self, frame, merged: List[Dict]):
         merged.sort(key=lambda p: (p["local"] or p["remote"]).get("name", p["id"]).lower())
 
-        canvas    = tk.Canvas(frame, highlightthickness=0)
+        canvas    = tk.Canvas(frame, highlightthickness=0, **theme_colors.bg_kw(frame))
         scrollbar = ttk.Scrollbar(frame, orient=VERTICAL,
                                    command=canvas.yview, bootstyle=ROUND)
         scroll_frame = ttk.Frame(canvas)
@@ -777,7 +787,7 @@ class PluginManager(tk.Toplevel):
                 key=lambda p: (p["local"] or p["remote"]).get("name", p["id"]).lower())
 
         # Scrollable outer canvas
-        canvas    = tk.Canvas(frame, highlightthickness=0)
+        canvas    = tk.Canvas(frame, highlightthickness=0, **theme_colors.bg_kw(frame))
         scrollbar = ttk.Scrollbar(frame, orient=VERTICAL,
                                    command=canvas.yview, bootstyle=ROUND)
         outer = ttk.Frame(canvas)
@@ -1204,6 +1214,7 @@ class PluginManager(tk.Toplevel):
 
         action   = "Updating" if update else "Installing"
         progress = tk.Toplevel(self)
+        progress.configure(**theme_colors.bg_kw(progress))
         progress.title(f"{action} {info.get('name', pid)}")
         progress.geometry("420x130")
         progress.resizable(False, False)

@@ -565,6 +565,12 @@ _PLUGIN_STORE_URL = "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plu
 # KNOWLEDGE BASE
 # ─────────────────────────────────────────────────────────────────────────────
 
+try:
+    from engines.name_sort import name_sort_key
+except Exception:
+    name_sort_key = lambda n: str(n).lower()
+
+
 class KnowledgeBase:
     """
     Scans the toolkit at startup and builds an in-memory knowledge index.
@@ -3268,7 +3274,7 @@ class ToolkitAIPlugin:
             return "No protocols found in engines/protocols/."
         lines = [f"📋 {len(protos)} multi-stage protocols "
                  f"(run them via Tools → Switch Engine → Protocol Engine):\n"]
-        for p in sorted(protos, key=lambda x: x["name"]):
+        for p in sorted(protos, key=lambda x: name_sort_key(x["name"])):
             lines.append(f"  {p.get('icon','📋')} {p['name']} — {p['n_stages']} stage(s)")
             if p.get("description"):
                 lines.append(f"      {p['description'][:90]}")

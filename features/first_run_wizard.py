@@ -7,6 +7,14 @@ a fresh download. Nothing here changes an existing configuration.
 import json
 from pathlib import Path
 
+try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
+
 PLUGIN_DIRS = ("hardware", "software", "add-ons")
 _SKIP = {"__init__", "plugin_manager"}
 
@@ -114,6 +122,7 @@ def run_first_run_wizard(root):
     dlg.lift()
     dlg.focus_force()
     dlg.wait_visibility()
+    theme_colors.startup_apply(dlg)      # bare Toplevel: follow the saved theme
     dlg.grab_set()
     root.wait_window(dlg)
 

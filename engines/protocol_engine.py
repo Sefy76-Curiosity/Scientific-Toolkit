@@ -13,6 +13,12 @@ import hashlib
 import hmac
 import os
 
+try:
+    from engines.name_sort import name_sort_key
+except ImportError:      # engine used on its own
+    from name_sort import name_sort_key
+
+
 # Ensure engines directory is on path for imports
 current_dir = Path(__file__).parent
 if str(current_dir) not in sys.path:
@@ -133,6 +139,11 @@ class ProtocolEngine:
                 print(f"✅ Loaded protocol: {proto.get('protocol_name', pid)}")
             except Exception as e:
                 print(f"⚠️ Error loading protocol {json_file.name}: {e}")
+
+        # File-system order differs between machines: keep protocols ordered by name
+        self.protocols = dict(sorted(
+            self.protocols.items(),
+            key=lambda kv: name_sort_key(kv[1].get('protocol_name', kv[1].get('name', kv[0])))))
 
     # ---------------------------------------------------------
     # RUN PROTOCOL

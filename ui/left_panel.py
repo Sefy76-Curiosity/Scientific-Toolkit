@@ -13,6 +13,14 @@ import tkinter as tk
 import ttkbootstrap as ttk
 from tkinter import filedialog, messagebox
 
+try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
+
 import re
 import json
 import os
@@ -379,7 +387,7 @@ class LeftPanel:
         self.hw_container.pack_propagate(False)  # Fixed height
 
         # Create canvas and scrollbar (on LEFT side)
-        self.hw_canvas = tk.Canvas(self.hw_container, highlightthickness=0, bg='white')
+        self.hw_canvas = tk.Canvas(self.hw_container, highlightthickness=0, **theme_colors.bg_kw(self.hw_container))
         self.hw_scrollbar = ttk.Scrollbar(self.hw_container, orient="vertical",
                                           command=self.hw_canvas.yview)
 
@@ -768,6 +776,7 @@ class LeftPanel:
         try:
             parent = self.frame.winfo_toplevel()
             dlg = tk.Toplevel(parent)
+            dlg.configure(**theme_colors.bg_kw(dlg))
         except Exception as e:
             print(f"⚠️ Spelling-merge dialog unavailable: {e}")
             return []

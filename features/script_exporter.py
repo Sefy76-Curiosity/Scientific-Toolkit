@@ -5,6 +5,14 @@ Fully converted to ttkbootstrap with improved architecture and error handling.
 
 import tkinter as tk
 from tkinter import messagebox, filedialog
+
+try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
 from pathlib import Path
@@ -417,7 +425,7 @@ class ScriptExporter:
             text_frame,
             wrap=tk.NONE,
             font=("Courier", 10),
-            bg="#f8f8f8"
+            **theme_colors.input_kw(text_frame)
         )
 
         v_scrollbar = ttk.Scrollbar(text_frame, orient=tk.VERTICAL, command=text_widget.yview)

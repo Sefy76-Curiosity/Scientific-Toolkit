@@ -7,6 +7,14 @@ then the classification results (when a scheme or "Run All Schemes" has been run
 Prev / Next (and the arrow keys) move through the samples.
 """
 import tkinter as tk
+
+try:
+    from ui import theme_colors
+except Exception:                       # never let theming stop a window from opening
+    class theme_colors:                 # noqa: N801
+        bg_kw = staticmethod(lambda widget: {})
+        input_kw = staticmethod(lambda widget: {})
+        startup_apply = staticmethod(lambda window: 0)
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
 
@@ -56,6 +64,7 @@ class RowDetailDialog:
         self.index = max(0, min(index, len(samples) - 1))
 
         self.win = tk.Toplevel(parent)
+        self.win.configure(**theme_colors.bg_kw(self.win))
         self.win.geometry("860x720")
         self.win.minsize(640, 480)
         try:

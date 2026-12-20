@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from .all_schemes_detail_dialog import AllSchemesDetailDialog
 from . import row_style
+from engines.name_sort import name_sort_key
 
 class RightPanel:
     def __init__(self, parent, app):
@@ -289,14 +290,15 @@ class RightPanel:
             self.protocol_list = []
             protocol_items = []
 
+            named = []
             for pid, protocol_data in self.app.protocol_engine.protocols.items():
                 display_name = protocol_data.get('protocol_name', protocol_data.get('name', pid))
                 icon = protocol_data.get('icon', '📋')
-                display = f"{icon} {display_name}"
+                named.append((name_sort_key(display_name), f"{icon} {display_name}", pid))
+            for _key, display, pid in sorted(named, key=lambda t: t[0]):      # by name, not by icon
                 self.protocol_list.append((display, pid))
                 protocol_items.append(display)
 
-            self.protocol_list.sort(key=lambda x: x[0])
             if self.protocol_list:
                 self.protocol_list.insert(0, ("🔁 Run All Protocols", "__ALL__"))
 
@@ -608,12 +610,11 @@ class RightPanel:
             self.scheme_list.append(("🔁 Run All Schemes", "__ALL__"))
 
             normal_schemes = []
-            for scheme in schemes:
+            for scheme in sorted(schemes, key=lambda s: name_sort_key(s['name'])):   # by name, icon ignored
                 display = f"{scheme.get('icon', '📊')} {scheme['name']}"
                 normal_schemes.append((display, scheme['id']))
                 self.all_schemes_list.append(display)
 
-            normal_schemes.sort(key=lambda x: x[0].split(' ', 1)[-1].lower())
             self.scheme_list.extend(normal_schemes)
 
             if self.scheme_list:

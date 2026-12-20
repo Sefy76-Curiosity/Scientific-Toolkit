@@ -23,6 +23,13 @@ import os
 from pathlib import Path
 import ast
 
+try:
+    from ui import theme_colors
+except Exception:                       # the dialogs below must still work without it
+    class theme_colors:                 # noqa: N801 - tiny no-op stand-in
+        startup_apply = staticmethod(lambda window: 0)
+        install = staticmethod(lambda *a, **k: False)
+
 
 def scan_plugin_imports(plugin_dir):
     """Scan a plugin directory for imports and return detected dependencies"""
@@ -265,6 +272,7 @@ def install_packages(missing_packages, title="Installing Dependencies", auto_con
         install_root.destroy()
 
     install_root.protocol("WM_DELETE_WINDOW", on_closing)
+    theme_colors.startup_apply(install_root)     # follow the saved theme; this window exists before the app theme
     install_root.mainloop()
 
     return all_success
@@ -429,6 +437,7 @@ def _ask_install_plugins(all_plugin_deps: dict, unique_needed: list) -> bool:
     # Focus the Yes button
     dialog.after(100, lambda: btn_yes.focus_set())
 
+    theme_colors.startup_apply(dialog)           # light palette above -> the saved theme (coloured buttons stay)
     dialog.wait_window()
     root.destroy()
     return result["value"]
@@ -759,6 +768,13 @@ class ScientificToolkit:
                 self.root.style.theme_use('darkly')
             except Exception:
                 pass
+
+        # Plain tk widgets and windows (most plugin suites) with hard-coded light colours follow the theme.
+        # Switch off: user_settings.json ui.theme_plugin_windows = false, or env TOOLKIT_NO_WINDOW_THEMING=1.
+        try:
+            theme_colors.install(self.root, enabled=self.settings.get('ui', 'theme_plugin_windows') is not False)
+        except Exception as e:
+            print(f"⚠️ Window theming unavailable: {e}")
 
         self.engine_manager = EngineManager()
         self.classification_engine = None

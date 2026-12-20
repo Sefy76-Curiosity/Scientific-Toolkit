@@ -14,6 +14,12 @@ import operator
 from pathlib import Path
 from typing import Dict, List, Any, Tuple, Optional
 
+try:
+    from engines.name_sort import name_sort_key
+except ImportError:      # engine used on its own
+    from name_sort import name_sort_key
+
+
 # Lazy pandas import — loaded once, avoids repeated import overhead
 try:
     import pandas as _pd
@@ -355,6 +361,8 @@ class ClassificationEngine:
                 'field': scheme.get('field', 'General'),
                 'category': scheme.get('category', ''),
             })
+        # By name (not by file-load order), so every list built from this one agrees
+        schemes_list.sort(key=lambda s: name_sort_key(s['name']))
         return schemes_list
 
     def _normalize_sample(self, sample: Any) -> Optional[Dict[str, Any]]:
