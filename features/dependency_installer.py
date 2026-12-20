@@ -70,15 +70,15 @@ def find_missing_packages(errors):
 
 def find_missing_for_enabled(enabled):
     """enabled: {plugin_id: bool}. Returns {plugin_id: [pip package, ...]} for every ENABLED add-on
-    (plots, consoles, AI helpers) and hardware suite whose PLUGIN_INFO 'requires' lists a package that
+    (plots, consoles, AI helpers), hardware suite and software suite whose PLUGIN_INFO 'requires' lists a package that
     cannot be imported. This catches plugins that load without error but quietly switch features off
     when an import fails (the Geopandas and Missingno plots, the Geophysics suite). Nothing is
-    installed without the user's yes. Software suites check their own packages when opened."""
+    installed without the user's yes. Components that are not pip packages (Julia, R) are skipped."""
     mapping = _import_mapping()
     result = {}
     for pid, on in (enabled or {}).items():
         if not on or not any((Path("plugins") / folder / f"{pid}.py").exists()
-                             for folder in ("add-ons", "hardware")):
+                             for folder in _FOLDERS):
             continue
         missing = [p for p in _plugin_requires(pid)
                    if not is_not_pip(p) and not _is_installed(p, mapping)]

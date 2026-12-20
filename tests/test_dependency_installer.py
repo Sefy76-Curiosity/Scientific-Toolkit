@@ -128,5 +128,78 @@ class Quiet(unittest.TestCase):
             self.assertTrue(mod.HAS_REDA)
 
 
+class SoftwareSuites(unittest.TestCase):
+    def test_enabled_software_suite_is_offered_its_missing_packages(self):
+        with mock.patch.object(di, "_is_installed", return_value=False):
+            got = di.find_missing_for_enabled({"petrogenetic_modeling_suite": True})
+        self.assertIn("petthermotools", got["petrogenetic_modeling_suite"])
+        self.assertIn("juliapkg", got["petrogenetic_modeling_suite"])
+
+    def test_julia_console_and_r_console_are_offered_nothing(self):
+        with mock.patch.object(di, "_is_installed", return_value=False):
+            got = di.find_missing_for_enabled({"julia_console": True, "r_console": True})
+        self.assertEqual(got, {})
+
+
+def load_petro(fake_ptt_source):
+    """Import the Petrogenetic suite with a fake petthermotools that prints like the real one."""
+    d = tempfile.mkdtemp()
+    (Path(d) / "petthermotools.py").write_text(fake_ptt_source, encoding="utf-8")
+    sys.path.insert(0, d)
+    sys.modules.pop("petthermotools", None)
+    sys.modules.pop("plugins.software.petrogenetic_modeling_suite", None)
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            mod = import_with_stubs("plugins.software.petrogenetic_modeling_suite")[0][0]
+    finally:
+        sys.path.remove(d)
+    return mod, out.getvalue() + err.getvalue()
+
+
+NOISY_PTT = ("import sys\n"
+             "print('you will need to run ptt.activate_petthermotools_env() at the start of each notebook')\n"
+             "print('nGibbs not installed', file=sys.stderr)\n"
+             "def install_MAGEMinCalc():\n    raise RuntimeError('stop here')\n")
+
+
+class Petrogenetic(unittest.TestCase):
+    def test_petthermotools_notices_are_kept_out_of_the_console(self):
+        mod, text = load_petro(NOISY_PTT)
+        self.assertNotIn("activate_petthermotools_env", text)
+        self.assertNotIn("nGibbs", text)
+        self.assertTrue(mod.HAS_PETTERMO)
+
+    def _run(self, answer):
+        mod, _ = load_petro(NOISY_PTT)
+        suite = object.__new__(mod.PetrogeneticModelingSuitePlugin)
+        suite.window = mock.MagicMock()
+        suite.window.after.side_effect = lambda ms, fn=None: fn() if fn else None   # run at once
+        suite.status_var = mock.MagicMock()
+        suite.julia_status_label = mock.MagicMock()
+        suite.melts_T_start_var = suite.melts_T_end_var = mock.MagicMock()
+        suite.melts_steps_var = suite.melts_pressure_var = mock.MagicMock()
+        suite.melts_fo2_var = suite.melts_fo2_offset_var = mock.MagicMock()
+        suite.melts_calc_type_var = suite.melts_model_var = mock.MagicMock()
+        mod.messagebox.askyesno = mock.MagicMock(return_value=answer)
+        mod.messagebox.showerror = mock.MagicMock()
+        installs = []
+        sys.modules["petthermotools"].install_MAGEMinCalc = lambda: installs.append(1) or (_ for _ in ()).throw(RuntimeError("stop"))
+        with mock.patch.object(mod.PetrogeneticModelingSuitePlugin, "_julia_env_is_ready", return_value=False), \
+             mock.patch.object(suite, "_validate_magemin_inputs", return_value=True, create=True):
+            suite._run_magemin_thread()
+        return mod, installs
+
+    def test_magemin_setup_is_offered_and_skipped_on_no(self):
+        mod, installs = self._run(False)
+        self.assertEqual(mod.messagebox.askyesno.call_count, 1)
+        self.assertEqual(installs, [])
+        self.assertFalse(mod.messagebox.showerror.called)        # no more dead-end error
+
+    def test_magemin_setup_runs_only_after_yes(self):
+        mod, installs = self._run(True)
+        self.assertEqual(installs, [1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

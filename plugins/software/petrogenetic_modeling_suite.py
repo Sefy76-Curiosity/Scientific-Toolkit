@@ -63,7 +63,12 @@ except ImportError:
 # ===== PETTHERMOTOOLS CHECK =====
 HAS_PETTERMO = False
 try:
-    import petthermotools as ptt
+    # PetThermoTools prints notebook advice on every import (run activate_petthermotools_env, install
+    # nGibbs). The suite sets up its own MAGEMin environment and does not use the nGibbs emulators, so
+    # that text is only noise here.
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        import petthermotools as ptt
     HAS_PETTERMO = True
     print("✅ PetThermoTools available")
 except ImportError:
@@ -2298,14 +2303,29 @@ class PetrogeneticModelingSuitePlugin:
 
         os.environ['JULIA_PKG_PRECOMPILE_AUTO'] = '0'
 
-        # Check Julia installation
+        # The MAGEMin environment (Julia plus MAGEMin) is not a pip package, so it is set up by
+        # PetThermoTools itself. Ask first; the install below runs only after a yes.
         if not self._julia_env_is_ready():
-            self.window.after(0, lambda: messagebox.showerror(
-                "MAGEMin Environment Not Ready",
-                "MAGEMin environment not initialized.\n"
-                "Please restart plugin or reinstall petthermotools."
-            ))
-            return
+            answer, done = {}, threading.Event()
+
+            def _ask():
+                try:
+                    answer["yes"] = messagebox.askyesno(
+                        "MAGEMin setup needed",
+                        "The MAGEMin calculations need a one-time setup:\n\n"
+                        "• Julia is downloaded automatically (by the juliapkg Python package)\n"
+                        "• MAGEMin is downloaded from GitHub\n\n"
+                        "This needs an internet connection and takes several minutes (the suite "
+                        "estimates 3-5). It is done once and reused afterwards.\n\nSet it up now?",
+                        parent=self.window)
+                finally:
+                    done.set()
+
+            self.window.after(0, _ask)
+            done.wait()
+            if not answer.get("yes"):
+                self.window.after(0, lambda: self.status_var.set("MAGEMin setup skipped"))
+                return
 
         # One-time install check
         if not self._julia_env_is_ready():
@@ -2323,8 +2343,8 @@ class PetrogeneticModelingSuitePlugin:
                     "Installation Failed",
                     f"Failed to install MAGEMinCalc:\n{str(e)}\n\n"
                     "Please try:\n"
-                    "1. Install Julia manually\n"
-                    "2. Run: pip install --upgrade petthermotools\n"
+                    "1. Check the internet connection (Julia and MAGEMin are downloaded)\n"
+                    "2. Run: pip install --upgrade petthermotools juliapkg\n"
                     "3. Restart the plugin"
                 ))
                 return
