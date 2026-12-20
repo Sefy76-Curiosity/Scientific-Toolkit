@@ -188,7 +188,10 @@ class RConsolePlugin:
             )
             with open(self.samples_csv.name, 'w', newline='', encoding='utf-8') as f:
                 if samples:
-                    writer = csv.DictWriter(f, fieldnames=samples[0].keys())
+                    # Rows do not all carry the same columns (imports from different sources), so the header is the
+                    # union of every row's columns in first-seen order; a missing cell is written empty.
+                    fieldnames = list(dict.fromkeys(k for row in samples for k in row))
+                    writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
                     writer.writeheader()
                     writer.writerows(samples)
 

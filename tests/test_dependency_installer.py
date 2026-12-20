@@ -149,11 +149,20 @@ def load_petro(fake_ptt_source):
     sys.modules.pop("petthermotools", None)
     sys.modules.pop("plugins.software.petrogenetic_modeling_suite", None)
     out, err = io.StringIO(), io.StringIO()
+    # With a real tkinter installed matplotlib's Tk backend would subclass real widgets while tkinter is stubbed
+    # for this import; give it a stand-in for the duration of the import.
+    import types, unittest.mock as _mock
+    backend = types.ModuleType("matplotlib.backends.backend_tkagg")
+    backend.FigureCanvasTkAgg = _mock.MagicMock(); backend.NavigationToolbar2Tk = _mock.MagicMock()
+    saved = sys.modules.get("matplotlib.backends.backend_tkagg")
+    sys.modules["matplotlib.backends.backend_tkagg"] = backend
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             mod = import_with_stubs("plugins.software.petrogenetic_modeling_suite")[0][0]
     finally:
         sys.path.remove(d)
+        if saved is None: sys.modules.pop("matplotlib.backends.backend_tkagg", None)
+        else: sys.modules["matplotlib.backends.backend_tkagg"] = saved
     return mod, out.getvalue() + err.getvalue()
 
 
@@ -199,6 +208,30 @@ class Petrogenetic(unittest.TestCase):
     def test_magemin_setup_runs_only_after_yes(self):
         mod, installs = self._run(True)
         self.assertEqual(installs, [1])
+
+
+class InstallDialog(unittest.TestCase):
+    def test_window_takes_the_theme_colour(self):
+        tk_mod, ttk_mod = mock.MagicMock(name="tkinter"), mock.MagicMock(name="ttk")
+        tk_mod.ttk = ttk_mod
+        ttk_mod.Style.return_value.lookup.return_value = "#222222"
+        win = tk_mod.Toplevel.return_value
+        with mock.patch.dict(sys.modules, {"tkinter": tk_mod, "tkinter.ttk": ttk_mod}), \
+             mock.patch.object(di.threading, "Thread"):
+            di.install_packages(object(), ["crtomo-tools"], lambda ok, tail: None)
+        ttk_mod.Style.return_value.lookup.assert_called_with("TFrame", "background")
+        win.configure.assert_any_call(bg="#222222")
+        # the contents sit on a themed frame, not directly on the bare window
+        ttk_mod.Frame.assert_called_once_with(win)
+
+    def test_dialog_still_opens_when_the_theme_lookup_fails(self):
+        tk_mod, ttk_mod = mock.MagicMock(), mock.MagicMock()
+        tk_mod.ttk = ttk_mod
+        ttk_mod.Style.side_effect = RuntimeError("no theme")
+        with mock.patch.dict(sys.modules, {"tkinter": tk_mod, "tkinter.ttk": ttk_mod}), \
+             mock.patch.object(di.threading, "Thread"):
+            di.install_packages(object(), ["x"], lambda ok, tail: None)
+        self.assertTrue(tk_mod.Toplevel.called)
 
 
 if __name__ == "__main__":
