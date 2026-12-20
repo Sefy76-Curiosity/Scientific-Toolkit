@@ -68,7 +68,9 @@ class SettingsManager:
             "ui": {
                 "show_unsaved_indicator": True,
                 "auto_size_columns": True,
-                "confirm_deletes": True
+                "confirm_deletes": True,
+                "embed_software_plugins": False,
+                "theme_plugin_windows": True
             },
             # Last session
             "last_session": {
@@ -589,6 +591,18 @@ class SettingsDialog:
                        variable=self.ui_confirm,
                        bootstyle="primary").pack(anchor=W, pady=5)
 
+        # Software plugins inside the main window
+        self.ui_embed = tk.BooleanVar(value=self.settings.get('ui', 'embed_software_plugins') is True)
+        ttk.Checkbutton(inner, text="Open software plugins inside the main window (instead of separate windows)",
+                       variable=self.ui_embed,
+                       bootstyle="primary").pack(anchor=W, pady=5)
+
+        # Plugin windows follow the theme
+        self.ui_theme_plugins = tk.BooleanVar(value=self.settings.get('ui', 'theme_plugin_windows') is not False)
+        ttk.Checkbutton(inner, text="Plugin windows follow the theme (takes effect after restart)",
+                       variable=self.ui_theme_plugins,
+                       bootstyle="primary").pack(anchor=W, pady=5)
+
         # Tooltip delay
         delay_frame = ttk.Frame(inner)
         delay_frame.pack(fill=X, pady=10, padx=20)
@@ -774,6 +788,8 @@ class SettingsDialog:
         self.settings.set('ui', 'show_unsaved_indicator', self.ui_unsaved.get())
         self.settings.set('ui', 'auto_size_columns', self.ui_autosize.get())
         self.settings.set('ui', 'confirm_deletes', self.ui_confirm.get())
+        self.settings.set('ui', 'embed_software_plugins', self.ui_embed.get())
+        self.settings.set('ui', 'theme_plugin_windows', self.ui_theme_plugins.get())
         self.settings.set('tooltips', 'delay', self.tooltip_delay.get())
 
         # Scheme settings

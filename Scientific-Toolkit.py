@@ -1807,6 +1807,12 @@ class ScientificToolkit:
                     spec = importlib.util.spec_from_file_location(plugin_id, py_file)
                     module = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(module)
+                    if software_dir.name == 'software':
+                        try:
+                            from ui import embed_mode
+                            embed_mode.attach(module, self, plugin_id)   # optional: main window inside the toolkit
+                        except Exception as _e:
+                            print(f"⚠️ Embed mode unavailable for {plugin_id}: {_e}")
                     if hasattr(module, 'PLOT_TYPES') and isinstance(module.PLOT_TYPES, dict):
                         for name, func in module.PLOT_TYPES.items():
                             if name not in [p[0] for p in self.plot_plugin_types]:
