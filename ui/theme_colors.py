@@ -80,16 +80,26 @@ def is_dark_text(rgb):
 
 
 # ------------------------------------------------------------------ palette
-_STATE = {"enabled": True, "installed": False, "patched": [], "palette_override": None}
+_STATE = {"enabled": True, "installed": False, "patched": [], "palette_override": None, "palette_cache": None, "retheme_pending": False}
+
+
+_RGB_CACHE = {}
 
 
 def _rgb(widget, color):
-    """Colour name or #hex -> (r, g, b) in 0..255, or None."""
+    """Colour name or #hex -> (r, g, b) in 0..255, or None. Cached: a colour name means the same everywhere,
+    so each distinct colour costs one Tk round-trip for the whole run."""
+    key = str(color)
+    if key in _RGB_CACHE:
+        return _RGB_CACHE[key]
     try:
-        r, g, b = widget.winfo_rgb(str(color))
-        return (r / 257.0, g / 257.0, b / 257.0)
+        r, g, b = widget.winfo_rgb(key)
+        val = (r / 257.0, g / 257.0, b / 257.0)
     except Exception:
-        return None
+        val = None
+    if len(_RGB_CACHE) < 5000:
+        _RGB_CACHE[key] = val
+    return val
 
 
 def get_palette(widget):
@@ -99,6 +109,13 @@ def get_palette(widget):
     try:
         from tkinter import ttk
         st = ttk.Style(widget)
+        try:
+            key = st.theme_use()
+        except Exception:
+            key = None
+        cached = _STATE["palette_cache"]
+        if key is not None and cached is not None and cached[0] == key:
+            return cached[1]
         look = st.lookup
         bg = look("TFrame", "background") or look(".", "background")
         fg = look("TLabel", "foreground") or look(".", "foreground")
@@ -106,7 +123,10 @@ def get_palette(widget):
         ifg = look("TEntry", "foreground") or fg
     except Exception:
         return None
-    return make_palette(widget, bg, fg, ibg, ifg)
+    pal = make_palette(widget, bg, fg, ibg, ifg)
+    if key is not None and pal:
+        _STATE["palette_cache"] = (key, pal)
+    return pal
 
 
 def make_palette(widget, bg, fg, ibg, ifg):
@@ -194,6 +214,29 @@ def _color_for(role, palette):
     return palette.get(role)
 
 
+def _read_options(widget, opts):
+    """{option: current value} for the options this widget has. Uses the single `configure()` listing (one Tk
+    call); falls back to `cget` per option for stand-ins that do not provide it."""
+    try:
+        listing = widget.configure()
+        if isinstance(listing, dict):
+            out = {}
+            for o in opts:
+                v = listing.get(o)
+                if v is not None:
+                    out[o] = str(v[4])
+            return out
+    except Exception:
+        pass
+    out = {}
+    for o in opts:
+        try:
+            out[o] = widget.cget(o)
+        except Exception:
+            pass
+    return out
+
+
 def apply_widget(widget, palette=None, force_canvas=False):
     """Re-colour one widget. Returns True when something changed. Never raises."""
     try:
@@ -210,12 +253,11 @@ def apply_widget(widget, palette=None, force_canvas=False):
         is_input = cls in INPUTS
         bg_opts, fg_opts = _options_for(cls)
         roles = getattr(widget, "_tkn_roles", None) or {}
-        changed = False
+        current = _read_options(widget, bg_opts + fg_opts)      # one Tk call for all options
+        updates = {}
         for opt in bg_opts:
-            try:
-                rgb = _rgb(widget, widget.cget(opt))
-            except Exception:
-                continue
+            val = current.get(opt)
+            rgb = _rgb(widget, val) if val is not None else None
             if not rgb:
                 continue
             role = classify_background(rgb)
@@ -223,25 +265,31 @@ def apply_widget(widget, palette=None, force_canvas=False):
                 continue
             if opt == "selectcolor" or (is_input and opt == "background"):
                 role = "input_bg"       # indicator boxes and input fields use the theme's input colour
-            widget.configure(**{opt: _color_for(role, palette)})
+            updates[opt] = _color_for(role, palette)
             roles[opt] = role
-            changed = True
         # text: only fix dark text that now sits on a dark background
-        try:
-            eff_bg = _rgb(widget, widget.cget("background"))
-        except Exception:
-            eff_bg = None
+        eff = updates.get("background", current.get("background"))
+        eff_bg = _rgb(widget, eff) if eff is not None else None
         if eff_bg and luminance(eff_bg) < DARK_BG_LUM_MAX:
             for opt in fg_opts:
-                try:
-                    rgb = _rgb(widget, widget.cget(opt))
-                except Exception:
-                    continue
+                val = current.get(opt)
+                rgb = _rgb(widget, val) if val is not None else None
                 if rgb and is_dark_text(rgb):
                     role = "input_fg" if is_input else "fg"
-                    widget.configure(**{opt: _color_for(role, palette)})
+                    updates[opt] = _color_for(role, palette)
                     roles[opt] = role
-                    changed = True
+        changed = False
+        if updates:
+            try:
+                widget.configure(**updates)
+                changed = True
+            except Exception:
+                for opt, col in updates.items():        # one bad option must not block the others
+                    try:
+                        widget.configure(**{opt: col})
+                        changed = True
+                    except Exception:
+                        roles.pop(opt, None)
         if roles:
             widget._tkn_roles = roles
         return changed
@@ -375,9 +423,26 @@ def install(root, enabled=True, classes=None):
         _STATE["patched"].append(cls)
     _STATE["installed"] = True
     try:
-        root.bind_all("<<ThemeChanged>>", lambda e: root.after(60, lambda: retheme_all(root)), add="+")
-        root.bind_all("<<NotebookTabChanged>>",
-                      lambda e: _schedule_pass(e.widget.winfo_toplevel()), add="+")
+        def _theme_changed(e):
+            # Tk sends <<ThemeChanged>> to EVERY widget, and bind_all hears each copy. Re-walk once, not once per widget.
+            _STATE["palette_cache"] = None
+            if _STATE["retheme_pending"]:
+                return
+            _STATE["retheme_pending"] = True
+
+            def run():
+                _STATE["retheme_pending"] = False
+                retheme_all(root)
+            root.after(120, run)
+
+        def _tab_changed(e):
+            try:        # only the tab that was just shown, not the whole window
+                nb = e.widget
+                _schedule_pass(nb.nametowidget(nb.select()))
+            except Exception:
+                pass
+        root.bind_all("<<ThemeChanged>>", _theme_changed, add="+")
+        root.bind_all("<<NotebookTabChanged>>", _tab_changed, add="+")
     except Exception:
         pass
     return True
@@ -390,5 +455,6 @@ def uninstall():
         if orig:
             cls.__init__ = orig
     _STATE["patched"] = []
+    _STATE["retheme_pending"] = False
     _STATE["installed"] = False
     _STATE["enabled"] = True

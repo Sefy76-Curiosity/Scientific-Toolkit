@@ -48,6 +48,9 @@ class Fake:
         return self.opts[opt]
 
     def configure(self, **kw):
+        if not kw:      # like Tk: no arguments -> {option: (name, dbName, dbClass, default, current)}
+            self.listing_calls = getattr(self, "listing_calls", 0) + 1
+            return {k: (k, k, k, "", v) for k, v in self.opts.items()}
         for k in kw:
             if k not in self.opts:
                 raise TclError(k)
@@ -187,7 +190,33 @@ class Scope(Base):
     def test_widget_errors_never_escape(self):
         class Broken(Fake):
             def cget(self, opt): raise RuntimeError("boom")
+            def configure(self, **kw): raise RuntimeError("boom")
         self.assertFalse(tc.apply_widget(Broken("Frame", bg="white")))
+
+    def test_options_are_read_with_one_listing_call_and_written_with_one_configure(self):
+        w = Fake("Checkbutton", bg="white", fg="black")
+        calls = {"cget": 0, "write": 0}
+        orig_cget, orig_conf = w.cget, w.configure
+        def cget(o): calls["cget"] += 1; return orig_cget(o)
+        def conf(**kw):
+            if kw: calls["write"] += 1
+            return orig_conf(**kw)
+        w.cget, w.configure = cget, conf
+        tc._STATE["palette_override"] = DARK
+        tc.apply_widget(w)
+        self.assertEqual(calls["cget"], 0)       # read through the single configure() listing
+        self.assertEqual(calls["write"], 1)      # all changed options written in one call
+        self.assertEqual(w.opts["background"], "#222222")
+
+    def test_colour_lookups_are_cached(self):
+        tc._RGB_CACHE.clear()
+        w = Fake("Frame", bg="white"); n = {"c": 0}
+        orig = w.winfo_rgb
+        def counting(c): n["c"] += 1; return orig(c)
+        w.winfo_rgb = counting
+        for _ in range(5):
+            tc._rgb(w, "white"); tc._rgb(w, "#d9d9d9")
+        self.assertEqual(n["c"], 2)
 
     def test_unknown_widget_class_is_ignored(self):
         w = Fake("Frame", bg="white"); w.cls = "Treeview"
@@ -243,6 +272,22 @@ class Hook(Base):
         tc.uninstall()
         g = FF(bg="white")
         self.assertEqual(g.opts["background"], "white")
+
+    def test_many_theme_changed_events_cause_one_rewalk(self):
+        FF, FT = self.make_classes()
+        root = Fake("Frame"); bound = {}; scheduled = []
+        root.bind_all = lambda seq, fn, add=None: bound.__setitem__(seq, fn)
+        root.after = lambda ms, fn: scheduled.append(fn)
+        try:
+            tc.install(root, classes=[FF, FT])
+            for _ in range(300):                      # Tk delivers one copy of the event per widget
+                bound["<<ThemeChanged>>"](None)
+            self.assertEqual(len(scheduled), 1)
+            scheduled[0]()
+            bound["<<ThemeChanged>>"](None)           # a later theme switch schedules again
+            self.assertEqual(len(scheduled), 2)
+        finally:
+            tc.uninstall()
 
     def test_disabled_install_does_not_patch(self):
         FF, FT = self.make_classes()
