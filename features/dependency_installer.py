@@ -12,10 +12,14 @@ import sys
 import threading
 from pathlib import Path
 
+from engines.dependency_rules import NOT_PIP as _NOT_PIP, is_not_pip, is_installed as _rule_is_installed
+
 _FOLDERS = ("hardware", "software", "add-ons")
-# Listed in some PLUGIN_INFO["requires"] but they are programs (the plugin runs the julia / Rscript
-# executable), not Python packages. pip must never be asked for them.
-_NOT_PIP = {"julia", "r", "tkinter", "ctypes"}
+
+
+def is_installed(pkg):
+    """True if the pip package `pkg` is installed (checked by pip name first, then by import name)."""
+    return _is_installed(pkg, _import_mapping())
 
 
 def _import_mapping():
@@ -44,20 +48,7 @@ def _plugin_requires(plugin_id):
 
 
 def _is_installed(pkg, mapping):
-    if pkg == "ctypes":
-        return True
-    try:
-        # pip names (google-genai, scikit-learn, python-docx ...) are found directly in the
-        # installed-package metadata, whatever their import name is
-        import importlib.metadata as _md
-        _md.version(pkg)
-        return True
-    except Exception:
-        pass
-    try:
-        return importlib.util.find_spec(mapping.get(pkg, pkg)) is not None
-    except Exception:
-        return False
+    return _rule_is_installed(pkg, mapping)
 
 
 def find_missing_packages(errors):
@@ -69,7 +60,7 @@ def find_missing_packages(errors):
     for _kind, pid, exc in errors:
         if not isinstance(exc, ModuleNotFoundError):
             continue
-        missing = [p for p in _plugin_requires(pid) if p.lower() not in _NOT_PIP and not _is_installed(p, mapping)]
+        missing = [p for p in _plugin_requires(pid) if not is_not_pip(p) and not _is_installed(p, mapping)]
         if not missing and getattr(exc, "name", None):
             missing = [exc.name.split(".")[0]]
         if missing:
@@ -79,17 +70,18 @@ def find_missing_packages(errors):
 
 def find_missing_for_enabled(enabled):
     """enabled: {plugin_id: bool}. Returns {plugin_id: [pip package, ...]} for every ENABLED add-on
-    (plots, consoles, AI helpers) whose PLUGIN_INFO 'requires' lists a package that cannot be imported.
-    This catches add-ons that load without error but quietly switch features off when an import
-    fails (the Geopandas and Missingno plots). Software suites check their own packages when opened,
-    and hardware libraries are never installed unasked."""
+    (plots, consoles, AI helpers) and hardware suite whose PLUGIN_INFO 'requires' lists a package that
+    cannot be imported. This catches plugins that load without error but quietly switch features off
+    when an import fails (the Geopandas and Missingno plots, the Geophysics suite). Nothing is
+    installed without the user's yes. Software suites check their own packages when opened."""
     mapping = _import_mapping()
     result = {}
     for pid, on in (enabled or {}).items():
-        if not on or not (Path("plugins") / "add-ons" / f"{pid}.py").exists():
+        if not on or not any((Path("plugins") / folder / f"{pid}.py").exists()
+                             for folder in ("add-ons", "hardware")):
             continue
         missing = [p for p in _plugin_requires(pid)
-                   if p.lower() not in _NOT_PIP and not _is_installed(p, mapping)]
+                   if not is_not_pip(p) and not _is_installed(p, mapping)]
         if missing:
             result[pid] = missing
     return result

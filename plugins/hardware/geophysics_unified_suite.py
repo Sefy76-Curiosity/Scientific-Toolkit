@@ -29,6 +29,7 @@ PLUGIN_INFO = {
         "xdas",
         "gprstudio",
         "reda",
+        "crtomo-tools",
         "pygimli",
         "aurora",
         "martas",
@@ -124,7 +125,11 @@ except ImportError:
 
 # ERT
 try:
-    import reda
+    # reda prints its own "You need to install this optional dependency" text for crtomo. The toolkit
+    # already lists crtomo-tools in "requires" and offers to install it, so keep that noise out.
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        import reda
     HAS_REDA = True
 except ImportError:
     HAS_REDA = False

@@ -217,6 +217,7 @@ class PluginManager(tk.Toplevel):
         "requests":               "requests",
         "anthropic":              "anthropic",
         "openai":                 "openai",
+        "crtomo-tools":           "crtomo",
     }
 
     STORE_SOURCES = [
@@ -579,18 +580,16 @@ class PluginManager(tk.Toplevel):
 
     # ── Dependency check ──────────────────────────────────────────────
     def _check_deps(self, requires: List[str]) -> Tuple[bool, List[str]]:
+        """Which pip packages in a plugin's 'requires' are missing. Programs that are not pip packages
+        (R, Julia) and parts of Python itself (tkinter, ctypes) are never reported: pip cannot install them."""
         if not requires:
             return True, []
+        from engines.dependency_rules import is_not_pip, is_installed
         missing = []
         for pkg in requires:
-            if pkg == "ctypes":
+            if is_not_pip(pkg) or is_installed(pkg, self.IMPORT_MAPPING):
                 continue
-            import_name = self.IMPORT_MAPPING.get(pkg, pkg)
-            try:
-                if importlib.util.find_spec(import_name) is None:
-                    missing.append(pkg)
-            except Exception:
-                missing.append(pkg)
+            missing.append(pkg)
         return len(missing) == 0, missing
 
     def _install_deps(self, plugin_name: str, packages: List[str]):
