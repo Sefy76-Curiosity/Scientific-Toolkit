@@ -15,8 +15,204 @@ from tkinter import filedialog, messagebox
 
 import re
 import json
+import os
+import queue
+import threading
+import types
 import chardet
 from pathlib import Path
+
+# Smart import / undo / memory modules: optional, the app still starts (and imports append-only) without them
+try:
+    from engines import memory_guard, chunked_import
+except Exception as _e:          # pragma: no cover
+    memory_guard = chunked_import = None
+    print(f"Chunked import / memory guard unavailable: {_e}")
+try:
+    import import_merge
+except Exception as _e:          # pragma: no cover
+    import_merge = None
+    print(f"Merge engine unavailable: {_e}")
+try:
+    from ui import import_merge_dialog as _imd
+except Exception as _e:          # pragma: no cover
+    _imd = None
+    print(f"Import dialogs unavailable: {_e}")
+
+CHUNK_ROWS = 5000                       # rows per chunk of a streamed import
+KEEP_ALL_BYTES = 50 * 1024 * 1024       # up to this file size the Planner keeps every row (allows decision 'add')
+AUTO_ID_RE = r'^(SAMPLE|IMP)_\d+$'      # auto-generated IDs (hub SAMPLE_0001, importer IMP_0001): never used as a match key
+KEY_SAMPLE_ROWS = 20000                 # existing rows looked at when suggesting a key
+_CANCEL = object()
+
+
+class _RunningCount:
+    """len() = rows kept so far. _normalize_row builds 'IMP_0001' IDs from len(existing_rows), so a chunked
+    import must hand it the RUNNING total (not the size of the current chunk) or IDs would repeat per chunk."""
+    __slots__ = ('n',)
+
+    def __init__(self, n=0):
+        self.n = n
+
+    def __len__(self):
+        return self.n
+
+
+class _ImportSink:
+    """Receives normalized rows (chunk by chunk) and, at the end, changes the hub in ONE undo step."""
+
+    def __init__(self, panel, name, file_size=0):
+        self.p, self.name, self.file_size = panel, name, file_size
+        self.hub = panel.app.data_hub
+        self.existing_n = len(self.hub.samples)
+        self.rows = []                  # plain append mode (empty hub / merge engine unavailable)
+        self.planner = None
+        self.keep = 'new'
+        self.n_in = 0
+
+    def _parent(self):
+        try:
+            return self.p.frame.winfo_toplevel()
+        except Exception:
+            return None
+
+    def merge_mode(self):
+        return bool(self.existing_n and import_merge is not None and _imd is not None)
+
+    def feed(self, rows, hint=None):
+        """False = the user cancelled (key question)."""
+        if not rows:
+            return True
+        self.n_in += len(rows)
+        if not self.merge_mode():
+            self.rows.extend(rows)
+            return True
+        if self.planner is None:
+            key = self._choose_key(rows, hint)
+            if key is _CANCEL:
+                return False
+            self.keep = 'all' if self.file_size <= KEEP_ALL_BYTES else 'new'
+            self.planner = import_merge.Planner(self.hub.samples, key_cols=key, auto_id_re=AUTO_ID_RE,
+                                                keep_rows=self.keep)
+        self.planner.feed(rows)
+        return True
+
+    def _choose_key(self, rows, hint):
+        ex = self.hub.samples
+        step = max(1, len(ex) // KEY_SAMPLE_ROWS)
+        try:
+            cands = import_merge.suggest_keys(ex[::step], rows[:KEY_SAMPLE_ROWS], auto_id_re=AUTO_ID_RE)
+        except Exception as e:
+            print(f"Key suggestion skipped: {e}")
+            cands = []
+        if not any(getattr(c, 'overlap_rows', 0) > 0 for c in cands):
+            return None                 # nothing in common: compare whole rows (fingerprints), do not ask
+        ans = _imd.ask_key(self._parent(), cands, self.name, len(ex), hint)
+        if ans is None:
+            return _CANCEL
+        return list(ans) or None
+
+    def finish(self):
+        """Apply. Returns a Result-like object, or None when the user cancelled (hub untouched)."""
+        hub = self.hub
+        if self.planner is None:
+            n = len(self.rows)
+            if n:
+                with hub.operation(f"Import {self.name}"):
+                    hub.add_samples(self.rows)
+            return types.SimpleNamespace(added=n, skipped=0, merged=0, overwritten=0, conflicts_taken=0, notes=[],
+                                         label=f"Import {self.name}: {n} added" if n else "nothing to import")
+        plan = self.planner.finish()
+        decisions = _imd.ask_import_plan(self._parent(), plan, self.name, self.existing_n)
+        if decisions is None:
+            return None
+        decisions = dict(decisions)
+        if self.keep != 'all':          # 'add' of identical/matched rows needs their rows: not kept for big files
+            for k, bad in (('identical', 'add'), ('matched', 'add')):
+                if decisions.get(k) == bad:
+                    decisions[k] = 'skip'
+        return import_merge.apply_plan(hub, plan, decisions, source=self.name)
+
+
+class _ImportJob:
+    """One streamed file: a worker thread reads chunks into a bounded queue (it never touches Tk); the Tk thread
+    polls the queue with after()."""
+
+    def __init__(self, path):
+        self.path = path
+        self.q = queue.Queue(maxsize=2)
+        self.cancel = threading.Event()
+        self.prog = (0, 0)
+        self.report = {}
+        self.thread = None
+        self.done = False
+
+    def _put(self, item):
+        while not self.cancel.is_set():
+            try:
+                self.q.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+        try:
+            self.q.put_nowait(item)     # make room for the final marker
+        except queue.Full:
+            pass
+
+    def start(self):
+        def work():
+            try:
+                def progress(done, total):
+                    self.prog = (done, total)
+                for chunk in chunked_import.read_rows_chunks(self.path, CHUNK_ROWS, progress=progress,
+                                                             cancel=self.cancel, report=self.report):
+                    if self.cancel.is_set():
+                        break
+                    self._put(('chunk', chunk))
+                self._put(('end', None))
+            except BaseException as e:      # reported to the Tk thread
+                try:
+                    self.q.put(('error', e), timeout=2)
+                except Exception:
+                    pass
+        self.thread = threading.Thread(target=work, name="import-reader", daemon=True)
+        self.thread.start()
+
+
+class _ImportProgress:
+    """Progress bar + Cancel button beside the status text (bottom bar). Best effort: never breaks an import."""
+
+    def __init__(self, panel, job, name):
+        self.panel, self.name, self.frame, self.bar = panel, name, None, None
+        try:
+            app = panel.app
+            parent = getattr(app, 'bottom_frame', None) or app.root
+            self.frame = ttk.Frame(parent)
+            self.bar = ttk.Progressbar(self.frame, length=160, mode='determinate', maximum=100)
+            self.bar.pack(side=tk.LEFT, padx=4)
+            ttk.Button(self.frame, text="Cancel", command=job.cancel.set).pack(side=tk.LEFT)
+            self.frame.pack(side=tk.RIGHT, padx=6)
+        except Exception as e:
+            print(f"Progress widgets unavailable: {e}")
+            self.frame = self.bar = None
+
+    def update(self, prog, rows):
+        done, total = prog
+        pct = int(100 * done / total) if total else 0
+        try:
+            if self.bar is not None:
+                self.bar['value'] = pct
+            self.panel.app.center.show_progress('import', pct, 100, f"{self.name}: {rows:,} rows read")
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            if self.frame is not None:
+                self.frame.destroy()
+        except Exception:
+            pass
+
 
 class LeftPanel:
     def __init__(self, parent, app):
@@ -104,11 +300,14 @@ class LeftPanel:
         return result
 
     def _detect_encoding(self, filepath):
-        """Pick the encoding of a text file.
-        The whole file is tried as UTF-8 first (a plain-ASCII file is valid UTF-8 too), then
-        chardet on the whole file, then common single-byte encodings. Looking only at the first
-        10 KB was wrong: a file that is ASCII for 10 KB and then has one accented letter or dash
-        was reported as 'ascii' and failed to decode later."""
+        """Pick the encoding of a text file: UTF-8 (with/without BOM) first, then chardet, then Hebrew cp1255
+        when the bytes read as Hebrew, then cp1252/latin-1 (engines/chunked_import.detect_encoding).
+        A plain single-byte Hebrew file used to be read as cp1252 mojibake."""
+        if chunked_import is not None:
+            try:
+                return chunked_import.detect_encoding(filepath, hebrew_fallback=True)
+            except Exception as e:
+                print(f"Encoding detection fell back to the basic method: {e}")
         try:
             with open(filepath, 'rb') as f:
                 raw_data = f.read()
@@ -270,10 +469,10 @@ class LeftPanel:
             self._resizing = False
 
     def _import_file_dialog(self):
-        """Open file dialog with multi‑file selection support."""
+        """Open file dialog with multi-file selection support."""
         filetypes = [
-            ("All supported files", "*.csv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-            ("CSV files", "*.csv"),
+            ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
+            ("CSV files", "*.csv *.tsv"),
             ("Excel files", "*.xlsx *.xls"),
             ("LibreOffice Calc", "*.ods"),
             ("Amptek spectra", "*.txt *.mca *.spec"),
@@ -287,27 +486,35 @@ class LeftPanel:
             return
 
         total = len(paths)
+        done = added = merged = 0
         for i, path in enumerate(paths):
             self.app.center.set_status(
                 f"Importing file {i+1} of {total}: {Path(path).name}",
                 "processing"
             )
-            self.import_csv(path, silent=True)   # suppress per‑file success dialogs
+            self.import_csv(path, silent=True)   # one question set and ONE undo step per file
+            res = getattr(self, '_last_import_result', None)
+            if res is not None:
+                done += 1
+                added += getattr(res, 'added', 0)
+                merged += getattr(res, 'merged', 0)
+        # No "apply my choice to the remaining files": every file gets its own questions.
+        self.app.center.set_status(
+            f"Imported {done} of {total} files: {added} rows added, {merged} merged", "success")
 
-        self.app.center.set_status(f"Imported {total} files", "success")
-        messagebox.showinfo("Batch Import Complete", f"Successfully imported {total} files.")
+    _SUPPORTED_EXT = ('.csv', '.tsv', '.xlsx', '.xls', '.ods', '.txt', '.mca', '.spec')
 
     def import_csv(self, path=None, silent=False):
         """
-        Unified import dispatcher.
-        If silent=True, suppress success/warning messageboxes (errors still shown).
+        Unified import dispatcher (smart import: memory check, chunked read, key/merge questions, ONE undo step).
+        If silent=True, suppress warning messageboxes (errors still shown).
         """
         if path is None:
             path = filedialog.askopenfilename(
                 title="Import Data File",
                 filetypes=[
-                    ("All supported files", "*.csv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-                    ("CSV files", "*.csv"),
+                    ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
+                    ("CSV files", "*.csv *.tsv"),
                     ("Excel files", "*.xlsx *.xls"),
                     ("LibreOffice Calc", "*.ods"),
                     ("Amptek spectra", "*.txt *.mca *.spec"),
@@ -318,103 +525,198 @@ class LeftPanel:
                 return
             silent = False   # when user picks a single file, show dialogs
 
+        if getattr(self, '_import_busy', False):
+            self.app.center.set_status("An import is already running - wait for it or press Cancel", "warning")
+            return
         self._import_silent = bool(silent)
+        self._last_import_result = None
+        if not str(path).lower().endswith(self._SUPPORTED_EXT):
+            self.app.center.show_error('import', f"Unsupported file format: {path}")
+            messagebox.showerror("Error", f"Unsupported file format: {path}")
+            return
+        self._import_busy = True
         try:
-            ext = path.lower()
-            rows = []
-
-            if ext.endswith('.csv'):
-                rows = self._parse_csv(path)
-            elif ext.endswith(('.xlsx', '.xls', '.ods')):
-                rows = self._parse_excel_ods(path)
-            elif ext.endswith(('.txt', '.mca', '.spec')):
-                rows = self._parse_amptek_spectrum(path)
-            else:
-                self.app.center.show_error('import', f"Unsupported file format: {path}")
-                messagebox.showerror("Error", f"Unsupported file format: {path}")
-                return
-
-            if rows:
-                self.app.data_hub.add_samples(rows)
-                self.app.center.show_operation_complete('import', f"{len(rows)} rows imported")
-                if not silent:
-                    messagebox.showinfo("Success", f"Imported {len(rows)} rows from {path}")
-            else:
-                self.app.center.show_warning('import', "No data found in file")
-                if not silent:
-                    messagebox.showwarning("Warning", f"No data found in {path}")
-
+            self._smart_import(str(path), silent)
         except Exception as e:
             self.app.center.show_error('import', str(e))
             messagebox.showerror("Error", f"Failed to import {path}: {e}")
-
-    def _parse_excel_ods(self, path):
-        """Parse Excel or LibreOffice ODS file, return list of row dictionaries."""
-        try:
-            import pandas as pd
-        except ImportError:
-            self.app.center.show_error('import', "pandas not installed")
-            messagebox.showerror(
-                "Error",
-                "Excel/ODS import requires pandas. Install with:\n"
-                "pip install pandas openpyxl odfpy"
-            )
-            return []
-
-        rows = []
-        ext = path.lower()
-        engine = 'odf' if ext.endswith('.ods') else None
-
-        # Read without a header first: some sheets start with a row of group labels
-        # ("excavation information", "measurements", ...) above the real column names.
-        try:
-            import import_profiles
-        except Exception as e:
-            import_profiles = None
-            print(f"⚠️ import_profiles unavailable: {e}")
-        raw_df = pd.read_excel(path, engine=engine, header=None, dtype=object)
-        header_row = 0
-        if import_profiles is not None and len(raw_df):
-            header_row = import_profiles.pick_header_row(raw_df.head(4).values.tolist())
-        if header_row:
-            print(f"ℹ️ {Path(path).name}: row {header_row} is a group-label row - using row {header_row + 1} as column names")
-            self.app.center.show_progress('import', 0, 1, f"Using row {header_row + 1} as column names")
-        df = pd.read_excel(path, engine=engine, header=header_row)
-        # drop columns that have neither a name nor any data
-        df = df.loc[:, [not (str(c).startswith('Unnamed:') and df[c].isna().all()) for c in df.columns]]
-
-        total_rows = len(df)
-        self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
-
-        data_rows = []
-        for _, row in df.iterrows():
-            row_dict = {}
-            for col in df.columns:
-                val = row[col]
-                row_dict[str(col)] = '' if pd.isna(val) else str(val).strip()
-            data_rows.append(row_dict)
-
-        self._import_lookup = None
-        if import_profiles is not None:
-            try:
-                self._import_lookup = import_profiles.read_context_lookup(path, engine)
-            except Exception as e:
-                print(f"⚠️ Context lookup sheet not read: {e}")
-        self._begin_profile(df.columns)
-        try:
-            for i, raw_row in enumerate(data_rows):
-                if i % 10 == 0 or i == total_rows - 1:
-                    self.app.center.show_progress('import', i+1, total_rows,
-                                                f"Processing row {i+1}")
-
-                clean_row = self._normalize_row(raw_row, rows)
-                if clean_row:
-                    rows.append(clean_row)
-            self._end_profile(rows)
         finally:
+            self._import_busy = False
             self._import_profile = None
 
-        return rows
+    # ------------------------------------------------------------------
+    # Smart import internals
+    # ------------------------------------------------------------------
+    def _ask_memory(self, verdict, name):
+        """'continue' | 'chunked' | 'cancel'"""
+        if _imd is not None:
+            try:
+                return _imd.ask_memory_warning(self.frame.winfo_toplevel(), verdict, name)
+            except Exception as e:
+                print(f"Memory dialog failed: {e}")
+        ok = messagebox.askyesno("Large file", f"{verdict.message}\n\nContinue anyway?")
+        return 'continue' if ok else 'cancel'
+
+    def _smart_import(self, path, silent):
+        center, hub = self.app.center, self.app.data_hub
+        name, low = Path(path).name, path.lower()
+        streamable = chunked_import is not None and low.endswith(('.csv', '.tsv', '.xlsx', '.xlsm'))
+        use_chunks = chunked_import is not None and low.endswith(('.csv', '.tsv'))
+
+        verdict = None
+        if memory_guard is not None:
+            try:
+                verdict = memory_guard.check_import(path, hub_mb=memory_guard.hub_memory_mb(hub))
+            except Exception as e:
+                print(f"Memory check skipped: {e}")
+        if verdict is not None and verdict.level in ('warn', 'danger'):
+            choice = self._ask_memory(verdict, name)
+            if choice == 'cancel':
+                center.set_status(f"Import cancelled: {name} (nothing changed)", "warning")
+                return
+            if choice == 'chunked':
+                if streamable:
+                    use_chunks = True
+                else:
+                    center.set_status(f"{name} cannot be read in parts (save it as CSV or .xlsx); reading it whole",
+                                      "warning")
+
+        sink = _ImportSink(self, name, os.path.getsize(path))
+        if use_chunks:
+            completed = self._run_chunked(path, name, sink)
+        else:
+            if low.endswith(('.xlsx', '.xls', '.ods')):
+                rows = self._parse_excel_ods(path)
+            elif low.endswith(('.txt', '.mca', '.spec')):
+                rows = self._parse_amptek_spectrum(path)
+            else:
+                rows = self._parse_csv(path)
+            completed = sink.feed(rows, len(rows) if rows else None)
+
+        if not completed:
+            center.set_status(f"Import cancelled: {name} (nothing changed)", "warning")
+            return
+        if sink.n_in == 0:
+            center.show_warning('import', "No data found in file")
+            if not silent:
+                messagebox.showwarning("Warning", f"No data found in {path}")
+            return
+        res = sink.finish()
+        if res is None:
+            center.set_status(f"Import cancelled: {name} (nothing changed)", "warning")
+            return
+        self._last_import_result = res
+        msg = res.label
+        if getattr(res, 'notes', None):
+            msg += " - " + "; ".join(res.notes)
+        center.set_status(msg, "success")
+
+    def _run_chunked(self, path, name, sink):
+        """Stream `path` in chunks through the normal row cleaning into `sink`. The reading runs in a worker
+        thread; this (Tk) thread polls with after(), so the window stays responsive. Returns False if cancelled."""
+        root = self.app.root
+        job = _ImportJob(path)
+        st = {'first': True, 'buffer_all': False, 'buf': [], 'ok': True, 'err': None,
+              'count': _RunningCount(sink.existing_n), 'rows_seen': 0, 'hinted': False,
+              'compactor': chunked_import.RowCompactor()}
+        ui = _ImportProgress(self, job, name)
+        var = tk.BooleanVar(master=root, value=False)
+
+        def finish(ok, err=None):
+            if job.done:
+                return
+            job.done = True
+            st['ok'], st['err'] = ok, err
+            if not ok:
+                job.cancel.set()
+            var.set(True)
+
+        def poll():
+            if job.done:
+                return
+            try:
+                if job.cancel.is_set():
+                    finish(False)
+                    return
+                try:
+                    kind, payload = job.q.get_nowait()
+                except queue.Empty:
+                    root.after(30, poll)
+                    return
+                if kind == 'error':
+                    finish(False, payload)
+                elif kind == 'chunk':
+                    if not self._consume_chunk(payload, job, sink, st):
+                        finish(False)
+                        return
+                    ui.update(job.prog, st['rows_seen'])
+                    root.after(1, poll)          # yield to the UI between chunks
+                else:
+                    if st['buffer_all'] and not self._feed_buffered(sink, st):
+                        finish(False)
+                    else:
+                        finish(True)
+            except BaseException as e:
+                finish(False, e)
+
+        job.start()
+        root.after(0, poll)
+        try:
+            while not job.done:
+                root.wait_variable(var)
+        except tk.TclError:                       # window closed while importing
+            job.cancel.set()
+            job.done = True
+            st['ok'] = False
+        finally:
+            ui.close()
+            self._import_profile = None
+        if st['err'] is not None:
+            raise st['err']
+        return st['ok']
+
+    def _consume_chunk(self, raw_chunk, job, sink, st):
+        """Normalize one raw chunk exactly like the whole-file path, compact it, hand it to the sink."""
+        if st['first']:
+            st['first'] = False
+            self._import_profile = None
+            self._begin_profile(job.report.get('fieldnames') or [])
+            # label harmonising / context linking work on the whole table: such (small, curated) files are
+            # buffered and processed once at the end
+            st['buffer_all'] = bool(getattr(self, '_import_profile', None))
+            enc = job.report.get('encoding')
+            if enc:
+                print(f"Reading {Path(job.path).name} as {enc}")
+        cnt, norm = st['count'], self._normalize_row
+        n_raw = len(raw_chunk)
+        rows = []
+        for raw in raw_chunk:
+            clean = norm(raw, cnt)
+            if clean:
+                rows.append(clean)
+                cnt.n += 1
+        st['rows_seen'] += n_raw
+        rows = st['compactor'].compact_rows(rows)
+        if st['buffer_all']:
+            st['buf'].extend(rows)
+            return True
+        hint = None
+        done, total = job.prog
+        if not st['hinted'] and done and total:
+            hint = int(n_raw * total / float(done))
+            if hint <= n_raw:
+                hint = None             # whole file already buffered: no usable estimate
+        st['hinted'] = True
+        return sink.feed(rows, hint)
+
+    def _feed_buffered(self, sink, st):
+        buf, st['buf'] = st['buf'], []
+        self._end_profile(buf)
+        for i in range(0, len(buf), CHUNK_ROWS):
+            if not sink.feed(buf[i:i + CHUNK_ROWS], len(buf) if i == 0 else None):
+                return False
+        return True
+
 
     # ------------------------------------------------------------------
     # Import profiles (e.g. zooarchaeology): see import_profiles.py

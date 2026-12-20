@@ -5,6 +5,8 @@ FIXED: Added transactional saves with backup and recovery
 """
 
 import json
+import os
+import zlib
 import tkinter as tk
 from tkinter import messagebox, filedialog
 import ttkbootstrap as ttk
@@ -14,6 +16,10 @@ from datetime import datetime
 from typing import Dict, Any
 import shutil
 import tempfile
+
+class _CorruptProject(ValueError):
+    """The project file is incomplete or fails its integrity check."""
+
 
 class ProjectManager:
     """
@@ -48,7 +54,259 @@ class ProjectManager:
         except Exception as e:
             print(f"Could not update the recent projects list: {e}")
 
-    def save_project(self, filepath: str = None) -> bool:
+    # ---- project file layout (rows streamed, one JSON object per line) -------------------------
+    # The file is still ONE ordinary JSON document (old versions open it with json.load):
+    #   {"metadata": {..., "layout": "rows-per-line/1", "row_count": N}, "data": {"samples": [
+    #   {row},
+    #   {row}
+    #   ], "column_order": [...]}, "ui_state": {...}, "settings": {...}, "integrity": {"rows": N, "crc32": C, "row_bytes": B}}
+    # crc32/row_bytes cover every byte of the row lines (separators included). Files written by older
+    # versions (json.dump indent=2) have no such header and are read with json.load as before.
+    STREAM_LAYOUT = "rows-per-line/1"
+    _HEADER_START = b'{"metadata": {'
+    _HEADER_END = b'"data": {"samples": ['
+    WRITE_CHUNK_ROWS = 5000
+    # MB of RAM per MB of project file (low, high), MEASURED 2026-12-20 on 30-column tables (9 text + 21 floats):
+    # new layout 3.7x (1M rows) .. 4.4x (100k, incl. interpreter); old indent=2 layout peak 3.3x (json.load text + objects).
+    # Text-heavy tables cost less per file byte, so the range is deliberately wide.
+    LOAD_RAM_FACTOR_STREAM = (3.7, 4.6)
+    LOAD_RAM_FACTOR_OLD = (3.3, 4.0)
+    _autosave_marker = None
+
+    @staticmethod
+    def _enc(ascii_only):
+        return json.JSONEncoder(separators=(",", ":"), ensure_ascii=ascii_only).encode   # C encoder (no indent)
+
+    def _write_project_stream(self, fobj, project_data, progress=None):
+        """Write project_data to the binary file object in the one-row-per-line layout. Rows come from
+        project_data['data']['samples'] and the table is never serialised as one string.
+        Returns {'rows', 'crc32', 'row_bytes', 'bytes'}. progress(bytes_done, bytes_total): optional,
+        bytes_total is an estimate."""
+        enc, enc_a = self._enc(False), self._enc(True)
+        data = project_data.get('data', {})
+        rows = list(data.get('samples') or [])      # pointer snapshot only (8 B/row); rows are not copied
+        n = len(rows)
+        meta = dict(project_data.get('metadata', {}))
+        meta['layout'] = self.STREAM_LAYOUT
+        meta['row_count'] = n
+        head = ('{"metadata": ' + enc_a(meta) + ', "data": {"samples": [\n').encode('ascii')
+        fobj.write(head)
+        written = len(head)
+        crc = row_bytes = last_report = 0
+        step = self.WRITE_CHUNK_ROWS
+        for i in range(0, n, step):
+            part = rows[i:i + step]
+            sep = ",\n" if i + step < n else "\n"
+            try:
+                blob = (",\n".join([enc(r) for r in part]) + sep).encode('utf-8')
+            except UnicodeEncodeError:               # lone surrogates etc.: escape this chunk instead
+                blob = (",\n".join([enc_a(r) for r in part]) + sep).encode('ascii')
+            crc = zlib.crc32(blob, crc)
+            fobj.write(blob)
+            row_bytes += len(blob)
+            written += len(blob)
+            if progress is not None and written - last_report >= (1 << 20):
+                last_report = written
+                progress(written, int(written * n / max(1, i + len(part))))
+        crc &= 0xffffffff
+        tail = "]" + "".join(", " + enc_a(k) + ": " + enc_a(v) for k, v in data.items() if k != 'samples') + "}"
+        for k, v in project_data.items():
+            if k not in ('metadata', 'data'):
+                tail += ", " + enc_a(k) + ": " + enc_a(v)
+        tail += ', "integrity": ' + enc_a({'rows': n, 'crc32': crc, 'row_bytes': row_bytes}) + "}\n"
+        tb = tail.encode('ascii')
+        fobj.write(tb)
+        written += len(tb)
+        if progress is not None:
+            progress(written, written)
+        return {'rows': n, 'crc32': crc, 'row_bytes': row_bytes, 'bytes': written}
+
+    BLOCK_BYTES = 1 << 20
+
+    def _scan_row_blocks(self, f, on_rows):
+        """Read the row region of the layout in blocks of whole lines. Calls on_rows(blob) for every block of
+        row lines (each line ends with a newline) and returns the tail line (the first line that starts with
+        ']'), or None if the file ends without one. Rows never start with ']' and JSON strings cannot hold a raw
+        newline, so '\\n]' only occurs at the tail."""
+        carry = b""
+        while True:
+            block = f.read(self.BLOCK_BYTES)
+            data = carry + block if carry else block
+            if not data:
+                return None
+            if data.startswith(b"]"):
+                idx = -1
+            else:
+                idx = data.find(b"\n]")
+            if idx >= 0 or data.startswith(b"]"):
+                cut = idx + 1                    # rows end after the newline; tail starts at the ']'
+                if cut:
+                    on_rows(data[:cut])
+                return data[cut:] + f.read()
+            if not block:                        # EOF without a tail
+                if data:
+                    on_rows(data)
+                return None
+            last = data.rfind(b"\n")
+            if last < 0:
+                carry = data
+                continue
+            on_rows(data[:last + 1])
+            carry = data[last + 1:]
+
+    def _verify_project_file(self, path, expected, progress=None):
+        """Re-read the written file as a stream (the table is NOT json-loaded) and check size, header,
+        row count, checksum and the tail record."""
+        total = os.path.getsize(path)
+        if total != expected['bytes']:
+            raise IOError(f"Verification failed: file is {total} bytes, expected {expected['bytes']}")
+        st = {'crc': 0, 'rows': 0, 'rb': 0}
+
+        def on_rows(blob):
+            st['crc'] = zlib.crc32(blob, st['crc'])
+            st['rows'] += blob.count(b"\n")
+            st['rb'] += len(blob)
+            if progress is not None:
+                progress(st['rb'], total)
+
+        with open(path, 'rb', buffering=1 << 20) as f:
+            head = f.readline()
+            if not (head.startswith(self._HEADER_START) and head.rstrip().endswith(self._HEADER_END)):
+                raise IOError("Verification failed: bad header")
+            json.loads(head.rstrip() + b"]}}")
+            tail = self._scan_row_blocks(f, on_rows)
+        crc, rows, rb = st['crc'], st['rows'], st['rb']
+        if tail is None or tail.count(b"\n") != 1 or not tail.endswith(b"\n"):
+            raise IOError("Verification failed: end of file not found or trailing data")
+        info = json.loads(b'{"data": {"samples": [' + tail)['integrity']
+        crc &= 0xffffffff
+        if not (rows == expected['rows'] == info['rows'] and crc == expected['crc32'] == info['crc32']
+                and rb == expected['row_bytes'] == info['row_bytes']):
+            raise IOError(f"Verification failed: {rows} of {expected['rows']} rows, checksum mismatch")
+        if progress is not None:
+            progress(total, total)
+        return True
+
+    def _read_project_stream(self, f, first_line, file_size, progress=None):
+        """Parse the one-row-per-line layout (binary file `f` positioned after `first_line`).
+        Everything (structure, row types, row count, checksum) is validated; the hub is not touched."""
+        header = json.loads(first_line.rstrip() + b"]}}")
+        meta = header.get('metadata')
+        if not isinstance(meta, dict):
+            raise _CorruptProject("Missing metadata in project file")
+        rows = []
+        st = {'crc': 0, 'rb': 0}
+
+        def on_rows(blob):
+            st['crc'] = zlib.crc32(blob, st['crc'])
+            st['rb'] += len(blob)
+            chunk = json.loads(b"[" + blob.rstrip(b"\n").rstrip(b",") + b"]")
+            for r in chunk:
+                if type(r) is not dict:
+                    raise _CorruptProject("Project file is corrupt (a row is not an object)")
+            rows.extend(chunk)
+            if progress is not None:
+                progress(len(first_line) + st['rb'], file_size)
+
+        tail = self._scan_row_blocks(f, on_rows)
+        crc, rb = st['crc'], st['rb']
+        if tail is None:
+            raise _CorruptProject("Project file is incomplete (truncated): end of file not found")
+        rest = json.loads(b'{"data": {"samples": [' + tail)
+        info = rest.get('integrity')
+        if not isinstance(info, dict):
+            raise _CorruptProject("Project file is incomplete (no integrity record)")
+        if (info.get('rows') != len(rows) or meta.get('row_count') != len(rows)
+                or info.get('crc32') != (crc & 0xffffffff) or info.get('row_bytes') != rb):
+            raise _CorruptProject(f"Project file is corrupt: {len(rows)} rows read, "
+                                  f"{meta.get('row_count')} expected, or checksum mismatch")
+        data = dict(rest.get('data') or {})
+        data['samples'] = rows
+        out = {'metadata': meta, 'data': data}
+        for k, v in rest.items():
+            if k not in ('data', 'integrity'):
+                out[k] = v
+        if progress is not None:
+            progress(file_size, file_size)
+        return out
+
+    def _estimate_load_ram_mb(self, file_size, streaming):
+        lo, hi = self.LOAD_RAM_FACTOR_STREAM if streaming else self.LOAD_RAM_FACTOR_OLD
+        mb = file_size / 1048576.0
+        return mb * lo, mb * hi
+
+    def _confirm_large_load(self, file_size, streaming):
+        """Advisory memory check (engines/memory_guard). True = go on. Asks Yes/No only when the estimate is
+        a big share of the free RAM; unknown free RAM or any failure of the check -> go on."""
+        try:
+            try:
+                from engines import memory_guard as mg
+            except ImportError:
+                import memory_guard as mg
+            lo, hi = self._estimate_load_ram_mb(file_size, streaming)
+            try:
+                hub_mb = mg.hub_memory_mb(self.app.data_hub)   # the open table stays until the new one is valid
+            except Exception:
+                hub_mb = 0.0
+            lo, hi = lo + hub_mb, hi + hub_mb
+            avail = mg.available_memory_mb()
+            if avail is None or hi <= mg.WARN_FRACTION * avail:
+                return True
+            if lo > mg.DANGER_FRACTION * avail:
+                lead = "It will most likely NOT fit: the computer may freeze, swap heavily or close the program."
+            elif hi > mg.DANGER_FRACTION * avail:
+                lead = "It may not fit and could freeze the computer or close the program."
+            else:
+                lead = "It will use more than half of the free memory; the computer may become slow."
+            msg = (f"This project file is {mg._fmt(file_size / 1048576.0)} and needs about {mg._fmt(lo)} to "
+                   f"{mg._fmt(hi)} of memory (including the data already open); about {mg._fmt(avail)} is free now.\n"
+                   f"{lead}\nClose other programs first if you can.\n\nLoad the project anyway?")
+            return bool(messagebox.askyesno("⚠️ Large project", msg))
+        except Exception as e:                      # advisory only: a failing check must never block loading
+            print(f"Memory check skipped: {e}")
+            return True
+
+    def _write_atomic(self, filepath, project_data, progress=None, verify=True):
+        """Stream project_data to a temp file next to filepath and verify it. Returns (temp_path, stats);
+        the temp file is removed again if anything fails."""
+        with tempfile.NamedTemporaryFile(mode='wb', dir=Path(filepath).parent, suffix='.tmp',
+                                         delete=False, buffering=1 << 20) as tf:
+            temp_file = Path(tf.name)
+            try:
+                stats = self._write_project_stream(tf, project_data, progress)
+                tf.flush()
+                os.fsync(tf.fileno())
+            except BaseException:
+                tf.close()
+                temp_file.unlink(missing_ok=True)
+                raise
+        try:
+            if verify:
+                self._verify_project_file(temp_file, stats, progress)
+        except BaseException:
+            temp_file.unlink(missing_ok=True)
+            raise
+        return temp_file, stats
+
+    def autosave_project(self, filepath, force=False, progress=None):
+        """Write a recovery copy (streamed, atomic, no second copy of the table). Returns False without
+        writing when nothing changed since the last call for this hub (hub change counter), True when written.
+        Intended for features/auto_save.py in place of its own json.dump(indent=2)."""
+        hub = self.app.data_hub
+        marker = (id(hub), getattr(hub, '_change_count', None), getattr(hub, '_last_change_time', None),
+                  len(hub.samples))
+        if not force and marker == self._autosave_marker and Path(filepath).exists():
+            return False
+        data = self._collect_project_data()
+        data['metadata']['auto_save'] = True
+        data['metadata']['auto_save_time'] = datetime.now().isoformat()
+        Path(filepath).parent.mkdir(parents=True, exist_ok=True)
+        temp_file, _ = self._write_atomic(filepath, data, progress, verify=False)
+        os.replace(temp_file, filepath)
+        self._autosave_marker = marker
+        return True
+
+    def save_project(self, filepath: str = None, progress=None) -> bool:
         """
         Save entire project state to file with transactional safety
 
@@ -72,48 +330,37 @@ class ProjectManager:
         if not filepath:
             return False
 
-        # 🔧 Transactional save with backup
+        # Transactional save: stream to a temp file, verify it, back up the old file, atomic replace
         temp_file = None
         backup_file = None
 
         try:
-            # Create a temporary file in the same directory
-            temp_dir = Path(filepath).parent
-            with tempfile.NamedTemporaryFile(
-                mode='w',
-                dir=temp_dir,
-                suffix='.tmp',
-                delete=False,
-                encoding='utf-8'
-            ) as tf:
-                temp_file = Path(tf.name)
+            project_data = self._collect_project_data()
+            temp_file, _stats = self._write_atomic(filepath, project_data, progress, verify=True)
+            del project_data
 
-                # Collect and write project data
-                project_data = self._collect_project_data()
-                json.dump(project_data, tf, indent=2)
-                tf.flush()
-                tf.close()
-
-            # Verify the temporary file is valid
-            with open(temp_file, 'r', encoding='utf-8') as f:
-                test_data = json.load(f)
-
-            # Create backup of existing file if it exists
+            # Create backup of existing file if it exists (hard link: instant, falls back to a copy)
             existing = Path(filepath)
             if existing.exists():
                 backup_file = self.backup_dir / f"{existing.stem}_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.stproj"
-                shutil.copy2(existing, backup_file)
+                try:
+                    if backup_file.exists():
+                        backup_file.unlink()
+                    os.link(existing, backup_file)
+                except OSError:
+                    shutil.copy2(existing, backup_file)
 
-            # Atomic rename (replace) - works on POSIX, on Windows we need to handle carefully
-            if temp_file.exists():
-                if existing.exists():
-                    existing.unlink()
-                temp_file.rename(existing)
+            os.replace(temp_file, existing)          # atomic on POSIX and Windows
+            temp_file = None
 
             # Notify auto-save that manual save happened
             if hasattr(self.app, 'auto_save') and self.app.auto_save is not None:
                 if hasattr(self.app.auto_save, 'manual_save_triggered'):
                     self.app.auto_save.manual_save_triggered()
+            try:
+                self.app.data_hub.mark_saved()
+            except Exception:
+                pass
 
             self.current_project_file = str(existing)
             self._remember_project(existing)
@@ -135,7 +382,7 @@ class ProjectManager:
             messagebox.showerror("❌ Save Error", f"Failed to save project:\n{e}")
             return False
 
-    def load_project(self, filepath: str = None) -> bool:
+    def load_project(self, filepath: str = None, progress=None) -> bool:
         """
         Load project from file with validation
         """
@@ -155,17 +402,23 @@ class ProjectManager:
             messagebox.showerror("❌ Error", f"File not found:\n{filepath}")
             return False
 
-        # 🔧 Validate file before loading
+        # Validate file before loading
         try:
-            # Check file size (prevent loading huge corrupted files)
             file_size = Path(filepath).stat().st_size
-            if file_size > 100 * 1024 * 1024:  # 100MB limit
-                messagebox.showerror("❌ Error", "File too large (max 100MB)")
-                return False
-
-            # Validate JSON structure
-            with open(filepath, 'r', encoding='utf-8') as f:
-                project_data = json.load(f)
+            with open(filepath, 'rb', buffering=1 << 20) as f:
+                first = f.readline(1 << 20)
+                streaming = (first.startswith(self._HEADER_START) and first.rstrip().endswith(self._HEADER_END)
+                             and self.STREAM_LAYOUT.encode() in first)
+                # no size cap any more: advisory memory check instead (Yes/No, never silent)
+                if not self._confirm_large_load(file_size, streaming):
+                    return False
+                if streaming:
+                    project_data = self._read_project_stream(f, first, file_size, progress)
+                else:
+                    project_data = None
+            if project_data is None:               # old layout: one json.load
+                with open(filepath, 'r', encoding='utf-8') as f:
+                    project_data = json.load(f)
 
             # Validate required fields
             if not isinstance(project_data, dict):
@@ -179,6 +432,7 @@ class ProjectManager:
 
             # Restore the data
             self._restore_project_data(project_data)
+            del project_data
 
             self.current_project_file = filepath
             self._remember_project(filepath)
@@ -215,6 +469,15 @@ class ProjectManager:
         except (tk.TclError, AttributeError):
             return 0
 
+    def _safe_column_order(self):
+        """Copy of the hub's column order, all str (JSON turns other key types into str anyway)."""
+        hub = self.app.data_hub
+        try:
+            order = list(hub.column_order)
+        except TypeError:                           # mixed key types cannot be sorted
+            order = sorted(hub.columns, key=str)
+        return [c if isinstance(c, str) else str(c) for c in order]
+
     def _collect_project_data(self) -> Dict[str, Any]:
         """Collect all project data"""
         data = {
@@ -225,7 +488,7 @@ class ProjectManager:
             },
             'data': {
                 'samples': self.app.data_hub.get_all(),
-                'column_order': self.app.data_hub.column_order.copy()
+                'column_order': self._safe_column_order()
             },
             'ui_state': {},
             'settings': {}
@@ -259,18 +522,30 @@ class ProjectManager:
     def _restore_project_data(self, project_data: Dict[str, Any]):
         """Restore project data"""
 
-        # Clear existing data
-        self.app.data_hub.clear_all()
-
-        # Restore samples
+        self._validate_project_data(project_data)        # before anything in the hub is touched
+        hub = self.app.data_hub
         data = project_data.get('data', {})
-        samples = data.get('samples', [])
-        if samples:
-            self.app.data_hub.add_samples(samples)
+        samples = data.get('samples') or []
 
-        # Restore column order
-        if 'column_order' in data:
-            self.app.data_hub.column_order = data['column_order']
+        # One clean replacement: no per-step observer events, no undo records (old table is freed at once)
+        saved_obs = saved_hist = None
+        if hasattr(hub, 'observers'):
+            saved_obs, hub.observers = hub.observers, []
+        if hasattr(hub, 'history_enabled'):
+            saved_hist, hub.history_enabled = hub.history_enabled, False
+        try:
+            hub.clear_all()
+            if samples:
+                hub.add_samples(samples)
+            order = self._clean_column_order(data.get('column_order'), hub)
+            if order:
+                hub.column_order = order
+        finally:
+            if saved_obs is not None:
+                hub.observers = saved_obs
+            if saved_hist is not None:
+                hub.history_enabled = saved_hist
+        del samples
 
         # Restore UI state
         ui_state = project_data.get('ui_state', {})
@@ -313,19 +588,55 @@ class ProjectManager:
                 except:
                     pass
 
-        # Refresh UI - trigger data change event
-        if hasattr(self.app, 'data_hub'):
-            # The DataHub uses _notify to inform observers
-            if hasattr(self.app.data_hub, '_notify'):
-                # Send a full refresh event
-                self.app.data_hub._notify('samples_cleared')
-                self.app.data_hub._notify('samples_added', 0, len(self.app.data_hub.samples))
-            else:
-                # Manual refresh of panels
-                if hasattr(self.app, 'center') and hasattr(self.app.center, '_refresh'):
-                    self.app.center._refresh()
-                if hasattr(self.app, 'right') and hasattr(self.app.right, '_update_hud'):
-                    self.app.right._update_hud()
+        # A loaded project replaces everything: older undo steps would refer to rows that no longer exist
+        try:
+            self.app.data_hub.clear_history()
+        except Exception as e:
+            print(f"clear_history skipped: {e}")
+
+        # Refresh UI - each event once, after the column order is in place
+        if hasattr(hub, '_notify'):
+            hub._notify('samples_cleared')
+            hub._notify('samples_added', 0, len(hub.samples))
+        else:
+            if hasattr(self.app, 'center') and hasattr(self.app.center, '_refresh'):
+                self.app.center._refresh()
+            if hasattr(self.app, 'right') and hasattr(self.app.right, '_update_hud'):
+                self.app.right._update_hud()
+        try:
+            hub.mark_saved()                            # the hub now equals the file
+        except Exception:
+            pass
+
+    @staticmethod
+    def _validate_project_data(project_data):
+        data = project_data.get('data', {})
+        if not isinstance(data, dict):
+            raise ValueError("Invalid 'data' section in project file")
+        samples = data.get('samples')
+        if samples is None:
+            return
+        if not isinstance(samples, list):
+            raise ValueError("Invalid project file: 'samples' must be a list")
+        for i, r in enumerate(samples):
+            if not isinstance(r, dict):
+                raise ValueError(f"Invalid project file: row {i} is not an object")
+
+    @staticmethod
+    def _clean_column_order(order, hub):
+        """Saved order -> only str entries that exist as columns (no duplicates, order kept; a partial order stays
+        partial, as the hub allows). Missing/invalid/empty after cleaning -> None (hub default)."""
+        if not isinstance(order, list):
+            return None
+        cols = set(hub.columns)
+        seen, out = set(), []
+        for c in order:
+            if isinstance(c, str) and c in cols and c not in seen:
+                seen.add(c)
+                out.append(c)
+        if not out:
+            return None
+        return out
 
     def new_project(self):
         """Create a new project (clear everything)"""
@@ -335,6 +646,10 @@ class ProjectManager:
                 return False
 
         self.app.data_hub.clear_all()
+        try:
+            self.app.data_hub.clear_history()    # a new project starts with an empty undo list
+        except Exception as e:
+            print(f"clear_history skipped: {e}")
         self.current_project_file = None
 
         # Reset UI state

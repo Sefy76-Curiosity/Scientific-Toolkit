@@ -82,28 +82,16 @@ class AutoSaveManager:
                 if not hasattr(self.app, 'project_manager') or self.app.project_manager is None:
                     return
 
-                # Get project data with thread safety
+                # Stream a recovery copy (atomic, no second copy of the table in memory). It writes nothing
+                # when the data has not changed since the last auto-save, so the timer is cheap.
                 with self._data_lock:
-                    project_data = self.app.project_manager._collect_project_data()
-
-                # Add auto-save metadata
-                project_data['metadata']['auto_save'] = True
-                project_data['metadata']['auto_save_time'] = datetime.now().isoformat()
-
-                # Write to temporary file first, then rename (atomic operation)
-                temp_file = self.recovery_file.with_suffix('.tmp')
-                with open(temp_file, 'w', encoding='utf-8') as f:
-                    json.dump(project_data, f, indent=2)
-
-                # Atomic rename (POSIX) - on Windows, replace if exists
-                if temp_file.exists():
-                    if self.recovery_file.exists():
-                        self.recovery_file.unlink()
-                    temp_file.rename(self.recovery_file)
-
-                with self._data_lock:
-                    self.last_auto_save = datetime.now()
-                    self.app.data_hub.mark_saved()
+                    wrote = self.app.project_manager.autosave_project(str(self.recovery_file))
+                    if wrote:
+                        self.last_auto_save = datetime.now()
+                    # NOTE: the "unsaved changes" flag is NOT cleared here: only the recovery file was written,
+                    # the project file itself is not saved (the exit prompt must still appear).
+                if not wrote:
+                    return
 
                 # 🔹 FIX: Schedule UI update with proper error handling and tracking
                 self._safe_after_call(self._show_auto_save_status)

@@ -823,6 +823,11 @@ class ScientificToolkit:
 
         self.data_hub.register_observer(self.center)
         self.data_hub.register_observer(self.right)
+        try:
+            self.data_hub.register_history_listener(self._refresh_history_menu)
+            self._refresh_history_menu()
+        except Exception as e:
+            print(f"Undo/redo menu not connected: {e}")
 
         if self.settings.get('tooltips', 'enabled'):
             self.root.after(500, self._add_tooltips_to_panels)
@@ -1325,6 +1330,11 @@ class ScientificToolkit:
 
         self.edit_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="Edit", menu=self.edit_menu)
+        # entries 0/1 are Undo/Redo; their text and state follow the data hub's history (_refresh_history_menu)
+        self.edit_menu.add_command(label="Undo", command=self._do_undo, accelerator="Ctrl+Z", state=tk.DISABLED)
+        self.edit_menu.add_command(label="Redo", command=self._do_redo, accelerator="Ctrl+Y", state=tk.DISABLED)
+        self.edit_menu.add_command(label="History...", command=self._show_history)
+        self.edit_menu.add_separator()
         self.edit_menu.add_command(label="Delete Selected (Del)", command=self._delete_selected, accelerator="Del")
         self.edit_menu.add_command(label="Select All (Ctrl+A)", command=self._select_all, accelerator="Ctrl+A")
         self.edit_menu.add_separator()
@@ -1927,6 +1937,11 @@ class ScientificToolkit:
         self.root.bind('<Control-a>', lambda e: self._select_all())
         self.root.bind('<Control-A>', lambda e: self._select_all())
         self.root.bind('<Control-f>', lambda e: self._focus_search())
+        # Undo / redo of data operations. Not while typing in a text field (those keep their own undo).
+        self.root.bind('<Control-z>', self._do_undo)
+        self.root.bind('<Control-y>', self._do_redo)
+        self.root.bind('<Control-Y>', self._do_redo)
+        self.root.bind('<Control-Shift-Z>', self._do_redo)
         if self.macro_recorder:
             self.root.bind('<Control-r>', lambda e: self._start_macro_recording())
             self.root.bind('<Control-t>', lambda e: self._stop_macro_recording())
@@ -1934,10 +1949,73 @@ class ScientificToolkit:
         self.root.bind('<F1>', lambda e: self._show_keyboard_shortcuts())
         self.root.bind('<F5>', lambda e: self._refresh_all())
 
+    # ------------------------------------------------------------------ undo / redo
+    _TEXT_CLASSES = ("Entry", "TEntry", "Text", "TCombobox", "Combobox", "Spinbox", "TSpinbox")
+
+    def _typing_focus(self):
+        try:
+            w = self.root.focus_get()
+            return w is not None and w.winfo_class() in self._TEXT_CLASSES
+        except Exception:
+            return False
+
+    def _refresh_history_menu(self):
+        """Edit > Undo / Redo: text and enabled state follow the data hub's history."""
+        hub = getattr(self, 'data_hub', None)
+        menu = getattr(self, 'edit_menu', None)
+        if hub is None or menu is None:
+            return
+        try:
+            for idx, word, can, label in ((0, "Undo", hub.can_undo(), hub.undo_label()),
+                                          (1, "Redo", hub.can_redo(), hub.redo_label())):
+                text = f"{word}: {label}" if can and label else word
+                menu.entryconfigure(idx, label=text, state=tk.NORMAL if can else tk.DISABLED)
+        except Exception as e:
+            print(f"History menu refresh failed: {e}")
+
+    def _do_undo(self, event=None):
+        if event is not None and self._typing_focus():
+            return None
+        return self._replay_history('Undo', self.data_hub.undo)
+
+    def _do_redo(self, event=None):
+        if event is not None and self._typing_focus():
+            return None
+        return self._replay_history('Redo', self.data_hub.redo)
+
+    def _replay_history(self, word, fn):
+        label = fn()
+        if label is None:
+            self.center.set_status(f"Nothing to {word.lower()}", "info")
+            return "break"
+        # The hub already told the observers (center table + right panel refresh on every event).
+        # Re-validate what the table keeps between refreshes: selection, sort order, page.
+        center, n = self.center, self.data_hub.row_count()
+        center.selected_rows = {i for i in center.selected_rows if i < n}
+        if getattr(center, 'sorted_indices', None) and len(center.sorted_indices) != n:
+            center.sorted_indices = None
+        pages = max(1, -(-n // max(1, center.page_size)))
+        if center.current_page >= pages:
+            center.current_page = pages - 1
+        self.samples = self.data_hub.get_all()
+        if hasattr(self, 'select_toggle_btn'):
+            self.select_toggle_btn.configure(text="Select All")
+        center.set_status(f"{word}: {label}", "success")
+        return "break"
+
+    def _show_history(self):
+        hub = self.data_hub
+        done, undone = hub.history(20), hub.redo_history(20)
+        lines = [f"{i + 1}. {t}" for i, t in enumerate(done)] or ["(nothing yet)"]
+        text = "Last operations (newest first):\n" + "\n".join(lines)
+        if undone:
+            text += "\n\nUndone (can be redone):\n" + "\n".join(undone)
+        messagebox.showinfo("History", text)
+
     def _import_with_macro(self):
         filepath = filedialog.askopenfilename(filetypes=[
-            ("All supported files", "*.csv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-            ("CSV files", "*.csv"), ("Excel files", "*.xlsx *.xls"),
+            ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
+            ("CSV files", "*.csv *.tsv"), ("Excel files", "*.xlsx *.xls"),
             ("LibreOffice Calc", "*.ods"), ("Amptek spectra", "*.txt *.mca *.spec"), ("All files", "*.*")
         ])
         if filepath:
@@ -2059,6 +2137,8 @@ Ctrl+Q          Quit
 EDIT OPERATIONS
 ═══════════════════════════════════════════════════
 Delete          Delete Selected Rows
+Ctrl+Z          Undo last data operation
+Ctrl+Y          Redo (also Ctrl+Shift+Z)
 Ctrl+A          Select All
 Ctrl+F          Find/Search
 

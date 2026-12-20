@@ -21,6 +21,7 @@ from ui.all_schemes_detail_dialog import generate_explanation_text
 from ui import row_style
 from ui import text_direction as td
 from ui.column_fit import ColumnFitter
+from ui.table_logic import TableLogic, sort_key as _tl_sort_key
 
 class CenterPanel:
     # Icon map shared by set_status / show_progress / show_operation_complete
@@ -56,7 +57,10 @@ class CenterPanel:
         # >>> COLUMNS SORTING <<<
         self.sort_column = None
         self.sort_reverse = False
-        self.sorted_indices = None
+        self.sorted_indices = None      # see the property below (column sort -> cached order; else an external order)
+        self._tl = TableLogic()         # cached view index (search / class filter / sort), see ui/table_logic.py
+        self._view_only = False         # True while an INTERNAL refresh runs (data unchanged, caches stay valid)
+        self._bg_again = False
 
         # Track if this is the first refresh (for auto-sizing columns)
         self._first_refresh = True
@@ -482,7 +486,7 @@ class CenterPanel:
                 self.app.data_hub.update_row(target_idx, updates)
                 updated_count += 1
 
-        self._refresh()
+        self._refresh_view()
         self.set_status(f"📋 Pasted {updated_count} rows", "success")
 
     def _paste_as_new_rows(self, lines, columns, start_line):
@@ -515,7 +519,7 @@ class CenterPanel:
             for row in new_rows:
                 self.app.data_hub.add_row(row)
 
-            self._refresh()
+            self._refresh_view()
             self.set_status(f"📋 Added {len(new_rows)} new rows", "success")
 
     def _configure_row_colors(self):
@@ -760,7 +764,70 @@ class CenterPanel:
         else:
             self._update_ai_dropdown()
 
+    # ------------------------------------------------------------------
+    # Cached view index (ui/table_logic.py)
+    # ------------------------------------------------------------------
+    def _logic(self):
+        tl = self.__dict__.get('_tl')
+        if tl is None:
+            tl = self._tl = TableLogic()
+        return tl
+
+    @property
+    def sorted_indices(self):
+        """Master row order: the cached order of the active column sort, else an order set from outside
+        (e.g. the HUD sort of the right panel), else None."""
+        col = getattr(self, 'sort_column', None)
+        if col is not None:
+            tl = self._logic()
+            rev = getattr(self, 'sort_reverse', False)
+            o = tl.peek_order(col, rev)
+            if o is None:
+                samples = self.app.data_hub.get_all()
+                if 0 < len(samples) <= 20000:
+                    o = tl.order(samples, col, rev, self._hub_stamp())
+            return o
+        return self.__dict__.get('_si')
+
+    @sorted_indices.setter
+    def sorted_indices(self, value):
+        self._si = value
+
+    def _hub_stamp(self):
+        return getattr(self.app.data_hub, '_last_change_time', None)
+
+    def _view_state(self):
+        """Everything the view depends on, read on the calling (main) thread."""
+        right = self.app.right
+        return dict(
+            query=self.search_var.get().lower().strip(),
+            class_filter=self.filter_var.get(),
+            results=getattr(right, 'classification_results', []),
+            col=getattr(self, 'sort_column', None),
+            rev=getattr(self, 'sort_reverse', False),
+            ext_order=self.__dict__.get('_si'),
+            stamp=self._hub_stamp())
+
+    def _compute_view(self, state, build=True):
+        return self._logic().view(self.app.data_hub.get_all(), build=build, **state)
+
+    def _current_view(self):
+        return self._compute_view(self._view_state())
+
+    def _view_total(self):
+        return self._current_view().total
+
+    def _refresh_view(self):
+        """Refresh after a change of view state only (page, search, filter, sort): caches stay valid."""
+        self._view_only = True
+        try:
+            self._refresh()
+        finally:
+            self._view_only = False
+
     def on_data_changed(self, event, *args):
+        hub = self.app.data_hub
+        self._logic().on_event(event, args, hub.get_all(), self._hub_stamp())
         self._schedule_refresh()
 
     def _schedule_filter(self):
@@ -773,7 +840,7 @@ class CenterPanel:
         """Schedule refresh with debouncing"""
         if hasattr(self, '_refresh_after_id'):
             self.frame.after_cancel(self._refresh_after_id)
-        self._refresh_after_id = self.frame.after(100, self._refresh)
+        self._refresh_after_id = self.frame.after(100, self._refresh_view)
 
     def _refresh(self):
         """Refresh table with background processing for large datasets"""
@@ -785,11 +852,15 @@ class CenterPanel:
         self._refresh_in_progress = True
 
         try:
+            if not self._view_only:
+                # called from outside (plugins, right panels ...): rows may have changed without an event
+                self._logic().invalidate()
+
             # Get total row count
             total_rows = self.app.data_hub.row_count()
 
-            # For large datasets, do heavy processing in background
-            if total_rows > 1000:
+            # Large dataset: heavy processing in background, unless the view is already cached (O(page))
+            if total_rows > 1000 and self._compute_view(self._view_state(), build=False) is None:
                 self._refresh_background()
             else:
                 self._refresh_ui()
@@ -802,31 +873,28 @@ class CenterPanel:
             self.frame.after(10, self._refresh)
 
     def _refresh_background(self):
-        """Perform heavy processing in background thread"""
+        """Build the view in a background thread (cache miss on a large table)"""
         self.set_status("Processing data...", "processing")
 
-        # Cancel any existing background thread
+        # A build is already running: run once more when it is done (the state may have changed)
         if self._background_thread and self._background_thread.is_alive():
+            self._bg_again = True
             return
 
+        state = self._view_state()          # read widgets on the main thread
+
         def worker():
-            # Capture current state
-            search = self.search_var.get().lower().strip()
-            filter_class = self.filter_var.get()
-            all_samples = self.app.data_hub.get_all()
-            all_results = getattr(self.app.right, 'classification_results', [])
-
-            # Do heavy processing
-            filtered_data = self._process_filtering(all_samples, all_results, search, filter_class)
-
+            view = self._compute_view(state)
             # Schedule UI update on main thread
-            self.frame.after(0, lambda: self._update_ui_with_filtered(filtered_data))
+            self.frame.after(0, lambda: self._update_ui_with_filtered(view))
 
         self._background_thread = threading.Thread(target=worker, daemon=True)
         self._background_thread.start()
 
     def _process_filtering(self, all_samples, all_results, search, filter_class):
-        """Process filtering logic (can run in background)"""
+        """Reference (old) filtering: [(idx, sample)] in natural order. Not used by the table any more
+        (see ui/table_logic.py); kept because tests and callers pin its behaviour.
+        `search` must already be lower-cased and stripped."""
         filtered = []
 
         for idx, sample in enumerate(all_samples):
@@ -850,46 +918,32 @@ class CenterPanel:
 
         return filtered
 
-    def _update_ui_with_filtered(self, filtered_data):
-        """Update UI with filtered data from background thread"""
-        self.filtered_indices = [idx for idx, _ in filtered_data]
-        self._refresh_ui_with_filtered(filtered_data)
+    def _update_ui_with_filtered(self, view):
+        """Update UI with the view built by the background thread"""
+        self.filtered_indices = view.seq
+        self._refresh_ui_with_filtered(view)
         self.clear_status()
+        if self._bg_again or view.gen != self._logic().gen:
+            self._bg_again = False
+            self._refresh_view()
 
     def _refresh_ui(self):
-        """Refresh UI directly (for small datasets)"""
-        search = self.search_var.get().lower().strip()
-        filter_class = self.filter_var.get()
+        """Refresh UI directly (small datasets, or a cached view)"""
+        view = self._current_view()
+        self.filtered_indices = view.seq
+        self._refresh_ui_with_filtered(view)
 
-        all_samples = self.app.data_hub.get_all()
-        all_results = getattr(self.app.right, 'classification_results', [])
-        total_rows = len(all_samples)
-
-        # =====================================================
-        # MASTER ORDER
-        # =====================================================
-        if getattr(self, "sorted_indices", None):
-            ordered_indices = self.sorted_indices
-        else:
-            ordered_indices = list(range(total_rows))
+    def _refresh_ui_with_filtered(self, view):
+        """Common UI update: renders only the current page of `view` (a table_logic.View)"""
+        total = view.total
 
         # =====================================================
-        # FILTERING (applied on ordered list)
-        # =====================================================
-        filtered = self._process_filtering(all_samples, all_results, search, filter_class)
-        self._refresh_ui_with_filtered(filtered)
-
-    def _refresh_ui_with_filtered(self, filtered):
-        """Common UI update after filtering"""
-        total = len(filtered)
-
-        # =====================================================
-        # PAGINATION
+        # PAGINATION (O(page))
         # =====================================================
         start = self.current_page * self.page_size
-        page_items = filtered[start:start + self.page_size]
-        samples = [s for _, s in page_items]
-        page_actual_indices = [i for i, _ in page_items]
+        page_actual_indices = view.page(start, self.page_size)
+        all_rows = self.app.data_hub.get_all()
+        samples = [all_rows[i] for i in page_actual_indices]
 
         all_columns = self.app.data_hub.get_column_names()
 
@@ -1212,15 +1266,14 @@ class CenterPanel:
 
     def select_all(self):
         total = self.app.data_hub.row_count()
-        for i in range(total):
-            self.selected_rows.add(i)
+        self.selected_rows.update(range(total))
         self._notify_selection_changed()
-        self._refresh()
+        self._refresh_view()
 
     def deselect_all(self):
         self.selected_rows.clear()
         self._notify_selection_changed()
-        self._refresh()
+        self._refresh_view()
 
     def _notify_selection_changed(self, source=None):
         """Notify all listeners of selection change, including active field panels."""
@@ -1310,15 +1363,12 @@ class CenterPanel:
     def _page_of(self, idx):
         """Page of the table that shows data row `idx`; a filter that hides the row is cleared. None if unknown."""
         try:
-            all_samples = self.app.data_hub.get_all()
-            results = getattr(self.app.right, 'classification_results', [])
-            order = [i for i, _ in self._process_filtering(
-                all_samples, results, self.search_var.get().lower().strip(), self.filter_var.get())]
-            if idx not in order:
+            view = self._current_view()
+            if idx not in view:
                 self.search_var.set("")
                 self.filter_var.set("All")
-                order = list(range(len(all_samples)))
-            return order.index(idx) // self.page_size
+                view = self._current_view()
+            return view.position(idx) // self.page_size
         except Exception as exc:
             print(f"page lookup failed: {exc}")
             return None
@@ -1330,7 +1380,7 @@ class CenterPanel:
             return
         if page != self.current_page:
             self.current_page = page
-            self._refresh()
+            self._refresh_view()
         else:
             self._sync_selection_visuals()
             self._notify_selection_changed()
@@ -1383,16 +1433,16 @@ class CenterPanel:
     def prev_page(self):
         if self.current_page > 0:
             self.current_page -= 1
-            self._refresh()
+            self._refresh_view()
             if hasattr(self.app.right, '_update_hud'):
                 self.app.right._update_hud()
 
     def next_page(self):
-        total = self.app.data_hub.row_count()
+        total = self._view_total()          # rows of the FILTERED table, not of the whole data set
         pages = (total + self.page_size - 1) // self.page_size if total > 0 else 1
         if self.current_page < pages - 1:
             self.current_page += 1
-            self._refresh()
+            self._refresh_view()
             if hasattr(self.app.right, '_update_hud'):
                 self.app.right._update_hud()
 
@@ -1414,7 +1464,7 @@ class CenterPanel:
 
     def _apply_filter(self):
         self.current_page = 0
-        self._refresh()
+        self._refresh_view()
         if hasattr(self.app.right, '_update_hud'):
             self.app.right._update_hud()
 
@@ -1422,7 +1472,7 @@ class CenterPanel:
         self.search_var.set("")
         self.filter_var.set("All")
         self.current_page = 0
-        self._refresh()
+        self._refresh_view()
         if hasattr(self.app.right, '_update_hud'):
             self.app.right._update_hud()
 
@@ -1458,13 +1508,11 @@ class CenterPanel:
 
         current_gen = getattr(self, '_sort_generation', 0)
 
+        stamp = self._hub_stamp()
+
         def worker():
-            indexed = list(enumerate(all_samples))
-            indexed.sort(
-                key=lambda x: self._get_sort_value(x[1], col_snapshot),
-                reverse=rev_snapshot
-            )
-            sorted_indices = [orig_idx for orig_idx, _ in indexed]
+            # index-only sort, cached in the table logic (the view uses the same cached list)
+            sorted_indices = self._logic().order(all_samples, col_snapshot, rev_snapshot, stamp)
             self.frame.after(0, lambda: self._apply_sort_result(sorted_indices, current_gen))
 
         self._sort_thread = threading.Thread(target=worker, daemon=True)
@@ -1475,31 +1523,17 @@ class CenterPanel:
         if generation != getattr(self, '_sort_generation', 0):
             return
 
-        self.sorted_indices = sorted_indices
         self._update_header_indicators()
-        self._refresh()
+        self._refresh_view()        # sorted_indices now reads the cached order of (sort_column, sort_reverse)
         self.clear_status()
 
         if hasattr(self.app, "right") and hasattr(self.app.right, "update_hud_with_sort"):
             self.app.right.update_hud_with_sort(self.sorted_indices, is_sorted=True)
 
     def _get_sort_value(self, sample, column_name):
-        """Extract and normalize value for sorting"""
-        if sample is None:
-            return (1, "")
-
-        value = sample.get(column_name, "")
-
-        if value == "" or value is None:
-            return (1, "")
-
-        try:
-            if isinstance(value, (int, float)):
-                return (0, value)
-            num_val = float(value)
-            return (0, num_val)
-        except (ValueError, TypeError):
-            return (2, str(value).lower())
+        """Sort key (group, value): 0 number, 1 text (lower-case), 2 empty/missing. Groups always come in this
+        order, in both directions; text that parses as nan/inf is text, a native NaN is empty."""
+        return _tl_sort_key(sample, column_name)
 
     def _update_header_indicators(self):
         """Update column headers to show sort direction"""
@@ -1521,7 +1555,7 @@ class CenterPanel:
         self.sorted_indices = None
 
         self._update_header_indicators()
-        self._refresh()
+        self._refresh_view()
 
         if hasattr(self.app, "right") and hasattr(self.app.right, "update_hud_with_sort"):
             self.app.right.update_hud_with_sort(None, False)
@@ -1727,7 +1761,7 @@ class CenterPanel:
     def _classify_selected_sample(self, sample_idx):
         """Classify a single sample using the current scheme."""
         self.selected_rows = {sample_idx}
-        self._refresh()
+        self._refresh_view()
         self.app.right.run_target.set("selected")
         self.app.right._run_classification()
 
