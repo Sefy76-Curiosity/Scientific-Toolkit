@@ -24,6 +24,7 @@ class RConsolePlugin:
         self.app = main_app
         self.history = []
         self.history_index = -1
+        self.samples_csv = None          # only created when the data table has rows
         self.has_r = self._check_r()
         self.r_version = self._get_r_version() if self.has_r else "Not installed"
 
@@ -181,6 +182,7 @@ class RConsolePlugin:
     def _export_samples_to_csv(self):
         """Export current samples to CSV for R to access"""
         samples = self.app.data_hub.get_all()
+        self.samples_csv = None
         if samples:
             import csv
             self.samples_csv = tempfile.NamedTemporaryFile(
@@ -194,6 +196,17 @@ class RConsolePlugin:
                     writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
                     writer.writeheader()
                     writer.writerows(samples)
+
+    def _load_block(self):
+        """R code that loads the exported table; nothing when the data table was empty."""
+        if not self.samples_csv:
+            return "# (the data table was empty, so no 'samples' data frame)"
+        name = self.samples_csv.name
+        return (f'# Load samples if available\nif(file.exists("{name}")) {{\n  samples <- read.csv("{name}")\n'
+                f'  cat("\u2713 Loaded", nrow(samples), "samples\\n\\n")\n}}')
+
+    def _csv_name(self):
+        return os.path.basename(self.samples_csv.name) if self.samples_csv else "(no data loaded)"
 
     def _print_welcome(self):
         """Print welcome message"""
@@ -221,7 +234,7 @@ class RConsolePlugin:
 ║    install.packages("dplyr")         - Data manipulation║
 ║                                                          ║
 ║  Examples:                                               ║
-║    > samples <- read.csv('{os.path.basename(self.samples_csv.name)}')║
+║    > samples <- read.csv('{self._csv_name()}')║
 ║    > summary(samples)                                    ║
 ║    > plot(samples$Zr_ppm, samples$Nb_ppm)               ║
 ║    > boxplot(Zr_ppm ~ Auto_Classification, data=samples) ║
@@ -292,11 +305,7 @@ INSTALLING PACKAGES:
                                         delete=False, encoding='utf-8') as f:
             # First load the samples if they exist
             script = f'''
-# Load samples if available
-if(file.exists("{self.samples_csv.name}")) {{
-  samples <- read.csv("{self.samples_csv.name}")
-  cat("✓ Loaded", nrow(samples), "samples\\n\\n")
-}}
+{self._load_block()}
 
 # Set options for better output
 options(width=100)

@@ -192,9 +192,17 @@ class JuliaConsolePlugin:
         self._export_samples()
         self._print_welcome()
 
+    def _load_block(self):
+        """Julia code that loads the exported table; nothing when the data table was empty."""
+        if not self.samples_file:
+            return "# (the data table was empty, so no sample data)"
+        n = self.samples_file.name
+        return f'# Load samples if available\nif isfile("{n}")\n    include("{n}")\n    println("\u2713 Loaded sample data")\nend'
+
     def _export_samples(self):
         """Export samples for Julia to access"""
         samples = self.app.data_hub.get_all()
+        self.samples_file = None
         if not samples:
             return
 
@@ -410,11 +418,7 @@ println("  Egyptian-like: ", length(egypt_idx), " samples")
         with tempfile.NamedTemporaryFile(mode='w', suffix='.jl',
                                         delete=False, encoding='utf-8') as f:
             script = f'''
-# Load samples if available
-if isfile("{self.samples_file.name}")
-    include("{self.samples_file.name}")
-    println("✓ Loaded sample data")
-end
+{self._load_block()}
 
 # User code
 {code}
