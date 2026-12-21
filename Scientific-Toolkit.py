@@ -1330,8 +1330,7 @@ class ScientificToolkit:
         self.file_menu.add_command(label="💾 Save Project (Ctrl+S)", command=self.project_manager.save_project, accelerator="Ctrl+S")
         self.file_menu.add_command(label="📂 Open Project (Ctrl+O)", command=self.project_manager.load_project, accelerator="Ctrl+O")
         self.file_menu.add_separator()
-        self.file_menu.add_command(label="Import CSV... (Ctrl+I)", command=lambda: self._import_with_macro(), accelerator="Ctrl+I")
-        self.file_menu.add_command(label="Import Excel...", command=lambda: self._import_with_macro())
+        self.file_menu.add_command(label="Import data file... (CSV, Excel, PDF, JSON, XML, ...)", command=lambda: self._import_with_macro(), accelerator="Ctrl+I")
         self.file_menu.add_separator()
         self.file_menu.add_command(label="Export CSV... (Ctrl+E)", command=self._export_csv, accelerator="Ctrl+E")
         self.file_menu.add_command(label="🐍 Export to Python/R Script",
