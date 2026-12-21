@@ -23,6 +23,13 @@ import os
 from pathlib import Path
 import ast
 
+# The program reads and writes config/, data/, plugins/ ... by relative paths. Started through a link, a launcher or from
+# another folder (e.g. the Desktop) those would be created in the wrong place, so always work from the real program folder.
+try:
+    os.chdir(os.path.dirname(os.path.realpath(__file__)))
+except OSError as _e:               # pragma: no cover
+    print(f"Could not switch to the program folder: {_e}")
+
 try:
     from ui import theme_colors
 except Exception:                       # the dialogs below must still work without it
@@ -1515,11 +1522,19 @@ class ScientificToolkit:
 
         # textvariable is wired to center.status_var in _wire_bottom_controls()
         self._bottom_status_var = tk.StringVar(value="Starting...")
-        self.status_label = ttk.Label(
-            status_frame, textvariable=self._bottom_status_var,
-            anchor=tk.W, cursor="hand2", bootstyle="light"
-        )
-        self.status_label.pack(fill=tk.X, padx=6, pady=2)
+        try:
+            from ui.status_bar import StatusBar
+            st = ttk.Style()
+            self.status_label = StatusBar(status_frame, fg=st.lookup("TLabel", "foreground") or "#e6e6e6")
+            self.status_label.configure(textvariable=self._bottom_status_var)
+            self.status_label.pack(fill=tk.X, padx=6, pady=2)
+        except Exception as e:           # keep the plain label if the progress line cannot be drawn
+            print(f"Progress status line unavailable: {e}")
+            self.status_label = ttk.Label(
+                status_frame, textvariable=self._bottom_status_var,
+                anchor=tk.W, cursor="hand2", bootstyle="light"
+            )
+            self.status_label.pack(fill=tk.X, padx=6, pady=2)
 
         sel = ttk.Frame(bottom, bootstyle="dark")
         sel.pack(side=tk.RIGHT, padx=10, pady=6)

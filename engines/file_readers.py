@@ -848,6 +848,11 @@ def _read_pdf_open(path, notes, pypdf, fh):
         rows = locus_cards.cards_to_rows(loci, baskets)
         if not rows:
             raise ReadError("The PDF looks like locus cards but no card could be read.")
+        base = Path(path).resolve().parent
+        for r in rows:                      # absolute, so the row view finds the pictures wherever the toolkit runs from
+            for col in ("plan_image", "photo_image"):
+                if r.get(col):
+                    r[col] = str(base / r[col])
         return rows
     try:
         fields = reader.get_fields() or {}

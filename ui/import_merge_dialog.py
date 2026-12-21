@@ -11,6 +11,7 @@ Public API
     ask_memory_warning(parent, verdict, file_name) -> 'continue' | 'chunked' | 'cancel'
     ask_key(parent, candidates, file_name, existing_count, incoming_count_hint=None) -> list[str] | () | None
     ask_import_plan(parent, plan, file_name, existing_count) -> decisions dict | None
+    ask_different_table(parent, file_name, existing_count, incoming_count) -> 'add' | 'replace' | 'cancel'
 Layout: buttons in a fixed bottom bar, content in a scrollable middle, text wraps with the window,
 window centred on the parent, modal, resizable.
 """
@@ -348,6 +349,70 @@ def _present(dlg):
         pass
     win.wait_window()
     return dlg.result
+
+
+# ----------------------------------------------------------------------------- different kind of table
+
+def tables_differ(existing_rows, incoming_rows, ignore=('Sample_ID',), sample=300):
+    """True when the incoming table shares (almost) no columns with the table already loaded, so merging
+    row by row makes no sense (for example locus cards imported into a table of bone measurements)."""
+    ex, new = set(), set()
+    for r in list(existing_rows)[:sample]:
+        ex.update(r.keys())
+    for r in list(incoming_rows)[:sample]:
+        new.update(r.keys())
+    ex -= set(ignore)
+    new -= set(ignore)
+    if not ex or not new:
+        return False
+    shared = len(ex & new)
+    return shared < 3 or shared < 0.2 * min(len(ex), len(new))
+
+
+def different_table_text(file_name, existing_count, incoming_count):
+    """-> dict(title, heading, lines[list[str]])"""
+    name = os.path.basename(str(file_name)) if file_name else 'this file'
+    inc = ('about %s' % '{:,}'.format(incoming_count)) if incoming_count else 'some'
+    return {
+        'title': 'This file is a different kind of table',
+        'heading': '%s does not look like the table you already have' % name,
+        'lines': [
+            'The table that is open has %s row(s) with different columns from %s rows in %s.'
+            % ('{:,}'.format(existing_count), inc, name),
+            'They share no column that could tell that two rows are the same sample, so they cannot be merged row by row.',
+            'Add below the existing rows: both stay in one table (columns of both are kept; cells that do not apply stay empty).',
+            'Replace the open table: the file becomes the table and the current rows are removed. Edit > Undo brings them back.',
+            'Tip: to keep two kinds of data apart, save the project first and import the file into a new project (File > New Project).',
+        ],
+    }
+
+
+class DifferentTableDialog(_BaseDialog):
+    def __init__(self, parent, file_name, existing_count, incoming_count):
+        info = different_table_text(file_name, existing_count, incoming_count)
+        super().__init__(parent, info['title'], 600)
+        self.result = 'cancel'
+        self.label(info['heading'], bold=True)
+        for ln in info['lines']:
+            self.label(ln, pady=(0, 4), indent=10)
+        self.button('Cancel', lambda: self._pick('cancel'), True)
+        self.button('Replace the open table', lambda: self._pick('replace'))
+        self.button('Add below the existing rows', lambda: self._pick('add'))
+        self.finish(lambda: self._pick('cancel'))
+
+    def _pick(self, what):
+        self.result = what
+        self.close()
+
+    def cancel(self):
+        self._pick('cancel')
+
+
+def ask_different_table(parent, file_name, existing_count, incoming_count):
+    """-> 'add' | 'replace' | 'cancel'"""
+    dlg = DifferentTableDialog(parent, file_name, existing_count, incoming_count)
+    r = _present(dlg)
+    return r if r in ('add', 'replace', 'cancel') else 'cancel'
 
 
 # ----------------------------------------------------------------------------- memory warning

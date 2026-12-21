@@ -38,6 +38,10 @@ except Exception as _e:          # pragma: no cover
     memory_guard = chunked_import = None
     print(f"Chunked import / memory guard unavailable: {_e}")
 try:
+    from engines import stratigraphy
+except Exception:
+    stratigraphy = None
+try:
     from engines import file_readers
 except Exception as _e:          # pragma: no cover
     file_readers = None
@@ -83,6 +87,7 @@ class _ImportSink:
         self.planner = None
         self.keep = 'new'
         self.n_in = 0
+        self.separate = None            # None = not asked yet; '' = same kind of table; 'add' / 'replace'
 
     def _parent(self):
         try:
@@ -100,6 +105,17 @@ class _ImportSink:
         self.n_in += len(rows)
         if not self.merge_mode():
             self.rows.extend(rows)
+            return True
+        if self.planner is None and self.separate is None:
+            if getattr(_imd, 'tables_differ', None) and _imd.tables_differ(self.hub.samples, rows):
+                ans = _imd.ask_different_table(self._parent(), self.name, self.existing_n, hint or len(rows))
+                if ans not in ('add', 'replace'):
+                    return False
+                self.separate = ans
+            else:
+                self.separate = ''
+        if self.separate:
+            self.rows.extend(rows)          # a different kind of table: no row matching, plain append / replace
             return True
         if self.planner is None:
             key = self._choose_key(rows, hint)
@@ -131,11 +147,25 @@ class _ImportSink:
         hub = self.hub
         if self.planner is None:
             n = len(self.rows)
+            replaced = bool(n and self.separate == 'replace' and hub.samples)
             if n:
+                self.p._add_stratigraphy(self.rows)      # whole table in memory here: locus tables get their sequence columns
                 with hub.operation(f"Import {self.name}"):
+                    if replaced:
+                        hub.clear_all()
+                    elif self.separate == 'add':
+                        for r in self.rows:              # imported auto ids must not collide with ids already in the table
+                            sid = r.get('Sample_ID')
+                            if sid in hub.id_to_index and re.match(AUTO_ID_RE, str(sid)):
+                                r['Sample_ID'] = hub._next_auto_id()
                     hub.add_samples(self.rows)
+            label = f"Import {self.name}: {n} added" if n else "nothing to import"
+            if replaced:
+                label += " (the previous table was replaced; Edit > Undo brings it back)"
+            elif n and self.separate == 'add':
+                label += " below the existing rows"
             return types.SimpleNamespace(added=n, skipped=0, merged=0, overwritten=0, conflicts_taken=0, notes=[],
-                                         label=f"Import {self.name}: {n} added" if n else "nothing to import")
+                                         label=label)
         plan = self.planner.finish()
         decisions = _imd.ask_import_plan(self._parent(), plan, self.name, self.existing_n)
         if decisions is None:
@@ -194,36 +224,29 @@ class _ImportJob:
 
 
 class _ImportProgress:
-    """Progress bar + Cancel button beside the status text (bottom bar). Best effort: never breaks an import."""
+    """Progress for a long import: the bottom status line itself fills up (red to green, text on top) and shows a Cancel
+    button at its right end, so nothing depends on the window width. Best effort: never breaks an import."""
 
     def __init__(self, panel, job, name):
-        self.panel, self.name, self.frame, self.bar = panel, name, None, None
+        self.panel, self.name = panel, name
         try:
-            app = panel.app
-            parent = getattr(app, 'bottom_frame', None) or app.root
-            self.frame = ttk.Frame(parent)
-            self.bar = ttk.Progressbar(self.frame, length=160, mode='determinate', maximum=100)
-            self.bar.pack(side=tk.LEFT, padx=4)
-            ttk.Button(self.frame, text="Cancel", command=job.cancel.set).pack(side=tk.LEFT)
-            self.frame.pack(side=tk.RIGHT, padx=6)
+            panel.app.center.set_cancel_action(job.cancel.set)
         except Exception as e:
             print(f"Progress widgets unavailable: {e}")
-            self.frame = self.bar = None
 
     def update(self, prog, rows, label=None):
         done, total = prog
-        pct = int(100 * done / total) if total else 0
         try:
-            if self.bar is not None:
-                self.bar['value'] = pct
-            self.panel.app.center.show_progress('import', pct, 100, label or f"{self.name}: {rows:,} rows read")
+            if total:
+                self.panel.app.center.show_progress('import', done, total, label or f"{self.name}: {rows:,} rows read")
+            else:
+                self.panel.app.center.show_progress('import', 0, 100, label or f"{self.name}: {rows:,} rows read")
         except Exception:
             pass
 
     def close(self):
         try:
-            if self.frame is not None:
-                self.frame.destroy()
+            self.panel.app.center.set_cancel_action(None)
         except Exception:
             pass
 
@@ -595,8 +618,7 @@ class LeftPanel:
                 if state['total'] and state['done'] != last:
                     last = state['done']
                     ui.update((state['done'], state['total']), 0,
-                              f"Reading {name}: page {state['done']} of {state['total']} (pictures are saved too)")
-                    center.set_status(f"Reading {name}: page {state['done']} of {state['total']}", "processing")
+                              f"Reading {name}: page {state['done']} of {state['total']}")
                 try:
                     root.update()
                 except Exception:
@@ -608,6 +630,54 @@ class LeftPanel:
         if state['err'] is not None:
             raise state['err']
         return state['res']
+
+    def _offer_package_install(self, exc, path, silent):
+        """A reader needs a Python package that is not installed: offer to install it now and, when pip
+        succeeds, read the file again. Returns True when the install was started (the import continues
+        from its callback), False when the user declined or the installer is unavailable."""
+        pip_name = getattr(exc, 'pip_name', '')
+        if not pip_name:
+            return False
+        try:
+            from features import dependency_installer
+        except Exception:
+            return False
+        name = Path(path).name
+        if not messagebox.askyesno(
+                "Install a missing package?",
+                f"{name} needs the Python package '{pip_name}', which is not installed.\n\n"
+                f"Install it now? (pip install {pip_name}; needs an internet connection) "
+                f"The import then continues by itself.", parent=self.frame.winfo_toplevel()):
+            return False
+
+        def done(ok, tail):
+            import importlib
+            importlib.invalidate_caches()
+            if ok:
+                self.app.center.set_status(f"Installed {pip_name}: reading {name} now", "success")
+                self.import_csv(path, silent=silent)
+            else:
+                messagebox.showerror("Could not install " + pip_name,
+                                     f"{tail}\n\nInstall it yourself with:  pip install {pip_name}",
+                                     parent=self.frame.winfo_toplevel())
+
+        dependency_installer.install_packages(self.frame.winfo_toplevel(), [pip_name], done)
+        return True
+
+    def _add_stratigraphy(self, rows):
+        """Locus tables (locus + above/below/cut columns) get the stratigraphic sequence columns while importing."""
+        if stratigraphy is None or not rows:
+            return
+        try:
+            cols = set()
+            for r in rows[:2000]:          # empty cells are left out of a row, so one row may lack the column
+                cols.update(r.keys())
+            if not stratigraphy.applies(cols):
+                return
+            summary = stratigraphy.annotate_rows(rows)
+            self._reader_notes = list(getattr(self, '_reader_notes', None) or []) + [stratigraphy.status_text(summary)]
+        except Exception as e:
+            print(f"Stratigraphic sequence skipped: {e}")
 
     def _parse_with_readers(self, path):
         """Read any other supported file through engines/file_readers, then clean the rows like every import."""
@@ -650,6 +720,9 @@ class LeftPanel:
                 self.app.center.set_status(f"Import cancelled: {Path(str(path)).name} (nothing changed)", "warning")
                 return
             self.app.center.show_error('import', str(e))
+            if file_readers is not None and isinstance(e, file_readers.NeedsPackage):
+                if self._offer_package_install(e, str(path), silent):
+                    return
             if file_readers is not None and isinstance(e, file_readers.ReadError):
                 messagebox.showerror("Cannot import this file", f"{Path(str(path)).name}\n\n{e}")
             else:

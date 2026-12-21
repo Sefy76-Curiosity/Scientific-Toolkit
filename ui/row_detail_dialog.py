@@ -6,7 +6,11 @@ Shows the whole record: the full note text first (wrapped), then every column wi
 then the classification results (when a scheme or "Run All Schemes" has been run).
 Prev / Next (and the arrow keys) move through the samples.
 """
+import os
+import subprocess
+import sys
 import tkinter as tk
+from pathlib import Path
 
 try:
     from ui import theme_colors
@@ -38,6 +42,46 @@ def split_record(sample):
             continue
         fields.append((str(k), str(v).strip()))
     return notes, nkey, fields
+
+
+_IMG_EXT = ('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tif', '.tiff', '.webp')
+
+
+def image_fields(sample):
+    """[(column, path text)] for every column whose value is a picture file name."""
+    out = []
+    for k, v in sample.items():
+        if str(k).startswith('_') or v is None:
+            continue
+        t = str(v).strip()
+        if t.lower().endswith(_IMG_EXT):
+            out.append((str(k), t))
+    return out
+
+
+def resolve_image(text):
+    """The file a picture column points to (absolute, or relative to the program folder), or None."""
+    p = Path(text).expanduser()
+    for c in (p, Path.cwd() / p):
+        try:
+            if c.is_file():
+                return c
+        except OSError:
+            pass
+    return None
+
+
+def open_with_system_viewer(path):
+    try:
+        if sys.platform.startswith('win'):
+            os.startfile(str(path))                       # noqa: S606
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', str(path)])
+        else:
+            subprocess.Popen(['xdg-open', str(path)])
+        return True
+    except Exception:
+        return False
 
 
 def result_lines(results):
@@ -86,6 +130,10 @@ class RowDetailDialog:
                                    bootstyle="secondary")
         self.next_btn.pack(side=RIGHT)
 
+        self._head = head
+        self._thumbs = {}                      # path -> PhotoImage (kept alive here)
+        self._pic_refs = []
+        self.pics = ttk.Frame(main)            # pictures of this row (hidden when the row has none)
         self.text = tk.Text(main, wrap=tk.WORD, font=("TkDefaultFont", 11), relief=tk.FLAT, bd=0,
                             padx=10, pady=8, cursor="arrow")
         try:
@@ -153,6 +201,7 @@ class RowDetailDialog:
         self.prev_btn.configure(state=NORMAL if self.index > 0 else DISABLED)
         self.next_btn.configure(state=NORMAL if self.index < len(self.samples) - 1 else DISABLED)
 
+        self._show_pictures(s)
         notes, nkey, fields = split_record(s)
         t = self.text
         t.configure(state=tk.NORMAL)
@@ -189,12 +238,58 @@ class RowDetailDialog:
         t.configure(state=tk.DISABLED)
         t.yview_moveto(0)
 
+    def _thumb(self, path, max_w, max_h):
+        key = (str(path), max_w, max_h)
+        if key not in self._thumbs:
+            from PIL import Image, ImageTk
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+                im.thumbnail((max_w, max_h))
+                self._thumbs[key] = ImageTk.PhotoImage(im, master=self.win)
+            if len(self._thumbs) > 40:                         # keep memory flat when paging through 1,000 rows
+                self._thumbs.pop(next(iter(self._thumbs)))
+        return self._thumbs[key]
+
+    def _show_pictures(self, sample):
+        """Pictures of this row (any column holding an image file name), side by side above the text."""
+        for w in self.pics.winfo_children():
+            w.destroy()
+        found = image_fields(sample)
+        if not found:
+            self.pics.pack_forget()
+            return
+        self.pics.pack(fill=X, pady=(0, 8), after=self._head)
+        try:
+            self.win.update_idletasks()
+            width = max(self.win.winfo_width(), 640)
+        except Exception:
+            width = 860
+        each = max(160, (width - 60) // len(found))
+        for col, text in found:
+            cell = ttk.Frame(self.pics)
+            cell.pack(side=LEFT, padx=6, anchor="n")
+            path = resolve_image(text)
+            if path is None:
+                ttk.Label(cell, text=f"{col}: picture not found\n{text}", wraplength=each, bootstyle="warning").pack()
+                continue
+            try:
+                img = self._thumb(path, each, 300)
+            except Exception as e:
+                ttk.Label(cell, text=f"{col}: cannot show this picture ({type(e).__name__})", bootstyle="warning").pack()
+                continue
+            lab = tk.Label(cell, image=img, cursor="hand2", borderwidth=0)
+            lab.image = img
+            lab.pack()
+            lab.bind("<Button-1>", lambda e, p=path: open_with_system_viewer(p))
+            ttk.Label(cell, text=f"{col}  (click to open full size)", bootstyle="secondary").pack()
+
     def _open_all_schemes(self):
         right = getattr(self.app, 'right', None)
         try:
             from ui.all_schemes_detail_dialog import AllSchemesDetailDialog
             AllSchemesDetailDialog(self.app.root, self.app, self.samples, right.all_results,
-                                   self.index, right.all_schemes_list)
+                                   self.index, right.all_schemes_list,
+                                   all_derived=getattr(right, 'all_derived_fields', None))
         except Exception as e:
             from tkinter import messagebox
             messagebox.showerror("All schemes", str(e), parent=self.win)

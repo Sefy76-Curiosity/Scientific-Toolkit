@@ -1,0 +1,76 @@
+{
+  "scheme_name": "Stratigraphic Position (Harris matrix)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Where a locus sits in the stratigraphic sequence its own cards record, read from the 'strat_position' column (the toolkit writes it when a table with locus, loci_above, loci_below, cut_by and cuts_into is imported, or via Tools > Stratigraphic sequence). LATEST = nothing recorded above or later than it; EARLIEST = nothing recorded below or earlier than it; INTERMEDIATE = both. Loci in a loop of contradicting relations (UNDETERMINED) and loci with no recorded relation stay out. Relative order only: no date, duration or period, and loci in different groups ('strat_group') cannot be compared. 'Latest' means latest in the recorded relations, not latest on the site.",
+  "category": "archaeology",
+  "icon": "🧱",
+  "reference": "Direction rules after Harris, E. C. (1989), Principles of Archaeological Stratigraphy, 2nd ed., Academic Press, pp. 30-36, 61, 64; partial-order reading after Dye, T. S. and Buck, C. E. (2015), J. Archaeol. Sci. 63, 84-93, https://doi.org/10.1016/j.jas.2015.08.008. The longest-chain rank, the group depth, the position labels and the checks for unresolved and one-sided relations are this toolkit's own conventions, not published rules.",
+  "requires_fields": [
+    "strat_position"
+  ],
+  "output_column_name": "Strat_Position_Class",
+  "field": "Archaeology & Archaeometry",
+  "classifications": [
+    {
+      "name": "LATEST IN ITS GROUP",
+      "color": "#e6a23c",
+      "rules": [
+        {
+          "field": "strat_position",
+          "operator": "text_in",
+          "values": [
+            "latest"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "INTERMEDIATE",
+      "color": "#8d99ae",
+      "rules": [
+        {
+          "field": "strat_position",
+          "operator": "text_in",
+          "values": [
+            "intermediate"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "EARLIEST IN ITS GROUP",
+      "color": "#3a6ea5",
+      "rules": [
+        {
+          "field": "strat_position",
+          "operator": "text_in",
+          "values": [
+            "earliest"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "NO ORDERING RELATION RECORDED",
+      "color": "#5c5c5c",
+      "rules": [
+        {
+          "field": "strat_position",
+          "operator": "text_in",
+          "values": [
+            "none"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 0.0
+    }
+  ]
+}

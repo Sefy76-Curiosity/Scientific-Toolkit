@@ -1,0 +1,91 @@
+{
+  "scheme_name": "Stratigraphic Recording Check (Harris matrix)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Checks the above / below / cuts relations written on the cards against each other, from the 'strat_check' column. CONTRADICTION = the relations form a loop (A later than B and B later than A), which a real sequence cannot; the excavator has to resolve it. SELF-REFERENCE = a locus lists itself; REFERENCE NOT IN TABLE = a listed locus is not among the imported cards; ONE-SIDED = one card lists a neighbour that does not list it back (a toolkit check: a record may legitimately name a relation on one side only). A flag means 'look at the cards', not 'wrong'.",
+  "category": "archaeology",
+  "icon": "🔎",
+  "reference": "Direction rules after Harris, E. C. (1989), Principles of Archaeological Stratigraphy, 2nd ed., Academic Press, pp. 30-36, 61, 64; partial-order reading after Dye, T. S. and Buck, C. E. (2015), J. Archaeol. Sci. 63, 84-93, https://doi.org/10.1016/j.jas.2015.08.008. The longest-chain rank, the group depth, the position labels and the checks for unresolved and one-sided relations are this toolkit's own conventions, not published rules.",
+  "requires_fields": [
+    "strat_check"
+  ],
+  "output_column_name": "Strat_Check_Class",
+  "field": "Archaeology & Archaeometry",
+  "classifications": [
+    {
+      "name": "CONTRADICTION (LOOP IN SEQUENCE)",
+      "color": "#d62828",
+      "rules": [
+        {
+          "field": "strat_check",
+          "operator": "text_in",
+          "values": [
+            "cycle"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SELF-REFERENCE",
+      "color": "#f77f00",
+      "rules": [
+        {
+          "field": "strat_check",
+          "operator": "text_in",
+          "values": [
+            "self-reference"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "REFERENCE NOT IN TABLE",
+      "color": "#fcbf49",
+      "rules": [
+        {
+          "field": "strat_check",
+          "operator": "text_in",
+          "values": [
+            "unresolved reference"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "ONE-SIDED RELATION",
+      "color": "#b5838d",
+      "rules": [
+        {
+          "field": "strat_check",
+          "operator": "text_in",
+          "values": [
+            "one-sided relation"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "CONSISTENT",
+      "color": "#2a9d8f",
+      "rules": [
+        {
+          "field": "strat_check",
+          "operator": "text_in",
+          "values": [
+            "ok"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ]
+}

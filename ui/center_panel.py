@@ -1591,19 +1591,13 @@ class CenterPanel:
         if sample_idx >= len(samples):
             return
 
-        if hasattr(self.app.right, 'all_mode') and self.app.right.all_mode and self.app.right.all_results is not None:
-            from ui.all_schemes_detail_dialog import AllSchemesDetailDialog
-            AllSchemesDetailDialog(
-                self.app.root,
-                self.app,
-                samples,
-                self.app.right.all_results,
-                sample_idx,
-                self.app.right.all_schemes_list,
-                all_derived=self.app.right.all_derived_fields
-            )
-        else:
+        # A field panel decides for itself; otherwise the row view opens: notes, pictures, every field and, below,
+        # the classification (with a button for the all-schemes detail).
+        if getattr(self.app.right, '_active_field_panel', None) is not None:
             self.app.right._open_sample_detail(sample_idx, samples)
+        else:
+            from ui.row_detail_dialog import RowDetailDialog
+            RowDetailDialog(self.app.root, self.app, samples, sample_idx)
 
         return "break"
 
@@ -1988,8 +1982,22 @@ class CenterPanel:
 
         self.app.root.update_idletasks()
 
+    def _bar(self):
+        """The graphical status line (ui/status_bar.StatusBar) when the app has one."""
+        bar = getattr(self.app, 'status_label', None)
+        return bar if hasattr(bar, 'set_progress') else None
+
+    def set_cancel_action(self, callback):
+        """Show (callback) or hide (None) a Cancel button at the right end of the status line."""
+        bar = self._bar()
+        if bar is not None:
+            bar.set_cancel(callback)
+
     def set_status(self, message, message_type="info"):
         icon = self.STATUS_ICONS.get(message_type, "ℹ️")
+        bar = self._bar()
+        if bar is not None and bar.active and message_type in ("success", "warning", "error"):
+            bar.finish(message_type)
 
         if message_type not in ["success"] or "classified" not in message.lower():
             self.last_classification_details = None
@@ -2000,11 +2008,19 @@ class CenterPanel:
 
     def clear_status(self):
         self.status_var.set("Ready")
+        bar = self._bar()
+        if bar is not None and bar.active:
+            bar.reset()
 
     def show_progress(self, operation, current=None, total=None, message=""):
         icon = self.STATUS_ICONS.get(operation, "🔄")
 
-        if current is not None and total is not None and total > 0:
+        bar = self._bar()
+        if bar is not None and current is not None and total is not None and total > 0:
+            percentage = (current / total) * 100
+            bar.set_progress(current / total)
+            status = f"{icon} {percentage:.0f}%  {message or operation.title()}"
+        elif current is not None and total is not None and total > 0:
             percentage = (current / total) * 100
             bar_length = 20
             filled = int(bar_length * current // total)
@@ -2034,6 +2050,9 @@ class CenterPanel:
             status = f"{icon} {operation.title()} complete"
 
         self.status_var.set(status)
+        bar = self._bar()
+        if bar is not None:
+            bar.finish("success")
         self.last_operation = {'type': operation, 'complete': True, 'details': details}
         self.app.root.update_idletasks()
         self.app.root.after(5000, self._clear_if_complete)
@@ -2045,6 +2064,9 @@ class CenterPanel:
 
     def show_error(self, operation, error_message):
         self.status_var.set(f"❌ {operation} failed: {error_message[:50]}...")
+        bar = self._bar()
+        if bar is not None:
+            bar.finish("error")
         self.last_operation = {'type': operation, 'error': error_message}
         self.app.root.update_idletasks()
 
