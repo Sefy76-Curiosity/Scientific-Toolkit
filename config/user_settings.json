@@ -31,7 +31,9 @@
   "ui": {
     "show_unsaved_indicator": false,
     "auto_size_columns": true,
-    "confirm_deletes": true
+    "confirm_deletes": true,
+    "embed_software_plugins": false,
+    "theme_plugin_windows": true
   },
   "last_session": {
     "last_project": null,
@@ -40,5 +42,11 @@
   },
   "theme": {
     "name": "superhero"
+  },
+  "storage": {
+    "data_folder": ""
+  },
+  "manual_entry": {
+    "field": "general"
   }
 }

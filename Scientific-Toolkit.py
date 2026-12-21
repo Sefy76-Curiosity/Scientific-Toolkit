@@ -1477,13 +1477,34 @@ class ScientificToolkit:
         self.main_pane.pack(fill=tk.BOTH, expand=True)
 
         self.left = LeftPanel(self.main_pane, self)
-        self.main_pane.add(self.left.frame, weight=2)
+        self.main_pane.add(self.left.frame, weight=1)
 
         self.center = CenterPanel(self.main_pane, self)
         self.main_pane.add(self.center.frame, weight=8)
 
         self.right = RightPanel(self.main_pane, self)
         self.main_pane.add(self.right.frame, weight=1)
+
+        # Both side panels start at the same width (the right panel's natural one) and,
+        # having equal weight, keep sharing extra space equally when the window is resized.
+        self._side_sized = False
+        self.main_pane.bind("<Configure>", self._equalize_side_panels)
+
+    def _equalize_side_panels(self, event=None):
+        """Once, as soon as the window has a real size: left panel width = right panel width."""
+        if self._side_sized:
+            return
+        try:
+            total = self.main_pane.winfo_width()
+            if total < 400:
+                return
+            self._side_sized = True
+            side = max(self.right.frame.winfo_reqwidth(), 260)
+            side = min(side, total // 4)
+            self.main_pane.sashpos(0, side)
+            self.main_pane.sashpos(1, total - side)
+        except Exception:
+            self._side_sized = True
 
     def _wire_bottom_controls(self):
         """Connect bottom bar buttons and labels to the center panel.
@@ -1785,13 +1806,24 @@ class ScientificToolkit:
                     spec = importlib.util.spec_from_file_location(plugin_id, py_file)
                     module = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(module)
+                    try:
+                        from ui import embed_mode
+                        embed_mode.attach(module, self, plugin_id)   # lets [Open Full Suite] show it in the data table place
+                    except Exception as _e:
+                        print(f"⚠️ Embed mode unavailable for {plugin_id}: {_e}")
                     if hasattr(module, 'PLUGIN_INFO'):
                         info = module.PLUGIN_INFO
                         inst = None
-                        if hasattr(module, 'register_plugin'):
-                            inst = module.register_plugin(self)
-                        elif hasattr(module, 'setup_plugin'):
-                            inst = module.setup_plugin(self)
+                        if hasattr(self, 'left'):
+                            self.left._loading_hw = (plugin_id, info)   # so its button knows which suite it is
+                        try:
+                            if hasattr(module, 'register_plugin'):
+                                inst = module.register_plugin(self)
+                            elif hasattr(module, 'setup_plugin'):
+                                inst = module.setup_plugin(self)
+                        finally:
+                            if hasattr(self, 'left'):
+                                self.left._loading_hw = None
                         if inst:
                             # Store a reference to the plugin instance with its ID
                             if not hasattr(self, '_plugin_instances'):
@@ -1815,11 +1847,15 @@ class ScientificToolkit:
                                             return wrapped
                                     else:
                                         make_cmd = None
-                                    self.left.add_hardware_button(
-                                        name=info.get('name', plugin_id),
-                                        icon=info.get('icon', '🔌'),
-                                        command=make_cmd() if make_cmd else None,
-                                    )
+                                    self.left._loading_hw = (plugin_id, info)
+                                    try:
+                                        self.left.add_hardware_button(
+                                            name=info.get('name', plugin_id),
+                                            icon=info.get('icon', '🔌'),
+                                            command=make_cmd() if make_cmd else None,
+                                        )
+                                    finally:
+                                        self.left._loading_hw = None
                                     inst._button_added = True
                                     buttons_added_by_setup.add(plugin_id)
                             self.hardware_plugins[plugin_id] = {'instance': inst, 'info': info, 'file': py_file}

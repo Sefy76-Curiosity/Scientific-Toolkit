@@ -24,6 +24,8 @@ SETTING = ("ui", "embed_software_plugins")
 
 def enabled(app):
     try:
+        if getattr(app, "_embed_next", False):       # [Open Full Suite] in a hardware suite's left panel
+            return True
         return app.settings.get(*SETTING) is True
     except Exception:
         return False

@@ -444,6 +444,8 @@ class LeftPanel:
                                       font=("TkDefaultFont", 7), foreground="gray")
         self._placeholder.pack(fill=tk.X, pady=5, padx=2)
 
+        self.hw_entries = {}          # button text -> suite entry (name, icon, file stem, info, command, panel)
+        self.current_suite = None
         self.open_section = 'manual'
         self._layout_sections()
 
@@ -1542,6 +1544,11 @@ class LeftPanel:
             self._placeholder.destroy()
             delattr(self, '_placeholder')
 
+        # The loader says which suite file is being set up; that is how the dock panel finds the suite's columns.
+        loading = getattr(self, '_loading_hw', None) or (None, {})
+        stem = plugin_id or loading[0]
+        info = loading[1] or {}
+
         # v3.0: wrap command to stamp active hardware plugin on the app so
         # the right panel knows which field panel to suggest switching to.
         if plugin_id is not None:
@@ -1549,6 +1556,11 @@ class LeftPanel:
             def command(_pid=plugin_id, _cmd=_original_cmd):
                 self.app._active_hw_plugin = _pid
                 _cmd()
+
+        # Clicking the button opens the suite's own left panel; [Open Full Suite] in it runs the real command.
+        entry = {'name': name, 'icon': icon, 'stem': stem, 'info': info, 'command': command, 'panel': None}
+        self.hw_entries[button_text] = entry
+        command = (lambda _e=entry: self.show_suite(_e))
 
         # Create button in scrollable frame
         btn = ttk.Button(self.hw_button_frame,
@@ -1563,9 +1575,58 @@ class LeftPanel:
         self.hw_button_frame.update_idletasks()
         self.hw_canvas.configure(scrollregion=self.hw_canvas.bbox("all"))
 
+    # ---- dedicated panel per hardware suite
+    def show_suite(self, entry):
+        """Replace the list of suites by this suite's own panel (built once, kept hidden when you go back)."""
+        try:
+            from ui.hardware_suite_panel import HardwareSuitePanel, suite_columns
+            from ui.manual_entry_panel import load_catalogue
+        except Exception as e:                      # never lose the old behaviour
+            print(f"⚠️ Suite panel unavailable ({e}); opening the full suite")
+            return self.open_full_suite(entry)
+        if entry.get('stem'):
+            self.app._active_hw_plugin = entry['stem']      # the right panel follows the active suite
+        if entry['panel'] is None:
+            cols = suite_columns(load_catalogue(), entry.get('stem'))
+            title = entry.get('info', {}).get('name') or entry['name']
+            desc = entry.get('info', {}).get('description', '')
+            entry['panel'] = HardwareSuitePanel(self.hw_container, self.app, title, entry['icon'], desc, cols,
+                                                lambda e=entry: self.open_full_suite(e), self.show_suite_list)
+        self._hide_suite_panels()
+        self.hw_scrollbar.pack_forget()
+        self.hw_canvas.pack_forget()
+        entry['panel'].pack(fill=tk.BOTH, expand=True)
+        self.current_suite = entry
+
+    def _hide_suite_panels(self):
+        for e in self.hw_entries.values():
+            if e.get('panel') is not None:
+                e['panel'].pack_forget()
+
+    def show_suite_list(self):
+        """Back to the list of hardware suites."""
+        self._hide_suite_panels()
+        self.current_suite = None
+        self.hw_scrollbar.pack(side=tk.LEFT, fill=tk.Y)
+        self.hw_canvas.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+
+    def open_full_suite(self, entry):
+        """The regular suite plugin. It opens in the place of the data table (like the software suites) when it can;
+        a suite that cannot live there opens as its own window, as before."""
+        self.app._embed_next = True
+        try:
+            entry['command']()
+        finally:
+            self.app._embed_next = False
+
     def remove_hardware_button(self, name, icon):
         """Remove a hardware plugin button by name and icon."""
         button_text = f"{icon} {name}"
+        gone = self.hw_entries.pop(button_text, None)
+        if gone and gone.get('panel') is not None:
+            if getattr(self, 'current_suite', None) is gone:
+                self.show_suite_list()
+            gone['panel'].destroy()
         for btn in self.hw_buttons:
             if hasattr(btn, 'cget') and btn.cget('text') == button_text:
                 btn.destroy()

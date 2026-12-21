@@ -26,7 +26,10 @@ FEATURE_NOTES = [
              "software suites of that field read or write (with unit); it is also a free text box, so any column name can be "
              "typed. + Column adds a row, Add Row writes one table row (numbers are stored as numbers), Clear empties the form. "
              "Folding Manual Entry away keeps everything typed. Hardware Devices unfolds the list of hardware suites; Manual "
-             "Entry is pushed up and the Hardware bar goes to the bottom while Manual Entry is open. Pictures cut from PDFs and "
+             "Entry is pushed up and the Hardware bar goes to the bottom while Manual Entry is open. Clicking a hardware suite "
+             "gives that suite its own left panel: Sample ID, Notes and one box for every column the suite writes (with a Find "
+             "box), Add Row, and Open Full Suite at the bottom, which opens the regular suite in the place of the data table "
+             "(Back to Data Table returns). The arrow button at the top returns to the list of suites. Pictures cut from PDFs and "
              "other import extracts are kept in the toolkit data folder, chosen in Settings > Storage."},
     {"title": "Stratigraphic sequence (Harris matrix) for locus tables",
      "keywords": "stratigraphy harris matrix locus above below cuts cut by sequence level latest earliest contradiction loop excavation context strat",
