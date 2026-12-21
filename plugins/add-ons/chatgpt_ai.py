@@ -10,6 +10,12 @@ import json
 import webbrowser
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 HAS_OPENAI = False
 try:
     from openai import OpenAI
@@ -79,17 +85,22 @@ class ChatGPTAIPlugin:
             response = client.chat.completions.create(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": "You are a helpful AI assistant."},
+                    {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt}
                 ],
                 temperature=self.temperature,
-                max_tokens=self.max_tokens
+                max_completion_tokens=self.max_tokens      # max_tokens is the older name; OpenAI's reference uses this one
             )
 
-            return response.choices[0].message.content.strip()
+            return (response.choices[0].message.content or "").strip() or "(empty answer)"
 
         except Exception as e:
-            return f"ChatGPT Error: {str(e)}"
+            msg = str(e)
+            if "model" in msg.lower() and ("not found" in msg.lower() or "does not exist" in msg.lower() or "404" in msg):
+                return (f"ChatGPT Error: model '{self.model}' was not found for this account. Choose one in Settings "
+                        f"(Test API Key fills the list from your account). Models: "
+                        f"https://developers.openai.com/api/docs/models\n\n{msg}")
+            return f"ChatGPT Error: {msg}"
 
     # --------------------------------------------------
     # Settings UI
@@ -147,12 +158,13 @@ class ChatGPTAIPlugin:
             "gpt-4.1-mini",
             "gpt-3.5-turbo"
         ]
-        ttk.Combobox(
+        model_combo = ttk.Combobox(
             main,
             textvariable=model_var,
             values=models,
-            state="readonly"
-        ).pack(fill=tk.X, pady=(0, 15))
+            state="normal"          # editable: a model ID can be typed
+        )
+        model_combo.pack(fill=tk.X, pady=(0, 15))
 
         # Temperature
         ttk.Label(main, text="Temperature:", font=("Arial", 10, "bold")).pack(anchor=tk.W)
@@ -168,8 +180,11 @@ class ChatGPTAIPlugin:
         def test_key():
             try:
                 client = OpenAI(api_key=api_entry.get().strip())
-                client.models.list()
-                messagebox.showinfo("Success", "✅ API key is valid")
+                ids = sorted(m.id for m in client.models.list())
+                if ids:
+                    model_combo["values"] = ids          # the models this account can use
+                messagebox.showinfo("Success", f"✅ API key is valid ({len(ids)} models available to this key; "
+                                               "the model list above now shows them)")
             except Exception as e:
                 messagebox.showerror("Error", str(e))
 
@@ -181,7 +196,7 @@ class ChatGPTAIPlugin:
 
         def save():
             self.api_key = api_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or self.model
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 

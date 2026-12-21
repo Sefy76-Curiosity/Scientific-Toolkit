@@ -12,6 +12,12 @@ import subprocess
 import webbrowser
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 HAS_REQUESTS = False
 try:
     import requests
@@ -109,34 +115,31 @@ class OllamaAIPlugin:
                 "1. Download Ollama from: https://ollama.ai\n"
                 "2. Install and run Ollama\n"
                 "3. Open terminal/command prompt\n"
-                "4. Run: ollama pull llama2\n"
+                "4. Run: ollama pull <model name> (see https://ollama.com/library)\n"
                 "5. Start Ollama application\n\n"
                 "Click the ⚙️ Settings button for help."
             )
 
         try:
-            # Add basalt context to the prompt
-            enhanced_prompt = f"""You are a helpful assistant specialized in basalt provenance, geochemistry, and archaeological geology.
-Answer the following question scientifically and accurately:
-
-{question}"""
-
             response = requests.post(
-                f"{self.url}/api/generate",
+                f"{self.url}/api/chat",
                 json={
                     "model": self.model,
-                    "prompt": enhanced_prompt,
+                    "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                                 {"role": "user", "content": question}],
                     "stream": False,
-                    "temperature": self.temperature
+                    "options": {"temperature": self.temperature}     # temperature belongs inside options
                 },
-                timeout=120
+                timeout=300
             )
 
             if response.status_code == 200:
                 result = response.json()
-                return result["response"]
-            else:
-                return f"❌ Ollama Error: {response.status_code}"
+                return (result.get("message", {}).get("content") or "").strip() or "(empty answer)"
+            if response.status_code == 404:
+                return (f"❌ Ollama does not have the model '{self.model}'. Install it in a terminal with "
+                        f"`ollama pull {self.model}` or choose an installed one in Settings.\n\n{response.text[:300]}")
+            return f"❌ Ollama Error: {response.status_code}\n{response.text[:300]}"
 
         except Exception as e:
             return f"❌ Error: {str(e)}"
@@ -202,7 +205,7 @@ Answer the following question scientifically and accurately:
         model_var = tk.StringVar(value=self.model)
         model_combo = ttk.Combobox(model_frame, textvariable=model_var,
                                    values=available_models,
-                                   state='readonly', width=30)
+                                   state='normal', width=30)   # editable
         model_combo.grid(row=0, column=1, sticky=tk.W, pady=5, padx=5)
 
         # Temperature
@@ -234,7 +237,7 @@ Answer the following question scientifically and accurately:
    • ollama pull gemma:2b   (small, runs on any computer)
 5. Keep Ollama running in background
 
-Recommended for basalt questions: llama2 or mistral"""
+Any installed model works; larger ones answer better but need more memory."""
 
         help_label = ttk.Label(help_frame, text=help_text,
                                justify=tk.LEFT, wraplength=500)
@@ -249,7 +252,7 @@ Recommended for basalt questions: llama2 or mistral"""
 
         def save_settings():
             self.url = url_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or self.model
             self.temperature = temp_var.get()
 
             # Update config

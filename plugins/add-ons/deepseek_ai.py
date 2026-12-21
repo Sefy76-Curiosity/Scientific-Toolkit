@@ -10,6 +10,12 @@ import json
 import os
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 HAS_REQUESTS = False
 try:
     import requests
@@ -28,6 +34,13 @@ PLUGIN_INFO = {
     'description': 'AI chat assistant powered by DeepSeek'
 }
 
+# api-docs.deepseek.com (Dec 2026): endpoint https://api.deepseek.com/chat/completions, models deepseek-flash and
+# deepseek-v4-pro. deepseek-chat / deepseek-reasoner are not on the current pages, so they are not offered.
+DEFAULT_MODEL = "deepseek-flash"
+MODELS = ["deepseek-flash", "deepseek-v4-pro"]
+OLD_MODELS = {"deepseek-chat", "deepseek-coder", "deepseek-reasoner"}
+
+
 class DeepSeekAIPlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -40,7 +53,9 @@ class DeepSeekAIPlugin:
 
         # API settings
         self.api_key = self.config.get("api_key", "")
-        self.model = self.config.get("model", "deepseek-chat")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in OLD_MODELS:
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 2000)
 
@@ -54,7 +69,7 @@ class DeepSeekAIPlugin:
             pass
         return {
             "api_key": "",
-            "model": "deepseek-chat",
+            "model": DEFAULT_MODEL,
             "temperature": 0.7,
             "max_tokens": 2000
         }
@@ -87,7 +102,7 @@ class DeepSeekAIPlugin:
                 "messages": [
                     {
                         "role": "system",
-                        "content": "You are a helpful assistant specialized in basalt provenance, geochemistry, and archaeological geology. Provide accurate, scientific responses."
+                        "content": SYSTEM_PROMPT
                     },
                     {
                         "role": "user",
@@ -99,7 +114,7 @@ class DeepSeekAIPlugin:
             }
 
             response = requests.post(
-                "https://api.deepseek.com/v1/chat/completions",
+                "https://api.deepseek.com/chat/completions",
                 headers=headers,
                 json=data,
                 timeout=60
@@ -107,7 +122,7 @@ class DeepSeekAIPlugin:
 
             if response.status_code == 200:
                 result = response.json()
-                return result["choices"][0]["message"]["content"]
+                return (result["choices"][0]["message"]["content"] or "").strip() or "(empty answer)"
             else:
                 return f"❌ DeepSeek API Error: {response.status_code}\n{response.text}"
 
@@ -157,8 +172,8 @@ class DeepSeekAIPlugin:
 
         model_var = tk.StringVar(value=self.model)
         model_combo = ttk.Combobox(model_row, textvariable=model_var,
-                                   values=["deepseek-chat", "deepseek-coder"],
-                                   state="readonly", width=30)
+                                   values=MODELS,
+                                   state="normal", width=30)   # editable
         model_combo.pack(side=tk.LEFT)
 
         # Temperature
@@ -194,16 +209,10 @@ class DeepSeekAIPlugin:
         info_frame = ttk.LabelFrame(main, text="About", padding=10)
         info_frame.pack(fill=tk.BOTH, expand=True, pady=10)
 
-        info_text = """DeepSeek AI Assistant is specialized in:
-• Basalt provenance classification
-• Geochemical data interpretation
-• Archaeological geology
-• Egyptian, Sinai, and Levantine sources
-• Major/trace element geochemistry
-• Ratio analysis (Zr/Nb, Cr/Ni, Ba/Rb)
+        info_text = """DeepSeek answers general scientific and technical questions.
 
-The AI will provide scientific, research-focused responses
-tailored to your basalt provenance questions."""
+Models: deepseek-flash (fast) and deepseek-v4-pro (stronger).
+A model ID can also be typed into the box."""
 
         info_label = ttk.Label(info_frame, text=info_text,
                                justify=tk.LEFT, wraplength=500)
@@ -215,7 +224,7 @@ tailored to your basalt provenance questions."""
 
         def save_settings():
             self.api_key = api_key_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or DEFAULT_MODEL
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 

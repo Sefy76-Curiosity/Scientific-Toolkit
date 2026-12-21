@@ -10,6 +10,12 @@ import json
 import webbrowser
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 HAS_GEMINI = False
 try:
     import google.genai as genai
@@ -17,6 +23,13 @@ try:
     HAS_GEMINI = True
 except ImportError:
     pass
+
+# Model IDs from ai.google.dev/gemini-api/docs/models (Dec 2026). gemini-2.0-flash and gemini-2.0-flash-lite are
+# listed there as shut down.
+DEFAULT_MODEL = "gemini-3.8-flash"
+MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+          "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-2.5-pro", "gemini-2.5-flash"]
+SHUT_DOWN_MODELS = {"gemini-2.0-flash", "gemini-2.0-flash-lite"}
 
 PLUGIN_INFO = {
     'id': 'gemini_ai',
@@ -41,7 +54,9 @@ class GeminiAIPlugin:
 
         # Settings
         self.api_key = self.config.get("api_key", "")
-        self.model = self.config.get("model", "gemini-2.0-flash-exp")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in SHUT_DOWN_MODELS:           # listed as shut down on ai.google.dev (Dec 2026)
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 2048)
 
@@ -76,6 +91,7 @@ class GeminiAIPlugin:
                 model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
                     temperature=self.temperature,
                     max_output_tokens=self.max_tokens
                 )
@@ -146,24 +162,11 @@ class GeminiAIPlugin:
         ttk.Label(main, text="Model:", font=("Arial", 10, "bold")).pack(anchor=tk.W)
 
         # Updated model list for google.genai
-        models = [
-            "gemini-2.0-flash-exp",
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-001",
-            "gemini-2.0-flash-lite-001",
-            "gemini-2.0-flash-lite",
-            "gemini-1.5-flash",
-            "gemini-1.5-flash-8b",
-            "gemini-1.5-pro",
-            "gemini-exp-1206",
-            "gemini-2.0-flash-thinking-exp-1219",
-            "gemini-2.0-flash-thinking-exp",
-            "learnlm-1.5-pro-experimental"
-        ]
+        models = list(MODELS)
 
         model_var = tk.StringVar(value=self.model)
         model_combo = ttk.Combobox(main, textvariable=model_var,
-                                   values=models, state="readonly", width=45)
+                                   values=models, state="normal", width=45)   # editable
         model_combo.pack(fill=tk.X, pady=(0, 5))
 
         # Refresh models button
@@ -250,7 +253,7 @@ class GeminiAIPlugin:
 
         def save_settings():
             self.api_key = api_key_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or DEFAULT_MODEL
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 

@@ -1,6 +1,6 @@
 """
 Copilot AI Assistant - UI Add-on
-Powered by OpenAI-compatible Copilot models
+Generic OpenAI-compatible chat endpoint (this is not a Microsoft Copilot connection)
 Category: add-ons (provides AI chat functionality)
 """
 import tkinter as tk
@@ -8,6 +8,12 @@ from tkinter import ttk, messagebox
 import threading
 import json
 from pathlib import Path
+
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
 
 HAS_REQUESTS = False
 try:
@@ -24,7 +30,7 @@ PLUGIN_INFO = {
     'icon': '🅲',
     'version': '2.5',
     'requires': ['requests'],
-    'description': 'Copilot AI assistant (requires API key)'
+    'description': 'Generic OpenAI-compatible chat endpoint (not a Microsoft Copilot connection; needs an API key)'
 }
 
 class CopilotAIPlugin:
@@ -75,11 +81,11 @@ class CopilotAIPlugin:
             payload = {
                 "model": self.model,
                 "messages": [
-                    {"role": "system", "content": "You are Copilot, a helpful and knowledgeable AI assistant."},
+                    {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt}
                 ],
                 "temperature": self.temperature,
-                "max_tokens": self.max_tokens
+                "max_completion_tokens": self.max_tokens
             }
 
             response = requests.post(
@@ -93,7 +99,7 @@ class CopilotAIPlugin:
                 return f"Copilot API Error: {response.status_code}\n{response.text}"
 
             data = response.json()
-            return data["choices"][0]["message"]["content"]
+            return (data["choices"][0]["message"]["content"] or "").strip() or "(empty answer)"
 
         except Exception as e:
             return f"Copilot Error: {str(e)}"
@@ -109,7 +115,7 @@ class CopilotAIPlugin:
         main = ttk.Frame(dialog, padding=20)
         main.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(main, text="Microsoft Copilot Configuration",
+        ttk.Label(main, text="OpenAI-compatible endpoint (not Microsoft Copilot)",
                  font=("Arial", 12, "bold")).pack(pady=(0, 10))
 
         # API Key
@@ -136,14 +142,9 @@ class CopilotAIPlugin:
         # Model
         ttk.Label(main, text="Model:", font=("Arial", 10, "bold")).pack(anchor=tk.W)
         model_var = tk.StringVar(value=self.model)
-        models = [
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-4o",
-            "gpt-4.0"
-        ]
+        models = [self.model]            # type the model ID your endpoint offers
         model_combo = ttk.Combobox(main, textvariable=model_var,
-                                   values=models, state="readonly", width=45)
+                                   values=models, state="normal", width=45)
         model_combo.pack(fill=tk.X, pady=(0, 15))
 
         # Temperature
@@ -177,7 +178,7 @@ class CopilotAIPlugin:
         def save_settings():
             self.api_key = api_key_entry.get().strip()
             self.api_base = api_base_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or self.model
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 

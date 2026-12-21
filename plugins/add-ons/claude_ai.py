@@ -9,6 +9,12 @@ import json
 import webbrowser
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 HAS_ANTHROPIC = False
 try:
     from anthropic import Anthropic
@@ -27,6 +33,15 @@ PLUGIN_INFO = {
     'description': 'Claude AI assistant by Anthropic (requires API key)'
 }
 
+# API IDs from platform.claude.com (models overview + model deprecations, checked Dec 2026).
+# Retired: claude-sonnet-4-5-20250929 (30 Nov 2026), claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022.
+DEFAULT_MODEL = "claude-sonnet-5-5"
+MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-haiku-4-5-20251001"]
+RETIRED_MODELS = {"claude-sonnet-4-5-20250929", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022",
+                  "claude-opus-4-5-20251101"}
+MODELS_URL = "https://platform.claude.com/docs/en/about-claude/models/overview"
+
+
 class ClaudeAIPlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -39,7 +54,9 @@ class ClaudeAIPlugin:
 
         # Settings
         self.api_key = self.config.get("api_key", "")
-        self.model = self.config.get("model", "claude-sonnet-4-5-20250929")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in RETIRED_MODELS:            # saved choice no longer exists at Anthropic
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 2048)
 
@@ -70,22 +87,18 @@ class ClaudeAIPlugin:
         try:
             client = Anthropic(api_key=self.api_key)
 
-            # Add basalt context to system prompt
-            system_prompt = """You are Claude, a helpful AI assistant specialized in basalt provenance,
-geochemistry, and archaeological geology. Provide accurate, scientific responses based on
-geochemical data and established research in Levantine and Egyptian Bronze Age basalt sources."""
+            kwargs = dict(model=self.model, max_tokens=self.max_tokens, system=SYSTEM_PROMPT,
+                          messages=[{"role": "user", "content": prompt}])
+            try:
+                response = client.messages.create(temperature=self.temperature, **kwargs)
+            except Exception as first:
+                # some models do not accept a temperature setting: ask again without it
+                if "temperature" in str(first).lower():
+                    response = client.messages.create(**kwargs)
+                else:
+                    raise
 
-            response = client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
-                system=system_prompt,
-                messages=[
-                    {"role": "user", "content": prompt}
-                ]
-            )
-
-            return response.content[0].text
+            return "".join(getattr(b, "text", "") for b in response.content).strip() or "(empty answer)"
 
         except Exception as e:
             error_msg = str(e)
@@ -93,6 +106,9 @@ geochemical data and established research in Levantine and Egyptian Bronze Age b
                 return "❌ Invalid API key. Please check your Claude API key in Settings."
             elif "rate_limit" in error_msg.lower():
                 return "❌ Rate limit reached. Please wait a moment and try again."
+            elif "not_found" in error_msg.lower() or "model" in error_msg.lower() and "retired" in error_msg.lower():
+                return (f"❌ Model '{self.model}' was not found (it may have been retired). "
+                        f"Pick a current one in Settings: {MODELS_URL}\n\n{error_msg}")
             else:
                 return f"Claude Error: {error_msg}"
 
@@ -132,15 +148,9 @@ geochemical data and established research in Levantine and Egyptian Bronze Age b
         # Model
         ttk.Label(main, text="Model:", font=("Arial", 10, "bold")).pack(anchor=tk.W)
         model_var = tk.StringVar(value=self.model)
-        models = [
-            "claude-sonnet-4-5-20250929",  # Claude Sonnet 4.5 (current)
-            "claude-opus-4-5-20251101",    # Claude Opus 4.5 (most capable)
-            "claude-haiku-4-5-20251001",   # Claude Haiku 4.5 (fastest)
-            "claude-3-5-sonnet-20241022",  # Claude 3.5 Sonnet
-            "claude-3-5-haiku-20241022"    # Claude 3.5 Haiku
-        ]
+        models = list(MODELS)
         model_combo = ttk.Combobox(main, textvariable=model_var,
-                                   values=models, state="readonly", width=45)
+                                   values=models, state="normal", width=45)   # editable: a new ID can be typed
         model_combo.pack(fill=tk.X, pady=(0, 15))
 
         # Temperature
@@ -175,12 +185,13 @@ geochemical data and established research in Levantine and Egyptian Bronze Age b
 • Helpful, harmless, and honest
 • Excellent at analysis and reasoning
 • Specialized in scientific and technical topics
-• Expert in basalt provenance and geochemistry
+• Able to discuss analysis methods and results
 
 Model recommendations:
-• Sonnet 4.5: Best balance of speed and capability
-• Opus 4.5: Most capable, best for complex analysis
-• Haiku 4.5: Fastest, good for quick questions"""
+• Sonnet 5.5: Best balance of speed and capability
+• Opus 5.5: Most capable, best for complex analysis
+• Haiku 5.5: Fastest, good for quick questions
+(A model ID can also be typed into the box.)"""
 
         info_label = ttk.Label(info_frame, text=info_text,
                                justify=tk.LEFT, wraplength=500)
@@ -196,7 +207,7 @@ Model recommendations:
             try:
                 client = Anthropic(api_key=test_key)
                 response = client.messages.create(
-                    model="claude-sonnet-4-5-20250929",
+                    model=model_var.get().strip() or DEFAULT_MODEL,
                     max_tokens=100,
                     messages=[{"role": "user", "content": "Hello"}]
                 )
@@ -212,7 +223,7 @@ Model recommendations:
 
         def save_settings():
             self.api_key = api_key_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or DEFAULT_MODEL
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 
@@ -226,7 +237,7 @@ Model recommendations:
             dialog.destroy()
 
             if hasattr(self.app, 'ai_chat_output'):
-                model_name = self.model.split('-')[1].title() + " " + self.model.split('-')[2]
+                model_name = friendly_model(self.model)
                 self.app.ai_chat_output.insert(tk.END,
                     f"System: Claude AI configured with {model_name}\n\n", "system")
                 self.app.ai_chat_output.see(tk.END)
@@ -242,7 +253,7 @@ Model recommendations:
             return "🤖 Claude (needs API key)"
 
         # Show friendly model name
-        model_display = self.model.split('-')[1].title() + " " + self.model.split('-')[2]
+        model_display = friendly_model(self.model)
         return f"🤖 Claude {model_display}"
 
 def register_plugin(main_app):

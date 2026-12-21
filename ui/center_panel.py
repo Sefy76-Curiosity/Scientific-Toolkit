@@ -699,6 +699,10 @@ class CenterPanel:
                     widget.destroy()
                 if hasattr(instance, 'create_tab'):
                     instance.create_tab(self.ai_container)
+                elif hasattr(instance, 'query'):
+                    # provider plugins (Claude, ChatGPT, Gemini ...) only supply query() and show_settings()
+                    from ui.ai_chat_tab import AIChatTab
+                    AIChatTab(instance, self.app).build(self.ai_container)
                 break
 
     def add_tab_plugin(self, plugin_id, plugin_name, plugin_icon, plugin_instance):

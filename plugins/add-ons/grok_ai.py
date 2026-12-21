@@ -10,6 +10,12 @@ import json
 import requests
 from pathlib import Path
 
+try:
+    from engines.ai_common import SYSTEM_PROMPT, friendly_model
+except Exception:                                   # engines package not importable: plain fallbacks
+    SYSTEM_PROMPT = "You are a helpful assistant."
+    friendly_model = lambda m: str(m)
+
 # ────────────────────────────────────────────────
 PLUGIN_INFO = {
     'id': 'grok_ai',
@@ -19,8 +25,35 @@ PLUGIN_INFO = {
     'icon': '🚀',
     'version': '2.5',
     'requires': ['requests'],
-    'description': 'xAI Grok AI assistant (requires API key from console.x.ai)'
+    'description': 'xAI Grok AI assistant (needs an xAI API key)'
 }
+
+
+# docs.grok.com quickstart (Dec 2026): base https://api.grok.com/v1, POST /responses with {"model", "input"}.
+# The docs do not show a response body, so extract_text() tries the documented SDK field name first, then the
+# usual nested layout, and otherwise shows the raw reply so nothing is silently lost.
+API_URL = "https://api.grok.com/v1/responses"
+DEFAULT_MODEL = "grok-4.7"
+MODELS = ["grok-4.7"]
+OLD_MODELS = {"grok-2-1212", "grok-2", "grok-beta"}
+
+
+def extract_text(data):
+    if isinstance(data, dict):
+        if isinstance(data.get("output_text"), str) and data["output_text"].strip():
+            return data["output_text"].strip()
+        parts = []
+        for item in data.get("output") or []:
+            for c in (item.get("content") or []) if isinstance(item, dict) else []:
+                if isinstance(c, dict) and isinstance(c.get("text"), str):
+                    parts.append(c["text"])
+        if parts:
+            return "".join(parts).strip()
+        try:
+            return data["choices"][0]["message"]["content"].strip()      # OpenAI chat style, just in case
+        except Exception:
+            pass
+    return "Grok replied in a format this plugin does not recognise:\n" + json.dumps(data)[:1500]
 
 
 class GrokAIPlugin:
@@ -34,7 +67,9 @@ class GrokAIPlugin:
         self.config = self.load_config()
 
         self.api_key = self.config.get("api_key", "")
-        self.model = self.config.get("model", "grok-2-1212")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in OLD_MODELS:
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 8192)
 
@@ -53,74 +88,26 @@ class GrokAIPlugin:
             json.dump(self.config, f, indent=4)
 
     # ────────────────────────────────────────────────
-    # Context builder - this is the magic
-    # ────────────────────────────────────────────────
-    def get_context(self) -> str:
-        """Build rich, structured context from currently selected samples"""
-        if not hasattr(self.app, 'selected_rows') or not self.app.selected_rows:
-            return "No samples selected in the table."
-
-        context = "You are an expert in Levantine and Egyptian Bronze Age basalt provenance.\n"
-        context += "Reference: Hartung 2017, Philip & Williams-Thorpe 2001, Rosenberg et al. 2016, Williams-Thorpe & Thorpe 1993.\n\n"
-        context += "Current selected samples:\n\n"
-
-        for idx in list(self.app.selected_rows)[:6]:  # max 6 to keep prompt reasonable
-            if idx >= len(self.app.samples):
-                continue
-            row = self.app.samples[idx]
-
-            sid = row.get("Sample_ID", f"Row_{idx}")
-            cls = get_consistent_classification(row)          # your existing function
-            zr = get_element_value(row, "Zr")
-            nb = get_element_value(row, "Nb")
-            cr = get_element_value(row, "Cr")
-            ni = get_element_value(row, "Ni")
-            ba = get_element_value(row, "Ba")
-            wall = get_element_value(row, "Wall_Thickness_mm")
-
-            context += f"• {sid}: {cls}\n"
-            if zr is not None and nb is not None:
-                context += f"  Zr/Nb = {zr/nb:.2f}\n"
-            if cr is not None and ni is not None:
-                context += f"  Cr/Ni = {cr/ni:.2f}\n"
-            if ba is not None:
-                context += f"  Ba = {ba:.0f} ppm\n"
-            if wall is not None:
-                context += f"  Wall thickness = {wall:.1f} mm\n"
-            context += "\n"
-
-        context += "Answer in clear, scientific but accessible language. "
-        context += "When relevant, mention which geochemical thresholds were decisive."
-        return context
-
-    # ────────────────────────────────────────────────
     # Main query method (used by AI tab)
     # ────────────────────────────────────────────────
     def query(self, user_prompt: str) -> str:
         if not self.api_key:
             return "Error: No Grok API key configured.\nGo to Grok Settings → Enter API key."
 
-        full_prompt = self.get_context() + "\n\nUser question: " + user_prompt
+        full_prompt = SYSTEM_PROMPT + "\n\n" + user_prompt
 
         try:
             resp = requests.post(
-                "https://api.x.ai/v1/chat/completions",
+                API_URL,
                 headers={
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json"
                 },
-                json={
-                    "model": self.model,
-                    "messages": [{"role": "user", "content": full_prompt}],
-                    "temperature": self.temperature,
-                    "max_tokens": self.max_tokens,
-                    "stream": False
-                },
+                json={"model": self.model, "input": full_prompt},
                 timeout=90
             )
             resp.raise_for_status()
-            data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            return extract_text(resp.json())
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 401:
@@ -162,8 +149,8 @@ class GrokAIPlugin:
         # Model
         ttk.Label(main, text="Model", font=("Arial", 10, "bold")).pack(anchor="w", pady=(12, 2))
         model_var = tk.StringVar(value=self.model)
-        models = ["grok-2-1212", "grok-2", "grok-beta"]
-        combo = ttk.Combobox(main, textvariable=model_var, values=models, state="readonly")
+        models = list(MODELS)
+        combo = ttk.Combobox(main, textvariable=model_var, values=models, state="normal")   # editable
         combo.pack(fill=tk.X, pady=(0, 12))
 
         # Temperature
@@ -186,7 +173,7 @@ class GrokAIPlugin:
 
         def save():
             self.api_key = api_entry.get().strip()
-            self.model = model_var.get()
+            self.model = model_var.get().strip() or DEFAULT_MODEL
             self.temperature = temp_var.get()
             self.max_tokens = tokens_var.get()
 
