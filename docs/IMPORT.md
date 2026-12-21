@@ -71,10 +71,15 @@ line names the others. Every imported file still goes through the usual overlap 
 ## Locus-card PDFs (excavation exports)
 A PDF made of one card per locus (title "Locus 51", attribute block, description, table of baskets) is recognised
 automatically. File > Import reads it page by page, with the page number in the status line (about 2 minutes for 1,000
-pages; the window stays usable), and loads **one row per basket** with the locus fields repeated on every row
+pages; the window stays usable, with a progress bar and a Cancel button), and loads **one row per basket** with the locus fields repeated on every row
 (locus, area, square, dates, levels, loci above/below, type, subtype, adjoins, locus description, then basket, basket date,
 type, opening/closing level, sifted, sherd no, storage, basket description, PDF page). A locus without baskets gets one
 row of its own, and a locus that continues on several pages is one locus. Dates become YYYY-MM-DD and a dash becomes an
 empty cell. The + and - marks in the Sifted and Storage columns are kept exactly as printed. Pages that are not cards
 are skipped and listed in the status line. To convert without the toolkit: `python tools/locus_cards_to_csv.py file.pdf`
 writes `_loci.csv`, `_baskets.csv` and `_joined.csv` next to the PDF.
+
+Pictures: for every card the plan drawing and the photograph are saved as JPEG files (about 150 KB each instead of 1.4 MB)
+in a folder next to the PDF named `<pdf name>_images`, and their relative paths are in the columns `plan_image` and
+`photo_image`. The logo is skipped. The PDF is read page by page without loading it into memory, so a 1.5 GB file needs
+only a few hundred MB of RAM; the memory warning is not shown for PDFs.

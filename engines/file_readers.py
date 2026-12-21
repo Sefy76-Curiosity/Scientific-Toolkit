@@ -790,17 +790,33 @@ def read_npy(path, notes):
 
 
 _progress_cb = None
+_cancel_cb = None
+_save_images = False
 
 
-def set_progress(cb):
-    """cb(done, total) is called by long readers (locus-card PDFs); None to switch off. May be called from a worker thread."""
-    global _progress_cb
-    _progress_cb = cb
+class ReadCancelled(ReadError):
+    """The person pressed Cancel while a long file was being read."""
+
+
+def set_progress(cb, cancel=None, images=False):
+    """Options for long readers (locus-card PDFs). cb(done, total) reports progress, cancel() returns True to stop,
+    images=True also saves the pictures of the cards. They may be used from a worker thread. set_progress(None) resets."""
+    global _progress_cb, _cancel_cb, _save_images
+    _progress_cb, _cancel_cb, _save_images = cb, cancel, bool(images)
 
 
 def read_pdf(path, notes):
     pypdf = _need("pypdf", "pypdf", "PDF files")
-    reader = pypdf.PdfReader(str(path))
+    # an open file object keeps pypdf from reading the whole file into memory (a path would: 1.5 GB PDFs freeze a PC)
+    fh = open(str(path), "rb")
+    try:
+        return _read_pdf_open(path, notes, pypdf, fh)
+    finally:
+        fh.close()
+
+
+def _read_pdf_open(path, notes, pypdf, fh):
+    reader = pypdf.PdfReader(fh)
     if reader.is_encrypted:
         try:
             reader.decrypt("")
@@ -817,7 +833,15 @@ def read_pdf(path, notes):
             import pdfplumber  # noqa: F401
         except ImportError:
             raise NeedsPackage("pdfplumber", "Reading locus cards from PDFs")
-        loci, baskets, cnotes = locus_cards.read_cards(str(path), progress=_progress_cb)
+        images_dir = None
+        if _save_images:
+            p = Path(path)
+            images_dir = str(p.with_name(p.stem + "_images"))
+        try:
+            loci, baskets, cnotes = locus_cards.read_cards(str(path), progress=_progress_cb, images_dir=images_dir,
+                                                           cancel=_cancel_cb)
+        except locus_cards.Cancelled:
+            raise ReadCancelled("Import cancelled.")
         notes.extend(cnotes)
         notes.append(f"Locus cards: {len(loci)} loci and {len(baskets)} baskets; one row per basket "
                      f"(a locus without baskets has one row of its own).")
@@ -846,6 +870,10 @@ def read_pdf(path, notes):
             for t in page.extract_tables() or []:
                 if t and len(t) > 1:
                     grids.append(t)
+            try:
+                pdf.doc._cached_objs.clear()        # pdfminer keeps every object read; keep memory flat
+            except Exception:
+                pass
     if grids:
         return table_from_grid(_largest(grids, "PDF", notes), notes)[0]
     if chars < 50 and images:

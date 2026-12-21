@@ -9,9 +9,10 @@ The cards have a text layer, so no OCR is involved: words are read with their pa
 columns. Nothing is guessed: text that does not fit a known field is kept in the description of the locus or basket.
 read_cards(path, progress) -> (loci, baskets, notes); cards_to_rows(...) joins them into one row per basket.
 """
+import os
 import re
 
-LOCUS_COLS = ["locus", "locus_alt", "area", "square", "final_locus", "date_opening", "date_closing",
+LOCUS_COLS = ["locus", "locus_alt", "plan_image", "photo_image", "area", "square", "final_locus", "date_opening", "date_closing",
               "upper_level", "upper_level_mark", "lower_level", "lower_level_mark", "loci_above", "loci_below",
               "locus_type", "locus_subtype", "unit", "phase", "cut_by", "cuts_into", "adjoins",
               "locus_description", "first_page", "last_page"]
@@ -33,6 +34,10 @@ DASHES = {"–", "-", "—", "‒"}
 
 
 class CardError(Exception):
+    pass
+
+
+class Cancelled(Exception):
     pass
 
 
@@ -167,8 +172,44 @@ def parse_page(page):
     return {"title": title, "attrs": attrs, "description": description, "baskets": out}
 
 
-def read_cards(path, progress=None, max_pages=None):
-    """Read every card. progress(done, total) is called now and then. Returns (loci, baskets, notes)."""
+def _safe(name):
+    return re.sub(r"[^0-9A-Za-z_.-]+", "_", name).strip("_") or "locus"
+
+
+def save_images(page, out_dir, locus_id, rel_dir):
+    """Save the plan drawing and the photograph of a card as JPEG files. The logo (top of the page) is skipped.
+    Returns {'plan_image': relative path or '', 'photo_image': ...}. The page's pictures are Flate-compressed RGB
+    bitmaps; they are decoded and saved as JPEG (about a tenth of the size)."""
+    from PIL import Image
+    found = {"plan_image": "", "photo_image": ""}
+    for im in page.images:
+        if im["top"] < 90:
+            continue                                         # logo
+        key = "plan_image" if im["x0"] < 300 else "photo_image"
+        if found[key]:
+            continue
+        w, h = im["srcsize"]
+        st = im["stream"]
+        bpc = st.attrs.get("BitsPerComponent", 8)
+        cs = str(st.attrs.get("ColorSpace"))
+        if bpc != 8 or "DeviceRGB" not in cs and "DeviceGray" not in cs:
+            continue
+        data = st.get_data()
+        mode = "RGB" if "RGB" in cs else "L"
+        if len(data) < w * h * (3 if mode == "RGB" else 1):
+            continue
+        img = Image.frombytes(mode, (w, h), data[: w * h * (3 if mode == "RGB" else 1)])
+        os.makedirs(out_dir, exist_ok=True)
+        fname = f"{_safe(locus_id)}_{'plan' if key == 'plan_image' else 'photo'}.jpg"
+        img.save(os.path.join(out_dir, fname), "JPEG", quality=85)
+        found[key] = f"{rel_dir}/{fname}"
+    return found
+
+
+def read_cards(path, progress=None, max_pages=None, images_dir=None, cancel=None):
+    """Read every card. progress(done, total) is called now and then; cancel() returning True stops with Cancelled.
+    images_dir: when given, the plan and photograph of each card are saved there as JPEG (paths go into the locus row).
+    Memory stays small: pdfminer keeps every object it has read, so that cache is emptied after each page."""
     try:
         import pdfplumber
     except ImportError:
@@ -176,17 +217,32 @@ def read_cards(path, progress=None, max_pages=None):
     loci, baskets, notes = [], [], []
     cur = None
     skipped = []
+    img_fail = []
     with pdfplumber.open(path) as pdf:
         total = len(pdf.pages) if max_pages is None else min(max_pages, len(pdf.pages))
         for i in range(total):
+            if cancel is not None and cancel():
+                raise Cancelled()
             page = pdf.pages[i]
             try:
                 res = parse_page(page)
             except Exception as e:           # one bad page must not lose the other 1,000
                 res = None
                 skipped.append((i + 1, type(e).__name__))
+            else:
+                if res is not None and images_dir:
+                    try:
+                        res["images"] = save_images(page, images_dir, res["title"].split()[0], os.path.basename(images_dir))
+                    except Exception as e:
+                        res["images"] = {}
+                        img_fail.append((i + 1, type(e).__name__))
             finally:
-                page.flush_cache() if hasattr(page, "flush_cache") else None
+                if hasattr(page, "flush_cache"):
+                    page.flush_cache()
+                try:
+                    pdf.doc._cached_objs.clear()
+                except Exception:
+                    pass
             if res is None:
                 if not skipped or skipped[-1][0] != i + 1:
                     skipped.append((i + 1, "no locus title"))
@@ -199,6 +255,7 @@ def read_cards(path, progress=None, max_pages=None):
                 else:
                     cur = {c: "" for c in LOCUS_COLS}
                     cur.update(res["attrs"])
+                    cur.update(res.get("images", {}))
                     cur.update(locus=lid, locus_alt=alt, locus_description=res["description"],
                                first_page=i + 1, last_page=i + 1)
                     loci.append(cur)
@@ -210,6 +267,11 @@ def read_cards(path, progress=None, max_pages=None):
     if skipped:
         pages = ", ".join(str(p) for p, _ in skipped[:15]) + (" ..." if len(skipped) > 15 else "")
         notes.append(f"{len(skipped)} page(s) were not locus cards or could not be read and were skipped: pages {pages}.")
+    if img_fail:
+        notes.append(f"Pictures could not be saved on {len(img_fail)} page(s) (first: page {img_fail[0][0]}).")
+    if images_dir:
+        n_img = sum(1 for l in loci if l["plan_image"] or l["photo_image"])
+        notes.append(f"Pictures: plan and photograph of {n_img} cards saved as JPEG in {images_dir}.")
     return loci, baskets, notes
 
 

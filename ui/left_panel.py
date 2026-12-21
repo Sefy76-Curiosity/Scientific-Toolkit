@@ -210,13 +210,13 @@ class _ImportProgress:
             print(f"Progress widgets unavailable: {e}")
             self.frame = self.bar = None
 
-    def update(self, prog, rows):
+    def update(self, prog, rows, label=None):
         done, total = prog
         pct = int(100 * done / total) if total else 0
         try:
             if self.bar is not None:
                 self.bar['value'] = pct
-            self.panel.app.center.show_progress('import', pct, 100, f"{self.name}: {rows:,} rows read")
+            self.panel.app.center.show_progress('import', pct, 100, label or f"{self.name}: {rows:,} rows read")
         except Exception:
             pass
 
@@ -566,37 +566,45 @@ class LeftPanel:
         return True
 
     def _read_table_with_progress(self, path):
-        """Big PDFs (locus cards run to 1,000+ pages) are read in a worker thread so the window stays alive and the
-        status line shows the page being read. Everything else is read directly."""
+        """Big PDFs (locus cards run to 1,000+ pages) are read in a worker thread so the window stays alive, with a
+        progress bar, the page being read and a Cancel button. Everything else is read directly."""
         big_pdf = path.lower().endswith('.pdf') and os.path.getsize(path) > 5 * 1024 * 1024
         if not big_pdf:
             return file_readers.read_table(path)
         name = Path(path).name
         state = {'res': None, 'err': None, 'done': 0, 'total': 0}
+        job = types.SimpleNamespace(cancel=threading.Event())
 
         def work():
             try:
-                file_readers.set_progress(lambda d, t: state.update(done=d, total=t))
+                file_readers.set_progress(lambda d, t: state.update(done=d, total=t), cancel=job.cancel.is_set,
+                                          images=True)
                 state['res'] = file_readers.read_table(path)
             except BaseException as e:      # handed to the Tk thread below
                 state['err'] = e
             finally:
                 file_readers.set_progress(None)
+        root, center = self.app.root, self.app.center
+        ui = _ImportProgress(self, job, name)
+        center.set_status(f"Opening {name} (large PDF: opening can take a minute)...", "processing")
         th = threading.Thread(target=work, daemon=True)
         th.start()
-        root, center = self.app.root, self.app.center
-        center.set_status(f"Opening {name} (large PDF, this can take a minute)...", "processing")
-        last = None
-        while th.is_alive():
-            if state['total'] and state['done'] != last:
-                last = state['done']
-                center.set_status(f"Reading {name}: page {state['done']} of {state['total']}", "processing")
-            try:
-                root.update()
-            except Exception:
-                pass
-            time.sleep(0.05)
-        th.join()
+        try:
+            last = None
+            while th.is_alive():
+                if state['total'] and state['done'] != last:
+                    last = state['done']
+                    ui.update((state['done'], state['total']), 0,
+                              f"Reading {name}: page {state['done']} of {state['total']} (pictures are saved too)")
+                    center.set_status(f"Reading {name}: page {state['done']} of {state['total']}", "processing")
+                try:
+                    root.update()
+                except Exception:
+                    pass
+                time.sleep(0.05)
+            th.join()
+        finally:
+            ui.close()
         if state['err'] is not None:
             raise state['err']
         return state['res']
@@ -638,6 +646,9 @@ class LeftPanel:
         try:
             self._smart_import(str(path), silent)
         except Exception as e:
+            if file_readers is not None and isinstance(e, file_readers.ReadCancelled):
+                self.app.center.set_status(f"Import cancelled: {Path(str(path)).name} (nothing changed)", "warning")
+                return
             self.app.center.show_error('import', str(e))
             if file_readers is not None and isinstance(e, file_readers.ReadError):
                 messagebox.showerror("Cannot import this file", f"{Path(str(path)).name}\n\n{e}")
@@ -669,7 +680,8 @@ class LeftPanel:
         use_chunks = chunked_import is not None and low.endswith(('.csv', '.tsv')) and not registry
 
         verdict = None
-        if memory_guard is not None:
+        # a PDF is read page by page (text only), so the table-size estimate of the memory guard does not apply
+        if memory_guard is not None and not low.endswith('.pdf'):
             try:
                 verdict = memory_guard.check_import(path, hub_mb=memory_guard.hub_memory_mb(hub))
             except Exception as e:

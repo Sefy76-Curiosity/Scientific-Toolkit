@@ -24,7 +24,8 @@ def main():
         sys.exit("Needs pypdf:  pip install pypdf")
     size = os.path.getsize(a.pdf) / 1e6
     t0 = time.time()
-    r = PdfReader(a.pdf, strict=False)
+    fh = open(a.pdf, 'rb')            # an open file keeps pypdf from loading the whole PDF into memory
+    r = PdfReader(fh, strict=False)
     if r.is_encrypted:
         try:
             r.decrypt("")

@@ -101,4 +101,35 @@ card(c, "51", A, "x", [("1501", "17/02/25", "Pottery", "", "", "", [])])
 T(c, 72, 72, "Some other page"); c.showPage(); c.save()
 l2, b2, n2 = lc.read_cards(p2)
 check(len(l2) == 1 and any("skipped" in n for n in n2), "non-card page skipped and reported")
+
+# ---- pictures: plan (left) and photograph (right) saved as JPEG, logo (top right) skipped
+from PIL import Image
+import numpy as np
+p3 = os.path.join(tmp, "pics.pdf"); c = canvas.Canvas(p3, pagesize=(595, 842))
+for name, xy in (("logo.png", (420, 18, 152, 35)), ("plan.png", (94, 177, 198, 198)), ("photo.png", (373, 177, 198, 148))):
+    Image.fromarray((np.random.rand(60, 80, 3) * 255).astype("uint8")).save(os.path.join(tmp, name))
+T(c, 24, 29, "Locus", 14); T(c, 69, 29, "51", 14)
+for i, (a, b) in enumerate((("Final Locus", "–"), ("Square", "8D"), ("Area", "A"))): T(c, 24, 71 + 14 * i, a); T(c, 94, 71 + 14 * i, b)
+for name, (x, top, w, h) in (("logo.png", (420, 18, 152, 35)), ("plan.png", (94, 177, 198, 198)), ("photo.png", (373, 177, 198, 148))):
+    c.drawImage(os.path.join(tmp, name), x, 842 - top - h, w, h)
+c.showPage(); c.save()
+imgdir = os.path.join(tmp, "pics_images")
+l3, b3, n3 = lc.read_cards(p3, images_dir=imgdir)
+check(sorted(os.listdir(imgdir)) == ["51_photo.jpg", "51_plan.jpg"], f"plan and photo saved, logo skipped ({sorted(os.listdir(imgdir))})")
+check(l3[0]["plan_image"] == "pics_images/51_plan.jpg" and l3[0]["photo_image"] == "pics_images/51_photo.jpg", "paths stored in the locus row")
+check(Image.open(os.path.join(imgdir, "51_plan.jpg")).size == (80, 60), "picture content intact")
+# cancel
+try:
+    lc.read_cards(p, cancel=lambda: True); ok = False
+except lc.Cancelled:
+    ok = True
+check(ok, "cancel stops the reading")
+fr.set_progress(None, cancel=lambda: True)
+try:
+    fr.read_table(p); ok = False
+except fr.ReadCancelled:
+    ok = True
+finally:
+    fr.set_progress(None)
+check(ok, "file_readers raises ReadCancelled")
 print("ALL OK" if not fails else "FAILED %d" % len(fails)); sys.exit(1 if fails else 0)
