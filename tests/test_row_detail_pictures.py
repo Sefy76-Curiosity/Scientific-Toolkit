@@ -49,3 +49,10 @@ from PIL import ImageGrab
 d.win.geometry("+0+0"); d.win.update(); ImageGrab.grab(bbox=(0, 0, 900, 720)).save("/tmp/lc/rowview.png")
 root.destroy()
 print("ALL OK" if not fails else "FAILED %d" % len(fails)); sys.exit(1 if fails else 0)
+
+# names only in the detail window
+from ui.row_detail_dialog import short_name as _sn
+assert _sn("/home/u/.local/share/x/imports/a-1234/images/50_plan.jpg") == "50_plan.jpg"
+assert _sn("C:\\Users\\u\\images\\50_photo.JPG") == "50_photo.JPG"
+assert _sn("/not/a/picture/path.txt") == "/not/a/picture/path.txt"
+print("short names ALL OK")

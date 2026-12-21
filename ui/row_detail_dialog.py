@@ -59,6 +59,14 @@ def image_fields(sample):
     return out
 
 
+def short_name(value):
+    """A picture path shown as just its file name; anything else unchanged."""
+    t = str(value)
+    if t.strip().lower().endswith(_IMG_EXT):
+        return t.strip().replace("\\", "/").rsplit("/", 1)[-1]
+    return t
+
+
 def resolve_image(text):
     """The file a picture column points to (absolute, or relative to the program folder), or None."""
     p = Path(text).expanduser()
@@ -241,7 +249,7 @@ class RowDetailDialog:
         t.insert(tk.END, f"\nAll fields ({len(shown)} filled)\n", "h")
         for k, v in shown:
             t.insert(tk.END, f"{k}: ", "k")
-            t.insert(tk.END, v + "\n")
+            t.insert(tk.END, short_name(v) + "\n")
         t.configure(state=tk.DISABLED)
         t.yview_moveto(0)
 
@@ -285,7 +293,7 @@ class RowDetailDialog:
                         why = "picture not found (the pictures were not kept; import the PDF again and they are saved in the toolkit folder)"
                 except OSError:
                     pass
-                ttk.Label(cell, text=f"{col}: {why}\n{text}", wraplength=each, bootstyle="warning").pack()
+                ttk.Label(cell, text=f"{col}: {why}\n{short_name(text)}", wraplength=each, bootstyle="warning").pack()
                 continue
             try:
                 img = self._thumb(path, each, 300)

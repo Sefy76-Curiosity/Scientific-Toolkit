@@ -161,6 +161,12 @@ def check_main_app_dependencies():
          'reason': 'Required for version comparison'},
         {'import_name': 'pyvisa', 'pip_name': 'PyVISA',
          'reason': 'Required for hardware communication'},
+        {'import_name': 'pypdf', 'pip_name': 'pypdf',
+         'reason': 'Required to import PDF files (File > Import)'},
+        {'import_name': 'pdfplumber', 'pip_name': 'pdfplumber',
+         'reason': 'Required to read text, tables and pictures from PDF files'},
+        {'import_name': 'PIL', 'pip_name': 'pillow',
+         'reason': 'Required for pictures (PDF card pictures, photos)'},
     ]
 
     missing = []
@@ -239,7 +245,7 @@ def install_packages(missing_packages, title="Installing Dependencies", auto_con
             try:
                 result = subprocess.run(
                     [sys.executable, "-m", "pip", "install", package['pip_name'], "--quiet"],
-                    capture_output=True, text=True, timeout=120
+                    capture_output=True, text=True, timeout=600
                 )
 
                 if result.returncode == 0:
@@ -1011,6 +1017,40 @@ class ScientificToolkit:
         self._after_ids.append(after_id)
         return after_id
 
+    def _open_data_folder(self):
+        """Tools menu: show the folder where the toolkit keeps pictures and other extracts made during imports."""
+        from tkinter import messagebox
+        try:
+            from engines import user_data
+            root = user_data.data_root()
+            os.makedirs(os.path.join(root, "imports"), exist_ok=True)
+            if sys.platform.startswith("win"):
+                os.startfile(root)                                    # noqa: S606
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", root])
+            else:
+                subprocess.Popen(["xdg-open", root])
+        except Exception as e:
+            messagebox.showinfo("Toolkit data folder", f"Could not open the folder: {e}", parent=self.root)
+
+    def _run_stratigraphy(self):
+        """Tools menu: add the stratigraphic sequence columns to the rows already loaded (one undo step)."""
+        try:
+            from engines import stratigraphy
+        except Exception as e:
+            messagebox.showerror("Stratigraphic sequence", f"The stratigraphy engine is not available: {e}")
+            return
+        hub = self.data_hub
+        if not hub.samples or not stratigraphy.applies(hub.get_column_names()):
+            messagebox.showinfo(
+                "Stratigraphic sequence",
+                "This needs a table with a 'locus' column and at least one of loci_above, loci_below, "
+                "cut_by or cuts_into (for example the locus-card PDF import).")
+            return
+        updates, summary = stratigraphy.updates_for(hub.samples)
+        hub.merge_rows(updates, [], "Stratigraphic sequence (Harris matrix)")
+        self.center.set_status(stratigraphy.status_text(summary), "success")
+
     def _open_settings(self):
         dialog = SettingsDialog(self.root, self.settings)
         self.root.wait_window(dialog.window)
@@ -1377,6 +1417,9 @@ class ScientificToolkit:
         self.engine_menu = tk.Menu(self.tools_menu, tearoff=0)
         self.tools_menu.add_cascade(label="🔧 Switch Engine", menu=self.engine_menu)
         self.tools_menu.add_separator()
+        self.tools_menu.add_command(label="🧱 Stratigraphic sequence (Harris matrix)...", command=self._run_stratigraphy)
+        self.tools_menu.add_separator()
+        self.tools_menu.add_command(label="📁 Open toolkit data folder (imported pictures)...", command=self._open_data_folder)
         self.tools_menu.add_command(label="⚙️ Settings", command=self._open_settings)
 
         self.help_menu = tk.Menu(self.menu_bar, tearoff=0)
@@ -1518,7 +1561,9 @@ class ScientificToolkit:
         self.total_label.pack(side=tk.LEFT, padx=12, pady=2)
 
         status_frame = ttk.Frame(bottom, bootstyle="dark")
-        status_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=6)
+        # Own full-width row above the buttons: the progress line takes the whole window width instead of
+        # what is left between the page buttons and the Delete button.
+        status_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(6, 0), before=nav)
 
         # textvariable is wired to center.status_var in _wire_bottom_controls()
         self._bottom_status_var = tk.StringVar(value="Starting...")
