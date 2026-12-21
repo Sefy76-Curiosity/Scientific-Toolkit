@@ -47,3 +47,23 @@ the size of the file on disk for typical data. A 100 MB CSV needs about 1.5-2.5 
   box are fast even at a million rows (measured at about 0.1 ms for a page change, against 1.6 s before).
 - **Sorting a column now actually sorts the table** (before, the click had no visible effect). Order: numbers, then text, then empty
   cells last, in both directions. A filtered table now pages by its filtered length.
+
+## Which files can be imported
+File > Import looks at what is inside a file, so a wrongly named file still opens (an .xlsx saved as .dat, a zip named .csv).
+
+| Kind | Extensions | Notes |
+|---|---|---|
+| Spreadsheets | .csv .tsv .xlsx .xlsm .xls .ods | CSV/TSV are read in chunks; other sheets are not imported |
+| Amptek spectra | .txt .mca .spec | files containing a `<<DATA>>` section |
+| Plain-text tables | .txt .dat .prn .asc .tab .psv .log | comma, semicolon, tab, pipe or aligned columns; title lines above the header are skipped; decimal commas (1,5) are converted |
+| JSON | .json .jsonl .ndjson .geojson | nested objects become `parent.child` columns; GeoJSON points get latitude, longitude, elevation |
+| XML / GPS | .xml .gpx .kml | GPX waypoints and track points, KML placemarks, other XML: the most repeated element |
+| Documents | .docx .html .htm .md | the largest table; tables with identical columns are joined |
+| Databases | .sqlite .sqlite3 .db .dbf .shp | largest table, read-only; for .shp only the attribute table (geometry is not read) |
+| Statistics | .dta .sas7bdat .xpt .sav .parquet .feather .npy .npz | .sav needs `pip install pyreadstat`, .parquet/.feather need `pip install pyarrow` |
+| Archives | .zip .gz .bz2 .xz .tar .tgz | the largest readable file inside is imported; oversized or extremely compressed archives are refused |
+| PDF | .pdf | fillable forms (one row per file) and text tables; needs `pip install pypdf pdfplumber` |
+
+Refused, with a message: scanned PDFs and photos (they need OCR and a check by eye), pickle files (they can run code),
+old .doc/.odt/.pptx, HDF5 and MATLAB files. When a file holds several tables, the largest is imported and the status
+line names the others. Every imported file still goes through the usual overlap questions and has its own Undo step.

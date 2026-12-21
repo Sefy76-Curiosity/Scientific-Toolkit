@@ -19,6 +19,17 @@ SOURCE_GLOBS = ("docs/*.md", "documentation/*.md", "README.md")
 
 # Short notes about recent features. Each statement here was checked against the code of this version.
 FEATURE_NOTES = [
+    {"title": "File > Import reads many file types",
+     "keywords": "import file formats types json xml gpx kml geojson html word docx sqlite dbf shapefile zip gz pdf parquet stata spss sas numpy text dat prn pickle ocr scanned supported open",
+     "text": "File > Import now recognises a file by its content, not only its extension. Besides CSV, TSV, Excel and "
+             "ODS it reads: JSON, JSON Lines and GeoJSON; XML, GPX and KML (waypoints and track points); HTML, Markdown "
+             "and Word (.docx) tables; SQLite databases; dBase .dbf and shapefile attribute tables; delimited or "
+             "column-aligned text (.dat .prn .asc .tab, decimal commas); .zip .gz .bz2 .xz .tar archives (the largest "
+             "readable table inside); Stata .dta, SAS, Parquet, SPSS (some need pip install pyarrow / pyreadstat) and "
+             "NumPy .npy/.npz; PDF forms with fillable fields and PDF text tables (needs pypdf / pdfplumber). "
+             "When a file holds several tables the largest is imported and the others are named in the status line. "
+             "Not supported, with a message saying why: scanned PDFs and photos (need OCR and a check by eye), "
+             "pickle files (they can run code), old .doc, HDF5, MATLAB .mat. Details: docs/IMPORT.md."},
     {"title": "Open software plugins inside the main window",
      "keywords": "embed embedded inside main window separate windows software plugin tab data table switch setting",
      "text": "Tools > Settings > Interface has the checkbox 'Open software plugins inside the main window (instead of "

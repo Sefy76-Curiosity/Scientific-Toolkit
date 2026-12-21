@@ -37,6 +37,11 @@ except Exception as _e:          # pragma: no cover
     memory_guard = chunked_import = None
     print(f"Chunked import / memory guard unavailable: {_e}")
 try:
+    from engines import file_readers
+except Exception as _e:          # pragma: no cover
+    file_readers = None
+    print(f"Extra file formats unavailable: {_e}")
+try:
     import import_merge
 except Exception as _e:          # pragma: no cover
     import_merge = None
@@ -478,14 +483,7 @@ class LeftPanel:
 
     def _import_file_dialog(self):
         """Open file dialog with multi-file selection support."""
-        filetypes = [
-            ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-            ("CSV files", "*.csv *.tsv"),
-            ("Excel files", "*.xlsx *.xls"),
-            ("LibreOffice Calc", "*.ods"),
-            ("Amptek spectra", "*.txt *.mca *.spec"),
-            ("All files", "*.*")
-        ]
+        filetypes = self._dialog_filetypes()
         paths = filedialog.askopenfilenames(
             title="Import Data Files (Ctrl+Click to select multiple)",
             filetypes=filetypes
@@ -512,6 +510,70 @@ class LeftPanel:
 
     _SUPPORTED_EXT = ('.csv', '.tsv', '.xlsx', '.xls', '.ods', '.txt', '.mca', '.spec')
 
+    @staticmethod
+    def _dialog_filetypes():
+        if file_readers is not None:
+            try:
+                return file_readers.dialog_filetypes()
+            except Exception as e:     # pragma: no cover
+                print(f"File type list fallback: {e}")
+        return [
+            ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
+            ("CSV files", "*.csv *.tsv"), ("Excel files", "*.xlsx *.xls"),
+            ("LibreOffice Calc", "*.ods"), ("Amptek spectra", "*.txt *.mca *.spec"), ("All files", "*.*")]
+
+    def _can_import(self, path):
+        if path.lower().endswith(self._SUPPORTED_EXT + ('.xlsm',)):
+            return True
+        return file_readers is not None and file_readers.supports(path)
+
+    def _unsupported_message(self, path):
+        if file_readers is not None:
+            try:
+                file_readers.read_table(path)
+            except file_readers.ReadError as e:
+                return str(e)
+            except Exception:
+                pass
+        return f"Unsupported file format: {path}"
+
+    _AMPTEK_MARK = b'<<DATA>>'
+
+    def _use_registry(self, path):
+        """True when the file should go through engines/file_readers instead of the classic CSV / Excel / Amptek
+        parsers: the classic parsers keep every file they have always handled, the registry takes the rest
+        (and any file whose content does not match its extension, e.g. an .xlsx that is really a zip)."""
+        if file_readers is None:
+            return False
+        low = path.lower()
+        try:
+            kind = file_readers.detect(path)
+        except Exception:
+            kind = None
+        if low.endswith(('.csv', '.tsv')):
+            return kind not in (None, 'text')
+        if low.endswith(('.xlsx', '.xlsm', '.xls', '.ods')):
+            return kind != 'excel'
+        if low.endswith(('.txt', '.mca', '.spec')):
+            try:
+                with open(path, 'rb') as f:
+                    if self._AMPTEK_MARK in f.read(1 << 16):
+                        return False
+            except OSError:
+                return False
+            return low.endswith('.txt')
+        return True
+
+    def _parse_with_readers(self, path):
+        """Read any other supported file through engines/file_readers, then clean the rows like every import."""
+        res = file_readers.read_table(path)
+        self._reader_notes = list(res.notes)
+        if not res.rows:
+            return []
+        rows = []
+        self._run_csv_rows(list(res.rows[0].keys()), res.rows, rows)
+        return rows
+
     def import_csv(self, path=None, silent=False):
         """
         Unified import dispatcher (smart import: memory check, chunked read, key/merge questions, ONE undo step).
@@ -520,14 +582,7 @@ class LeftPanel:
         if path is None:
             path = filedialog.askopenfilename(
                 title="Import Data File",
-                filetypes=[
-                    ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-                    ("CSV files", "*.csv *.tsv"),
-                    ("Excel files", "*.xlsx *.xls"),
-                    ("LibreOffice Calc", "*.ods"),
-                    ("Amptek spectra", "*.txt *.mca *.spec"),
-                    ("All files", "*.*")
-                ]
+                filetypes=self._dialog_filetypes()
             )
             if not path:
                 return
@@ -538,16 +593,19 @@ class LeftPanel:
             return
         self._import_silent = bool(silent)
         self._last_import_result = None
-        if not str(path).lower().endswith(self._SUPPORTED_EXT):
+        if not self._can_import(str(path)):
             self.app.center.show_error('import', f"Unsupported file format: {path}")
-            messagebox.showerror("Error", f"Unsupported file format: {path}")
+            messagebox.showerror("Error", self._unsupported_message(str(path)))
             return
         self._import_busy = True
         try:
             self._smart_import(str(path), silent)
         except Exception as e:
             self.app.center.show_error('import', str(e))
-            messagebox.showerror("Error", f"Failed to import {path}: {e}")
+            if file_readers is not None and isinstance(e, file_readers.ReadError):
+                messagebox.showerror("Cannot import this file", f"{Path(str(path)).name}\n\n{e}")
+            else:
+                messagebox.showerror("Error", f"Failed to import {path}: {e}")
         finally:
             self._import_busy = False
             self._import_profile = None
@@ -569,7 +627,9 @@ class LeftPanel:
         center, hub = self.app.center, self.app.data_hub
         name, low = Path(path).name, path.lower()
         streamable = chunked_import is not None and low.endswith(('.csv', '.tsv', '.xlsx', '.xlsm'))
-        use_chunks = chunked_import is not None and low.endswith(('.csv', '.tsv'))
+        registry = self._use_registry(path)
+        self._reader_notes = []
+        use_chunks = chunked_import is not None and low.endswith(('.csv', '.tsv')) and not registry
 
         verdict = None
         if memory_guard is not None:
@@ -593,7 +653,9 @@ class LeftPanel:
         if use_chunks:
             completed = self._run_chunked(path, name, sink)
         else:
-            if low.endswith(('.xlsx', '.xls', '.ods')):
+            if registry:
+                rows = self._parse_with_readers(path)
+            elif low.endswith(('.xlsx', '.xlsm', '.xls', '.ods')):
                 rows = self._parse_excel_ods(path)
             elif low.endswith(('.txt', '.mca', '.spec')):
                 rows = self._parse_amptek_spectrum(path)
@@ -615,8 +677,9 @@ class LeftPanel:
             return
         self._last_import_result = res
         msg = res.label
-        if getattr(res, 'notes', None):
-            msg += " - " + "; ".join(res.notes)
+        extra = list(getattr(res, 'notes', None) or []) + list(self._reader_notes)
+        if extra:
+            msg += " - " + "; ".join(extra)
         center.set_status(msg, "success")
 
     def _run_chunked(self, path, name, sink):
@@ -725,6 +788,74 @@ class LeftPanel:
                 return False
         return True
 
+
+    def _parse_excel_ods(self, path):
+        """Parse Excel or LibreOffice ODS file, return list of row dictionaries."""
+        try:
+            import pandas as pd
+        except ImportError:
+            self.app.center.show_error('import', "pandas not installed")
+            messagebox.showerror(
+                "Error",
+                "Excel/ODS import requires pandas. Install with:\n"
+                "pip install pandas openpyxl odfpy"
+            )
+            return []
+
+        rows = []
+        ext = path.lower()
+        engine = 'odf' if ext.endswith('.ods') else None
+
+        # Read without a header first: some sheets start with a row of group labels
+        # ("excavation information", "measurements", ...) above the real column names.
+        try:
+            import import_profiles
+        except Exception as e:
+            import_profiles = None
+            print(f"⚠️ import_profiles unavailable: {e}")
+        raw_df = pd.read_excel(path, engine=engine, header=None, dtype=object)
+        header_row = 0
+        if import_profiles is not None and len(raw_df):
+            header_row = import_profiles.pick_header_row(raw_df.head(4).values.tolist())
+        if header_row:
+            print(f"ℹ️ {Path(path).name}: row {header_row} is a group-label row - using row {header_row + 1} as column names")
+            self.app.center.show_progress('import', 0, 1, f"Using row {header_row + 1} as column names")
+        df = pd.read_excel(path, engine=engine, header=header_row)
+        # drop columns that have neither a name nor any data
+        df = df.loc[:, [not (str(c).startswith('Unnamed:') and df[c].isna().all()) for c in df.columns]]
+
+        total_rows = len(df)
+        self.app.center.show_progress('import', 0, total_rows, f"Found {total_rows} rows")
+
+        data_rows = []
+        for _, row in df.iterrows():
+            row_dict = {}
+            for col in df.columns:
+                val = row[col]
+                row_dict[str(col)] = '' if pd.isna(val) else str(val).strip()
+            data_rows.append(row_dict)
+
+        self._import_lookup = None
+        if import_profiles is not None:
+            try:
+                self._import_lookup = import_profiles.read_context_lookup(path, engine)
+            except Exception as e:
+                print(f"⚠️ Context lookup sheet not read: {e}")
+        self._begin_profile(df.columns)
+        try:
+            for i, raw_row in enumerate(data_rows):
+                if i % 10 == 0 or i == total_rows - 1:
+                    self.app.center.show_progress('import', i+1, total_rows,
+                                                f"Processing row {i+1}")
+
+                clean_row = self._normalize_row(raw_row, rows)
+                if clean_row:
+                    rows.append(clean_row)
+            self._end_profile(rows)
+        finally:
+            self._import_profile = None
+
+        return rows
 
     # ------------------------------------------------------------------
     # Import profiles (e.g. zooarchaeology): see import_profiles.py

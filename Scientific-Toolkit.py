@@ -2035,11 +2035,7 @@ class ScientificToolkit:
         messagebox.showinfo("History", text)
 
     def _import_with_macro(self):
-        filepath = filedialog.askopenfilename(filetypes=[
-            ("All supported files", "*.csv *.tsv *.xlsx *.xls *.ods *.txt *.mca *.spec"),
-            ("CSV files", "*.csv *.tsv"), ("Excel files", "*.xlsx *.xls"),
-            ("LibreOffice Calc", "*.ods"), ("Amptek spectra", "*.txt *.mca *.spec"), ("All files", "*.*")
-        ])
+        filepath = filedialog.askopenfilename(filetypes=self.left._dialog_filetypes())
         if filepath:
             if self.macro_recorder:
                 self.macro_recorder.record_action('import_file', filepath=filepath)
