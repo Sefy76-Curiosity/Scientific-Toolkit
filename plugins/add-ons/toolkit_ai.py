@@ -1,5 +1,5 @@
 """
-Toolkit AI Assistant v2.5 — Full-Codebase Deep Knowledge System
+Toolkit AI Assistant v2.6 — Full-Codebase Deep Knowledge System
 ===================================================
 Now with complete working knowledge of all plugins, classification schemes,
 hardware drivers, field panels, and workflow guidance baked in.
@@ -52,24 +52,35 @@ except ImportError:
     HAS_PLUGIN_MANAGER = False
 
 # ─────────────────────────────────────────────────────────────────────────────
+try:
+    from engines.ai_knowledge import DocIndex, close_matches
+except Exception:                                   # keep the assistant alive if the helper is missing
+    DocIndex = None
+    close_matches = lambda q, c, n=3, cutoff=0.6: []
+try:
+    from engines.ai_common import build_prompt, looks_like_error
+except Exception:
+    build_prompt = lambda q, h=None, c=None: (c + "\n\n" if c else "") + q
+    looks_like_error = lambda t: str(t).lstrip().startswith(("Error", "❌", "⚠️"))
+
 PLUGIN_INFO = {
     'id':          'toolkit_ai',
     'name':        'Toolkit AI',
     'category':    'add-ons',
     'icon':        '🧠',
-    'version':     '2.5',
+    'version':     '2.6',
     'requires':    [],
-    'description': 'Full-codebase AI assistant — deep knowledge of all plugins, schemes, hardware, and workflows!',
+    'description': 'Offline toolkit assistant: knows the plugins, schemes, protocols and docs, answers how-to questions, and can optionally hand hard questions to your own AI provider.',
 }
 # ─────────────────────────────────────────────────────────────────────────────
 # BUILT-IN TOOLKIT KNOWLEDGE
 # ─────────────────────────────────────────────────────────────────────────────
 
 _TOOLKIT_STRUCTURE = """
-The Scientific Toolkit (Basalt Provenance Triage Toolkit) is a multi-panel
+The Scientific Toolkit is a multi-panel
 desktop application built with Python and ttkbootstrap. It is designed for
 geochemical, archaeological, environmental, and multi-disciplinary scientific
-data analysis — with a primary focus on basalt provenance research.
+data analysis across 16 scientific fields.
 
 PANELS:
   Left Panel   — Import data (CSV/Excel), add samples manually, connect hardware.
@@ -83,7 +94,7 @@ PANELS:
 
 ENGINES (switch with Tools → Switch Engine):
   Classification Engine (v10.2) — Loads the JSON scheme files in
-    engines/classification/ (70 files at the time of writing; files starting
+    engines/classification/ (the number changes; ask 'list schemes' for the current list; files starting
     with "_" such as _TEMPLATE.json are ignored). Rules are evaluated
     in file order and the FIRST matching classification wins, so narrower
     classes must be listed before broader ones. Uses a safe formula
@@ -1294,6 +1305,8 @@ class IntentParser:
         # Intent patterns — order matters (more specific first)
         self._PATTERNS = [
             # Actions
+            ("whats_new", [r"what'?s new", r"what is new", r"new features?", r"recent (?:changes|updates|features)",
+                           r"what changed", r"release notes"]),
             ("online_search", [
                 r"search (?:online|the web) for (.+)",
                 r"look up (.+) online",
@@ -2078,7 +2091,7 @@ class ToolkitAIPlugin:
     def __init__(self, main_app):
         self.app     = main_app
         self.name    = "Toolkit AI"
-        self.version = "2.5"
+        self.version = "2.6"
         self.app.toolkit_ai = self
 
         # Thread safety
@@ -2119,6 +2132,8 @@ class ToolkitAIPlugin:
 
         # Conversation memory: list of (role, text) last 20
         self._history = []
+        self._doc_index = None            # built on first question (reads docs/ and documentation/)
+        self._doc_lock = threading.Lock()
 
         # Fetch store index in background
         self._start_store_fetch()
@@ -2399,7 +2414,7 @@ class ToolkitAIPlugin:
             info_bar.pack(fill=tk.X, padx=4, pady=(4, 0))
             self._status_lbl = ttk.Label(
                 info_bar,
-                text=f"🧠 Toolkit AI v2.5  •  {self.kb.summary()}",
+                text=f"🧠 Toolkit AI v2.6  •  {self.kb.summary()}",
                 font=("Segoe UI", 8),
                 bootstyle="inverse-secondary",
             )
@@ -2532,7 +2547,7 @@ class ToolkitAIPlugin:
         if not self.chat_output:
             return
 
-        self._append("🧠 Toolkit AI v2.5 — Full-Codebase Deep Knowledge Assistant\n", "header")
+        self._append("🧠 Toolkit AI v2.6 — Full-Codebase Deep Knowledge Assistant\n", "header")
         self._append("─" * 52 + "\n", "system")
 
         # What I know
@@ -2676,6 +2691,15 @@ class ToolkitAIPlugin:
         intent = parsed["intent"]
         entity = parsed["entity"]
 
+        # A question ("how do I...", "why is...", "where can I...") is not a command, even when it contains the
+        # word "run" or "open". Answer it from the docs when there is a clear match, otherwise carry on.
+        if intent in self._COMMAND_INTENTS and self._QUESTION_START.match(prompt.strip()) \
+                and not self._DIRECT_COMMAND.match(prompt.strip()):
+            hit = self._answer_from_docs(prompt, min_score=6.0)
+            if hit:
+                self.record_action("ai_query", details={"intent": "docs_question", "prompt": prompt[:80]})
+                return hit
+
         # Record query for learning
         self.record_action("ai_query", details={"intent": intent, "prompt": prompt[:80]})
 
@@ -2711,10 +2735,110 @@ class ToolkitAIPlugin:
             "plugin_status": self._resp_plugin_status,
         }
 
+        dispatch["whats_new"] = self._resp_whats_new
         handler = dispatch.get(intent)
         if handler:
-            return handler()
+            answer = handler()
+            # "what is X" for something the built-in glossary does not know: try the docs before giving up
+            if intent == "explain_class" and isinstance(answer, str) and answer.startswith("I don't have specific information"):
+                return self._answer_from_docs(prompt, min_score=4.0) or self._with_suggestions(answer, entity)
+            return answer
         return self._resp_fallback(prompt)
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # DOCS, TYPO TOLERANCE, OPTIONAL PROVIDER HAND-OFF
+    # ─────────────────────────────────────────────────────────────────────────
+    _COMMAND_INTENTS = {"run_scheme", "open_plugin", "switch_panel", "install_plugin", "enable_plugin",
+                        "workflow", "explain_class", "explain_element", "suggest_next", "list_plugins"}
+    _QUESTION_START = re.compile(r"(?i)(how|why|where|when|which|is there|are there|does|do i|should i|what happens|"
+                                 r"what'?s the difference|can i)\b")
+    _DIRECT_COMMAND = re.compile(r"(?i)(can you|could you|please)\s+(run|apply|open|launch|install|enable|switch)\b")
+
+    def _get_docs(self):
+        with self._doc_lock:
+            if self._doc_index is None and DocIndex is not None:
+                try:
+                    self._doc_index = DocIndex(".")
+                except Exception:
+                    self._doc_index = None
+            return self._doc_index
+
+    def _answer_from_docs(self, question, min_score=4.0, k=2):
+        """Best matching sections of the toolkit's own docs, with the file they came from. None if nothing fits."""
+        idx = self._get_docs()
+        if not idx:
+            return None
+        hits = idx.search(question, k=k, min_score=min_score)
+        if not hits:
+            return None
+        parts = []
+        for h in hits:
+            body = h["text"] if len(h["text"]) <= 700 else h["text"][:700].rsplit(" ", 1)[0] + " …"
+            parts.append(f"📖 {h['heading']}  ({h['source']})\n{body}")
+        return ("\n\n".join(parts) +
+                "\n\n(From the toolkit's own notes; the docs can lag behind the code, so check the menu if something differs.)")
+
+    def _all_names(self):
+        names = []
+        for d in (self.kb.schemes, self.kb.plugins, self.kb.protocols):
+            for k, v in d.items():
+                names.append(v.get("name") or k)
+                names.append(k)
+        return names
+
+    def _with_suggestions(self, message, entity):
+        """Append 'Did you mean ...' when the entity looks like a misspelt scheme, plugin or protocol."""
+        sugg = close_matches(entity or "", self._all_names(), n=3) if entity else []
+        if sugg:
+            message += "\n\nDid you mean: " + ", ".join(f"'{x}'" for x in sugg) + "?"
+        return message
+
+    def _providers(self):
+        """Other AI assistants that are loaded (Claude, ChatGPT, Gemini, ...), as {display name: instance}."""
+        out = {}
+        try:
+            for name, icon, inst in getattr(self.app.center, "ai_plugins", []):
+                if inst is not self and hasattr(inst, "query"):
+                    out[f"{icon} {name}"] = inst
+        except Exception:
+            pass
+        return out
+
+    def _ask_provider(self, question):
+        """Optional hand-off (off by default, Settings > Toolkit AI). Sends ONLY the question and the toolkit notes
+        that matched it, never the table. Returns text, or None when it is off or unavailable."""
+        if not self.config.get("llm_fallback"):
+            return None
+        provs = self._providers()
+        if not provs:
+            return None
+        inst = provs.get(self.config.get("llm_provider")) or next(iter(provs.values()))
+        notes = ""
+        idx = self._get_docs()
+        if idx:
+            notes = "\n\n".join(f"[{h['source']} - {h['heading']}] {h['text'][:600]}"
+                                 for h in idx.search(question, k=3, min_score=2.0))
+        ctx = ("Notes from the Scientific Toolkit documentation (use them where they apply; if they do not cover the "
+               "question, say so instead of guessing menu names):\n" + notes) if notes else None
+        try:
+            ans = inst.query(build_prompt(question, None, ctx))
+        except Exception as e:
+            return f"The AI provider could not be reached: {e}"
+        if not ans or looks_like_error(ans):
+            return f"The AI provider returned a problem:\n{ans}"
+        return "🤝 Answer from your own AI provider (not verified by the toolkit):\n" + ans
+
+    def _resp_whats_new(self):
+        try:
+            from engines.ai_knowledge import FEATURE_NOTES
+        except Exception:
+            return "I have no feature notes in this installation."
+        lines = ["Recent features I know about (ask me about any of them):"]
+        lines += [f"  • {n['title']}" for n in FEATURE_NOTES]
+        lines += ["  • Smart import, Undo/Redo and memory warnings  (docs/IMPORT.md)",
+                  "  • OsteoID photos and citations  (docs/OSTEOID.md)",
+                  "  • Window theming  (docs/THEMING.md)"]
+        return "\n".join(lines)
 
     # ─────────────────────────────────────────────────────────────────────────
     # NEW RESPONSE GENERATORS FOR PLUGIN RECOMMENDATIONS
@@ -2970,7 +3094,7 @@ class ToolkitAIPlugin:
 
         # Update status label
         if hasattr(self, '_status_lbl'):
-            self._status_lbl.config(text=f"🧠 Toolkit AI v2.5  •  {self.kb.summary()}")
+            self._status_lbl.config(text=f"🧠 Toolkit AI v2.6  •  {self.kb.summary()}")
 
         # Refresh plugin manager if open
         for child in self.app.root.winfo_children():
@@ -2988,7 +3112,7 @@ class ToolkitAIPlugin:
     def _resp_help(self):
         """Full help guide with all commands and knowledge areas."""
         return (
-            "Toolkit AI v2.5 — Full-Codebase Knowledge Assistant\n\n"
+            "Toolkit AI v2.6 — Full-Codebase Knowledge Assistant\n\n"
             "🔬 DATA ANALYSIS\n"
             "  • 'Analyze my data' — full column statistics and data type detection\n"
             "  • 'Check my data for problems' — validate oxides, totals, duplicates\n"
@@ -3017,6 +3141,11 @@ class ToolkitAIPlugin:
             "  • 'List plugins' — see all installed plugins by category\n"
             "  • 'Open spectroscopy' / 'Open literature comparison' — launch plugin\n"
             "  • 'Switch to geochemistry panel' — switch right panel (16 domains)\n\n"
+            "❓ HOW-TO QUESTIONS (answered from the toolkit's own docs)\n"
+            "  • 'How do I undo an import?' • 'My file is too big' • 'Why are plugin windows white?'\n"
+            "  • 'How do I open plugins inside the main window?' • 'How do I cite OsteoID?'\n"
+            "  • 'What's new?' — recent features. Misspelt names get 'Did you mean...' suggestions.\n"
+            "  • Optional: Settings can hand questions I cannot answer to your own AI provider.\n\n"
             "📚 KNOWLEDGE DOMAINS (baked in)\n"
             "  Geochemistry: TAS, AFM, Pearce, Winchester-Floyd, REE patterns,\n"
             "    tectonic discrimination, provenance fingerprinting, regional_triage,\n"
@@ -3593,7 +3722,10 @@ class ToolkitAIPlugin:
         if entity and entity.strip().lower() in ("all", "all schemes"):
             return self._resp_run_all()
         # Use progress version
-        return self._action_exec.run_classification_with_progress(entity)
+        res = self._action_exec.run_classification_with_progress(entity)
+        if isinstance(res, str) and "not found" in res:
+            res = self._with_suggestions(res, entity)
+        return res
 
     def _resp_run_all(self):
         if not self._action_exec:
@@ -3608,8 +3740,9 @@ class ToolkitAIPlugin:
             return "Action executor not ready."
         plugin = self.kb.find_plugin(entity)
         if not plugin:
-            return (f"I don't know a plugin called '{entity}'.\n"
-                    "Type 'list plugins' to see what's installed.")
+            return self._with_suggestions(
+                f"I don't know a plugin called '{entity}'.\n"
+                "Type 'list plugins' to see what's installed.", entity)
         return self._action_exec.open_plugin(plugin["id"], plugin["name"])
 
     def _resp_switch_panel(self, entity):
@@ -3725,6 +3858,12 @@ class ToolkitAIPlugin:
             if el:
                 return self._format_element(token, el)
 
+        docs = self._answer_from_docs(prompt, min_score=5.0)
+        if docs:
+            return docs
+        provider = self._ask_provider(prompt)
+        if provider:
+            return provider
         return (
             f"I'm not sure how to answer: '{prompt[:60]}'\n\n"
             "Here are things I understand:\n"
@@ -3741,6 +3880,8 @@ class ToolkitAIPlugin:
             "CIA, Eu anomaly, provenance_fingerprinting, regional_triage,\n"
             "NISP, MNI, FTIR, pXRF, Munsell, Wentworth, Piper, chondrite.\n\n"
             "Type 'help' for the full guide."
+            + ("" if self.config.get("llm_fallback") else
+               "\n\nTip: Settings (gear icon) can hand questions I cannot answer to your own AI provider.")
         )
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -3804,15 +3945,15 @@ class ToolkitAIPlugin:
 
     def show_settings(self):
         dlg = tk.Toplevel(self.app.root)
-        dlg.title("🧠 Toolkit AI v2.5 — Settings")
-        dlg.geometry("560x520")
+        dlg.title("🧠 Toolkit AI v2.6 — Settings")
+        dlg.geometry("560x640")
         dlg.transient(self.app.root)
         dlg.grab_set()
 
         main = ttk.Frame(dlg, padding=20)
         main.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(main, text="Toolkit AI v2.5 Configuration",
+        ttk.Label(main, text="Toolkit AI v2.6 Configuration",
                   font=("Segoe UI", 12, "bold")).pack(pady=(0, 12))
 
         # Status
@@ -3842,6 +3983,22 @@ class ToolkitAIPlugin:
         ttk.Checkbutton(lf, text="Show suggestions",
                         variable=self.suggestions_var,
                         command=self._update_config).pack(anchor=tk.W)
+
+        # Optional hand-off to the user's own provider
+        hf = ttk.LabelFrame(main, text="Questions I cannot answer", padding=10)
+        hf.pack(fill=tk.X, pady=4)
+        self.llm_var = tk.BooleanVar(value=bool(self.config.get("llm_fallback")))
+        ttk.Checkbutton(hf, text="Ask my own AI provider (sends only the question and matching toolkit notes, "
+                                 "never my data)", variable=self.llm_var, command=self._update_config
+                        ).pack(anchor=tk.W)
+        provs = list(self._providers())
+        self.llm_prov_var = tk.StringVar(value=self.config.get("llm_provider") or (provs[0] if provs else ""))
+        pc = ttk.Combobox(hf, textvariable=self.llm_prov_var, values=provs, state="readonly", width=34)
+        pc.pack(anchor=tk.W, pady=(4, 0))
+        pc.bind("<<ComboboxSelected>>", lambda e: self._update_config())
+        if not provs:
+            ttk.Label(hf, text="No other AI assistant is enabled (Tools > Plugin Manager).",
+                      font=("Segoe UI", 8)).pack(anchor=tk.W)
 
         # Stats
         stf = ttk.LabelFrame(main, text="Statistics", padding=10)
@@ -3909,6 +4066,9 @@ class ToolkitAIPlugin:
     def _update_config(self):
         self.config["auto_learn"]          = self.auto_learn_var.get()
         self.config["suggestions_enabled"] = self.suggestions_var.get()
+        if hasattr(self, "llm_var"):
+            self.config["llm_fallback"] = bool(self.llm_var.get())
+            self.config["llm_provider"] = self.llm_prov_var.get()
         self._save_config()
 
     def _toggle_enable(self):
@@ -3927,7 +4087,7 @@ class ToolkitAIPlugin:
             c = self.conn.cursor()
             c.execute("SELECT COUNT(*) FROM actions")
             n = c.fetchone()[0]
-        return f"🧠 Toolkit AI v2.5 ({self.kb.summary().split(',')[0]})"
+        return f"🧠 Toolkit AI v2.6 ({self.kb.summary().split(',')[0]})"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

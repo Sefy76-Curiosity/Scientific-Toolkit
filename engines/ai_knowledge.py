@@ -1,0 +1,175 @@
+"""Offline knowledge helpers for Toolkit AI.
+
+* DocIndex   - searches the toolkit's own Markdown docs (docs/, documentation/, README) plus a few short
+               built-in notes, and returns the best-matching sections with their source file.
+* close_matches - typo-tolerant name matching (difflib) for schemes, plugins, protocols.
+
+Pure Python, no network, no extra packages. Never raises: a missing or unreadable file is skipped.
+The docs can lag behind the code, so callers should always show the source file with an answer.
+"""
+import math
+import re
+from collections import Counter
+from difflib import get_close_matches, SequenceMatcher
+from pathlib import Path
+
+# Meta documents that describe the documentation itself, or are long reference lists (not answers).
+SKIP_FILES = {"CITATIONS.md", "DELIVERY_SUMMARY.md", "DOCUMENTATION_PACKAGE_README.md"}
+SOURCE_GLOBS = ("docs/*.md", "documentation/*.md", "README.md")
+
+# Short notes about recent features. Each statement here was checked against the code of this version.
+FEATURE_NOTES = [
+    {"title": "Open software plugins inside the main window",
+     "keywords": "embed embedded inside main window separate windows software plugin tab data table switch setting",
+     "text": "Tools > Settings > Interface has the checkbox 'Open software plugins inside the main window (instead of "
+             "separate windows)'. It is off by default. When on, an analysis suite opens in the centre area where you "
+             "can switch back and forth between it and the data table; small dialogs still open as pop-ups. "
+             "If a suite is larger than the centre area, scroll bars appear."},
+    {"title": "Plugin windows follow the theme",
+     "keywords": "theme dark light colours plugin windows white background restart",
+     "text": "Tools > Settings > Interface: 'Plugin windows follow the theme (takes effect after restart)' is on by "
+             "default. Plots stay white on purpose. To switch the feature off without the settings, set the "
+             "environment variable TOOLKIT_NO_WINDOW_THEMING=1. Details: docs/THEMING.md."},
+    {"title": "Schemes and protocols are sorted by name",
+     "keywords": "sort sorted order alphabetical name classification scheme protocol list dropdown",
+     "text": "Classification schemes and protocols are listed in alphabetical order by name (numbers inside names "
+             "sort naturally, so 'Zone 2' comes before 'Zone 10')."},
+    {"title": "AI Assistant tab and providers",
+     "keywords": "ai assistant chat claude chatgpt gemini grok deepseek ollama copilot api key provider model",
+     "text": "The AI Assistant tab has a drop-down of the assistants that are enabled in the Plugin Manager. Toolkit AI "
+             "is built in and works offline. Claude, ChatGPT, Gemini, Grok, DeepSeek and the OpenAI-compatible slot "
+             "need your own API key (⚙ Settings in the chat panel); Ollama runs a model on your own computer. The "
+             "chat panel only sends your table data if you tick 'Include my data'. Model names change often, so type "
+             "a current model ID into the Model box if the listed ones stop working."},
+]
+
+_STOP = set("""a an the of to in on for and or is are was were be been it its this that these those with as at by from
+do does did can could should would will how what which when where why who i my me we you your our not no yes if then
+than so into about there here have has had get use used using please toolkit""".split())
+
+
+def _stem(w):
+    for suf in ("ing", "ed", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def tokens(text):
+    out = []
+    for w in re.findall(r"[a-z0-9_+#]+", (text or "").lower()):
+        if len(w) < 2 or w in _STOP:
+            continue
+        out.append(_stem(w))
+        if "_" in w:                              # scheme_ids also match their parts
+            out.extend(_stem(p) for p in w.split("_") if len(p) > 1 and p not in _STOP)
+    return out
+
+
+class DocIndex:
+    """BM25-style index over document sections."""
+
+    def __init__(self, root=".", extra_notes=FEATURE_NOTES):
+        self.chunks = []                          # {source, heading, text, tf, len}
+        self._df = Counter()
+        self._avg = 1.0
+        try:
+            self._load(Path(root), extra_notes)
+        except Exception:
+            pass                                  # an index that is empty is fine; answers fall back
+
+    # ---------------------------------------------------------------- build
+    def _add(self, source, heading, text):
+        body = re.sub(r"\s+", " ", text).strip()
+        if len(body) < 40:
+            return
+        toks = tokens(heading) * 3 + tokens(body)     # heading words count more
+        if not toks:
+            return
+        self.chunks.append({"source": source, "heading": heading, "text": body, "tf": Counter(toks), "len": len(toks)})
+
+    def _load(self, root, extra_notes):
+        for pattern in SOURCE_GLOBS:
+            for path in sorted(root.glob(pattern)):
+                if path.name in SKIP_FILES:
+                    continue
+                try:
+                    raw = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                self._split(path.as_posix(), raw)
+        for n in extra_notes:
+            self._add("built-in note", n["title"], n["title"] + ". " + n["keywords"] + ". " + n["text"])
+            self.chunks[-1]["text"] = n["text"]
+        for c in self.chunks:
+            for t in c["tf"]:
+                self._df[t] += 1
+        if self.chunks:
+            self._avg = sum(c["len"] for c in self.chunks) / len(self.chunks)
+
+    def _split(self, source, raw, max_chars=1400):
+        heading, buf = Path(source).stem.replace("_", " "), []
+
+        def flush():
+            text = "\n".join(buf).strip()
+            while len(text) > max_chars:          # long sections: cut at a paragraph or sentence end
+                cut = max(text.rfind("\n\n", 0, max_chars), text.rfind(". ", 0, max_chars))
+                cut = cut if cut > 300 else max_chars
+                self._add(source, heading, text[:cut])
+                text = text[cut:].lstrip(". \n")
+            self._add(source, heading, text)
+
+        in_code = False
+        for line in raw.splitlines():
+            if line.strip().startswith("```"):
+                in_code = not in_code
+            m = None if in_code else re.match(r"^#{1,4}\s+(.*)", line)
+            if m:
+                flush(); buf = []
+                heading = m.group(1).strip("# ").strip() or heading
+            else:
+                buf.append(line)
+        flush()
+
+    # ---------------------------------------------------------------- query
+    def search(self, query, k=3, min_score=2.0):
+        q = tokens(query)
+        if not q or not self.chunks:
+            return []
+        n, scored = len(self.chunks), []
+        for c in self.chunks:
+            s = 0.0
+            for t in set(q):
+                f = c["tf"].get(t, 0)
+                if not f:
+                    continue
+                idf = math.log(1 + (n - self._df[t] + 0.5) / (self._df[t] + 0.5))
+                s += idf * f * 2.5 / (f + 1.5 * (0.25 + 0.75 * c["len"] / self._avg))
+            if s >= min_score:
+                scored.append((s, c))
+        scored.sort(key=lambda x: -x[0])
+        out, seen = [], set()
+        for s, c in scored:
+            key = (c["source"], c["heading"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"score": round(s, 2), "source": c["source"], "heading": c["heading"], "text": c["text"]})
+            if len(out) >= k:
+                break
+        return out
+
+
+def close_matches(query, candidates, n=3, cutoff=0.6):
+    """Typo-tolerant suggestions: returns up to n candidate names that look like `query`."""
+    q = (query or "").lower().strip()
+    if not q:
+        return []
+    names = {}
+    for c in candidates:
+        names.setdefault(str(c).lower(), str(c))
+    hits = get_close_matches(q, list(names), n=n, cutoff=cutoff)
+    for low, orig in names.items():                # also word-level: 'zooarch suit' ~ 'zooarchaeology suite'
+        if low not in hits and any(SequenceMatcher(None, q, w).ratio() >= max(cutoff, 0.75) for w in low.split()):
+            hits.append(low)
+    return [names[h] for h in hits[:n]]
