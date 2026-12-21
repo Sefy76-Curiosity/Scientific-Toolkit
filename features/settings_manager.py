@@ -4,6 +4,7 @@ Fully converted to ttkbootstrap with dark theme consistency
 """
 
 import json
+import os
 import tkinter as tk
 from tkinter import messagebox
 from pathlib import Path
@@ -71,6 +72,10 @@ class SettingsManager:
                 "confirm_deletes": True,
                 "embed_software_plugins": False,
                 "theme_plugin_windows": True
+            },
+            # Where the toolkit keeps pictures and other files it extracts while importing ("" = default folder)
+            "storage": {
+                "data_folder": ""
             },
             # Last session
             "last_session": {
@@ -265,6 +270,9 @@ class SettingsDialog:
 
         # UI Settings Tab
         self._build_ui_tab(notebook)
+
+        # Storage Tab
+        self._build_storage_tab(notebook)
 
         # Classification Schemes Tab
         self._build_schemes_tab(notebook)
@@ -475,6 +483,78 @@ class SettingsDialog:
         ttk.Checkbutton(inner, text="Confirm before deleting macros",
                        variable=self.macro_confirm,
                        bootstyle="primary").pack(anchor=W, padx=20, pady=5)
+
+    def _build_storage_tab(self, notebook):
+        """Where imported pictures (and other extracts) are kept."""
+        from tkinter import filedialog
+        from engines import user_data
+        tab = ttk.Frame(notebook, padding=10)
+        notebook.add(tab, text="📂 Storage")
+        ttk.Label(tab, text="Where the toolkit keeps what it extracts",
+                  font=("TkDefaultFont", 11, "bold")).pack(anchor=W, pady=(0, 10))
+        box = ttk.LabelFrame(tab, text="Toolkit data folder")
+        box.pack(fill=X, pady=5)
+        inner = ttk.Frame(box, padding=10)
+        inner.pack(fill=BOTH, expand=True)
+        ttk.Label(inner, wraplength=560, justify=LEFT,
+                  text="Pictures cut out of imported PDFs are saved here, in one sub-folder for each imported file "
+                       "(imports/<file name>-<code>/images). Pick a folder you can find and back up; leave it empty to use "
+                       "the standard place for your system.").pack(anchor=W, pady=(0, 8))
+        self.storage_var = tk.StringVar(value=self.settings.get('storage', 'data_folder') or "")
+        row = ttk.Frame(inner)
+        row.pack(fill=X)
+        ttk.Entry(row, textvariable=self.storage_var).pack(side=LEFT, fill=X, expand=True)
+
+        def browse():
+            d = filedialog.askdirectory(parent=self.window, title="Choose the toolkit data folder",
+                                        initialdir=self.storage_var.get() or user_data.data_root())
+            if d:
+                self.storage_var.set(d)
+                shown()
+        ttk.Button(row, text="Browse...", command=browse, bootstyle="secondary").pack(side=LEFT, padx=(6, 0))
+        ttk.Button(row, text="Use default", command=lambda: (self.storage_var.set(""), shown()),
+                   bootstyle="secondary").pack(side=LEFT, padx=(6, 0))
+        self.storage_shown = ttk.Label(inner, wraplength=560, justify=LEFT, bootstyle="secondary")
+        self.storage_shown.pack(anchor=W, pady=(8, 0))
+
+        def shown():
+            v = self.storage_var.get().strip()
+            self.storage_shown.configure(text="In use after saving: " + (os.path.abspath(os.path.expanduser(v)) if v
+                                                                          else user_data.default_root() + "  (default)"))
+        shown()
+        self.storage_var.trace_add('write', lambda *a: shown())
+
+    def _save_storage(self):
+        """Apply the data-folder choice. Returns False when the user backed out (the dialog stays open)."""
+        from engines import user_data
+        new = self.storage_var.get().strip()
+        new = os.path.abspath(os.path.expanduser(new)) if new else ""
+        old_setting = self.settings.get('storage', 'data_folder') or ""
+        old_root = user_data.data_root()
+        new_root = new or user_data.default_root()
+        if new == (os.path.abspath(old_setting) if old_setting else ""):
+            return True
+        why = user_data.check_writable(new_root)
+        if why:
+            messagebox.showerror("Storage", f"Cannot write in that folder:\n{why}", parent=self.window)
+            return False
+        have = os.path.isdir(os.path.join(old_root, "imports")) and os.listdir(os.path.join(old_root, "imports"))
+        if have and os.path.abspath(old_root) != os.path.abspath(new_root):
+            ans = messagebox.askyesnocancel(
+                "Storage", f"Copy the pictures already saved in\n{old_root}\nto the new folder\n{new_root}?\n\n"
+                           "Yes = copy them (the old copy is deleted afterwards)\nNo = leave them where they are\nCancel = keep the old folder",
+                parent=self.window)
+            if ans is None:
+                return False
+            if ans:
+                try:
+                    user_data.copy_imports(old_root, new_root)
+                    user_data.remove_imports(old_root)
+                except OSError as e:
+                    messagebox.showerror("Storage", f"Copying failed, nothing was deleted:\n{e}", parent=self.window)
+                    return False
+        self.settings.set('storage', 'data_folder', new)
+        return True
 
     def _build_project_tab(self, notebook):
         """Build project manager settings tab"""
@@ -794,6 +874,10 @@ class SettingsDialog:
 
         # Scheme settings
         self._save_disabled_schemes()
+
+        # Storage (may ask about copying; Cancel keeps the dialog open)
+        if not self._save_storage():
+            return
 
         # Force save
         self.settings._save_settings()

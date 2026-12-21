@@ -68,6 +68,13 @@ def resolve_image(text):
                 return c
         except OSError:
             pass
+    try:                                         # pictures of an older import: relative path, folder now in the toolkit folder
+        from engines import user_data
+        old = user_data.find_old_relative_image(text) or user_data.rebase_image(text)
+        if old:
+            return Path(old)
+    except Exception:
+        pass
     return None
 
 
@@ -270,7 +277,15 @@ class RowDetailDialog:
             cell.pack(side=LEFT, padx=6, anchor="n")
             path = resolve_image(text)
             if path is None:
-                ttk.Label(cell, text=f"{col}: picture not found\n{text}", wraplength=each, bootstyle="warning").pack()
+                why = "picture not found"
+                try:
+                    if Path(text).expanduser().is_absolute() and not Path(text).expanduser().parent.is_dir():
+                        why = "picture folder not found (moved or deleted?)"
+                    elif not Path(text).expanduser().is_absolute():
+                        why = "picture not found (the pictures were not kept; import the PDF again and they are saved in the toolkit folder)"
+                except OSError:
+                    pass
+                ttk.Label(cell, text=f"{col}: {why}\n{text}", wraplength=each, bootstyle="warning").pack()
                 continue
             try:
                 img = self._thumb(path, each, 300)
