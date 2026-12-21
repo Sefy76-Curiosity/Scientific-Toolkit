@@ -26,7 +26,7 @@ FEATURE_NOTES = [
              "and Word (.docx) tables; SQLite databases; dBase .dbf and shapefile attribute tables; delimited or "
              "column-aligned text (.dat .prn .asc .tab, decimal commas); .zip .gz .bz2 .xz .tar archives (the largest "
              "readable table inside); Stata .dta, SAS, Parquet, SPSS (some need pip install pyarrow / pyreadstat) and "
-             "NumPy .npy/.npz; PDF forms with fillable fields and PDF text tables (needs pypdf / pdfplumber). "
+             "NumPy .npy/.npz; PDF forms with fillable fields, PDF text tables and excavation locus-card PDFs (one row per basket with the locus fields repeated; needs pypdf / pdfplumber). "
              "When a file holds several tables the largest is imported and the others are named in the status line. "
              "Not supported, with a message saying why: scanned PDFs and photos (need OCR and a check by eye), "
              "pickle files (they can run code), old .doc, HDF5, MATLAB .mat. Details: docs/IMPORT.md."},

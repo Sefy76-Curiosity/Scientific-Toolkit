@@ -116,4 +116,32 @@ check(not rows and shown, "unknown type: message shown")
 ft = lpm.LeftPanel._dialog_filetypes()
 check(ft[0][0] == "All readable files" and "*.json" in ft[0][1] and "*.csv" in ft[0][1], "file dialog lists the new formats first")
 
+# ---- locus-card PDF through the importer (needs pdfplumber + reportlab; > 5 MB path uses the worker thread)
+try:
+    import pdfplumber, pypdf
+    from reportlab.pdfgen import canvas as _cv
+    p = os.path.join(tmp, "cards.pdf"); c = _cv.Canvas(p, pagesize=(595, 842))
+    def T(x, top, text, size=10): c.setFont("Helvetica", size); c.drawString(x, 842 - top - size * 0.8, text)
+    T(24, 29, "Locus", 14); T(69, 29, "51", 14)
+    for i, (a, b) in enumerate((("Final Locus", "–"), ("Square", "8D"), ("Area", "A"))): T(24, 71 + 14 * i, a); T(94, 71 + 14 * i, b)
+    T(24, 179, "Plan"); T(24, 388, "Attributes"); T(24, 411, "Description"); T(94, 411, "Topsoil.")
+    for x, t in ((24, "Basket#"), (65, "Date"), (118, "Type"), (430, "Description")): T(x, 440, t)
+    for k, (bk, ty) in enumerate((("1501", "Pottery"), ("1502", "Bone"))):
+        T(24, 462 + 20 * k, bk); T(65, 462 + 20 * k, "17/02/25"); T(118, 462 + 20 * k, ty); T(432, 462 + 20 * k, "note " + bk)
+    c.showPage(); c.save()
+    lp, rows, center = import_file(p)
+    check(len(rows) == 2 and not center.errors, f"locus-card PDF: 2 baskets imported, errors={center.errors}")
+    check(any("Locus cards" in m for m, _ in center.status), "locus-card PDF: status line says what was read")
+    # force the worker-thread path (threshold lowered) so the progress code runs
+    import builtins
+    real = os.path.getsize
+    os.path.getsize = lambda q: 10 * 1024 * 1024 if str(q).endswith("cards.pdf") else real(q)
+    try:
+        lp, rows, center = import_file(p)
+    finally:
+        os.path.getsize = real
+    check(len(rows) == 2 and any("Reading cards.pdf" in m or "Opening cards.pdf" in m for m, _ in center.status), "large-PDF path: thread + progress status")
+except ImportError as e:
+    print("SKIP locus-card PDF import test:", e)
+
 print("ALL OK" if not fails else "FAILED %d" % len(fails)); sys.exit(1 if fails else 0)

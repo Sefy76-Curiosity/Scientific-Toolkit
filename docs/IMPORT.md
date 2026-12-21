@@ -62,8 +62,19 @@ File > Import looks at what is inside a file, so a wrongly named file still open
 | Databases | .sqlite .sqlite3 .db .dbf .shp | largest table, read-only; for .shp only the attribute table (geometry is not read) |
 | Statistics | .dta .sas7bdat .xpt .sav .parquet .feather .npy .npz | .sav needs `pip install pyreadstat`, .parquet/.feather need `pip install pyarrow` |
 | Archives | .zip .gz .bz2 .xz .tar .tgz | the largest readable file inside is imported; oversized or extremely compressed archives are refused |
-| PDF | .pdf | fillable forms (one row per file) and text tables; needs `pip install pypdf pdfplumber` |
+| PDF | .pdf | locus cards (see below), fillable forms (one row per file) and text tables; needs `pip install pypdf pdfplumber` |
 
 Refused, with a message: scanned PDFs and photos (they need OCR and a check by eye), pickle files (they can run code),
 old .doc/.odt/.pptx, HDF5 and MATLAB files. When a file holds several tables, the largest is imported and the status
 line names the others. Every imported file still goes through the usual overlap questions and has its own Undo step.
+
+## Locus-card PDFs (excavation exports)
+A PDF made of one card per locus (title "Locus 51", attribute block, description, table of baskets) is recognised
+automatically. File > Import reads it page by page, with the page number in the status line (about 2 minutes for 1,000
+pages; the window stays usable), and loads **one row per basket** with the locus fields repeated on every row
+(locus, area, square, dates, levels, loci above/below, type, subtype, adjoins, locus description, then basket, basket date,
+type, opening/closing level, sifted, sherd no, storage, basket description, PDF page). A locus without baskets gets one
+row of its own, and a locus that continues on several pages is one locus. Dates become YYYY-MM-DD and a dash becomes an
+empty cell. The + and - marks in the Sifted and Storage columns are kept exactly as printed. Pages that are not cards
+are skipped and listed in the status line. To convert without the toolkit: `python tools/locus_cards_to_csv.py file.pdf`
+writes `_loci.csv`, `_baskets.csv` and `_joined.csv` next to the PDF.

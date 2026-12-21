@@ -789,6 +789,15 @@ def read_npy(path, notes):
     raise ReadError("No one- or two-dimensional array found in this NumPy file.")
 
 
+_progress_cb = None
+
+
+def set_progress(cb):
+    """cb(done, total) is called by long readers (locus-card PDFs); None to switch off. May be called from a worker thread."""
+    global _progress_cb
+    _progress_cb = cb
+
+
 def read_pdf(path, notes):
     pypdf = _need("pypdf", "pypdf", "PDF files")
     reader = pypdf.PdfReader(str(path))
@@ -799,6 +808,23 @@ def read_pdf(path, notes):
             pass
         if reader.is_encrypted:
             raise ReadError("This PDF is password protected.")
+    try:
+        from engines import locus_cards
+    except Exception:
+        locus_cards = None
+    if locus_cards is not None and locus_cards.looks_like_cards(reader):
+        try:
+            import pdfplumber  # noqa: F401
+        except ImportError:
+            raise NeedsPackage("pdfplumber", "Reading locus cards from PDFs")
+        loci, baskets, cnotes = locus_cards.read_cards(str(path), progress=_progress_cb)
+        notes.extend(cnotes)
+        notes.append(f"Locus cards: {len(loci)} loci and {len(baskets)} baskets; one row per basket "
+                     f"(a locus without baskets has one row of its own).")
+        rows = locus_cards.cards_to_rows(loci, baskets)
+        if not rows:
+            raise ReadError("The PDF looks like locus cards but no card could be read.")
+        return rows
     try:
         fields = reader.get_fields() or {}
     except Exception:

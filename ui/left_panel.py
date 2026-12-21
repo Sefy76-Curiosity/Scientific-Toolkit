@@ -26,6 +26,7 @@ import json
 import os
 import queue
 import threading
+import time
 import types
 import chardet
 from pathlib import Path
@@ -564,9 +565,45 @@ class LeftPanel:
             return low.endswith('.txt')
         return True
 
+    def _read_table_with_progress(self, path):
+        """Big PDFs (locus cards run to 1,000+ pages) are read in a worker thread so the window stays alive and the
+        status line shows the page being read. Everything else is read directly."""
+        big_pdf = path.lower().endswith('.pdf') and os.path.getsize(path) > 5 * 1024 * 1024
+        if not big_pdf:
+            return file_readers.read_table(path)
+        name = Path(path).name
+        state = {'res': None, 'err': None, 'done': 0, 'total': 0}
+
+        def work():
+            try:
+                file_readers.set_progress(lambda d, t: state.update(done=d, total=t))
+                state['res'] = file_readers.read_table(path)
+            except BaseException as e:      # handed to the Tk thread below
+                state['err'] = e
+            finally:
+                file_readers.set_progress(None)
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        root, center = self.app.root, self.app.center
+        center.set_status(f"Opening {name} (large PDF, this can take a minute)...", "processing")
+        last = None
+        while th.is_alive():
+            if state['total'] and state['done'] != last:
+                last = state['done']
+                center.set_status(f"Reading {name}: page {state['done']} of {state['total']}", "processing")
+            try:
+                root.update()
+            except Exception:
+                pass
+            time.sleep(0.05)
+        th.join()
+        if state['err'] is not None:
+            raise state['err']
+        return state['res']
+
     def _parse_with_readers(self, path):
         """Read any other supported file through engines/file_readers, then clean the rows like every import."""
-        res = file_readers.read_table(path)
+        res = self._read_table_with_progress(path)
         self._reader_notes = list(res.notes)
         if not res.rows:
             return []
