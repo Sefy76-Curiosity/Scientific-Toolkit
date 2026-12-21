@@ -1571,8 +1571,20 @@ class ScientificToolkit:
                                    bootstyle="secondary-outline", width=10)
         self.prev_btn.pack(side=tk.LEFT, padx=5, pady=2)
 
-        self.page_label = ttk.Label(nav, text="Page 1 of 1", bootstyle="light", width=14)
-        self.page_label.pack(side=tk.LEFT, padx=12, pady=2)
+        # "Page 3 of 120" is an indicator; click it to type a page number and jump (Enter = go, Esc / click away = cancel)
+        page_box = ttk.Frame(nav, bootstyle="dark")
+        page_box.pack(side=tk.LEFT, padx=8, pady=2)
+        self._page_box = page_box
+        self._page_var = tk.StringVar(value="1")
+        self.page_label = ttk.Label(page_box, text="Page 1 of 1", bootstyle="light", width=14, anchor=tk.CENTER,
+                                    cursor="xterm")
+        self.page_label.pack(side=tk.LEFT)
+        self.page_label.bind("<Button-1>", self._edit_page)
+        self.page_entry = ttk.Entry(page_box, textvariable=self._page_var, width=14, justify=tk.CENTER)
+        self.page_entry.bind("<Return>", self._jump_to_page)
+        self.page_entry.bind("<KP_Enter>", self._jump_to_page)
+        self.page_entry.bind("<FocusOut>", self._cancel_page_edit)
+        self.page_entry.bind("<Escape>", self._cancel_page_edit)
 
         self.next_btn = ttk.Button(nav, text="Next ▶", command=lambda: None,
                                    bootstyle="secondary-outline", width=10)
@@ -1580,27 +1592,6 @@ class ScientificToolkit:
 
         self.total_label = ttk.Label(nav, text="Total: 0 rows", bootstyle="light", width=16)
         self.total_label.pack(side=tk.LEFT, padx=12, pady=2)
-
-        status_frame = ttk.Frame(bottom, bootstyle="dark")
-        # Own full-width row above the buttons: the progress line takes the whole window width instead of
-        # what is left between the page buttons and the Delete button.
-        status_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(6, 0), before=nav)
-
-        # textvariable is wired to center.status_var in _wire_bottom_controls()
-        self._bottom_status_var = tk.StringVar(value="Starting...")
-        try:
-            from ui.status_bar import StatusBar
-            st = ttk.Style()
-            self.status_label = StatusBar(status_frame, fg=st.lookup("TLabel", "foreground") or "#e6e6e6")
-            self.status_label.configure(textvariable=self._bottom_status_var)
-            self.status_label.pack(fill=tk.X, padx=6, pady=2)
-        except Exception as e:           # keep the plain label if the progress line cannot be drawn
-            print(f"Progress status line unavailable: {e}")
-            self.status_label = ttk.Label(
-                status_frame, textvariable=self._bottom_status_var,
-                anchor=tk.W, cursor="hand2", bootstyle="light"
-            )
-            self.status_label.pack(fill=tk.X, padx=6, pady=2)
 
         sel = ttk.Frame(bottom, bootstyle="dark")
         sel.pack(side=tk.RIGHT, padx=10, pady=6)
@@ -1621,6 +1612,27 @@ class ScientificToolkit:
 
         self.sel_label = ttk.Label(sel, text="Selected: 0", bootstyle="light", width=14)
         self.sel_label.pack(side=tk.LEFT, padx=10, pady=2)
+
+        status_frame = ttk.Frame(bottom, bootstyle="dark")
+        # Same row as the page buttons and the Select/Delete buttons: the progress line takes all the width
+        # that is left between "Total" (left) and "Select All" (right) and follows the window as it is resized.
+        status_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=6)
+
+        # textvariable is wired to center.status_var in _wire_bottom_controls()
+        self._bottom_status_var = tk.StringVar(value="Starting...")
+        try:
+            from ui.status_bar import StatusBar
+            st = ttk.Style()
+            self.status_label = StatusBar(status_frame, width=10, fg=st.lookup("TLabel", "foreground") or "#e6e6e6")
+            self.status_label.configure(textvariable=self._bottom_status_var)
+            self.status_label.pack(fill=tk.X, padx=6, pady=2)
+        except Exception as e:           # keep the plain label if the progress line cannot be drawn
+            print(f"Progress status line unavailable: {e}")
+            self.status_label = ttk.Label(
+                status_frame, textvariable=self._bottom_status_var,
+                anchor=tk.W, cursor="hand2", bootstyle="light"
+            )
+            self.status_label.pack(fill=tk.X, padx=6, pady=2)
 
         self._check_unsaved_changes()
 
@@ -1669,6 +1681,45 @@ class ScientificToolkit:
         self.total_label.configure(text=f"Total: {total_rows} rows")
         self.prev_btn.configure(state=tk.NORMAL if current_page > 0 else tk.DISABLED)
         self.next_btn.configure(state=tk.NORMAL if current_page < total_pages - 1 else tk.DISABLED)
+
+    def _edit_page(self, event=None):
+        """Click on 'Page X of Y': swap the label for a box holding X, ready to be typed over."""
+        if self.page_entry.winfo_ismapped():
+            return
+        self._page_var.set(str(self.current_page + 1))
+        self.page_label.pack_forget()
+        self.page_entry.pack(side=tk.LEFT)
+        self.page_entry.focus_set()
+        self.page_entry.select_range(0, tk.END)
+        self.page_entry.icursor(tk.END)
+        return "break"
+
+    def _cancel_page_edit(self, event=None):
+        if self.page_entry.winfo_ismapped():
+            self.page_entry.pack_forget()
+            self.page_label.pack(side=tk.LEFT)
+        if event is not None and event.keysym == "Escape":
+            self.root.focus_set()
+
+    def _jump_to_page(self, event=None):
+        """Enter in the page box: go to that page (1..last). Not a whole number -> stay where we are."""
+        try:
+            wanted = int(self._page_var.get().strip())
+        except ValueError:
+            wanted = None
+        self._cancel_page_edit()
+        self.root.focus_set()                          # leave the box so the table gets the keys again
+        if wanted is None:
+            return "break"
+        last = max(1, getattr(self, "total_pages", 1))
+        if not 1 <= wanted <= last:                   # only a page that exists
+            self.center.set_status(f"Page {wanted} does not exist: choose 1 to {last}", "warning")
+            return "break"
+        try:
+            self.center.go_to_page(wanted - 1)
+        except Exception as e:
+            print(f"Page jump failed: {e}")
+        return "break"
 
     def update_selection(self, count):
         self.sel_label.configure(text=f"Selected: {count}")

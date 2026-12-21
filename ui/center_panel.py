@@ -1441,6 +1441,17 @@ class CenterPanel:
             if hasattr(self.app.right, '_update_hud'):
                 self.app.right._update_hud()
 
+    def go_to_page(self, page):
+        """Jump to 0-based `page` (clamped to the pages of the filtered table)."""
+        total = self._view_total()
+        pages = (total + self.page_size - 1) // self.page_size if total > 0 else 1
+        page = max(0, min(int(page), pages - 1))
+        if page != self.current_page:
+            self.current_page = page
+            self._refresh_view()
+            if hasattr(self.app.right, '_update_hud'):
+                self.app.right._update_hud()
+
     def next_page(self):
         total = self._view_total()          # rows of the FILTERED table, not of the whole data set
         pages = (total + self.page_size - 1) // self.page_size if total > 0 else 1
