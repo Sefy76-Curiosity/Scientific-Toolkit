@@ -2,9 +2,9 @@
 The toolkit's own folder for things it creates while importing (pictures cut out of a PDF, later: other extracts).
 
 Where it lives (one per user, outside the program folder, so updates never touch it):
-    Windows  %LOCALAPPDATA%\\ScientificToolkit
-    macOS    ~/Library/Application Support/ScientificToolkit
-    Linux    $XDG_DATA_HOME/scientific-toolkit  (default ~/.local/share/scientific-toolkit)
+    <Documents>/Scientific Toolkit   (Linux: the XDG Documents folder, usually ~/Documents)
+    Earlier versions used a hidden application-data folder (Linux ~/.local/share/scientific-toolkit); its pictures are
+    copied to the new folder the first time it is used, and the old folder is left as it was.
 Change it in Settings > Storage (saved as storage.data_folder in config/user_settings.json); that choice wins over
 the environment variable SCIENTIFIC_TOOLKIT_DATA, which wins over the default above.
 
@@ -23,13 +23,50 @@ import sys
 _SETTINGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "user_settings.json")
 
 
-def default_root():
+def documents_dir():
+    """The user's Documents folder (Linux: XDG_DOCUMENTS_DIR from ~/.config/user-dirs.dirs, else ~/Documents)."""
+    home = os.path.expanduser("~")
+    if sys.platform.startswith("linux"):
+        try:
+            with open(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "user-dirs.dirs"),
+                      "r", encoding="utf-8") as f:
+                for line in f:
+                    m = re.match(r'\s*XDG_DOCUMENTS_DIR="?(.*?)"?\s*$', line)
+                    if m:
+                        d = m.group(1).replace("$HOME", home)
+                        if os.path.isdir(d) and os.path.abspath(d) != os.path.abspath(home):
+                            return d
+        except OSError:
+            pass
+    d = os.path.join(home, "Documents")
+    return d if os.path.isdir(d) else home
+
+
+def legacy_root():
+    """Where earlier versions kept the toolkit's files (hidden application-data folder)."""
     home = os.path.expanduser("~")
     if sys.platform.startswith("win"):
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"), "ScientificToolkit")
     if sys.platform == "darwin":
         return os.path.join(home, "Library", "Application Support", "ScientificToolkit")
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"), "scientific-toolkit")
+
+
+def default_root():
+    """<Documents>/Scientific Toolkit, a folder the user can find, back up and share."""
+    return os.path.join(documents_dir(), "Scientific Toolkit")
+
+
+def _adopt_legacy(new_root):
+    """First use of the Documents folder: copy (never move or delete) what earlier versions saved in the hidden
+    application-data folder, so pictures of files imported before keep showing."""
+    old = legacy_root()
+    try:
+        if (os.path.abspath(old) != os.path.abspath(new_root) and os.path.isdir(os.path.join(old, "imports"))
+                and not os.path.isdir(os.path.join(new_root, "imports"))):
+            copy_imports(old, new_root)
+    except Exception as e:                                  # never stop the program for a copy
+        print(f"Toolkit folder: could not copy the earlier files from {old}: {e}")
 
 
 def chosen_root():
@@ -42,6 +79,44 @@ def chosen_root():
         return ""
 
 
+def start_dir(kind="project"):
+    """Folder an open/save dialog should start in: where the user last opened or saved this kind of file, else the
+    folder chosen in Settings > Storage, else '' (the system's choice)."""
+    try:
+        with open(_SETTINGS, "r", encoding="utf-8") as f:
+            last = ((json.load(f).get("dialogs") or {}).get(kind) or "")
+        if last and os.path.isdir(last):
+            return last
+    except Exception:
+        pass
+    chosen = chosen_root()
+    return chosen if chosen and os.path.isdir(chosen) else ""
+
+
+def remember_dir(kind, path):
+    """Remember the folder of a file the user just opened or saved (only that key of the settings file is changed)."""
+    try:
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        if not folder or not os.path.isdir(folder):
+            return
+        try:
+            with open(_SETTINGS, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        d = data.setdefault("dialogs", {})
+        if d.get(kind) == folder:
+            return
+        d[kind] = folder
+        os.makedirs(os.path.dirname(_SETTINGS), exist_ok=True)
+        tmp = _SETTINGS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, _SETTINGS)
+    except Exception:
+        pass
+
+
 def data_root():
     chosen = chosen_root()
     if chosen:
@@ -49,7 +124,11 @@ def data_root():
     env = os.environ.get("SCIENTIFIC_TOOLKIT_DATA")
     if env:
         return os.path.abspath(os.path.expanduser(env))
-    return default_root()
+    root = default_root()
+    if check_writable(root):                                 # Documents not writable: keep using the old place
+        return legacy_root()
+    _adopt_legacy(root)
+    return root
 
 
 def _safe(name):
@@ -103,9 +182,10 @@ def rebase_image(path):
     imports/<folder>/images/<file>, look for the same file under the current data folder."""
     parts = [p for p in str(path).replace("\\", "/").split("/") if p]
     if len(parts) >= 4 and parts[-2] == "images" and parts[-4] == "imports":
-        c = os.path.join(data_root(), "imports", parts[-3], "images", parts[-1])
-        if os.path.isfile(c):
-            return c
+        for base in (data_root(), legacy_root()):
+            c = os.path.join(base, "imports", parts[-3], "images", parts[-1])
+            if os.path.isfile(c):
+                return c
     return None
 
 
@@ -137,3 +217,19 @@ def copy_imports(old_root, new_root):
 
 def remove_imports(old_root):
     shutil.rmtree(os.path.join(old_root, "imports"), ignore_errors=True)
+
+
+def open_folder(path):
+    """Show a folder in the system file manager. -> '' or a short reason."""
+    import subprocess
+    try:
+        os.makedirs(path, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(path)                                # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+        return ""
+    except Exception as e:
+        return str(e)

@@ -99,9 +99,14 @@ def open_with_system_viewer(path):
         return False
 
 
+def _is_no_result(cls):
+    """Status texts that mean a scheme had nothing to say about the row (not a class)."""
+    t = str(cls).strip().upper()
+    return t in ('UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '', 'NO DATA') or t.startswith('INSUFFICIENT')
+
+
 def result_lines(results):
     """results: list of (scheme_name, classification, confidence) -> (matched, unmatched) lists of text."""
-    bad = ('UNCLASSIFIED', 'INVALID_SAMPLE', 'SCHEME_NOT_FOUND', '')
     hit, miss = [], []
     for r in results or []:
         try:
@@ -112,13 +117,14 @@ def result_lines(results):
             ctxt = f"{float(conf):.0%}"
         except Exception:
             ctxt = str(conf)
-        (miss if cls in bad else hit).append((name, cls, ctxt))
+        (miss if _is_no_result(cls) else hit).append((name, cls, ctxt))
     return hit, miss
 
 
 class RowDetailDialog:
-    def __init__(self, parent, app, samples, index, title_icon="🔎"):
+    def __init__(self, parent, app, samples, index, title_icon="🔎", origin="row"):
         self.app = app
+        self.origin = origin                   # which view the user asked for first: it stays the first tab
         self.samples = samples
         self.index = max(0, min(index, len(samples) - 1))
 
@@ -146,6 +152,7 @@ class RowDetailDialog:
         self.next_btn.pack(side=RIGHT)
 
         self._head = head
+        from ui import row_views
         self._thumbs = {}                      # path -> PhotoImage (kept alive here)
         self._pic_refs = []
         self.pics = ttk.Frame(main)            # pictures of this row (hidden when the row has none)
@@ -162,10 +169,9 @@ class RowDetailDialog:
         self.text.configure(yscrollcommand=sb.set)
         bottom = ttk.Frame(main)
         bottom.pack(side=BOTTOM, fill=X, pady=(8, 0))
-        self.all_btn = ttk.Button(bottom, text="All schemes detail…", command=self._open_all_schemes,
-                                  bootstyle="info")
-        self.all_btn.pack(side=LEFT)
         ttk.Button(bottom, text="Close", command=self.win.destroy, bootstyle="secondary").pack(side=RIGHT)
+        self.strip = row_views.build_strip(bottom, self, row_views.ROW)     # switch buttons: bottom row, left side
+        self.strip.pack(side=LEFT, fill=X, expand=True)
         sb.pack(side=RIGHT, fill=Y)
         self.text.pack(side=LEFT, fill=BOTH, expand=True)
 
@@ -216,6 +222,8 @@ class RowDetailDialog:
         self.prev_btn.configure(state=NORMAL if self.index > 0 else DISABLED)
         self.next_btn.configure(state=NORMAL if self.index < len(self.samples) - 1 else DISABLED)
 
+        from ui import row_views
+        row_views.refresh_strip(self.strip, self, self.index)
         self._show_pictures(s)
         notes, nkey, fields = split_record(s)
         t = self.text
@@ -236,20 +244,17 @@ class RowDetailDialog:
             for name, cls, conf in hit:
                 t.insert(tk.END, f"  ✓ {name}: ", "k")
                 t.insert(tk.END, f"{cls}  ({conf})\n")
-            self.all_btn.configure(state=NORMAL)
         elif kind == 'one':
             t.insert(tk.END, f"  {res.get('classification', 'UNCLASSIFIED')}"
                              f"  (confidence {res.get('confidence', '')})\n")
-            self.all_btn.configure(state=DISABLED)
         else:
             t.insert(tk.END, "Not classified yet. Run a scheme (or \"Run All Schemes\") to see results here.\n", "dim")
-            self.all_btn.configure(state=DISABLED)
 
         shown = [(k, v) for k, v in fields if k != nkey]
         t.insert(tk.END, f"\nAll fields ({len(shown)} filled)\n", "h")
         for k, v in shown:
             t.insert(tk.END, f"{k}: ", "k")
-            t.insert(tk.END, short_name(v) + "\n")
+            t.insert(tk.END, str(v) + "\n")          # the full stored text, picture paths included
         t.configure(state=tk.DISABLED)
         t.yview_moveto(0)
 
@@ -307,12 +312,5 @@ class RowDetailDialog:
             ttk.Label(cell, text=f"{col}  (click to open full size)", bootstyle="secondary").pack()
 
     def _open_all_schemes(self):
-        right = getattr(self.app, 'right', None)
-        try:
-            from ui.all_schemes_detail_dialog import AllSchemesDetailDialog
-            AllSchemesDetailDialog(self.app.root, self.app, self.samples, right.all_results,
-                                   self.index, right.all_schemes_list,
-                                   all_derived=getattr(right, 'all_derived_fields', None))
-        except Exception as e:
-            from tkinter import messagebox
-            messagebox.showerror("All schemes", str(e), parent=self.win)
+        from ui import row_views
+        row_views.switch(self, row_views.CLASS)

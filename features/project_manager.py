@@ -317,7 +317,13 @@ class ProjectManager:
         - UI state (selected tab, etc.)
         """
         if filepath is None:
+            try:
+                from engines import user_data as _ud
+                _sd = _ud.start_dir("project")
+            except Exception:
+                _ud, _sd = None, ""
             filepath = filedialog.asksaveasfilename(
+                **({"initialdir": _sd} if _sd else {}),
                 defaultextension=".stproj",
                 filetypes=[
                     ("Scientific Toolkit Project", "*.stproj"),
@@ -329,6 +335,11 @@ class ProjectManager:
 
         if not filepath:
             return False
+        try:
+            from engines import user_data as _ud2
+            _ud2.remember_dir("project", str(filepath))
+        except Exception:
+            pass
 
         # Transactional save: stream to a temp file, verify it, back up the old file, atomic replace
         temp_file = None
@@ -387,7 +398,13 @@ class ProjectManager:
         Load project from file with validation
         """
         if filepath is None:
+            try:
+                from engines import user_data as _ud
+                _sd = _ud.start_dir("project")
+            except Exception:
+                _ud, _sd = None, ""
             filepath = filedialog.askopenfilename(
+                **({"initialdir": _sd} if _sd else {}),
                 filetypes=[
                     ("Scientific Toolkit Project", "*.stproj"),
                     ("JSON files", "*.json"),
@@ -397,6 +414,11 @@ class ProjectManager:
 
         if not filepath:
             return False
+        try:
+            from engines import user_data as _ud2
+            _ud2.remember_dir("project", str(filepath))
+        except Exception:
+            pass
 
         if not Path(filepath).exists():
             messagebox.showerror("❌ Error", f"File not found:\n{filepath}")

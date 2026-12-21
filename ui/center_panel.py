@@ -19,6 +19,7 @@ import threading
 import time
 from ui.all_schemes_detail_dialog import generate_explanation_text
 from ui import row_style
+from ui.row_detail_dialog import short_name
 from ui import text_direction as td
 from ui.column_fit import ColumnFitter
 from ui.table_logic import TableLogic, sort_key as _tl_sort_key
@@ -1017,6 +1018,7 @@ class CenterPanel:
             actual_idx = page_actual_indices[i]
             checkbox = "☑" if actual_idx in self.selected_rows else "☐"
             values = [checkbox]
+            shown = None                      # cells as displayed (picture paths shortened to the file name)
 
             for col in final_cols[1:]:
                 # 🔐 Null check for value
@@ -1046,7 +1048,10 @@ class CenterPanel:
                 # (logical) text is kept for editing, copying, sorting and saving.
                 self._logical_cells[item_id] = tuple(values)
                 page_logical.append(values)
-                self.tree.insert("", tk.END, iid=item_id, values=tuple(td.visual(v) for v in values), tags=(tag,))
+                # a picture column shows just the file name; the full path stays in the data and in the row view
+                # (double-click), and editing / copying use the stored text
+                shown = [short_name(v) for v in values]
+                self.tree.insert("", tk.END, iid=item_id, values=tuple(td.visual(v) for v in shown), tags=(tag,))
             except tk.TclError:
                 # Item might already exist, skip
                 pass
@@ -1825,7 +1830,15 @@ class CenterPanel:
             info = entry.get('info', {})
             opener = getattr(inst, 'open_window', None) or getattr(inst, 'show_interface', None)
             if opener:
-                entries.append((info.get('name', 'Plugin'), info.get('icon', '🔧'), inst, opener))
+                def _busy_opener(fn=opener, nm=info.get('name', 'tool')):
+                    def go(*a, **k):
+                        try:
+                            from ui import busy
+                            return busy.run(self.tree.winfo_toplevel(), f"Loading {nm}", fn, *a, **k)
+                        except ImportError:
+                            return fn(*a, **k)
+                    return go
+                entries.append((info.get('name', 'Plugin'), info.get('icon', '🔧'), inst, _busy_opener()))
         if not entries:
             return
 
@@ -2007,6 +2020,11 @@ class CenterPanel:
     def set_status(self, message, message_type="info"):
         icon = self.STATUS_ICONS.get(message_type, "ℹ️")
         bar = self._bar()
+        if message_type in ("success", "warning", "error"):      # a result must be seen: the find bar gives the line back
+            try:
+                self.app._close_find(clear=False, announce=False)
+            except Exception:
+                pass
         if bar is not None and bar.active and message_type in ("success", "warning", "error"):
             bar.finish(message_type)
 

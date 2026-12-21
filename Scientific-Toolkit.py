@@ -1017,40 +1017,6 @@ class ScientificToolkit:
         self._after_ids.append(after_id)
         return after_id
 
-    def _open_data_folder(self):
-        """Tools menu: show the folder where the toolkit keeps pictures and other extracts made during imports."""
-        from tkinter import messagebox
-        try:
-            from engines import user_data
-            root = user_data.data_root()
-            os.makedirs(os.path.join(root, "imports"), exist_ok=True)
-            if sys.platform.startswith("win"):
-                os.startfile(root)                                    # noqa: S606
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", root])
-            else:
-                subprocess.Popen(["xdg-open", root])
-        except Exception as e:
-            messagebox.showinfo("Toolkit data folder", f"Could not open the folder: {e}", parent=self.root)
-
-    def _run_stratigraphy(self):
-        """Tools menu: add the stratigraphic sequence columns to the rows already loaded (one undo step)."""
-        try:
-            from engines import stratigraphy
-        except Exception as e:
-            messagebox.showerror("Stratigraphic sequence", f"The stratigraphy engine is not available: {e}")
-            return
-        hub = self.data_hub
-        if not hub.samples or not stratigraphy.applies(hub.get_column_names()):
-            messagebox.showinfo(
-                "Stratigraphic sequence",
-                "This needs a table with a 'locus' column and at least one of loci_above, loci_below, "
-                "cut_by or cuts_into (for example the locus-card PDF import).")
-            return
-        updates, summary = stratigraphy.updates_for(hub.samples)
-        hub.merge_rows(updates, [], "Stratigraphic sequence (Harris matrix)")
-        self.center.set_status(stratigraphy.status_text(summary), "success")
-
     def _open_settings(self):
         dialog = SettingsDialog(self.root, self.settings)
         self.root.wait_window(dialog.window)
@@ -1417,9 +1383,7 @@ class ScientificToolkit:
         self.engine_menu = tk.Menu(self.tools_menu, tearoff=0)
         self.tools_menu.add_cascade(label="🔧 Switch Engine", menu=self.engine_menu)
         self.tools_menu.add_separator()
-        self.tools_menu.add_command(label="🧱 Stratigraphic sequence (Harris matrix)...", command=self._run_stratigraphy)
         self.tools_menu.add_separator()
-        self.tools_menu.add_command(label="📁 Open toolkit data folder (imported pictures)...", command=self._open_data_folder)
         self.tools_menu.add_command(label="⚙️ Settings", command=self._open_settings)
 
         self.help_menu = tk.Menu(self.menu_bar, tearoff=0)
@@ -2077,6 +2041,16 @@ class ScientificToolkit:
             except Exception as e:
                 print(f"⚠️ Failed to register right panel {py_file.stem}: {e}")
 
+    def _busy_open(self, name, fn):
+        """Opening a tool on a big table can take a while: show 'Loading <tool> ...' meanwhile."""
+        def opener(*a, **k):
+            try:
+                from ui import busy
+            except Exception:
+                return fn(*a, **k)
+            return busy.run(self.root, f"Loading {name}", fn, *a, **k)
+        return opener
+
     def _add_to_advanced_menu(self, info, inst):
         plugin_id = info.get('id', '')
         if plugin_id in self._added_plugins:
@@ -2087,7 +2061,7 @@ class ScientificToolkit:
             self._loaded_plugin_info[plugin_id] = {
                 'name':        info.get('name', 'Unknown'),
                 'icon':        info.get('icon', '🔧'),
-                'command':     open_method,
+                'command':     self._busy_open(info.get('name', 'tool'), open_method),
                 'id':          plugin_id,
                 'description': info.get('description', ''),
                 'field':       field,
@@ -2105,6 +2079,9 @@ class ScientificToolkit:
         self.root.bind('<Control-a>', lambda e: self._select_all())
         self.root.bind('<Control-A>', lambda e: self._select_all())
         self.root.bind('<Control-f>', lambda e: self._focus_search())
+        self.root.bind('<Control-F>', lambda e: self._focus_search())
+        if self.root.tk.call('tk', 'windowingsystem') == 'x11':      # other keyboard layouts (Hebrew ...): the F key's own code
+            self.root.bind('<Control-Key>', lambda e: self._focus_search() if e.keycode == 41 else None, add='+')
         # Undo / redo of data operations. Not while typing in a text field (those keep their own undo).
         self.root.bind('<Control-z>', self._do_undo)
         self.root.bind('<Control-y>', self._do_redo)
@@ -2232,8 +2209,73 @@ class ScientificToolkit:
         return "break"
 
     def _focus_search(self):
-        if hasattr(self, 'center') and hasattr(self.center, 'search_entry'):
-            self.center.search_entry.focus_set()
+        """Edit > Find / Ctrl+F, anywhere in the toolkit: turn the status line at the bottom into a search box.
+        It is the same search as the box above the table (typing filters the rows, any column). Enter keeps the
+        filter and gives the status line back; Esc (or the x) also clears the search."""
+        c = getattr(self, 'center', None)
+        if c is None or not hasattr(c, 'search_var'):
+            return "break"
+        try:
+            bar = getattr(self, '_find_bar', None)
+            lab = getattr(self, 'status_label', None)
+            if bar is None and lab is not None:
+                host = lab.master
+                bar = ttk.Frame(host)
+                ttk.Label(bar, text="\U0001F50D Find:", bootstyle="light").pack(side=tk.LEFT, padx=(6, 6))
+                ent = ttk.Entry(bar, textvariable=c.search_var)
+                ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+                ttk.Label(bar, text="any column  |  Enter: keep filter   Esc: clear", bootstyle="secondary").pack(side=tk.LEFT, padx=6)
+                ttk.Button(bar, text="\u2715", width=3, bootstyle="secondary",
+                           command=lambda: self._close_find(clear=True)).pack(side=tk.LEFT)
+                c.search_var.trace_add('write', lambda *a: self._find_changed())
+                ent.bind('<Return>', lambda e: self._close_find(clear=False))
+                ent.bind('<Escape>', lambda e: self._close_find(clear=True))
+                self._find_bar, self._find_entry, self._find_host_label = bar, ent, lab
+                try:                                   # a job that shows progress or a result takes the line back (filter stays)
+                    lab.on_busy = lambda: self._close_find(clear=False, announce=False)
+                except Exception:
+                    pass
+            if bar is not None:
+                self._find_host_label.pack_forget()
+                bar.pack(fill=tk.X, padx=6, pady=2)
+                self._find_entry.focus_force()
+                self._find_entry.select_range(0, 'end')
+                self._find_entry.icursor('end')
+            else:                                    # no status line to use: fall back to the box above the table
+                e = c.search_entry
+                e.focus_force()
+                e.select_range(0, 'end')
+        except Exception as ex:
+            print(f"Find: {ex}")
+        return "break"
+
+    def _find_changed(self):
+        """Tools that list things of their own (the Excavation Analysis Suite ...) add a function to
+        self.find_listeners; it gets the search text each time it changes, so one search box serves everything."""
+        text = self.center.search_var.get()
+        for fn in list(getattr(self, 'find_listeners', [])):
+            try:
+                fn(text)
+            except Exception:
+                try:
+                    self.find_listeners.remove(fn)
+                except Exception:
+                    pass
+
+    def _close_find(self, clear=False, announce=True):
+        bar = getattr(self, '_find_bar', None)
+        if bar is None or not bar.winfo_ismapped():
+            return "break"
+        try:
+            if clear:
+                self.center.search_var.set("")
+            bar.pack_forget()
+            self._find_host_label.pack(fill=tk.X, padx=6, pady=2)
+            if announce and not clear and self.center.search_var.get().strip():
+                self.center.set_status(f"Filter: '{self.center.search_var.get().strip()}'  (Ctrl+F to change, Esc there to clear)")
+        except Exception as ex:
+            print(f"Find: {ex}")
+        return "break"
 
     def _refresh_all(self):
         self.data_hub.notify_observers()

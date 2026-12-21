@@ -1531,5 +1531,17 @@
       "pyserial"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/hardware/zooarchaeology_unified_suite.py?ref_type=heads"
+  },
+  {
+    "id": "excavation_analysis_suite",
+    "name": "Excavation Analysis Suite",
+    "version": "1.0.0",
+    "description": "Loci register · Harris matrix · phasing checks · finds tables · recording checks · context sheets",
+    "author": "Sefy Levy",
+    "category": "software",
+    "field": "Archaeology",
+    "icon": "🏺",
+    "requires": [],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/excavation_analysis_suite.py?ref_type=heads"
   }
 ]

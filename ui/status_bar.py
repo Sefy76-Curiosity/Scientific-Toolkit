@@ -62,10 +62,16 @@ class StatusBar(tk.Canvas):
 
     def set_progress(self, fraction):
         """0..1 while a job runs (the line fills up)."""
+        was_idle = self._frac is None
         self._cancel_reset()
         self._solid = None
         self._frac = max(0.0, min(1.0, float(fraction)))
         self._redraw()
+        if was_idle and getattr(self, "on_busy", None):
+            try:
+                self.on_busy()                       # e.g. the find bar gives the line back so the progress is seen
+            except Exception:
+                pass
 
     @property
     def active(self):

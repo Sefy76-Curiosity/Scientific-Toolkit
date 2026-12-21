@@ -369,6 +369,18 @@ def tables_differ(existing_rows, incoming_rows, ignore=('Sample_ID',), sample=30
     return shared < 3 or shared < 0.2 * min(len(ex), len(new))
 
 
+LAST_SHARED = []     # columns both tables have, set by the importer just before the question (shown in the text)
+
+
+def shared_table_columns(existing_rows, incoming_rows, ignore=('Sample_ID',), sample=300):
+    ex, new = set(), set()
+    for r in list(existing_rows)[:sample]:
+        ex.update(r.keys())
+    for r in list(incoming_rows)[:sample]:
+        new.update(r.keys())
+    return sorted((ex & new) - set(ignore), key=str.lower)
+
+
 def different_table_text(file_name, existing_count, incoming_count):
     """-> dict(title, heading, lines[list[str]])"""
     name = os.path.basename(str(file_name)) if file_name else 'this file'
@@ -379,8 +391,20 @@ def different_table_text(file_name, existing_count, incoming_count):
         'lines': [
             'The table that is open has %s row(s) with different columns from %s rows in %s.'
             % ('{:,}'.format(existing_count), inc, name),
+            ('They share the column%s %s, but one row of one table is not the same sample as one row of the other '
+             '(for example many bones belong to one locus), so they cannot be merged row by row.'
+             % ('s' if len(LAST_SHARED) > 1 else '', ', '.join(LAST_SHARED[:4])))
+            if LAST_SHARED else
             'They share no column that could tell that two rows are the same sample, so they cannot be merged row by row.',
-            'Add below the existing rows: both stay in one table (columns of both are kept; cells that do not apply stay empty).',
+            'Add below the existing rows: both stay in one table (columns of both are kept; cells that do not apply stay empty).'
+            + (' This is the way to combine them: analysis tools such as the Excavation Analysis Suite then link the two kinds '
+               'of rows through the shared locus column.' if 'locus' in [c.lower() for c in LAST_SHARED] else ''),
+            ('Merge: one row per file row. Each row of the file gets the details of its locus card (and of its basket when '
+             'its bag number is a basket of that locus) from the open table, so every row holds both. The merged rows are added; '
+             'rows that match nothing are kept unmerged.') if any(c.lower() == 'locus' for c in LAST_SHARED) else '',
+            ('Merge: one row per open-table row. Each row of the open table gets the number and main taxa of the file rows '
+             'of its locus (bone_count, bone_main_taxon, bone_taxa ...). Nothing is added, and the file rows are summarised, '
+             'not listed.') if any(c.lower() == 'locus' for c in LAST_SHARED) else '',
             'Replace the open table: the file becomes the table and the current rows are removed. Edit > Undo brings them back.',
             'Tip: to keep two kinds of data apart, save the project first and import the file into a new project (File > New Project).',
         ],
@@ -394,10 +418,14 @@ class DifferentTableDialog(_BaseDialog):
         self.result = 'cancel'
         self.label(info['heading'], bold=True)
         for ln in info['lines']:
-            self.label(ln, pady=(0, 4), indent=10)
-        self.button('Cancel', lambda: self._pick('cancel'), True)
+            if ln:
+                self.label(ln, pady=(0, 4), indent=10)
+        self.button('Cancel', lambda: self._pick('cancel'))
         self.button('Replace the open table', lambda: self._pick('replace'))
         self.button('Add below the existing rows', lambda: self._pick('add'))
+        if any(c.lower() == 'locus' for c in LAST_SHARED):
+            self.button('Merge: one row per open-table row', lambda: self._pick('merge_cols'))
+            self.button('Merge: one row per file row', lambda: self._pick('merge_rows'), True)
         self.finish(lambda: self._pick('cancel'))
 
     def _pick(self, what):
@@ -412,7 +440,7 @@ def ask_different_table(parent, file_name, existing_count, incoming_count):
     """-> 'add' | 'replace' | 'cancel'"""
     dlg = DifferentTableDialog(parent, file_name, existing_count, incoming_count)
     r = _present(dlg)
-    return r if r in ('add', 'replace', 'cancel') else 'cancel'
+    return r if r in ('add', 'replace', 'merge_rows', 'merge_cols', 'cancel') else 'cancel'
 
 
 # ----------------------------------------------------------------------------- memory warning

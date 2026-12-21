@@ -49,12 +49,23 @@ def applies(columns):
     return "locus" in cols and any(c in cols for c in ORDER_COLS)
 
 
+_NORM = {}
+
+
 def norm_id(text):
     """'50.0' -> '50'; spaces trimmed. A leading W or # is part of the locus name and is kept."""
+    key = text if isinstance(text, str) else None
+    if key is not None:
+        hit = _NORM.get(key)
+        if hit is not None:
+            return hit
     t = str(text if text is not None else "").strip()
-    if t.lower() in ("", "nan", "none", "n.a.", "-"):
-        return ""
-    return re.sub(r"\.0+$", "", t)
+    out = "" if t.lower() in ("", "nan", "none", "n.a.", "-") else re.sub(r"\.0+$", "", t)
+    if key is not None:
+        if len(_NORM) > 200000:
+            _NORM.clear()
+        _NORM[key] = out
+    return out
 
 
 def parse_ids(text):
@@ -107,16 +118,100 @@ def _sccs(nodes, adj):
     return comp
 
 
+CARD_COLS = ORDER_COLS + ("locus_alt", "locus_type", "locus_subtype", "unit", "phase", "area", "square", "date_opening", "date_closing",
+                          "upper_level", "lower_level", "plan_image", "photo_image", "locus_description", "adjoins",
+                          "equal_to", "contemporary_with", "struct_group")
+
+
+CARD_MARKERS = ("locus_type", "locus_subtype", "locus_alt", "date_opening", "date_closing", "locus_description", "adjoins", "equal_to",
+                "contemporary_with", "struct_group", "upper_level", "lower_level", "plan_image", "photo_image") + ORDER_COLS
+
+
+def is_specimen_row(r):
+    """A row of a merged-in table (bones, finds): it names a locus, has no basket number and none of the locus-card
+    fields. Columns such as 'area' do not count, because other tables use them for their own meaning."""
+    if not norm_id(r.get("locus")):
+        return False
+    if str(r.get("merged_from") or "").strip():      # a specimen row that was merged with its locus card on import
+        return True
+    return not norm_id(r.get("basket")) and \
+        not any(str(r.get(c) or "").strip() for c in CARD_MARKERS)
+
+
+_MEMO = {"on": False, "key": None, "val": None}
+
+
+def memo(on=True):
+    """Opt-in cache of locus_records for the one table a window is working on (a window turns it on, and calls
+    forget() after every edit). Off by default, so tests and scripts that change rows in place always see fresh values."""
+    _MEMO["on"] = bool(on)
+    _MEMO["key"] = _MEMO["val"] = None
+
+
+def forget():
+    _MEMO["key"] = _MEMO["val"] = None
+
+
+def locus_records(rows):
+    if _MEMO["on"]:
+        import time
+        k, now = (id(rows), len(rows)), time.monotonic()
+        if _MEMO["key"] == k and now - _MEMO.get("t", 0) < 2.0:      # idle for 2 s: look again, rows may have been edited
+            _MEMO["t"] = now
+            return _MEMO["val"]
+        v = _locus_records(rows)
+        _MEMO["key"], _MEMO["val"], _MEMO["t"] = k, v, time.monotonic()
+        return v
+    return _locus_records(rows)
+
+
+def _locus_records(rows):
+    """One record per locus. When other tables are merged in (bones, finds) several rows name the same locus and only
+    some of them carry the locus-card fields, so the record is the row that has them, with any blank card field filled
+    from the other rows of that locus. Rows are not changed. Returns {locus: record}."""
+    by = {}
+    for r in rows:
+        lid = norm_id(r.get("locus"))
+        if lid:
+            by.setdefault(lid, []).append(r)
+    out = {}
+    for lid, rs in by.items():
+        card = None
+        for r in rs:
+            if not str(r.get("merged_from") or "").strip() and \
+                    any(str(r.get(c) or "").strip() for c in ("locus_type",) + ORDER_COLS):
+                card = r
+                break
+        base = card if card is not None else rs[0]
+        if card is None and is_specimen_row(base) and not norm_id(base.get("basket")):
+            base = {"locus": base.get("locus")}      # a locus known only from merged specimens has no card data
+        if len(rs) > 1:
+            blank = [c for c in CARD_COLS if not str(base.get(c) or "").strip()]
+            m = None
+            for r in rs:
+                if not blank:
+                    break
+                if r is base or is_specimen_row(r):
+                    continue
+                for c in list(blank):
+                    v = r.get(c)
+                    if str(v or "").strip():
+                        if m is None:
+                            m = dict(base)
+                        m[c] = v
+                        blank.remove(c)
+            if m is not None:
+                base = m
+        out[lid] = base
+    return out
+
+
 def analyse(rows):
     """Compute the sequence for a table. Returns (per_locus, summary).
     per_locus maps locus name -> dict of the OUT_COLS values; summary holds counts for a status line."""
-    loci = {}
+    loci = locus_records(rows)
     alias = {}
-    for r in rows:
-        lid = norm_id(r.get("locus"))
-        if not lid or lid in loci:
-            continue
-        loci[lid] = r
+    for lid, r in loci.items():
         alt = norm_id(r.get("locus_alt"))
         if alt:
             alias.setdefault(alt, lid)

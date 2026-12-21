@@ -59,5 +59,31 @@ sink._choose_key = lambda rows, hint: None
 sink.feed([dict(r) for r in same], 1)
 ok(not called and sink.separate == '', "same kind of table: no extra question")
 
+
+# ---- merge: one row per file row / one row per open row (locus is the shared column)
+from engines import table_join as TJ
+op = [{"locus": "#5", "locus_type": "FLOOR", "date_opening": "2020-01-01", "area": "A"},
+      {"locus": "#5", "basket": "70", "basket_type": "pottery", "sherd_no": "4"},
+      {"locus": "#6", "basket": "71", "basket_type": "bone"}]
+fl = [{"locus": "5.0", "taxon": "Bos taurus", "bag": "70.0", "area": "A 9999/25", "burning": "yes"},
+      {"locus": "5", "taxon": "ovis/capra", "bag": "99"}, {"locus": "77", "taxon": "sus"}]
+mg, notes = TJ.join_to_incoming(op, fl, "f.csv")
+ok(mg[0]["locus_type"] == "FLOOR" and mg[0]["basket_type"] == "pottery" and mg[0]["area"] == "A 9999/25", "merge rows: bone gets card and basket details, its own values kept")
+ok(mg[1]["locus_type"] == "FLOOR" and "basket_type" not in mg[1], "merge rows: bag that is no basket of the locus gets the card only")
+ok("locus_type" not in mg[2] and mg[2]["merged_from"] == "f.csv", "merge rows: unmatched row kept unmerged")
+from engines import excavation as XX
+ok(sum(XX.specimen_counts(op + mg).values()) == 3 and len(XX.baskets_of(op + mg)) == 2, "merged rows still count as specimens, not as cards or baskets")
+ch, notes = TJ.summarise_onto_open(op, fl)
+d = dict(ch)
+ok(d[0]["bone_count"] == 2 and d[1]["bag_bone_count"] == 1 and 2 not in d, "merge columns: counts on the rows of the locus and bag, other loci untouched")
+
+# ---- the key question must still open with its buttons (a name clash once broke it)
+import tkinter as _tk
+_r = _tk.Tk()
+_C = types.SimpleNamespace
+_k = imd.KeyDialog(_r, [_C(cols=("locus",), uniqueness=0.19, overlap_rows=10)], "x.pdf", 10, 10)
+_k.win.update()
+ok([b.cget("text") for b in _k.bar.winfo_children()] == ["Cancel", "Continue"], "key question shows its Cancel and Continue buttons")
+_k.win.destroy(); _r.destroy()
 print("ALL OK" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

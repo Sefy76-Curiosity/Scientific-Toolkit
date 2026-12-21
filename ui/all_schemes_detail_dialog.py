@@ -424,8 +424,9 @@ def _fallback_explanation_text(sample, classification, error_msg=None):
     return "\n".join(lines)
 
 class AllSchemesDetailDialog:
-    def __init__(self, parent, app, samples, all_results, current_index, scheme_names, all_derived=None):
+    def __init__(self, parent, app, samples, all_results, current_index, scheme_names, all_derived=None, origin="class"):
         self.parent = parent
+        self.origin = origin                  # which view the user asked for first: it stays the first tab
         self.app = app
         self.samples = samples
         self.all_results = all_results
@@ -488,6 +489,7 @@ class AllSchemesDetailDialog:
         self.next_btn.pack(side=RIGHT, padx=2)
 
         ttk.Separator(main, bootstyle="secondary").pack(fill=X, pady=(0, 8))
+        from ui import row_views
 
         # Content area
         self.content_frame = ttk.Frame(main)
@@ -498,6 +500,8 @@ class AllSchemesDetailDialog:
         # Status bar
         status_frame = ttk.Frame(main)
         status_frame.pack(fill=X, pady=(8, 0))
+        self.strip = row_views.build_strip(status_frame, self, row_views.CLASS)   # switch buttons: bottom row, left side
+        self.strip.pack(side=LEFT)
 
         self.status_label = ttk.Label(
             status_frame,
@@ -505,7 +509,7 @@ class AllSchemesDetailDialog:
             font=("TkDefaultFont", 10),
             bootstyle="light"
         )
-        self.status_label.pack(side=LEFT)
+        self.status_label.pack(side=RIGHT)
 
         # Bindings
         self.window.bind("<Left>", lambda e: self._key_nav(-1))

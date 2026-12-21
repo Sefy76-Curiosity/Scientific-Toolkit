@@ -52,4 +52,45 @@ dlg.storage_var.set("/proc/nope/x")
 with mock.patch.object(sm.messagebox, "showerror") as err:
     ok(dlg._save_storage() is False and err.called, "unwritable folder refused")
 dlg.window.destroy(); root.destroy()
+
+# ---- default folder is <Documents>/Scientific Toolkit; the old hidden folder's pictures are copied, never moved
+if sys.platform.startswith("linux"):
+    _home = tempfile.mkdtemp()
+    _keys = ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SCIENTIFIC_TOOLKIT_DATA")
+    _saved = {k: os.environ.get(k) for k in _keys}
+    _saved_settings = ud._SETTINGS
+    try:
+        os.environ["HOME"] = _home
+        for k in _keys[1:]:
+            os.environ.pop(k, None)
+        ud._SETTINGS = os.path.join(_home, "no_settings.json")                 # no folder chosen
+        os.makedirs(os.path.join(_home, "Documents"))
+        ok(ud.default_root() == os.path.join(_home, "Documents", "Scientific Toolkit"), "default is Documents/Scientific Toolkit")
+        old_img = os.path.join(ud.legacy_root(), "imports", "x-12345678", "images", "p.jpg")
+        os.makedirs(os.path.dirname(old_img)); open(old_img, "wb").write(b"jpg")
+        root_now = ud.data_root()
+        new_img = os.path.join(root_now, "imports", "x-12345678", "images", "p.jpg")
+        ok(root_now == ud.default_root() and os.path.isfile(new_img), "pictures of earlier versions copied to the new folder")
+        ok(os.path.isfile(old_img), "the old folder is left as it was")
+        ok(ud.open_folder("/proc/nope/x") != "", "open_folder reports a folder it cannot create")
+    finally:
+        ud._SETTINGS = _saved_settings
+        for k, v in _saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+# ---- open/save dialogs start where the user last was, else in the chosen toolkit folder
+import tempfile, json as _json
+_t = tempfile.mkdtemp(); _proj = os.path.join(_t, "my projects"); os.makedirs(_proj)
+_keep = ud._SETTINGS
+ud._SETTINGS = os.path.join(_t, "s.json")
+try:
+    ok(ud.start_dir("project") == "", "no setting, nothing remembered: the system decides")
+    _json.dump({"storage": {"data_folder": _proj}}, open(ud._SETTINGS, "w"))
+    ok(ud.start_dir("project") == _proj, "chosen toolkit folder is the start folder")
+    _other = os.path.join(_t, "elsewhere"); os.makedirs(_other)
+    ud.remember_dir("project", os.path.join(_other, "a.stproj"))
+    ok(ud.start_dir("project") == _other, "the folder of the last project opened or saved wins")
+    ok(_json.load(open(ud._SETTINGS))["storage"]["data_folder"] == _proj, "remembering does not touch the other settings")
+finally:
+    ud._SETTINGS = _keep
 print("ALL OK" if not fails else "FAILED"); sys.exit(1 if fails else 0)

@@ -108,8 +108,12 @@ class _ImportSink:
             return True
         if self.planner is None and self.separate is None:
             if getattr(_imd, 'tables_differ', None) and _imd.tables_differ(self.hub.samples, rows):
+                try:
+                    _imd.LAST_SHARED[:] = _imd.shared_table_columns(self.hub.samples, rows)
+                except Exception:
+                    pass
                 ans = _imd.ask_different_table(self._parent(), self.name, self.existing_n, hint or len(rows))
-                if ans not in ('add', 'replace'):
+                if ans not in ('add', 'replace', 'merge_rows', 'merge_cols'):
                     return False
                 self.separate = ans
             else:
@@ -145,6 +149,26 @@ class _ImportSink:
     def finish(self):
         """Apply. Returns a Result-like object, or None when the user cancelled (hub untouched)."""
         hub = self.hub
+        if self.planner is None and self.separate in ('merge_rows', 'merge_cols'):
+            from engines import table_join as TJ
+            ex = hub.samples
+            if self.separate == 'merge_rows':
+                merged, notes = TJ.join_to_incoming(ex, self.rows, self.name)
+                self.rows = merged
+                self.separate = 'add'
+                self._join_notes = notes
+            else:
+                changes, notes = TJ.summarise_onto_open(ex, self.rows)
+                if not changes:
+                    return types.SimpleNamespace(added=0, skipped=0, merged=0, overwritten=0, conflicts_taken=0,
+                                                 notes=notes, label=f"Merge {self.name}: no locus in common, nothing changed")
+                with hub.operation(f"Merge {self.name} into the open rows"):
+                    hub._do_cells(changes)
+                hub.mark_unsaved()
+                for i, _u in changes:
+                    hub._notify("update", i)
+                return types.SimpleNamespace(added=0, skipped=0, merged=len(changes), overwritten=0, conflicts_taken=0,
+                                             notes=notes, label=f"Merge {self.name}: {notes[0]}")
         if self.planner is None:
             n = len(self.rows)
             replaced = bool(n and self.separate == 'replace' and hub.samples)
@@ -164,6 +188,8 @@ class _ImportSink:
                 label += " (the previous table was replaced; Edit > Undo brings it back)"
             elif n and self.separate == 'add':
                 label += " below the existing rows"
+                if getattr(self, '_join_notes', None):
+                    label = f"Merged {self.name}: {self._join_notes[0]}; added as new rows (Edit > Undo reverts)"
             return types.SimpleNamespace(added=n, skipped=0, merged=0, overwritten=0, conflicts_taken=0, notes=[],
                                          label=label)
         plan = self.planner.finish()
