@@ -2850,8 +2850,9 @@ class ElementalGeochemistrySuitePlugin:
                     font=("Arial", 9, "bold")
                 )
 
-                if elem in measurement.elements_1sigma:
-                    err = measurement.elements_1sigma[elem]
+                # errors are stored under the same key as the value ('Zr_ppm'); older paths used the bare symbol
+                err = measurement.elements_1sigma.get(key, measurement.elements_1sigma.get(elem))
+                if err is not None:
                     self.element_labels[elem]['err'].config(text=f"±{err:.1f}")
 
         # Update provenance indices with interpretations

@@ -515,8 +515,9 @@ class ThermalMeasurement:
             d['Tc_Delta_H_J_g'] = f"{self.tc_delta_h_J_g:.2f}" if self.tc_delta_h_J_g else ''
         if self.onset_c:
             d['Onset_C'] = f"{self.onset_c:.2f}"
-        if self.peak_c:
-            d['Peak_C'] = f"{self.peak_c:.2f}"
+        peak_c = self.tm_peak_c or self.tc_peak_c      # the class has no plain peak_c: take the melting peak, else the crystallisation peak
+        if peak_c:
+            d['Peak_C'] = f"{peak_c:.2f}"
         if self.endset_c:
             d['Endset_C'] = f"{self.endset_c:.2f}"
         if self.delta_h_J_g:

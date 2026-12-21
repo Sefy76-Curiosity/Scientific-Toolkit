@@ -373,102 +373,104 @@ class LeftPanel:
         return 'utf-8'
 
     def _build_ui(self):
-        """Build left panel UI with proper spacing"""
-        # ============ 1. IMPORT DATA (Single Button - fixed at top) ============
-        self.import_btn = ttk.Button(self.frame, text="📂 Import Data",
-                                     command=self._import_file_dialog)
+        """Left panel: three stacked bars. Data Import is a plain button; Manual Entry and Hardware Devices each unfold
+        into the space below (one at a time). Folding Manual Entry away only hides it, so nothing typed is lost."""
+        # ---- 1. Data Import: static
+        self.import_btn = ttk.Button(self.frame, text="📂 Data Import", command=self._import_file_dialog)
         self.import_btn.pack(fill=tk.X, padx=2, pady=2, side=tk.TOP)
 
-        # ============ 2. MANUAL ENTRY (expands to fill space) ============
-        self.entry_frame = ttk.LabelFrame(self.frame, text="📝 Manual Entry")
-        self.entry_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2, side=tk.TOP)
+        # ---- 2. Manual Entry bar + body
+        self.manual_bar = ttk.Button(self.frame, command=lambda: self._toggle_section('manual'),
+                                     bootstyle="secondary")
+        self.entry_frame = ttk.Frame(self.frame)             # body of the Manual Entry section
+        try:
+            from ui.manual_entry_panel import ManualEntryPanel
+            self.manual = ManualEntryPanel(self.entry_frame, self.app)
+            self.manual.pack(fill=tk.BOTH, expand=True)
+            self.sample_id_var, self.notes_var = self.manual.sample_id_var, self.manual.notes_var
+            self.sample_id_entry, self.notes_entry = self.manual.sample_id_entry, self.manual.notes_entry
+            self.add_btn = self.manual.add_btn
+        except Exception as e:                               # keep the old two-field form if the new panel fails
+            print(f"Manual Entry panel unavailable, using the simple form: {e}")
+            self.manual = None
+            ttk.Label(self.entry_frame, text="Sample ID:", font=("TkDefaultFont", 8)).grid(row=0, column=0, sticky="w")
+            self.sample_id_entry = ttk.Entry(self.entry_frame, textvariable=self.sample_id_var, width=15)
+            self.sample_id_entry.grid(row=0, column=1, padx=2, sticky="ew")
+            self.sample_id_entry.bind("<Return>", lambda e: self.notes_entry.focus())
+            ttk.Label(self.entry_frame, text="Notes:", font=("TkDefaultFont", 8)).grid(row=1, column=0, sticky="w")
+            self.notes_entry = ttk.Entry(self.entry_frame, textvariable=self.notes_var, width=15)
+            self.notes_entry.grid(row=1, column=1, padx=2, sticky="ew")
+            self.notes_entry.bind("<Return>", lambda e: self._add_row())
+            self.add_btn = ttk.Button(self.entry_frame, text="➕ Add Row", command=self._add_row)
+            self.add_btn.grid(row=2, column=0, columnspan=2, pady=3, sticky="ew")
+            self.entry_frame.columnconfigure(1, weight=1)
 
-        # Sample ID
-        ttk.Label(self.entry_frame, text="Sample ID:", font=("TkDefaultFont", 8)).grid(
-            row=0, column=0, sticky="w", pady=1)
-        self.sample_id_entry = ttk.Entry(self.entry_frame, textvariable=self.sample_id_var, width=15)
-        self.sample_id_entry.grid(row=0, column=1, pady=1, padx=2, sticky="ew")
-        self.sample_id_entry.bind("<Return>", lambda e: self.notes_entry.focus())
-
-        # Notes
-        ttk.Label(self.entry_frame, text="Notes:", font=("TkDefaultFont", 8)).grid(
-            row=1, column=0, sticky="w", pady=1)
-        self.notes_entry = ttk.Entry(self.entry_frame, textvariable=self.notes_var, width=15)
-        self.notes_entry.grid(row=1, column=1, pady=1, padx=2, sticky="ew")
-        self.notes_entry.bind("<Return>", lambda e: self._add_row())
-
-        # Add Row button
-        self.add_btn = ttk.Button(self.entry_frame, text="➕ Add Row", command=self._add_row)
-        self.add_btn.grid(row=2, column=0, columnspan=2, pady=3, sticky="ew")
-
-        # Spacer to push content to top of entry frame
-        self.entry_frame.grid_rowconfigure(3, weight=1)
-
-        self.entry_frame.columnconfigure(1, weight=1)
-
-        # ============ 3. HARDWARE PLUGINS (BOTTOM - Fixed height for 8 buttons) ============
-        hw_label = ttk.Label(self.frame, text="🔌 Hardware", font=("TkDefaultFont", 8, "bold"))
-        hw_label.pack(anchor=tk.W, padx=2, pady=(5,0), side=tk.BOTTOM)
-
-        # Container with fixed height for 8 buttons (~25px per button)
-        self.hw_container = ttk.Frame(self.frame, relief=tk.SUNKEN, borderwidth=1, height=200)
-        self.hw_container.pack(fill=tk.X, padx=2, pady=2, side=tk.BOTTOM, expand=False)
-        self.hw_container.pack_propagate(False)  # Fixed height
-
-        # Create canvas and scrollbar (on LEFT side)
+        # ---- 3. Hardware Devices bar + body (the scrolling list of hardware suites)
+        self.hw_bar = ttk.Button(self.frame, command=lambda: self._toggle_section('hardware'), bootstyle="secondary")
+        self.hw_container = ttk.Frame(self.frame, relief=tk.SUNKEN, borderwidth=1)
         self.hw_canvas = tk.Canvas(self.hw_container, highlightthickness=0, **theme_colors.bg_kw(self.hw_container))
-        self.hw_scrollbar = ttk.Scrollbar(self.hw_container, orient="vertical",
-                                          command=self.hw_canvas.yview)
-
-        # Button frame (actual container for hardware buttons)
+        self.hw_scrollbar = ttk.Scrollbar(self.hw_container, orient="vertical", command=self.hw_canvas.yview)
         self.hw_button_frame = ttk.Frame(self.hw_canvas)
-
-        # Configure canvas - SCROLLBAR ON LEFT
         self.hw_canvas.configure(yscrollcommand=self.hw_scrollbar.set)
-
-        # Create window in canvas
         self.canvas_window = self.hw_canvas.create_window((0, 0), window=self.hw_button_frame,
                                                           anchor="nw", width=self.hw_canvas.winfo_width())
-
-        # Pack scrollbar on LEFT, canvas on RIGHT
         self.hw_scrollbar.pack(side=tk.LEFT, fill=tk.Y)
         self.hw_canvas.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
-
-        # Bind events
         self.hw_button_frame.bind("<Configure>", self._on_frame_configure)
         self.hw_canvas.bind("<Configure>", self._on_canvas_configure)
 
-        # ============ MOUSE WHEEL BINDING ============
         def _on_mousewheel(event):
-            """Handle mouse wheel scrolling"""
             if hasattr(self, 'hw_canvas') and self.hw_canvas.winfo_exists():
-                if event.delta:  # Windows/macOS
+                if event.delta:
                     self.hw_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-                else:  # Linux
-                    if event.num == 4:
-                        self.hw_canvas.yview_scroll(-1, "units")
-                    elif event.num == 5:
-                        self.hw_canvas.yview_scroll(1, "units")
+                elif event.num == 4:
+                    self.hw_canvas.yview_scroll(-1, "units")
+                elif event.num == 5:
+                    self.hw_canvas.yview_scroll(1, "units")
 
         def _on_enter(e):
-            """Bind mouse wheel when entering canvas area"""
             self.hw_canvas.bind_all("<MouseWheel>", _on_mousewheel)
             self.hw_canvas.bind_all("<Button-4>", _on_mousewheel)
             self.hw_canvas.bind_all("<Button-5>", _on_mousewheel)
 
         def _on_leave(e):
-            """Unbind mouse wheel when leaving canvas area"""
             self.hw_canvas.unbind_all("<MouseWheel>")
             self.hw_canvas.unbind_all("<Button-4>")
             self.hw_canvas.unbind_all("<Button-5>")
 
         self.hw_canvas.bind("<Enter>", _on_enter)
         self.hw_canvas.bind("<Leave>", _on_leave)
-
-        # Placeholder (will be removed when first plugin is added)
         self._placeholder = ttk.Label(self.hw_button_frame, text="No hardware plugins installed",
-                                     font=("TkDefaultFont", 7), foreground="gray")
+                                      font=("TkDefaultFont", 7), foreground="gray")
         self._placeholder.pack(fill=tk.X, pady=5, padx=2)
+
+        self.open_section = 'manual'
+        self._layout_sections()
+
+    SECTION_TITLES = {'manual': "📝 Manual Entry", 'hardware': "🔌 Hardware Devices"}
+
+    def _toggle_section(self, name):
+        """Open a section (closing the other); clicking the open one folds it back."""
+        self.open_section = None if self.open_section == name else name
+        self._layout_sections()
+
+    def _layout_sections(self):
+        """Manual Entry open: its bar, its body, and the Hardware bar pushed to the bottom.
+        Hardware open: both bars at the top and the hardware list below them. Both folded: just the bars."""
+        for w in (self.manual_bar, self.entry_frame, self.hw_bar, self.hw_container):
+            w.pack_forget()
+        mark = lambda n: ("▾ " if self.open_section == n else "▸ ") + self.SECTION_TITLES[n]
+        self.manual_bar.configure(text=mark('manual'))
+        self.hw_bar.configure(text=mark('hardware'))
+        self.manual_bar.pack(fill=tk.X, padx=2, pady=2, side=tk.TOP)
+        if self.open_section == 'manual':
+            self.hw_bar.pack(fill=tk.X, padx=2, pady=2, side=tk.BOTTOM)
+            self.entry_frame.pack(fill=tk.BOTH, expand=True, padx=2, pady=2, side=tk.TOP)
+        elif self.open_section == 'hardware':
+            self.hw_bar.pack(fill=tk.X, padx=2, pady=2, side=tk.TOP)
+            self.hw_container.pack(fill=tk.BOTH, expand=True, padx=2, pady=2, side=tk.TOP)
+        else:
+            self.hw_bar.pack(fill=tk.X, padx=2, pady=2, side=tk.TOP)
 
     def _on_frame_configure(self, event):
         """Reset the scroll region to encompass the inner frame"""
@@ -479,31 +481,8 @@ class LeftPanel:
         self.hw_canvas.itemconfig(self.canvas_window, width=event.width)
 
     def _on_frame_resize(self, event):
-        """Handle frame resize to adjust Manual Entry height"""
-        if event.widget != self.frame:
-            return
-
-        # Prevent recursive calls
-        if getattr(self, '_resizing', False):
-            return
-
-        self._resizing = True
-        try:
-            total_height = event.height
-
-            # Fixed heights: import button (~30px), hardware label (~20px),
-            # hardware container (200px for 8 buttons), padding (~20px)
-            fixed_height = 30 + 20 + 200 + 20
-
-            # Manual Entry gets the rest, with a minimum of 100px
-            manual_height = max(120, total_height - fixed_height)
-
-            # Only change if the height actually differs
-            current_height = self.entry_frame.winfo_height()
-            if abs(current_height - manual_height) > 2:
-                self.entry_frame.configure(height=manual_height)
-        finally:
-            self._resizing = False
+        """Section heights are laid out by pack now; nothing to adjust."""
+        return
 
     def _import_file_dialog(self):
         """Open file dialog with multi-file selection support."""
@@ -1608,3 +1587,5 @@ class LeftPanel:
         """Clear the manual entry form"""
         self.sample_id_var.set("")
         self.notes_var.set("")
+        if getattr(self, 'manual', None) is not None:
+            self.manual.clear_values()

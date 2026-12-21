@@ -19,6 +19,26 @@ SOURCE_GLOBS = ("docs/*.md", "documentation/*.md", "README.md")
 
 # Short notes about recent features. Each statement here was checked against the code of this version.
 FEATURE_NOTES = [
+    {"title": "Left panel: Data Import, Manual Entry, Hardware Devices",
+     "keywords": "left panel manual entry column pulldown field hardware devices accordion add row free text column data folder storage settings",
+     "text": "The left panel has three bars. Data Import opens the importer. Manual Entry unfolds a form: Sample ID, Notes, a Field "
+             "box (the scientific field) and rows of [column][value]. The column box lists the columns that the hardware and "
+             "software suites of that field read or write (with unit); it is also a free text box, so any column name can be "
+             "typed. + Column adds a row, Add Row writes one table row (numbers are stored as numbers), Clear empties the form. "
+             "Folding Manual Entry away keeps everything typed. Hardware Devices unfolds the list of hardware suites; Manual "
+             "Entry is pushed up and the Hardware bar goes to the bottom while Manual Entry is open. Pictures cut from PDFs and "
+             "other import extracts are kept in the toolkit data folder, chosen in Settings > Storage."},
+    {"title": "Stratigraphic sequence (Harris matrix) for locus tables",
+     "keywords": "stratigraphy harris matrix locus above below cuts cut by sequence level latest earliest contradiction loop excavation context strat",
+     "text": "A table with a locus column and loci_above / loci_below / cut_by / cuts_into columns (for example the locus-card "
+             "PDF import) gets the columns strat_group, strat_level (1 = latest), strat_levels_in_group, strat_position, "
+             "strat_relations, strat_check and strat_note when it is imported, or on demand from Tools > Stratigraphic "
+             "sequence (Harris matrix). 'adjoins' gives no order. Schemes: Stratigraphic Position, Stratigraphic Recording "
+             "Check (loops, self references, loci not in the table, one-sided relations), Locus Type (recorded), Basket "
+             "Material (recorded). Relative order only, no dates. Source: Harris 1979, World Archaeology 11(1), 111-117. "
+             "Schemes that have a fallback class now say INSUFFICIENT DATA when a row holds none of their fields, and "
+             "those rows are no longer counted as classified. Missing reader packages (pypdf, pdfplumber, pillow) are "
+             "installed at start-up, and an import that needs one offers to install it."},
     {"title": "File > Import reads many file types",
      "keywords": "import file formats types json xml gpx kml geojson html word docx sqlite dbf shapefile zip gz pdf parquet stata spss sas numpy text dat prn pickle ocr scanned supported open",
      "text": "File > Import now recognises a file by its content, not only its extension. Besides CSV, TSV, Excel and "
