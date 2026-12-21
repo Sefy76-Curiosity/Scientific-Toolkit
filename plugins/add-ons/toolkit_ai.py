@@ -4000,6 +4000,17 @@ class ToolkitAIPlugin:
             ttk.Label(hf, text="No other AI assistant is enabled (Tools > Plugin Manager).",
                       font=("Segoe UI", 8)).pack(anchor=tk.W)
 
+        def _setup_free_cloud():
+            inst = next((i for n, i in self._providers().items() if getattr(i, "name", "").startswith("Free Cloud AI")), None)
+            if inst is None:
+                messagebox.showinfo("Free Cloud AI",
+                                    "Turn on 'Free Cloud AI (OpenRouter / NVIDIA)' in Tools > Plugin Manager "
+                                    "(install it first if it is not listed), then come back here.", parent=dlg)
+                return
+            inst.show_settings()
+        ttk.Button(hf, text="Set up free cloud AI (own free key)...", command=_setup_free_cloud
+                   ).pack(anchor=tk.W, pady=(6, 0))
+
         # Stats
         stf = ttk.LabelFrame(main, text="Statistics", padding=10)
         stf.pack(fill=tk.BOTH, expand=True, pady=4)

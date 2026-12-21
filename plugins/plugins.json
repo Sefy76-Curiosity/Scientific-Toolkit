@@ -55,7 +55,7 @@
     "id": "copilot_ai",
     "name": "Microsoft Copilot",
     "version": "2.5",
-    "description": "Copilot AI assistant (requires API key)",
+    "description": "Generic OpenAI-compatible chat endpoint (not a Microsoft Copilot connection; needs an API key)",
     "author": "Unknown",
     "category": "add-ons",
     "field": "General",
@@ -163,7 +163,7 @@
     "id": "grok_ai",
     "name": "Grok (xAI)",
     "version": "2.5",
-    "description": "xAI Grok AI assistant (requires API key from console.x.ai)",
+    "description": "xAI Grok AI assistant (needs an xAI API key)",
     "author": "Unknown",
     "category": "add-ons",
     "field": "General",
@@ -172,6 +172,20 @@
       "requests"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/grok_ai.py?ref_type=heads"
+  },
+  {
+    "id": "free_cloud_ai",
+    "name": "Free Cloud AI (OpenRouter / NVIDIA)",
+    "version": "1.0",
+    "description": "Free-tier hosted AI assistant: bring your own free OpenRouter or NVIDIA key (limits apply)",
+    "author": "Unknown",
+    "category": "add-ons",
+    "field": "General",
+    "icon": "☁️",
+    "requires": [
+      "requests"
+    ],
+    "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/free_cloud_ai.py?ref_type=heads"
   },
   {
     "id": "julia_console",
