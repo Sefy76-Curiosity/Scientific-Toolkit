@@ -2915,7 +2915,9 @@ class BarcodeScannerUnifiedSuitePlugin:
     def _on_key_press(self, event):
         if self.active_type != "USB HID" or not self.focused_scanner:
             return
-        barcode = self.focused_scanner.process_key(event.keysym)
+        # keysym is 'Return' / 'minus' etc., which process_key never matched; the typed character ('\r' for Enter) does
+        key = event.char if event.char else ('\r' if event.keysym in ('Return', 'KP_Enter') else event.keysym)
+        barcode = self.focused_scanner.process_key(key)
         if barcode:
             self._on_scan(barcode, "HID", "USB HID Scanner")
             if self.focused_entry and self.focused_entry.focus_get() == self.focused_entry:

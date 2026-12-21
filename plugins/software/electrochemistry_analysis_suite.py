@@ -19,7 +19,7 @@ PLUGIN_INFO = {
     "field": "Electrochemistry",
     "icon": "⚡",
     "version": "1.2.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "CV · EIS · Tafel · Battery · Chrono · RDE · DRT · MC Uncertainty",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyimpspec"],
     "optional": ["lmfit"],
@@ -61,8 +61,11 @@ try:
     from scipy.optimize import curve_fit, least_squares, minimize
     from scipy.interpolate import interp1d, UnivariateSpline
     from scipy.stats import linregress
-    from scipy.integrate import trapz, cumtrapz
-    from scipy.constants import R, F
+    try:                                    # scipy >= 1.12 renamed these; the old names are gone in 1.14
+        from scipy.integrate import trapezoid as trapz, cumulative_trapezoid as cumtrapz
+    except ImportError:
+        from scipy.integrate import trapz, cumtrapz
+    from scipy.constants import R
     HAS_SCIPY = True
 except ImportError:
     HAS_SCIPY = False

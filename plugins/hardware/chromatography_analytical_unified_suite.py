@@ -315,7 +315,7 @@ class Chromatogram:
             # Approximate area (simple trapezoidal integration)
             left = max(0, peak_idx - 10)
             right = min(len(self.intensity)-1, peak_idx + 10)
-            area = np.trapz(self.intensity[left:right], self.time_min[left:right])
+            area = (getattr(np, "trapezoid", None) or getattr(np, "trapz"))(self.intensity[left:right], self.time_min[left:right])
 
             peak = {
                 'index': int(peak_idx),
@@ -633,7 +633,7 @@ class CSVChromParser:
                 try:
                     df = pd.read_csv(filepath)
                 except:
-                    df = pd.read_csv(filepath, encoding='latin1', error_bad_lines=False)
+                    df = pd.read_csv(filepath, encoding='latin1', on_bad_lines="skip")
 
                 # Auto-detect columns
                 time_col = None

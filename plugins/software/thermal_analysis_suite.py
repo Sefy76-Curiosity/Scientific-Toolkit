@@ -447,7 +447,7 @@ class DSCAnalyzer:
                 # Calculate area
                 x_peak = np.linspace(cen - 3*wid, cen + 3*wid, 100)
                 y_peak = gaussian(x_peak, amp, cen, wid)
-                area = np.trapz(y_peak, x_peak)
+                area = (getattr(np, "trapezoid", None) or getattr(np, "trapz"))(y_peak, x_peak)
 
                 peaks_decon.append({
                     'peak_temperature': cen,

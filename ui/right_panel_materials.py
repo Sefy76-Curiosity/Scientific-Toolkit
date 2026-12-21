@@ -375,7 +375,7 @@ class MaterialsPanel(FieldPanelBase):
         # Toughness (area under curve)
         if len(self.stress) > 1 and len(self.strain) > 1:
             try:
-                toughness = np.trapz(self.stress, self.strain)
+                toughness = (getattr(np, "trapezoid", None) or getattr(np, "trapz"))(self.stress, self.strain)
                 rows.append(("Toughness", f"{toughness:.2f} MJ/m³"))
             except Exception as e:
                 print(f"⚠️ {self.__class__.__name__}:{e}")

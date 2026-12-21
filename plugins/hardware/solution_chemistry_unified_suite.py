@@ -1433,6 +1433,7 @@ class SolutionMeasurement:
     SO4_meqL: Optional[float] = None
     CO3_meqL: Optional[float] = None
     PO4_meqL: Optional[float] = None
+    HCO3_meqL: Optional[float] = None   # was missing: calculate_all() and PiperDiagram read it (AttributeError)
 
     # Physical
     EC_dS_m: Optional[float] = None

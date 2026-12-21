@@ -1320,6 +1320,8 @@ class FreestyleLibreReader:
 # ============================================================================
 class ContecOximeter:
     """Contec CMS50E pulse oximeter - serial protocol"""
+    INSTRUMENT_NAME = "Contec CMS50E"
+
     def __init__(self, port=None):
         self.port = port
         self.serial = None
@@ -1393,7 +1395,7 @@ class ContecOximeter:
                                     spo2=spo2,
                                     heart_rate=hr,
                                     pleth=packet[4] / 255.0 if len(packet) > 4 else None,
-                                    instrument="Contec CMS50E"
+                                    instrument=self.INSTRUMENT_NAME
                                 )
                                 self.latest_reading = reading
                                 self.data_queue.put(reading)
@@ -1409,6 +1411,8 @@ class ContecOximeter:
 # ============================================================================
 class ChoiceMMedOximeter(ContecOximeter):
     """ChoiceMMed pulse oximeter - same protocol family"""
+    INSTRUMENT_NAME = "ChoiceMMed"
+
     def connect(self) -> Tuple[bool, str]:
         if not HAS_SERIAL:
             return False, "pyserial not installed"

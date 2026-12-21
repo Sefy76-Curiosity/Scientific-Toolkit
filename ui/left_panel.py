@@ -1545,9 +1545,10 @@ class LeftPanel:
             delattr(self, '_placeholder')
 
         # The loader says which suite file is being set up; that is how the dock panel finds the suite's columns.
-        loading = getattr(self, '_loading_hw', None) or (None, {})
+        loading = tuple(getattr(self, '_loading_hw', None) or ()) + (None, {}, None)
         stem = plugin_id or loading[0]
         info = loading[1] or {}
+        module = loading[2]
 
         # v3.0: wrap command to stamp active hardware plugin on the app so
         # the right panel knows which field panel to suggest switching to.
@@ -1558,7 +1559,8 @@ class LeftPanel:
                 _cmd()
 
         # Clicking the button opens the suite's own left panel; [Open Full Suite] in it runs the real command.
-        entry = {'name': name, 'icon': icon, 'stem': stem, 'info': info, 'command': command, 'panel': None}
+        entry = {'name': name, 'icon': icon, 'stem': stem, 'info': info, 'module': module, 'command': command, 'panel': None}
+        entry['open_full'] = (lambda _e=entry: self.open_full_suite(_e))
         self.hw_entries[button_text] = entry
         command = (lambda _e=entry: self.show_suite(_e))
 
@@ -1587,16 +1589,27 @@ class LeftPanel:
         if entry.get('stem'):
             self.app._active_hw_plugin = entry['stem']      # the right panel follows the active suite
         if entry['panel'] is None:
-            cols = suite_columns(load_catalogue(), entry.get('stem'))
-            title = entry.get('info', {}).get('name') or entry['name']
-            desc = entry.get('info', {}).get('description', '')
-            entry['panel'] = HardwareSuitePanel(self.hw_container, self.app, title, entry['icon'], desc, cols,
-                                                lambda e=entry: self.open_full_suite(e), self.show_suite_list)
+            entry['panel'] = self._build_suite_panel(entry, HardwareSuitePanel, suite_columns, load_catalogue)
         self._hide_suite_panels()
         self.hw_scrollbar.pack_forget()
         self.hw_canvas.pack_forget()
         entry['panel'].pack(fill=tk.BOTH, expand=True)
         self.current_suite = entry
+
+    def _build_suite_panel(self, entry, HardwareSuitePanel, suite_columns, load_catalogue):
+        """The suite's own panel (ui/left_panel_<slug>.py); the generic column form if that file is missing or fails."""
+        try:
+            from ui.left_panel_hw import load_panel_class
+            cls = load_panel_class(entry.get('stem'))
+            if cls is not None:
+                return cls(self.hw_container, self.app, entry, self.show_suite_list)
+        except Exception as e:
+            print(f"⚠️ Panel of {entry['name']} failed to build ({e}); using the generic form")
+        cols = suite_columns(load_catalogue(), entry.get('stem'))
+        title = entry.get('info', {}).get('name') or entry['name']
+        desc = entry.get('info', {}).get('description', '')
+        return HardwareSuitePanel(self.hw_container, self.app, title, entry['icon'], desc, cols,
+                                  entry['open_full'], self.show_suite_list)
 
     def _hide_suite_panels(self):
         for e in self.hw_entries.values():

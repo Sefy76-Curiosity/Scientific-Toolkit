@@ -101,6 +101,14 @@ def check_dependencies():
 
 DEPS = check_dependencies()
 
+# The drivers below call serial.Serial(...) but `serial` was only imported inside check_dependencies(), so it was never
+# a module-level name: every serial MagSus driver failed with "name 'serial' is not defined". Import it here.
+try:
+    import serial
+    import serial.tools.list_ports
+except Exception:
+    serial = None
+
 # ============================================================================
 # THREAD-SAFE UI UPDATE QUEUE
 # ============================================================================

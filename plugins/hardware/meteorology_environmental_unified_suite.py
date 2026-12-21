@@ -743,7 +743,7 @@ class FineOffsetDriver:
         self.serial_conn = None
         self.hid_device = None
         self.station_id = f"FO-{model}-{int(time.time())}"
-        self.has_soil_sensors = model in ["WH3080", "WH4000"]
+        self.has_soil_sensors = any(m in str(model) for m in ("WH3080", "WH4000"))
         self.soil_cal_factor = soil_cal_factor
 
     def _calibrate_soil_moisture(self, raw_value: int) -> Optional[float]:
@@ -751,7 +751,7 @@ class FineOffsetDriver:
         if raw_value is None or raw_value == 0xFFFF:
             return None
 
-        cal = self.SOIL_CALIBRATION.get(self.model, self.SOIL_CALIBRATION["default"])
+        cal = next((v for k, v in self.SOIL_CALIBRATION.items() if k != "default" and k in str(self.model)), self.SOIL_CALIBRATION["default"])
         raw_min, raw_max, pct_min, pct_max = cal
 
         if self.soil_cal_factor is not None:
@@ -1103,15 +1103,18 @@ class OregonScientificDriver:
                 self.buffer.extend(data)
 
                 while len(self.buffer) >= 3:
-                    if self.buffer[0] == 0xFF:
-                        meas = self._parse_wmr_packet(self.buffer)
-                        if meas:
-                            self.buffer = self.buffer[meas_bytes:]
-                            return meas
-                        else:
-                            self.buffer = self.buffer[1:]
-                    else:
-                        self.buffer = self.buffer[1:]
+                    head = bytes(self.buffer[0:1])
+                    info = self.MESSAGE_TYPES.get(head)
+                    if info is None:
+                        self.buffer = self.buffer[1:]          # not a known message type: resynchronise
+                        continue
+                    if len(self.buffer) < info['len']:
+                        break                                  # wait for the rest of the message
+                    packet = bytes(self.buffer[:info['len']])
+                    self.buffer = self.buffer[info['len']:]
+                    meas = self._parse_wmr_packet(packet)
+                    if meas:
+                        return meas
 
             return None
 
@@ -1138,8 +1141,8 @@ class EcowittDriver:
         self.listener = None
         self.connected = False
         self.listener_thread = None
-        self.has_soil_sensors = model in ["GW1000", "GW1100"]
-        self.has_lightning = model in ["WH57"]
+        self.has_soil_sensors = any(m in str(model) for m in ("GW1000", "GW1100"))
+        self.has_lightning = "WH57" in str(model)
 
     def connect(self) -> Tuple[bool, str]:
         if not DEPS.get('pyecowitt', False):

@@ -397,6 +397,7 @@ class MagneticData:
     latitude: float = 0.0
     longitude: float = 0.0
     altitude_m: float = 0.0
+    file_source: str = ""   # the Bartington / G-858 parsers pass file_source=; without this field every import failed silently
 
     def to_dict(self) -> Dict:
         return {
@@ -427,6 +428,7 @@ class GravityData:
     elevation_m: float = 0.0
     raw_reading: Optional[float] = None
     standard_deviation: Optional[float] = None
+    file_source: str = ""   # the Scintrex parser passes file_source=; without this field every import failed silently
 
     def to_dict(self) -> Dict:
         return {
@@ -923,32 +925,38 @@ class SacParser:
             from datetime import datetime
 
             with open(filepath, 'rb') as f:
-                # Read header (70 floats = 280 bytes)
-                header_data = f.read(280)
-                header = struct.unpack('<70f', header_data)
+                # SAC binary layout (IRIS SAC manual, file format): 158 four-byte words = 632-byte header
+                # (70 floats, 40 ints, 192 bytes of 8-char text fields), then NPTS single-precision floats.
+                raw = f.read(632)
+                if len(raw) < 632:
+                    return []
+                # byte order: NVHDR (word 76) is 6 or 7; if not in little-endian, the file is big-endian
+                endian = '<'
+                if struct.unpack('<i', raw[304:308])[0] not in (6, 7):
+                    endian = '>'
+                    if struct.unpack('>i', raw[304:308])[0] not in (6, 7):
+                        return []                       # not a SAC file
+                delta = struct.unpack(endian + 'f', raw[0:4])[0]      # word 0: sampling interval
+                npts = struct.unpack(endian + 'i', raw[316:320])[0]   # word 79
 
-                # Essential header values
-                delta = header[0]      # sampling interval
-                scale = header[3]       # scaling factor
+                def _k(off):
+                    txt = raw[off:off + 8].decode('ascii', errors='ignore').replace('\x00', ' ').strip()
+                    return "" if txt in ("", "-12345") else txt
 
-                # Get station and channel info from filename
                 filename = Path(filepath).name
                 parts = filename.split('.')
-                if len(parts) >= 4:
-                    network = parts[0]
-                    station = parts[1]
-                    channel = parts[3]
-                else:
-                    network = "XX"
-                    station = Path(filepath).stem
-                    channel = "BHZ"
+                station = _k(440)                       # KSTNM
+                channel = _k(600)                       # KCMPNM
+                network = _k(608)                       # KNETWK
+                if not station:
+                    station = parts[1] if len(parts) >= 4 else Path(filepath).stem
+                if not channel:
+                    channel = parts[3] if len(parts) >= 4 else "BHZ"
+                if not network:
+                    network = parts[0] if len(parts) >= 4 else "XX"
 
-                # Read data as integers
-                data = np.frombuffer(f.read(), dtype='<i4')
-
-                # Apply scaling if present
-                if scale != 1.0 and scale > 0:
-                    data = data.astype(np.float32) / scale
+                data = np.frombuffer(f.read(4 * npts if npts > 0 else -1), dtype=endian + 'f4')
+                data = data.astype(np.float32)
 
                 trace = SeismicTrace(
                     timestamp=datetime.now(),
@@ -2071,11 +2079,9 @@ class WaveMethodsTab:
         traces = []
 
         # Check for SACD files first (they have .SACD in the name)
-        if '.sacd' in fname and HAS_PYSACIO:  # SACD files still use pysacio
-            traces = SacParser.parse(path)  # Try SAC parser first
-            if not traces:  # If that fails, try SACD parser
-                traces = SACDParser.parse(path)
-        elif ext == '.sac' and HAS_PYSACIO:
+        if '.sacd' in fname:
+            traces = SacParser.parse(path)
+        elif ext == '.sac':
             traces = SacParser.parse(path)
         elif ext in ['.mseed', '.miniseed'] and HAS_CYMSEED3:
             traces = MiniSEEDParser.parse(path)
@@ -2486,7 +2492,7 @@ class ElectricalMethodsTab:
         for path in paths:
             try:
                 # Use the passed parser method
-                a, b, m, n, rhoa, err = self.parse_ertlab_file(path)
+                a, b, m, n, rhoa, err = self._parse_ertlab_file(path)
 
                 ert = ERTData(
                     timestamp=datetime.now(),

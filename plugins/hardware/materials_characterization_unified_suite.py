@@ -122,6 +122,33 @@ IS_MAC = platform.system() == 'Darwin'
 # ============================================================================
 # THREAD-SAFE UI QUEUE
 # ============================================================================
+class _SerialText:
+    """Wraps a pyserial port for the suite's measurement code: write() takes str or bytes, readline() returns str,
+    read_until() tolerates a timeout passed as its size argument (pyserial wants an int there)."""
+
+    def __init__(self, ser):
+        object.__setattr__(self, "_ser", ser)
+
+    def write(self, data):
+        if isinstance(data, str):
+            data = data.encode("ascii", errors="ignore")
+        return self._ser.write(data)
+
+    def readline(self):
+        return self._ser.readline().decode("ascii", errors="ignore")
+
+    def read_until(self, expected=b"\n", size=None):
+        if isinstance(size, float) or (isinstance(size, int) and size < 16):
+            size = None                       # a timeout value, not a byte count
+        return self._ser.read_until(expected, size)
+
+    def __getattr__(self, name):
+        return getattr(self._ser, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._ser, name, value)
+
+
 class ThreadSafeUI:
     def __init__(self, root):
         self.root = root
@@ -6007,11 +6034,13 @@ class MaterialsCharacterizationSuitePlugin:
                 ser.write(b"*IDN?" + term)
                 response = ser.readline().decode('ascii', errors='ignore').strip()
                 if response:
-                    return True, f"Serial {port} @ {baud} baud - {response}", ser
+                    return True, f"Serial {port} @ {baud} baud - {response}", _SerialText(ser)
 
             # If no response, still consider connected (some instruments don't support IDN)
-            return True, f"Serial {port} @ {baud} baud (no IDN response)", ser
+            return True, f"Serial {port} @ {baud} baud (no IDN response)", _SerialText(ser)
 
+        except ImportError:
+            return False, "pyserial not installed — pip install pyserial", None
         except serial.SerialException as e:
             if "could not open port" in str(e).lower():
                 return False, f"Port {port} not found - check cable", None
@@ -6019,14 +6048,10 @@ class MaterialsCharacterizationSuitePlugin:
                 return False, f"Port {port} in use by another application", None
             else:
                 return False, f"Serial error: {e}", None
-        except ImportError:
-            return False, "pyserial not installed — pip install pyserial", None
 
     def _hw_try_connect(self, tech, model, port):
         """Actually attempt to connect to the instrument."""
-        import socket
-        import serial
-        import serial.tools.list_ports
+        # (unused "import serial" lines removed: they raised ImportError for GPIB/Ethernet instruments without pyserial)
 
         # GPIB / VISA instruments
         if "GPIB" in model:

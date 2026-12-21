@@ -83,7 +83,10 @@ try:
     from scipy.optimize import curve_fit, least_squares, minimize, differential_evolution
     from scipy.interpolate import interp1d, UnivariateSpline, PchipInterpolator
     from scipy.stats import linregress, pearsonr
-    from scipy.integrate import trapz, cumtrapz
+    try:                                    # scipy >= 1.12 renamed these; the old names are gone in 1.14
+        from scipy.integrate import trapezoid as trapz, cumulative_trapezoid as cumtrapz
+    except ImportError:
+        from scipy.integrate import trapz, cumtrapz
     from scipy.linalg import svd, pinv, lstsq
     from scipy.sparse import diags, eye
     from scipy.sparse.linalg import spsolve

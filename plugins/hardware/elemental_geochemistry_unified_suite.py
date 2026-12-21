@@ -2473,7 +2473,7 @@ class ElementalGeochemistrySuitePlugin:
             self._update_element_display_threadsafe(self.current_measurement)
             self.ui.schedule(lambda: self.direct_import_btn.config(state="normal"))
 
-            version_text = f" v{sdk_version}" if sdk_version else ""
+            version_text = f" v{self.sciaps.sdk_version}" if self.sciaps.sdk_version else ""
             self._update_status_threadsafe(f"✅ SciAps{version_text}: {len(result['elements'])} elements from {result['model']}", "#27ae60")
 
 
@@ -2693,13 +2693,8 @@ class ElementalGeochemistrySuitePlugin:
             instrument.close()
 
             if not elements:
-                # Fallback to mock data for demo
-                elements = {
-                    'Zr_ppm': 188.5, 'Nb_ppm': 12.8, 'Rb_ppm': 47.2, 'Sr_ppm': 346.7,
-                    'Ba_ppm': 683.4, 'Ti_ppm': 13500, 'Cr_ppm': 16.2, 'Ni_ppm': 13.1,
-                    'Fe_ppm': 96500
-                }
-                self._update_status_threadsafe("⚠️ Using demo data - no elements parsed", "#f39c12")
+                # never substitute invented values for a measurement
+                raise RuntimeError("The instrument returned no element data (':DATA:ELEMENTS?' gave nothing parseable)")
 
             self.current_measurement = ElementalMeasurement(
                 timestamp=datetime.now(),

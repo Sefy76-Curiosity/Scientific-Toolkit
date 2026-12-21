@@ -434,9 +434,13 @@ class Keysight34461AWrapper(VisaInstrumentWrapper):
 class TektronixTBS2000Wrapper(VisaInstrumentWrapper):
     def auto_set(self):
         self.write('AUTOSet EXECute')
+    def get_waveform(self, channel=1, **kwargs):
+        # the suite's scope tab (_scope_get_waveform) calls get_waveform(); this wrapper only had acquire()
+        return self.acquire(channel)
+
     def acquire(self, channel=1):
         # Simplified: fetch waveform
-        self.write('DAT:SOU CH1')
+        self.write(f'DAT:SOU CH{int(channel)}')
         self.write('DAT:ENC RIB')  # signed binary
         self.write('DAT:WID 1')
         ymult = float(self.query('WFMO:YMULT?'))

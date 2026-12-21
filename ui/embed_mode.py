@@ -13,8 +13,8 @@ import linecache
 import re
 import sys
 
-# `self.window = tk.Toplevel(self.app.root` / `ttk.Toplevel(self.app.root`: the plugin's own main window.
-MAIN_WINDOW_LINE = re.compile(r"^\s*self\.window\s*=\s*(?:tk|ttk)\.Toplevel\(\s*self\.app\.root\b")
+# `self.window = tk.Toplevel(self.app.root` / `ttk.Toplevel(self.app.root` (or `self.parent.root`): the plugin's own main window.
+MAIN_WINDOW_LINE = re.compile(r"^\s*self\.window\s*=\s*(?:tk|ttk)\.Toplevel\(\s*self\.(?:app|parent)\.root\b")
 
 # Plugin ids that always stay separate windows (filled in from testing).
 NEVER_EMBED = set()

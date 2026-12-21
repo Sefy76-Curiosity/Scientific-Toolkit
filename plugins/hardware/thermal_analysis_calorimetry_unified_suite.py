@@ -862,7 +862,7 @@ class TADSCParser:
                             baseline = np.polyfit(T[mask][[0,-1]], H_smooth[mask][[0,-1]], 1)
                             baseline_vals = np.polyval(baseline, T[mask])
                             corrected = H_smooth[mask] - baseline_vals
-                            area = np.trapz(corrected, T[mask])
+                            area = (getattr(np, "trapezoid", None) or getattr(np, "trapz"))(corrected, T[mask])
                             meas.delta_h_J_g = area
                             meas.tm_delta_h_J_g = area
 
@@ -2151,7 +2151,7 @@ class CSVFallbackParser:
                     try:
                         df = pd.read_csv(filepath, encoding='latin1')
                     except:
-                        df = pd.read_csv(filepath, encoding='utf-8', errors='ignore')
+                        df = pd.read_csv(filepath, encoding='utf-8', encoding_errors='ignore')
             else:
                 # Manual CSV parsing without pandas
                 with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:

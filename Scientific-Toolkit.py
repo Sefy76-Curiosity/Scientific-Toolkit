@@ -1815,7 +1815,7 @@ class ScientificToolkit:
                         info = module.PLUGIN_INFO
                         inst = None
                         if hasattr(self, 'left'):
-                            self.left._loading_hw = (plugin_id, info)   # so its button knows which suite it is
+                            self.left._loading_hw = (plugin_id, info, module)   # so its button knows which suite it is
                         try:
                             if hasattr(module, 'register_plugin'):
                                 inst = module.register_plugin(self)
@@ -1847,7 +1847,7 @@ class ScientificToolkit:
                                             return wrapped
                                     else:
                                         make_cmd = None
-                                    self.left._loading_hw = (plugin_id, info)
+                                    self.left._loading_hw = (plugin_id, info, module)
                                     try:
                                         self.left.add_hardware_button(
                                             name=info.get('name', plugin_id),

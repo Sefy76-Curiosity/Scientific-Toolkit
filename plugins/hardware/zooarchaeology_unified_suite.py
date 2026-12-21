@@ -354,7 +354,7 @@ def calculate_ftir_indices(wavenumbers, intensities) -> Dict:
         mask = (wn >= lo) & (wn <= hi)
         if np.sum(mask) < 2:
             return None
-        return float(np.trapz(ab[mask], wn[mask]))
+        return float((getattr(np, "trapezoid", None) or getattr(np, "trapz"))(ab[mask], wn[mask]))
 
     results = {}
 

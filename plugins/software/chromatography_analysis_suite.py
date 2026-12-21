@@ -71,7 +71,10 @@ try:
     from scipy.optimize import curve_fit, least_squares, minimize
     from scipy.interpolate import interp1d, UnivariateSpline
     from scipy.stats import linregress
-    from scipy.integrate import trapz, cumtrapz
+    try:                                    # scipy >= 1.12 renamed these; the old names are gone in 1.14
+        from scipy.integrate import trapezoid as trapz, cumulative_trapezoid as cumtrapz
+    except ImportError:
+        from scipy.integrate import trapz, cumtrapz
     from scipy.fft import fft, ifft, fftfreq
     HAS_SCIPY = True
 except ImportError:
