@@ -3957,7 +3957,7 @@ class ToolkitAIPlugin:
                   font=("Segoe UI", 12, "bold")).pack(pady=(0, 12))
 
         # Status
-        sf = ttk.LabelFrame(main, text="Status", padding=10)
+        sf = ttk.Labelframe(main, text="Status", padding=10)
         sf.pack(fill=tk.X, pady=4)
         self.enable_var = tk.BooleanVar(value=self.enabled)
         ttk.Checkbutton(sf, text="Enable AI Assistant",
@@ -3971,7 +3971,7 @@ class ToolkitAIPlugin:
                       font=("Segoe UI", 8)).pack(anchor=tk.W)
 
         # Learning
-        lf = ttk.LabelFrame(main, text="Learning", padding=10)
+        lf = ttk.Labelframe(main, text="Learning", padding=10)
         lf.pack(fill=tk.X, pady=8)
         self.auto_learn_var = tk.BooleanVar(
             value=self.config.get("auto_learn", True))
@@ -3985,7 +3985,7 @@ class ToolkitAIPlugin:
                         command=self._update_config).pack(anchor=tk.W)
 
         # Optional hand-off to the user's own provider
-        hf = ttk.LabelFrame(main, text="Questions I cannot answer", padding=10)
+        hf = ttk.Labelframe(main, text="Questions I cannot answer", padding=10)
         hf.pack(fill=tk.X, pady=4)
         self.llm_var = tk.BooleanVar(value=bool(self.config.get("llm_fallback")))
         ttk.Checkbutton(hf, text="Ask my own AI provider (sends only the question and matching toolkit notes, "
@@ -4012,7 +4012,7 @@ class ToolkitAIPlugin:
                    ).pack(anchor=tk.W, pady=(6, 0))
 
         # Stats
-        stf = ttk.LabelFrame(main, text="Statistics", padding=10)
+        stf = ttk.Labelframe(main, text="Statistics", padding=10)
         stf.pack(fill=tk.BOTH, expand=True, pady=4)
 
         with self._thread_lock:

@@ -24,7 +24,7 @@ class ClassificationResultsDialog:
         classified = results_data['classified']
 
         # ---- Summary frame ----
-        summary_frame = ttk.LabelFrame(main, text="Summary", padding=8, bootstyle="secondary")
+        summary_frame = ttk.Labelframe(main, text="Summary", padding=8, bootstyle="secondary")
         summary_frame.pack(fill=X, pady=(0, 10))
 
         # Summary content
@@ -58,7 +58,7 @@ class ClassificationResultsDialog:
 
         # ---- Breakdown section ----
         if results_data.get('breakdown'):
-            breakdown_frame = ttk.LabelFrame(main, text="Classification Breakdown", padding=8, bootstyle="secondary")
+            breakdown_frame = ttk.Labelframe(main, text="Classification Breakdown", padding=8, bootstyle="secondary")
             breakdown_frame.pack(fill=BOTH, expand=True, pady=(0, 10))
 
             # Treeview container

@@ -798,7 +798,7 @@ class MacroManagerDialog:
     def _build_record_tab(self, parent):
         """Build the recording control tab"""
         # Recording controls
-        control_frame = ttk.LabelFrame(parent, text="Recording Controls", padding=15)
+        control_frame = ttk.Labelframe(parent, text="Recording Controls", padding=15)
         control_frame.pack(fill=X, pady=10)
 
         self.record_var = tk.BooleanVar(value=self.recorder.is_recording)
@@ -837,7 +837,7 @@ class MacroManagerDialog:
         self.status_label.pack()
 
         # Action counter
-        counter_frame = ttk.LabelFrame(parent, text="Current Recording", padding=10)
+        counter_frame = ttk.Labelframe(parent, text="Current Recording", padding=10)
         counter_frame.pack(fill=BOTH, expand=True, pady=10)
 
         self.action_count_var = tk.StringVar(value="0 actions")

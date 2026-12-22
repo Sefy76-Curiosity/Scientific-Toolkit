@@ -729,7 +729,7 @@ class ProjectDialog:
                  font=("TkDefaultFont", 16, "bold")).pack(pady=(0, 20))
 
         # Current project info
-        info_frame = ttk.LabelFrame(main, text="Current Project", padding=10)
+        info_frame = ttk.Labelframe(main, text="Current Project", padding=10)
         info_frame.pack(fill=X, pady=(0, 20))
 
         current_name = self.project_manager.get_current_project_name()
@@ -771,7 +771,7 @@ class ProjectDialog:
         saveas_btn.pack(pady=5, fill=X)
 
         # Recent projects (if implemented)
-        recent_frame = ttk.LabelFrame(main, text="Recent Projects", padding=10)
+        recent_frame = ttk.Labelframe(main, text="Recent Projects", padding=10)
         recent_frame.pack(fill=BOTH, expand=True, pady=(20, 10))
 
         recent = self.project_manager.get_recent_projects()

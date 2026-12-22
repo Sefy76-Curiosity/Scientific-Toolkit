@@ -339,7 +339,7 @@ class NotesToggle:
         self.button = ttk.Button(button_parent, text="📝 Notes", command=self.toggle,
                                  bootstyle="secondary", width=11)
         self.panel = ttk.Frame(panel_parent)
-        inner = ttk.LabelFrame(self.panel, text="Notes", padding=6)
+        inner = ttk.Labelframe(self.panel, text="Notes", padding=6)
         inner.pack(fill=BOTH, expand=True)
         self.widget = tk.Text(inner, wrap=tk.WORD, height=7, font=("TkDefaultFont", 11),
                               relief=tk.FLAT, bd=0, padx=6, pady=4)
@@ -441,6 +441,7 @@ class AllSchemesDetailDialog:
         self.window = ttk.Toplevel(parent)
         self.window.title(f"All Schemes: {self._get_sample_id()}")
         self.window.geometry("780x620")
+        self.window.minsize(640, 420)
         self.window.transient(parent)
 
         main = ttk.Frame(self.window, padding=10)
@@ -468,17 +469,8 @@ class AllSchemesDetailDialog:
         )
         self.prev_btn.pack(side=LEFT, padx=2)
 
-        self.sample_label = ttk.Label(
-            header,
-            text=self._get_header_text(),
-            font=("TkDefaultFont", 13, "bold"),
-            bootstyle="light"
-        )
-        self.sample_label.pack(side=LEFT, expand=True, padx=10)
-
-        self.notes = NotesToggle(header, main)
-        self.notes.button.pack(side=LEFT, padx=(0, 6))
-
+        # Right-hand buttons are packed before the expanding label, so a narrow window shortens the label
+        # and never cuts a button off.
         self.next_btn = ttk.Button(
             header,
             text="Next ▶",
@@ -487,6 +479,17 @@ class AllSchemesDetailDialog:
             width=10
         )
         self.next_btn.pack(side=RIGHT, padx=2)
+
+        self.notes = NotesToggle(header, main)
+        self.notes.button.pack(side=RIGHT, padx=(0, 6))
+
+        self.sample_label = ttk.Label(
+            header,
+            text=self._get_header_text(),
+            font=("TkDefaultFont", 13, "bold"),
+            bootstyle="light"
+        )
+        self.sample_label.pack(side=LEFT, expand=True, padx=10)
 
         ttk.Separator(main, bootstyle="secondary").pack(fill=X, pady=(0, 8))
         from ui import row_views
@@ -536,7 +539,7 @@ class AllSchemesDetailDialog:
         if self.detail_mode:
             self.back_btn.pack(side=LEFT, padx=2, before=self.sample_label)
         self.prev_btn.pack(side=LEFT, padx=2, before=self.sample_label)
-        self.next_btn.pack(side=RIGHT, padx=2)
+        self.next_btn.pack(side=RIGHT, padx=2, before=self.notes.button)
         self.prev_btn.configure(state=NORMAL if self.current_index > 0 else DISABLED)
         self.next_btn.configure(
             state=NORMAL if self.current_index < len(self.samples) - 1 else DISABLED)

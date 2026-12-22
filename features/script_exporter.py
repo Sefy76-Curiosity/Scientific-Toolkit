@@ -145,7 +145,7 @@ class ScriptExporter:
 
     def _add_language_selection(self, parent: ttk.Frame) -> ttk.Frame:
         """Add language selection section."""
-        lang_frame = ttk.LabelFrame(parent, text="Script Language", padding=10)
+        lang_frame = ttk.Labelframe(parent, text="Script Language", padding=10)
         lang_frame.pack(fill=X, pady=(0, 10))
 
         self.language = tk.StringVar(value="python")
@@ -167,7 +167,7 @@ class ScriptExporter:
 
     def _add_options_section(self, parent: ttk.Frame) -> Dict[str, tk.BooleanVar]:
         """Add export options section."""
-        options_frame = ttk.LabelFrame(parent, text="Export Options", padding=10)
+        options_frame = ttk.Labelframe(parent, text="Export Options", padding=10)
         options_frame.pack(fill=X, pady=(0, 10))
 
         # Tooltip-like description
@@ -225,7 +225,7 @@ class ScriptExporter:
         if not hasattr(self.app, 'center'):
             return None
 
-        preview_frame = ttk.LabelFrame(parent, text="Workflow Summary", padding=10)
+        preview_frame = ttk.Labelframe(parent, text="Workflow Summary", padding=10)
         preview_frame.pack(fill=BOTH, expand=True, pady=(0, 10))
 
         # Get current workflow state
