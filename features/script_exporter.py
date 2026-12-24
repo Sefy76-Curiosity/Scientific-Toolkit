@@ -458,6 +458,15 @@ class ScriptExporter:
         )
         if self._export_dialog and self._export_dialog.winfo_exists():
             self._export_dialog.destroy()
+        # an R script can be opened in the R Console straight away (the table goes along as `samples`)
+        if str(filepath).lower().endswith(".r"):
+            try:
+                from ui import r_bridge
+                r_bridge.offer(self.app, "Open this R script in the R Console now?\n\n"
+                               "Your Data Table is already there as `samples`.",
+                               path=filepath, label="Script Exporter")
+            except Exception as e:
+                print(f"Send to R skipped: {e}")
 
     def _on_dialog_close(self, dialog: ttk.Toplevel):
         """Clean up dialog reference."""

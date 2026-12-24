@@ -523,6 +523,9 @@ class ProjectManager:
                 'page_size': self.app.center.page_size,
                 'search_text': self.app.center.search_var.get(),
                 'filter_value': self.app.center.filter_var.get(),
+                'hidden_columns': sorted(getattr(self.app.center, 'hidden_columns', ()) or ()),
+                'column_filters': {c: sorted(v) for c, v in (getattr(self.app.center, 'col_filters', {}) or {}).items()},
+                'extra_sort': [list(k) for k in (getattr(self.app.center, 'extra_sort', []) or [])],
                 'selected_tab': self._safe_notebook_index(self.app.center.notebook)
             if self.app.center.notebook else 0
             }
@@ -584,6 +587,14 @@ class ProjectManager:
 
             if 'current_page' in center_state:
                 self.app.center.current_page = center_state['current_page']
+
+            # table view: hidden columns, column filters, extra sort keys (older projects have none of these)
+            try:
+                self.app.center.hidden_columns = set(center_state.get('hidden_columns') or [])
+                self.app.center.col_filters = {c: set(v) for c, v in (center_state.get('column_filters') or {}).items()}
+                self.app.center.extra_sort = [(k[0], bool(k[1])) for k in (center_state.get('extra_sort') or [])]
+            except Exception:
+                pass
 
             if 'selected_tab' in center_state and self.app.center.notebook:
                 try:

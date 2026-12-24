@@ -56,12 +56,12 @@ scientific-toolkit/
 │   └── all_schemes_detail_dialog.py            ← "Run All Schemes" results viewer
 │
 ├── engines/                                    ← SCIENTIFIC ENGINES
-│   ├── classification_engine.py                ← Rule-based classification (70 schemes)
+│   ├── classification_engine.py                ← Rule-based classification (87 schemes)
 │   ├── protocol_engine.py                      ← Multi-stage workflows (JSON-based)
 │   ├── zooarch_stats.py                        ← Chi-square / Fisher / permutation tests, correspondence analysis, per-locus QGIS export
 │   ├── derived_fields.json                     ← Calculated field definitions
 │   │
-│   ├── classification/                         ← 70 CLASSIFICATION SCHEMES (JSON)
+│   ├── classification/                         ← 87 CLASSIFICATION SCHEMES (JSON)
 │   │   ├── afm_irvine-baragar_series.json
 │   │   ├── alteration_indices_ishikawa_ccpi.json
 │   │   ├── analytical_precision_filter.json
@@ -88,7 +88,7 @@ scientific-toolkit/
 │   │   ├── sr_nd_isotope_reservoir.json
 │   │   ├── tas_volcanic_le_bas.json
 │   │   ├── usda_soil_texture.json
-│   │   ├── ... [70 total]
+│   │   ├── ... [87 total]
 │   │   └── _TEMPLATE.json                      ← Template for adding custom schemes
 │   │
 │   └── protocols/                              ← SCIENTIFIC PROTOCOLS (JSON)
@@ -299,7 +299,7 @@ Hardware / File Import
 
 Key Numbers — Scientific Toolkit v2.5
 Category                Count
-Classification Engines  70
+Classification Schemes  87
 Scientific Protocols    10
 Software Plugins        50
 Add-on Plugins          26

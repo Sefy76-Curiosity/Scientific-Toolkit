@@ -33,14 +33,16 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 **Key features:**
 
-- 70 classification scheme files (68 distinct schemes) implementing published methods
-- 10 scientific protocols for standardized multi-stage workflows
-- 50 software plugins for advanced analysis
-- **26 add-on plugins** including Toolkit AI (built-in, offline), Statistical Console and Server Mode
+- 87 classification schemes implementing published methods
+- 13 scientific protocols for standardized multi-stage workflows
+- 51 software plugins for advanced analysis
+- **27 add-on plugins** including Toolkit AI (built-in, offline), Statistical Console and Server Mode
 - 16 hardware suites supporting dozens of device models (electrochemistry: vendor-library drivers plus file import)
 - 45 published discrimination-diagram definitions and 27 derived-field calculators
 - **16 domain-specific Field Panels** with live embedded diagrams (auto-detected)
 - **Toolkit AI v2.5** — built-in AI assistant, no API key, works 100% offline
+- **Field data collection on phones** (Server Mode) — record samples, GPS and photos with no signal, send them to the Toolkit later; also edit and classify from a browser ([guide](documentation/SERVER_MODE_GUIDE.md))
+- **Hardware on phones** — Emlid GNSS, Bluetooth calipers and laser meters, Vernier sensors, NFC, camera barcodes; every device listed with its maker's documentation, **untested on real hardware, testers wanted** ([guide](documentation/HARDWARE_PHONE_GUIDE.md))
 - **Statistical Console** — plain-language stats for non-programmers (no scipy needed)
 - **Macro Recorder** — records 15 kinds of actions; the replayer understands 38 action types
 - **Thread-safe Auto-Save** — atomic writes, crash recovery on startup
@@ -74,17 +76,16 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 | Metric | Count |
 |---|---|
-| Total files | 330+ |
-| Lines of Python | ~210,000 (138 `.py` files) |
-| Classification scheme files | 70 (68 distinct schemes) |
-| Scientific protocols | 10 |
+| Lines of Python | ~254,000 (277 `.py` files; run `python3 scripts/repo_stats.py` for exact counts) |
+| Classification schemes | 87 |
+| Scientific protocols | 13 |
 | Diagram definitions | 45 |
-| Software plugins | 50 |
-| Add-on plugins | 26 |
+| Software plugins | 51 |
+| Add-on plugins | 27 |
 | Hardware suites | 16 |
 | Domain Field Panels | 16 |
 | Macro action types | 15 recorded / 38 replayable |
-| AI assistants | 8 (1 built-in offline + 7 external) |
+| AI assistants | 9 (1 built-in offline + 8 external) |
 | Built-in citations | 200+ |
 | Sample data files | 24 |
 | UI framework | ttkbootstrap |
@@ -150,16 +151,16 @@ A plain-language statistics terminal running as its own tab in the center panel.
 
 ---
 
-## Classification Schemes (70 files) & Protocols (10)
+## Classification Schemes (87) & Protocols (13)
 
 ### Two Engine Architecture
 
 | Engine | Purpose | Count |
 |---|---|---|
-| Classification Engine | Rule-based classification using JSON schemes (first matching class wins, so rule order matters) | 70 scheme files (68 distinct) |
-| Protocol Engine | Multi-stage workflows with conditional logic | 10 protocols |
+| Classification Engine | Rule-based classification using JSON schemes (first matching class wins, so rule order matters) | 87 schemes |
+| Protocol Engine | Multi-stage workflows with conditional logic | 13 protocols |
 
-### Classification Engine Schemes (70 files)
+### Classification Engine Schemes (87)
 
 **Geochemistry (20+)**
 - TAS Volcanic Classification (Le Bas et al. 1986)
@@ -271,7 +272,7 @@ A plain-language statistics terminal running as its own tab in the center panel.
 - LOD/LOQ classification
 - CRM deviation and drift monitoring
 
-### Protocol Engine Workflows (10)
+### Protocol Engine Workflows (13)
 
 Multi-stage protocols for complex workflows:
 
@@ -285,13 +286,14 @@ Multi-stage protocols for complex workflows:
 - **Stable Isotope Diet Protocol** — δ¹³C + δ¹⁵N interpretation
 - **USDA Soil Morphology Protocol** — Horizons, texture, structure, color
 - **Zooarchaeology Fragmentation Protocol** — Breakage patterns and freshness
+- **Zooarchaeology Butchery Marks Protocol**
+- **Zooarchaeology Dental Ageing Readiness Protocol**
+- **Zooarchaeology Pathology Detection Protocol**
 
 The Protocol Engine analyses data you already have (Tools → Switch Engine). It does not
 drive instruments.
 
-> **Note on scheme files:** two schemes are present twice under different file names
-> (Soil Salinity (EC) and Soil Sodicity (SAR)), so the 70 files contain 68 distinct
-> schemes. `engines/classification/_TEMPLATE.json` is a template and is not loaded.
+> `engines/classification/_TEMPLATE.json` is a template and is not loaded.
 
 ---
 
@@ -367,7 +369,7 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 
 ---
 
-## Software Plugins (50)
+## Software Plugins (51)
 
 ### Statistical Analysis & Data Quality (6)
 - **Compositional Data Analysis PRO** – ULTIMATE: Pyrolite • Drillhole • Norms • Bootstrap • Tooltips • 10+ Diagrams
@@ -403,8 +405,9 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Spatial Kriging & Density** – Industry-standard spatial interpolation with variogram analysis + KDE contouring
 - **Interactive Contouring** – Interactive contouring and density estimation for scatter plots
 
-### Archaeology & Archaeometry (7)
+### Archaeology & Archaeometry (8)
 - **Archaeometry Analysis Suite** – XRD Rietveld · EDS ZAF/Φρζ · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC
+- **Excavation Analysis Suite** – Loci register · Harris matrix · phasing checks · finds tables · recording checks · context sheets
 - **Lithic Morphometrics** – Extract artifact outlines, quantify edge damage, Fourier shape analysis
 - **Zooarchaeology Suite** – Assemblage · Individual · Identity · Ecology — Complete Archaeofauna Analysis with TDF Integration
 - **Ague Hg Mobility** – FULL BCR/GBT 25282-2010 sequential extraction, FULL mobility indices, RAC, MF, PRODUCTION GRADE
@@ -437,7 +440,7 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 
 ---
 
-## Add-on Plugins (26)
+## Add-on Plugins (27)
 
 ### Plotting & Visualization (8)
 - **Ascii Plotter (CLI)** – Text-based plots (no graphics libraries needed)
@@ -458,7 +461,7 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **File Operations** – Manage files safely across all platforms
 - **Statistical Console** – Simple statistical commands for data analysis
 
-### AI Assistants (8)
+### AI Assistants (9)
 - **Toolkit AI** *(built-in)* – No API key, works 100% offline, knows every plugin and scheme
 - **Claude AI** (Anthropic) – Requires API key
 - **ChatGPT AI** (OpenAI) – Requires API key
@@ -467,11 +470,31 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Grok AI** (xAI) – Requires API key
 - **Copilot AI** – Requires API key
 - **Ollama AI** – Free local AI (no API key, no internet)
+- **Free Cloud AI (OpenRouter / NVIDIA)** – Free-tier hosted models; bring your own free key (limits apply)
 
 ### Utilities & Web Access (3)
 - **Batch Processor** – Process multiple CSV files in a directory at once
-- **Server Mode (Web Access)** – Start a local web server and use the toolkit from any browser
+- **Server Mode (Web Access)** – Start a local web server and use the Data Table from any browser, or collect field data on a phone or tablet (offline queue, GPS, photos, hardware section)
 - **Universal Exporter** – Export samples, results, or plots to many scientific formats
+
+---
+
+## Field Work on Phones and Tablets
+
+Server Mode turns the Toolkit's Data Table into a web page you can open from a phone. In the field it works as a data collector: records, GPS positions, photos and attached files are saved **on the phone** (also with no signal) and sent to the Toolkit when it is reachable. The same page edits the table (with conflict detection) and runs classification schemes.
+
+<p align="center">
+<img src="docs/images/phone_01_add_data.png" width="190" alt="Phone: add data">
+<img src="docs/images/phone_03_hardware_menu.png" width="190" alt="Phone: hardware by scientific field">
+<img src="docs/images/phone_10_table.png" width="190" alt="Phone: data table">
+<img src="docs/images/phone_11_row_details.png" width="190" alt="Phone: row details">
+</p>
+
+- Start: **Tools > Plugin Manager > Add-Ons > Server Mode**, then **Console > Server**. A password is always required.
+- Reach it from anywhere with the free Cloudflare quick tunnel (no account) or an ngrok tunnel; on the same Wi-Fi with LAN access.
+- **Hardware** section on the phone, by scientific field: Emlid Reach GNSS, iGaging calipers, Leica DISTO laser meters, Vernier Go Direct sensors, NFC tags, camera barcodes. Only devices whose maker documents a phone connection are listed, and **none has been tested on real hardware yet**.
+
+Guides: [Server Mode](documentation/SERVER_MODE_GUIDE.md) · [Hardware on phones](documentation/HARDWARE_PHONE_GUIDE.md) · [Field tester guide](documentation/FIELD_TESTER_GUIDE.md)
 
 ---
 
@@ -697,8 +720,9 @@ pip install numpy pandas matplotlib ttkbootstrap
 pip install -r requirements.txt
 ```
 
-This installs ~40+ packages including scipy, scikit-learn, geopandas, pyserial,
-bleak, hidapi, simplekml, folium, pyvisa, emcee, corner, joblib, reportlab, openpyxl.
+This installs 50+ packages including scipy, scikit-learn, geopandas, pyserial,
+bleak, hidapi, simplekml, folium, pyvisa, emcee, corner, joblib, reportlab, openpyxl,
+and fastapi, uvicorn, pyngrok and segno for Server Mode.
 
 > **Note:** `ttkbootstrap` is required for the UI. Install it separately if needed:
 > `pip install ttkbootstrap`
@@ -724,12 +748,18 @@ See [INSTALLATION.md](documentation/INSTALLATION.md) for platform-specific instr
 
 | Document | What It Covers |
 |---|---|
+| [USER_MANUAL.md](documentation/USER_MANUAL.md) | Complete guide with pictures |
 | [QUICK_START.md](documentation/QUICK_START.md) | Get running in 5 minutes |
+| [SERVER_MODE_GUIDE.md](documentation/SERVER_MODE_GUIDE.md) | Browser access and offline field collection on a phone |
+| [HARDWARE_PHONE_GUIDE.md](documentation/HARDWARE_PHONE_GUIDE.md) | Devices a phone can use, by scientific field, with sources |
+| [FIELD_TESTER_GUIDE.md](documentation/FIELD_TESTER_GUIDE.md) | How to test and report |
+| [CHANGELOG.md](documentation/CHANGELOG.md) | What changed |
 | [INSTALLATION.md](documentation/INSTALLATION.md) | Platform-specific setup |
 | [ENHANCED_FEATURES_README.md](documentation/ENHANCED_FEATURES_README.md) | All 10 productivity & intelligence features |
 | [FAQ.md](documentation/FAQ.md) | Common questions answered |
 | [STRUCTURE_GUIDE.md](documentation/STRUCTURE_GUIDE.md) | Complete project structure |
 | [CITATIONS.md](documentation/CITATIONS.md) | All 200+ published methods and references |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Bundled third-party code and its licences |
 | [DELIVERY_SUMMARY.md](documentation/DELIVERY_SUMMARY.md) | Complete file inventory |
 
 ---
@@ -741,6 +771,7 @@ Contributions welcome! Ways to help:
 - Report bugs via [GitLab Issues](https://gitlab.com/sefy76/scientific-toolkit/-/issues) or [GitHub Issues](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/issues)
 - Add new classification engines (JSON files in `engines/classification/`)
 - Create hardware plugins for new instruments
+- **Test hardware and report** — if you own a device listed for phones or in a hardware suite, a test report is one of the most useful contributions ([guide](documentation/FIELD_TESTER_GUIDE.md))
 - Add new Field Panel domains (subclass `FieldPanelBase`)
 - Improve documentation
 - Share example workflows and sample data
@@ -757,7 +788,7 @@ See CONTRIBUTING.md for guidelines.
 | ioGAS | $2,000+/year | Professional, polished UI, mining focus | Expensive, no hardware, no archaeology |
 | PAST | Free | Excellent statistics (400+ tests) | 1990s UI, no hardware, limited geochemistry |
 | Python/R scripts | Free | Maximum flexibility | Requires programming |
-| **Scientific Toolkit** | **Free** | **70 classification files, 10 protocols, 92 plugins, 16 hardware suites, 16 Field Panels, Toolkit AI, ttkbootstrap UI** | Slower with large datasets |
+| **Scientific Toolkit** | **Free** | **87 classification schemes, 13 protocols, 94 plugins (incl. 16 hardware suites), 16 Field Panels, Toolkit AI, ttkbootstrap UI** | Slower with large datasets |
 
 **Best for:** Students, teaching labs, budget-constrained researchers, museums, cross-disciplinary projects, field work with portable instruments.
 
@@ -771,8 +802,8 @@ See CONTRIBUTING.md for guidelines.
 
 ### Stable Features
 
-- 70 classification scheme files (68 distinct schemes) and 10 scientific protocols (2 engines)
-- 50 software plugins + 26 add-on plugins (92 total, plus 16 hardware suites)
+- 87 classification schemes and 13 scientific protocols (2 engines)
+- 51 software plugins + 27 add-on plugins + 16 hardware suites (94 plugins in total)
 - 16 hardware suites supporting dozens of devices
 - 16 domain Field Panels with live embedded diagrams
 - Toolkit AI v2.5 — built-in, offline, no API key
@@ -792,7 +823,7 @@ See CONTRIBUTING.md for guidelines.
 - Manual in-table cell edits not yet replayed in macros (reserved for future release)
 - DataPrep Pro actions are recorded by the macro recorder but cannot be replayed yet
 - Electrochemistry drivers (PalmSens, BioLogic, Zahner, Arbin, Ivium) have not been run on real instruments; file import of `.mpr`, `.nda` and real Gamry `.dta` files is likewise untested against vendor-produced samples
-- Two classification schemes exist as duplicate files (Soil Salinity, Soil Sodicity)
+- Server Mode's phone page and its Hardware section were tested only in a simulated browser: **no real phone and no real field device has been tried yet**
 
 ### Future Plans
 
@@ -875,7 +906,8 @@ Built with: NumPy, Pandas, Matplotlib, ttkbootstrap, SciPy, Scikit-learn, Emcee,
 PySerial, GeoPandas, and the entire open-source Python scientific computing ecosystem.
 
 Hardware protocols based on manufacturer documentation from Mitutoyo, SciAps, Bruker,
-Thermo, Mettler Toledo, and others.
+Thermo, Mettler Toledo, and others. The phone Hardware section bundles Vernier's open-source
+[godirect-js](https://github.com/VernierST/godirect-js) (BSD-3-Clause); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 
@@ -900,16 +932,15 @@ Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 
 | Category | Count |
 |---|---|
-| Total Files | 330+ |
-| Lines of Python | ~210,000 |
-| Classification Scheme Files | 70 (68 distinct) |
-| Scientific Protocols | 10 |
-| Software Plugins | 50 |
-| Add-on Plugins | 26 |
+| Lines of Python | ~254,000 |
+| Classification Schemes | 87 |
+| Scientific Protocols | 13 |
+| Software Plugins | 51 |
+| Add-on Plugins | 27 |
 | Hardware Suites | 16 |
 | Domain Field Panels | 16 |
 | Macro Action Types | 15 recorded / 38 replayable |
-| AI Assistants | 8 (1 built-in offline + 7 external) |
+| AI Assistants | 9 (1 built-in offline + 8 external) |
 | Built-in Citations | 200+ |
 | Sample Data Files | 24 |
 | Journal Templates | 8 categories |

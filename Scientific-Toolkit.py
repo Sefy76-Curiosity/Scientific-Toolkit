@@ -38,9 +38,47 @@ except Exception:                       # the dialogs below must still work with
         install = staticmethod(lambda *a, **k: False)
 
 
-def scan_plugin_imports(plugin_dir):
-    """Scan a plugin directory for imports and return detected dependencies"""
+def _load_stdlib_module(name):
+    """Import engines/<name>.py by path. engines/__init__ pulls in numpy and friends, which may not be installed yet
+    at this point, and these two files use the standard library only."""
+    try:
+        path = Path(__file__).resolve().parent / "engines" / f"{name}.py"
+        spec = importlib.util.spec_from_file_location(f"_pre_{name}", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:                      # pragma: no cover
+        print(f"Could not load engines/{name}.py: {e}")
+        return None
+
+
+def _read_dependency_settings():
+    """config/dependency_settings.json: {"auto_install": true}. Missing file = automatic install on."""
+    try:
+        import json as _json
+        with open("config/dependency_settings.json", encoding="utf-8") as fh:
+            return dict(_json.load(fh))
+    except Exception:
+        return {}
+
+
+def _read_enabled_plugins():
+    try:
+        import json as _json
+        with open("config/enabled_plugins.json", encoding="utf-8") as fh:
+            return dict(_json.load(fh))
+    except Exception:
+        return {}
+
+
+def scan_plugin_imports(plugin_dir, enabled=None):
+    """Scan a plugin directory for imports and return detected dependencies.
+    enabled: {plugin id: bool}. When given, only plugins that are switched on are looked at (a package for a plugin
+    you never enabled is not worth installing). Only imports the plugin cannot load without are reported:
+    imports inside try/except or inside functions are optional features."""
     plugin_deps = {}
+    rules = _load_stdlib_module("dependency_rules")
 
     if not plugin_dir.exists():
         return plugin_deps
@@ -99,14 +137,22 @@ def scan_plugin_imports(plugin_dir):
     for py_file in plugin_dir.glob("*.py"):
         if py_file.stem in ["__init__", "plugin_manager"]:
             continue
+        if enabled is not None and not enabled.get(py_file.stem, False):
+            continue
 
         try:
             with open(py_file, 'r', encoding='utf-8') as f:
-                tree = ast.parse(f.read())
+                _src = f.read()
+                tree = ast.parse(_src)
 
             plugin_imports = set()
+            if rules is not None:
+                plugin_imports = set(rules.required_imports(_src))
+                _nodes = []
+            else:
+                _nodes = list(ast.walk(tree))
 
-            for node in ast.walk(tree):
+            for node in _nodes:
                 # Handle: import x, y
                 if isinstance(node, ast.Import):
                     for alias in node.names:
@@ -474,73 +520,46 @@ def check_and_install_all_dependencies():
     else:
         print("All main app dependencies satisfied")
 
-    # Step 2: Scan plugins for additional dependencies
-    print("Scanning plugins for additional dependencies...")
-
+    # Step 2: Scan the plugins that are switched on for packages they cannot load without
+    print("Scanning enabled plugins for additional dependencies...")
     plugins_base = Path(__file__).parent / "plugins"
+    enabled = _read_enabled_plugins()
     all_plugin_deps = {}
-
-    # Scan each plugin directory
     for plugin_type in ['hardware', 'software', 'add-ons']:
         plugin_dir = plugins_base / plugin_type
         if plugin_dir.exists():
-            deps = scan_plugin_imports(plugin_dir)
+            deps = scan_plugin_imports(plugin_dir, enabled)
             if deps:
                 all_plugin_deps[plugin_type] = deps
 
-    # Step 3: If plugins need dependencies, ask user
+    # Step 3: install what is missing (automatically, unless config/dependency_settings.json says "auto_install": false)
     if all_plugin_deps:
-        # Build the list of unique packages needed
-        all_needed_packages = []
-        for plugins in all_plugin_deps.values():
-            for deps in plugins.values():
-                all_needed_packages.extend(deps)
-        # Remove duplicates (preserve order)
         seen = set()
         unique_needed = []
-        for p in all_needed_packages:
-            if p['pip_name'] not in seen:
-                seen.add(p['pip_name'])
-                unique_needed.append(p)
-
-        # Check packages that are known dependencies of other packages
-        # but may not be directly imported in plugin source code.
-        # pyvista (used by gis_3d_viewer_pro and geophysics_analysis_suite)
-        # requires trame for interactive 3D visualizations.
-        for dep_name in ['trame']:
-            if importlib.util.find_spec(dep_name) is None and dep_name not in seen:
-                unique_needed.append({
-                    'import_name': dep_name,
-                    'pip_name': dep_name,
-                    'reason': 'Required dependency of pyvista',
-                })
-                seen.add(dep_name)
-
-        response = _ask_install_plugins(all_plugin_deps, unique_needed)
-
-        if response:
+        for plugins in all_plugin_deps.values():
+            for deps in plugins.values():
+                for p in deps:
+                    if p['pip_name'] not in seen:
+                        seen.add(p['pip_name'])
+                        unique_needed.append(p)
+        # pyvista needs trame for its interactive 3D views, but trame is not imported by the plugins themselves
+        if ('pyvista' in seen or importlib.util.find_spec('pyvista') is not None) \
+                and importlib.util.find_spec('trame') is None and 'trame' not in seen:
+            unique_needed.append({'import_name': 'trame', 'pip_name': 'trame',
+                                  'reason': 'Required dependency of pyvista'})
+        if _read_dependency_settings().get("auto_install", True):
+            print("Installing missing packages for enabled plugins: " + ", ".join(p['pip_name'] for p in unique_needed))
+            install_packages(unique_needed, "Installing packages for your enabled plugins")
+        elif _ask_install_plugins(all_plugin_deps, unique_needed):
             install_packages(unique_needed, "Installing Plugin Dependencies")
 
-    # Check packages that are known dependencies of other packages
-    # but may not be directly imported in plugin source code.
-    # pyvista (used by gis_3d_viewer_pro and geophysics_analysis_suite)
-    # requires trame for interactive 3D visualizations.
-    transitive_missing = []
-    for dep_name in ['trame']:
-        if importlib.util.find_spec(dep_name) is None:
-            transitive_missing.append({
-                'import_name': dep_name,
-                'pip_name': dep_name,
-                'reason': 'Required dependency of pyvista',
-            })
-
-    if transitive_missing:
-        response = _ask_install_plugins(
-            {'transitive': {'transitive': transitive_missing}},
-            transitive_missing,
-        )
-        if response:
-            install_packages(transitive_missing, "Installing Plugin Dependencies")
+    # Programs that are installed but not on this process's PATH (Julia, R, Ollama): make plugins find them
+    try:
+        _ext = _load_stdlib_module("external_tools")
+        if _ext is not None:
+            _ext.add_all_to_path()
+    except Exception as _e:
+        print(f"External tool path check skipped: {_e}")
 
     # Step 4: Final verification and cleanup
     importlib.invalidate_caches()
@@ -1379,6 +1398,12 @@ class ScientificToolkit:
         self.tools_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.menu_bar.add_cascade(label="Tools", menu=self.tools_menu)
         self.tools_menu.add_command(label="Plugin Manager", command=self._open_plugin_manager)
+        self.tools_menu.add_command(label="Check dependencies...", command=self._check_dependencies_now)
+        self.tools_menu.add_command(label="Send data to R Console", command=lambda: self.center.send_rows_to_r(),
+                                    state=tk.DISABLED)
+        self._r_menu_index = self.tools_menu.index(tk.END)
+        # the entry is only live while the R Console is enabled and R is installed
+        self.tools_menu.configure(postcommand=self._update_r_menu_item)
         self.tools_menu.add_separator()
         self.engine_menu = tk.Menu(self.tools_menu, tearoff=0)
         self.tools_menu.add_cascade(label="🔧 Switch Engine", menu=self.engine_menu)
@@ -1724,58 +1749,134 @@ class ScientificToolkit:
             messagebox.showerror("Error", f"Engine switch failed: {e}")
 
     def _report_plugin_errors(self, parent=None):
-        """Show one short summary of plugins that failed to load."""
+        """After the plugins are loaded: install the packages that enabled plugins need but cannot import, then
+        offer the programs (Julia, R, Ollama) that pip cannot install, then show one short summary of plugins that
+        still failed to load."""
         errors = list(getattr(self, '_plugin_load_errors', []))
+        parent = parent or self.root
 
-        # Plugins that need a Python package that is not installed: offer to install it. Covers plugins
-        # that failed to load AND enabled plugins that loaded but switch features off without it.
+        # Plugins that need a Python package that is not installed. Covers plugins that failed to load AND
+        # enabled plugins that loaded but switch features off without it.
         try:
             from features.dependency_installer import (
                 find_missing_packages, find_missing_for_enabled, install_packages)
+            from engines.dependency_rules import pip_name, split_auto
             missing = find_missing_packages(errors)
             for pid, pkgs in find_missing_for_enabled(self.enabled_plugins).items():
                 have = missing.setdefault(pid, [])
                 have.extend(p for p in pkgs if p not in have)
+            missing = {pid: [pip_name(p) for p in pkgs] for pid, pkgs in missing.items()}
         except Exception:
             missing = {}
-        if not errors and not missing:
-            return
-        silent_ids = {pid for pid in missing if pid not in {e[1] for e in errors}}
         if not hasattr(self, '_dep_install_tried'):
             self._dep_install_tried = set()
-        packages = sorted({p for pkgs in missing.values() for p in pkgs} - self._dep_install_tried)
-        if packages:
-            if messagebox.askyesno(
-                    "Missing packages",
-                    "These plugins need packages that are not installed:\n\n"
-                    + "\n".join(f"• {pid}: {', '.join(pk)}" for pid, pk in sorted(missing.items()))
-                    + "\n\nInstall them now?",
-                    parent=parent or self.root):
-                self._dep_install_tried.update(packages)
 
-                def _after_install(ok, tail, _parent=parent):
-                    if not ok:
-                        hint = ""
-                        if "externally-managed" in tail:
-                            hint = ("\n\nYour Python is managed by the system. Install the packages in a "
-                                    "virtual environment, or run pip yourself with --break-system-packages.")
-                        messagebox.showerror("Install failed",
-                                             f"pip could not install: {', '.join(packages)}\n\n{tail}{hint}",
-                                             parent=_parent or self.root)
-                    if ok and silent_ids:
-                        messagebox.showinfo(
-                            "Restart needed",
-                            "Installed. Restart the toolkit so these plugins pick up the new packages:\n\n"
-                            + ", ".join(sorted(silent_ids)),
-                            parent=_parent or self.root)
-                    # Only plugins that failed to load need loading again; reloading everything
-                    # duplicates tabs and menu entries.
-                    if {e[1] for e in errors} & set(missing):
-                        self._load_plugins()
-                        self._report_plugin_errors(_parent)
+        try:
+            with open("config/downloaded_plugins.json", encoding="utf-8") as _fh:
+                downloaded = set(json.load(_fh))
+        except Exception:
+            downloaded = set()
+        auto_on = bool(self._dependency_settings().get("auto_install", True))
+        # automatic: well-known packages wanted by plugins that came with the toolkit.
+        # asked first: everything else (hardware drivers, niche packages, anything a downloaded plugin lists),
+        # and everything when "auto_install" is switched off in config/dependency_settings.json
+        auto_pkgs, ask_pkgs = [], []
+        for pid, pkgs in missing.items():
+            if pid in downloaded or not auto_on:
+                ask_pkgs.extend(pkgs)
+            else:
+                a_, k_ = split_auto(pkgs)
+                auto_pkgs.extend(a_); ask_pkgs.extend(k_)
+        auto_pkgs = sorted(set(auto_pkgs) - self._dep_install_tried)
+        ask_pkgs = sorted(set(ask_pkgs) - self._dep_install_tried - set(auto_pkgs))
+        failed_ids = {e[1] for e in errors}
+        silent_ids = {pid for pid in missing if pid not in failed_ids}
 
-                install_packages(parent or self.root, packages, _after_install)
+        def install(pkgs, then):
+            self._dep_install_tried.update(pkgs)
+
+            def cb(ok, tail):
+                if not ok:
+                    hint = ""
+                    if "externally-managed" in tail:
+                        hint = ("\n\nYour Python is managed by the system. Install the packages in a "
+                                "virtual environment, or run pip yourself with --break-system-packages.")
+                    messagebox.showerror("Install failed",
+                                         f"pip could not install: {', '.join(pkgs)}\n\n{tail}{hint}", parent=parent)
+                then(ok)
+            install_packages(parent, pkgs, cb)
+
+        def done(installed_ok):
+            if installed_ok and silent_ids:
+                messagebox.showinfo(
+                    "Restart needed",
+                    "Installed. Restart the toolkit so these plugins pick up the new packages:\n\n"
+                    + ", ".join(sorted(silent_ids)), parent=parent)
+            # Only plugins that failed to load need loading again; reloading everything duplicates tabs and menu entries.
+            if installed_ok and failed_ids & set(missing):
+                self._load_plugins()
+                self._report_plugin_errors(parent)      # packages already tried are not tried again
                 return
+            self._offer_external_tools(parent)
+            self._show_load_errors(errors, parent)
+
+        def ask_step(auto_ok):
+            if ask_pkgs and messagebox.askyesno(
+                    "Missing packages",
+                    "To work fully, these plugins use some less common Python packages, "
+                    "so the toolkit asks before installing them:\n\n"
+                    + "\n".join(f"• {pid}: {', '.join(sorted(set(pk) & set(ask_pkgs)))}"
+                                for pid, pk in sorted(missing.items()) if set(pk) & set(ask_pkgs))
+                    + "\n\nInstall them now?", parent=parent):
+                install(ask_pkgs, lambda ok: done(ok or auto_ok))
+            else:
+                done(auto_ok)
+
+        if auto_pkgs:
+            install(auto_pkgs, ask_step)
+        else:
+            ask_step(False)
+
+    def _update_r_menu_item(self):
+        try:
+            from ui import r_bridge
+            self.tools_menu.entryconfigure(self._r_menu_index,
+                                           state=tk.NORMAL if r_bridge.available(self) else tk.DISABLED)
+        except Exception:
+            pass
+
+    def _check_dependencies_now(self):
+        """Tools > Check dependencies: look again for missing packages and programs of the enabled plugins."""
+        self._dep_install_tried = set()
+        try:
+            self._offer_external_tools(self.root, force=True)
+        finally:
+            self._report_plugin_errors(self.root)
+
+    def _dependency_settings(self):
+        try:
+            with open("config/dependency_settings.json", encoding="utf-8") as fh:
+                return dict(json.load(fh))
+        except Exception:
+            return {}
+
+    def _save_dependency_settings(self, data):
+        try:
+            Path("config").mkdir(exist_ok=True)
+            with open("config/dependency_settings.json", "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+        except Exception as e:
+            print(f"Could not save config/dependency_settings.json: {e}")
+
+    def _offer_external_tools(self, parent=None, force=False):
+        """Julia / R / Ollama for the plugins that are switched on and cannot run without them."""
+        try:
+            from features.external_tools_dialog import offer_missing_tools
+            offer_missing_tools(self, parent or self.root, force=force)
+        except Exception as e:
+            print(f"External tool check skipped: {e}")
+
+    def _show_load_errors(self, errors, parent):
         if not errors:
             return
         lines = [f"• {pid} ({kind}): {str(msg)[:90]}" for kind, pid, msg in errors[:10]]
@@ -1785,7 +1886,7 @@ class ScientificToolkit:
             messagebox.showwarning(
                 "Plugins failed to load",
                 f"{len(errors)} enabled plugin(s) could not be loaded:\n\n" + "\n".join(lines),
-                parent=parent or self.root)
+                parent=parent)
         except Exception:
             pass
 

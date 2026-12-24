@@ -521,7 +521,7 @@ scientific-toolkit/
 │   ├── hardware/
 │   │   └── [16 hardware suites]
 │   └── software/
-│       └── [50 software plugins]
+│       └── [51 software plugins]
 │
 ├── config/
 │   ├── ai_knowledge_cache.json        — Toolkit AI scan cache (1h TTL, auto-created)

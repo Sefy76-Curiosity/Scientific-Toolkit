@@ -304,8 +304,8 @@
   {
     "id": "server_mode",
     "name": "Server Mode (Web Access)",
-    "version": "1.5.0",
-    "description": "Start a local web server and use the toolkit from any browser.",
+    "version": "2.1.0",
+    "description": "Use the Data Table from any browser and collect field data on a phone or tablet (offline, syncs records and photos back). A password is always required.",
     "author": "Unknown",
     "category": "add-ons",
     "field": "General",
@@ -313,8 +313,8 @@
     "requires": [
       "fastapi",
       "uvicorn",
-      "websockets",
-      "pyngrok"
+      "pyngrok",
+      "segno"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/add-ons/server_mode.py?ref_type=heads"
   },

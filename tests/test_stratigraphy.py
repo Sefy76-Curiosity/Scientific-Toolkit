@@ -109,5 +109,24 @@ ok(e.is_classified_label("WALL") and not e.is_classified_label("INSUFFICIENT OXI
 no_fields_all = [sid for sid in e.schemes if e.is_classified_label(e.classify_sample(empty, sid)[0])]
 ok(not no_fields_all, f"no scheme answers a row with none of its fields: {no_fields_all}")
 
+
+# --- running a strat scheme works the sequence out itself (no menu item needed)
+from ui import right_panel as _rp
+class _Hub:
+    def __init__(self, rows): self.samples = rows; self.merged = None
+    def get_column_names(self): return sorted({k for r in self.samples for k in r})
+    def merge_rows(self, updates, new_rows, label=None):
+        self.merged = label
+        for i, up in updates: self.samples[i].update(up)
+_rows = [row("1", below="2"), row("2", above="1")]
+_stub = types.SimpleNamespace(app=types.SimpleNamespace(classification_engine=e, data_hub=_Hub(_rows),
+                                                       center=types.SimpleNamespace(set_status=lambda *a, **k: None)))
+ok(_rp.RightPanel._ensure_strat_columns(_stub, ["strat_position"]) is True and _rows[0].get("strat_position") == "LATEST"
+   and _stub.app.data_hub.merged == "Stratigraphic sequence (Harris matrix)", "strat scheme computes strat_* columns itself (one undo step)")
+_stub2 = types.SimpleNamespace(app=types.SimpleNamespace(classification_engine=e, data_hub=_Hub([{"Zr_ppm": 1}]),
+                                                        center=types.SimpleNamespace(set_status=lambda *a, **k: None)))
+ok(_rp.RightPanel._ensure_strat_columns(_stub2, ["strat_position"]) is False, "table without locus columns: reported, nothing changed")
+ok(_rp.RightPanel._ensure_strat_columns(_stub2, ["regional_triage"]) is True and _stub2.app.data_hub.merged is None, "other schemes untouched")
+
 print("ALL OK" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

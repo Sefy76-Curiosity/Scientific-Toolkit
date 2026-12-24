@@ -1,381 +1,455 @@
 """
-R Console Plugin - Using subprocess (no rpy2 needed)
+R Console Plugin - a persistent R session driven through pipes (no rpy2 needed).
+
+* One R process stays open: variables, packages and models survive between commands.
+* `samples` is the toolkit's Data Table and is refreshed whenever the table changed.
+* Other parts of the toolkit can hand things over with app.send_to_r(...) (see send_to_r below).
 """
 import tkinter as tk
-from tkinter import ttk
-import subprocess
-import tempfile
+from tkinter import ttk, filedialog, messagebox
 import os
-import json
+import subprocess
+import sys
+import threading
+import queue
+
+try:
+    from engines.r_session import RSession, find_rscript, r_string
+except Exception:                      # pragma: no cover
+    RSession = None
+    def find_rscript():
+        return None
+    def r_string(p):
+        return '"' + str(p).replace("\\", "/") + '"'
 
 PLUGIN_INFO = {
     'id': 'r_console',
-        "name": "R Console",
+    "name": "R Console",
     "field": "General",
     'category': 'console',
     'icon': '📊',
-    'version': '1.5',
-    'requires': ['R'],  # ← Clear requirement
-    'description': 'Run R code for statistical analysis (requires R installed: https://cran.r-project.org/)'
+    'version': '2.0',
+    'requires': ['R'],
+    'description': 'Run R code on your toolkit data in one persistent session (requires R: Tools > Check dependencies can install it)'
 }
+
+try:
+    from engines.text_box import fix_box as _fix_box
+except Exception:                      # pragma: no cover - the box is only cosmetic
+    def _fix_box(t):
+        return t
+
+NOT_INSTALLED = """
+╔══════════════════════════════════════════════════════════╗
+║                    R Not Installed                       ║
+╠══════════════════════════════════════════════════════════╣
+║                                                          ║
+║  The R Console requires R to be installed on your        ║
+║  system.                                                 ║
+║                                                          ║
+║  Easiest: Tools > Check dependencies...  (the toolkit    ║
+║  can install R for you), then restart the toolkit.       ║
+║                                                          ║
+║  Or download R from: https://cran.r-project.org/         ║
+║                                                          ║
+╚══════════════════════════════════════════════════════════╝
+"""
+
 
 class RConsolePlugin:
     def __init__(self, main_app):
         self.app = main_app
         self.history = []
         self.history_index = -1
-        self.samples_csv = None          # only created when the data table has rows
-        self.has_r = self._check_r()
+        self.rscript = find_rscript()
+        self.has_r = bool(self.rscript) and RSession is not None
         self.r_version = self._get_r_version() if self.has_r else "Not installed"
-
-    def _check_r(self):
-        """Check if R is installed"""
+        self.session = None
+        self.transcript = []             # (text, is_error): survives the tab being rebuilt
+        self.data_dirty = True
+        self.busy = False
+        self.last_plot = None
+        self.output = None
+        self.input = None
+        self._events = queue.Queue()
         try:
-            result = subprocess.run(['R', '--version'],
-                                   capture_output=True,
-                                   text=True,
-                                   timeout=5)
-            return result.returncode == 0
-        except Exception as e:
-            return False
+            main_app.data_hub.register_observer(self)
+        except Exception:
+            pass
+
+    # the data hub calls this on every change of the table
+    def on_data_changed(self, event=None, *args):
+        self.data_dirty = True
 
     def _get_r_version(self):
-        """Get R version string"""
         try:
-            result = subprocess.run(['R', '--version'],
-                                   capture_output=True,
-                                   text=True,
-                                   timeout=5)
-            if result.returncode == 0:
-                # Extract first line of version info
-                return result.stdout.split('\n')[0][:40]  # Limit length
-        except Exception as e:
-            pass
-        return "R"
+            r = subprocess.run([self.rscript, "--version"], capture_output=True, text=True, timeout=10)
+            line = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+            return line[0].strip() if line else "R"
+        except Exception:
+            return "R"
+
+    # ------------------------------------------------------------------ UI
+    def _ui_alive(self):
+        try:
+            return self.output is not None and bool(self.output.winfo_exists())
+        except Exception:
+            return False
 
     def create_tab(self, parent):
-        """Create R console UI"""
+        if not self.has_r and RSession is not None:       # R may have been installed since the toolkit started
+            self.rscript = find_rscript()
+            self.has_r = bool(self.rscript)
+            if self.has_r:
+                self.r_version = self._get_r_version()
         if not self.has_r:
-            # Show installation message
             frame = ttk.Frame(parent)
             frame.pack(fill=tk.BOTH, expand=True)
-
-            msg = f"""
-╔══════════════════════════════════════════════════════════╗
-║                    R Not Installed                       ║
-╠══════════════════════════════════════════════════════════╣
-║                                                          ║
-║  The R Console requires R to be installed on your        ║
-║  system. It provides powerful statistical analysis       ║
-║  and plotting capabilities.                              ║
-║                                                          ║
-║  📥 Download R from:                                     ║
-║     https://cran.r-project.org/                          ║
-║                                                          ║
-║  After installing R, restart the application.            ║
-║                                                          ║
-║  💡 Tip: You can verify your installation by typing      ║
-║     'R --version' in your terminal.                      ║
-║                                                          ║
-╚══════════════════════════════════════════════════════════╝
-"""
-            label = tk.Label(frame, text=msg, font=('Consolas', 10),
-                           justify=tk.LEFT, bg='#1e1e1e', fg='#d4d4d4')
+            label = tk.Label(frame, text=_fix_box(NOT_INSTALLED), font=('Consolas', 10), justify=tk.LEFT,
+                             bg='#1e1e1e', fg='#d4d4d4')
             label.pack(expand=True)
-
-            # Add a button to open R website
-            def open_r_website():
-                import webbrowser
-                webbrowser.open('https://cran.r-project.org/')
-
-            ttk.Button(frame, text="Download R",
-                      command=open_r_website).pack(pady=10)
+            ttk.Button(frame, text="Check dependencies...",
+                       command=lambda: getattr(self.app, '_check_dependencies_now', lambda: None)()).pack(pady=10)
             return
 
-        # Create output area
         output_frame = ttk.Frame(parent)
         output_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-
-        self.output = tk.Text(
-            output_frame,
-            bg='#1e1e1e',
-            fg='#d4d4d4',
-            font=('Consolas', 10),
-            wrap=tk.WORD,
-            state=tk.DISABLED
-        )
+        self.output = tk.Text(output_frame, bg='#1e1e1e', fg='#d4d4d4', font=('Consolas', 10), wrap=tk.WORD,
+                              state=tk.DISABLED)
         self.output.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb = ttk.Scrollbar(output_frame, orient=tk.VERTICAL, command=self.output.yview)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.output.configure(yscrollcommand=sb.set)
+        self.output.tag_config('error', foreground='#f48771')
+        self.output.tag_config('note', foreground='#7fb2e5')
 
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(output_frame, orient=tk.VERTICAL,
-                                  command=self.output.yview)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.output.configure(yscrollcommand=scrollbar.set)
+        self.status = ttk.Label(parent, text="")
+        self.status.pack(fill=tk.X, padx=7)
 
-        # Quick commands bar
-        quick_frame = ttk.Frame(parent)
-        quick_frame.pack(fill=tk.X, padx=5, pady=2)
+        quick = ttk.Frame(parent)
+        quick.pack(fill=tk.X, padx=5, pady=2)
+        for text, code in (("Summary", "summary(samples)"), ("Head", "head(samples)"), ("Structure", "str(samples)"),
+                           ("Columns", "names(samples)")):
+            ttk.Button(quick, text=text, command=lambda c=code: self.execute(c)).pack(side=tk.LEFT, padx=2)
 
-        commands = [
-            ("📊 Summary", lambda: self.execute("summary(samples)")),
-            ("📈 Plot", lambda: self.execute("plot(samples$Zr_ppm, samples$Nb_ppm)")),
-            ("📋 Head", lambda: self.execute("head(samples)")),
-            ("🔬 Stats", lambda: self.execute("""
-                cat("Mean Zr:", mean(samples$Zr_ppm, na.rm=TRUE), "\\n")
-                cat("SD Zr:", sd(samples$Zr_ppm, na.rm=TRUE), "\\n")
-            """)),
-        ]
-
-        for text, cmd in commands:
-            ttk.Button(quick_frame, text=text, command=cmd).pack(side=tk.LEFT, padx=2)
-
-        # Package installer
-        pkg_frame = ttk.Frame(parent)
-        pkg_frame.pack(fill=tk.X, padx=5, pady=2)
-
-        ttk.Label(pkg_frame, text="Install package:").pack(side=tk.LEFT, padx=2)
+        pkg = ttk.Frame(parent)
+        pkg.pack(fill=tk.X, padx=5, pady=2)
+        ttk.Label(pkg, text="Install package:").pack(side=tk.LEFT, padx=2)
         self.pkg_var = tk.StringVar()
-        pkg_entry = ttk.Entry(pkg_frame, textvariable=self.pkg_var, width=20)
-        pkg_entry.pack(side=tk.LEFT, padx=2)
-        ttk.Button(pkg_frame, text="Install",
-                  command=self._install_package).pack(side=tk.LEFT, padx=2)
+        ttk.Entry(pkg, textvariable=self.pkg_var, width=20).pack(side=tk.LEFT, padx=2)
+        ttk.Button(pkg, text="Install", command=self._install_package).pack(side=tk.LEFT, padx=2)
 
-        # Input area
-        input_frame = ttk.Frame(parent)
-        input_frame.pack(fill=tk.X, padx=5, pady=5)
-
-        ttk.Label(input_frame, text="R>", font=('Consolas', 10, 'bold')).pack(side=tk.LEFT, padx=2)
-
-        self.input = tk.Text(
-            input_frame,
-            height=3,
-            bg='#2d2d2d',
-            fg='#ffffff',
-            font=('Consolas', 10),
-            insertbackground='white',
-            wrap=tk.WORD
-        )
+        inp = ttk.Frame(parent)
+        inp.pack(fill=tk.X, padx=5, pady=5)
+        ttk.Label(inp, text="R>", font=('Consolas', 10, 'bold')).pack(side=tk.LEFT, padx=2)
+        self.input = tk.Text(inp, height=3, bg='#2d2d2d', fg='#ffffff', font=('Consolas', 10),
+                             insertbackground='white', wrap=tk.WORD)
         self.input.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
-
-        # Bind keys
         self.input.bind('<Return>', self._on_enter)
         self.input.bind('<Shift-Return>', self._insert_newline)
         self.input.bind('<Up>', self._history_up)
         self.input.bind('<Down>', self._history_down)
         self.input.bind('<Control-l>', self._clear_screen)
 
-        # Button frame
-        button_frame = ttk.Frame(parent)
-        button_frame.pack(fill=tk.X, padx=5, pady=5)
+        bf = ttk.Frame(parent)
+        bf.pack(fill=tk.X, padx=5, pady=5)
+        for text, cmd in (("Run", self.execute), ("Stop", self.stop), ("Clear", self._clear_screen),
+                          ("Refresh data", self.refresh_data), ("Restart R", self.restart),
+                          ("Load file...", self.load_file_dialog), ("Open last plot", self.open_last_plot),
+                          ("Help", self._show_help)):
+            ttk.Button(bf, text=text, command=cmd).pack(side=tk.LEFT, padx=2)
 
-        ttk.Button(button_frame, text="Run (Ctrl+Enter)",
-                  command=self.execute).pack(side=tk.LEFT, padx=2)
-        ttk.Button(button_frame, text="Clear",
-                  command=self._clear_screen).pack(side=tk.LEFT, padx=2)
-        ttk.Button(button_frame, text="Help",
-                  command=self._show_help).pack(side=tk.LEFT, padx=2)
+        # replay what was printed before the tab was rebuilt, or the welcome text the first time
+        if self.transcript:
+            self.output.config(state=tk.NORMAL)
+            for text, err in self.transcript:
+                self.output.insert(tk.END, text, 'error' if err else ())
+            self.output.see(tk.END)
+            self.output.config(state=tk.DISABLED)
+        else:
+            self._print_welcome()
+        self._set_status()
+        self._poll_events()
 
-        # Export samples to CSV for R to read
-        self._export_samples_to_csv()
-        self._print_welcome()
-
-    def _export_samples_to_csv(self):
-        """Export current samples to CSV for R to access"""
-        samples = self.app.data_hub.get_all()
-        self.samples_csv = None
-        if samples:
-            import csv
-            self.samples_csv = tempfile.NamedTemporaryFile(
-                mode='w', suffix='.csv', delete=False, encoding='utf-8'
-            )
-            with open(self.samples_csv.name, 'w', newline='', encoding='utf-8') as f:
-                if samples:
-                    # Rows do not all carry the same columns (imports from different sources), so the header is the
-                    # union of every row's columns in first-seen order; a missing cell is written empty.
-                    fieldnames = list(dict.fromkeys(k for row in samples for k in row))
-                    writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
-                    writer.writeheader()
-                    writer.writerows(samples)
-
-    def _load_block(self):
-        """R code that loads the exported table; nothing when the data table was empty."""
-        if not self.samples_csv:
-            return "# (the data table was empty, so no 'samples' data frame)"
-        name = self.samples_csv.name
-        return (f'# Load samples if available\nif(file.exists("{name}")) {{\n  samples <- read.csv("{name}")\n'
-                f'  cat("\u2713 Loaded", nrow(samples), "samples\\n\\n")\n}}')
-
-    def _csv_name(self):
-        return os.path.basename(self.samples_csv.name) if self.samples_csv else "(no data loaded)"
+    def _set_status(self, text=None):
+        if not self._ui_alive():
+            return
+        if text is None:
+            if self.busy:
+                text = "R is working..."
+            elif self.session is not None and self.session.alive:
+                text = "R session running: variables stay between commands.  " + (
+                    "Data table changed: it is reloaded before the next command." if self.data_dirty else
+                    "`samples` is up to date.")
+            else:
+                text = "R session starts with your first command."
+        try:
+            self.status.config(text=text)
+        except Exception:
+            pass
 
     def _print_welcome(self):
-        """Print welcome message"""
         if not self.has_r:
             return
-
         welcome = f"""
 ╔══════════════════════════════════════════════════════════╗
 ║                      R Console                           ║
 ║              {self.r_version:<36} ║
 ╠══════════════════════════════════════════════════════════╣
-║  Your samples are available as: 'samples' data frame     ║
+║  One R session stays open: variables and models are      ║
+║  kept between commands (Restart R starts afresh).        ║
 ║                                                          ║
-║  📊 Built-in functions:                                  ║
-║    summary(samples)    - Summary statistics             ║
-║    head(samples)       - First 6 rows                   ║
-║    plot(x, y)          - Scatter plot                   ║
-║    hist(samples$Zr_ppm) - Histogram                     ║
-║    boxplot(Zr_ppm ~ Auto_Classification, data=samples)   ║
+║  Your Data Table is the data frame 'samples'. It is      ║
+║  reloaded automatically when the table changes.          ║
 ║                                                          ║
-║  📦 Useful packages for geochemistry:                    ║
-║    install.packages("compositions")  - Compositional data║
-║    install.packages("robCompositions") - Robust methods  ║
-║    install.packages("ggplot2")       - Beautiful plots  ║
-║    install.packages("dplyr")         - Data manipulation║
+║  Other tools can send you data and scripts (look for     ║
+║  "Send to R" buttons and menu items); a script arrives   ║
+║  in the input box for you to read before you run it.     ║
 ║                                                          ║
 ║  Examples:                                               ║
-║    > samples <- read.csv('{self._csv_name()}')║
 ║    > summary(samples)                                    ║
-║    > plot(samples$Zr_ppm, samples$Nb_ppm)               ║
-║    > boxplot(Zr_ppm ~ Auto_Classification, data=samples) ║
+║    > fit <- lm(Nb_ppm ~ Zr_ppm, data = samples)          ║
+║    > summary(fit)                                        ║
+║    > plot(fit)         (plots are saved as pictures)     ║
 ║                                                          ║
 ╚══════════════════════════════════════════════════════════╝
 """
         self._print_output(welcome)
 
     def _show_help(self):
-        """Show detailed help"""
-        help_text = """
-📊 R CONSOLE HELP
-═══════════════════════════════════════════════════════════
+        self._print_output("""
+R CONSOLE HELP
+===========================================================
+ * One R session stays open, so  fit <- lm(...)  and then  summary(fit)  work as in RStudio.
+ * samples            your Data Table (reloaded when it changes; Refresh data forces it)
+ * Send to R          buttons and menu entries elsewhere in the toolkit hand data or scripts to this console
+ * Plots              are saved as PNG files; the path is printed and "Open last plot" shows the newest
+ * Stop               interrupts a running command (Windows: restarts R, variables are lost)
+ * Restart R          a fresh session
+ * Load file...       put an .R script in the input box, or read a .csv as a data frame
+ * Install package    install.packages(...) from CRAN
+ * Up / Down          command history      Shift+Enter  new line
+""")
 
-BASIC COMMANDS:
-  samples <- read.csv('filename.csv')  - Load your data
-  summary(samples)                     - Summary statistics
-  head(samples)                        - First 6 rows
-  str(samples)                          - Structure of data
+    # ------------------------------------------------------------------ output
+    def _print_output(self, text, error=False):
+        text = _fix_box(text)
+        self.transcript.append((text, error))
+        if len(self.transcript) > 2000:
+            del self.transcript[:500]
+        if not self._ui_alive():
+            return
+        self.output.config(state=tk.NORMAL)
+        self.output.insert(tk.END, text, 'error' if error else ())
+        self.output.see(tk.END)
+        self.output.config(state=tk.DISABLED)
 
-STATISTICS:
-  mean(samples$Zr_ppm, na.rm=TRUE)     - Mean (ignore NA)
-  sd(samples$Zr_ppm, na.rm=TRUE)       - Standard deviation
-  cor(samples$Zr_ppm, samples$Nb_ppm)  - Correlation
-  t.test(Zr_ppm ~ Auto_Classification, data=samples)  - T-test
+    # ------------------------------------------------------------------ session
+    def _ensure_session(self):
+        if self.session is None:
+            self.session = RSession(self.rscript)
+        return self.session
 
-PLOTTING:
-  plot(samples$Zr_ppm, samples$Nb_ppm)  - Scatter plot
-  hist(samples$Zr_ppm)                  - Histogram
-  boxplot(Zr_ppm ~ Auto_Classification, data=samples)  - Boxplot
-  pairs(samples[,1:5])                  - Pairwise scatter plots
+    def _data_rows(self):
+        try:
+            return self.app.data_hub.get_all()
+        except Exception:
+            return []
 
-INSTALLING PACKAGES:
-  install.packages("ggplot2")           - Install a package
-  library(ggplot2)                      - Load a package
-  update.packages()                      - Update all packages
+    def _work(self, jobs, label=""):
+        """Run [(kind, payload)] one after another in a background thread. kinds: 'code', 'table'.
+        Results come back through self._events so that Tk is only touched from the main thread."""
+        if self.busy:
+            self._print_output("R is still working on the previous command (press Stop to interrupt it).\n", True)
+            return False
+        self.busy = True
+        self._set_status()
+        session = self._ensure_session()
 
-💡 TIPS:
-  • Use $ to access columns: samples$Zr_ppm
-  • Use na.rm=TRUE to ignore missing values
-  • Use ?function to get help: ?mean
-"""
-        self._print_output(help_text)
+        def run():
+            for kind, payload in jobs:
+                if kind == "table":
+                    rows, name = payload
+                    if not rows:
+                        self._events.put(("note", f"(the data table is empty, so no '{name}' data frame)\n"))
+                        continue
+                    text, ok, plots = session.load_table(rows, name)
+                    self._events.put(("note", f"{name}: {len(rows)} rows loaded into R\n" if ok else text))
+                    if name == "samples" and ok:
+                        self.data_dirty = False
+                else:
+                    text, ok, plots = session.run(payload, timeout=self.timeout_s(payload))
+                    self._events.put(("out", text, not ok or text.startswith("Error")))
+                    for p in plots:
+                        self._events.put(("plot", p))
+            self._events.put(("done",))
+        threading.Thread(target=run, daemon=True).start()
+        self._poll_events()
+        return True
+
+    @staticmethod
+    def timeout_s(code):
+        return 900 if "install.packages" in code else 180
+
+    def _poll_events(self):
+        try:
+            while True:
+                ev = self._events.get_nowait()
+                kind = ev[0]
+                if kind == "out":
+                    if ev[1].strip():
+                        self._print_output(ev[1] if ev[1].endswith("\n") else ev[1] + "\n", ev[2])
+                elif kind == "note":
+                    self._print_output(ev[1])
+                elif kind == "plot":
+                    self.last_plot = ev[1]
+                    self._print_output(f"[plot saved: {ev[1]}]  (Open last plot shows it)\n")
+                elif kind == "done":
+                    self.busy = False
+                    self._set_status()
+        except queue.Empty:
+            pass
+        if self.busy and self._ui_alive():
+            try:
+                self.output.after(150, self._poll_events)
+            except Exception:
+                pass
+
+    def _jobs_for(self, code):
+        jobs = []
+        if self.data_dirty or self.session is None or not self.session.alive:
+            jobs.append(("table", (self._data_rows(), "samples")))
+        jobs.append(("code", code))
+        return jobs
+
+    def execute(self, code=None, event=None):
+        if code is None:
+            if self.input is None:
+                return
+            code = self.input.get("1.0", tk.END).strip()
+        if not code:
+            return
+        self.history.append(code)
+        self.history_index = len(self.history)
+        self._print_output("R> " + code + "\n")
+        if self.input is not None and self._ui_alive():
+            self.input.delete("1.0", tk.END)
+        self._work(self._jobs_for(code))
+
+    def refresh_data(self):
+        self._work([("table", (self._data_rows(), "samples"))])
+
+    def restart(self):
+        if self.busy:
+            self.stop()
+        if self.session is not None:
+            self.session.close()
+        self.session = None
+        self.data_dirty = True
+        self._print_output("[R session restarted: all variables were cleared]\n")
+        self._set_status()
+
+    def stop(self):
+        if self.session is None or not self.busy:
+            return
+        res = self.session.interrupt()
+        if res == "killed":
+            self._print_output("[R was stopped; the session ended, variables are lost]\n", True)
+            self.data_dirty = True
 
     def _install_package(self):
-        """Install an R package"""
         pkg = self.pkg_var.get().strip()
         if pkg:
             self.execute(f'install.packages("{pkg}")')
             self.pkg_var.set("")
 
-    def execute(self, code=None, event=None):
-        """Execute R code"""
-        if code is None:
-            code = self.input.get("1.0", tk.END).strip()
-
-        if not code:
+    def open_last_plot(self):
+        if not self.last_plot or not os.path.exists(self.last_plot):
+            self._print_output("No plot yet.\n", True)
             return
-
-        self.history.append(code)
-        self.history_index = len(self.history)
-
-        self._print_output(f"R> {code}\n")
-        self.input.delete("1.0", tk.END)
-
-        # Create temporary R script
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.R',
-                                        delete=False, encoding='utf-8') as f:
-            # First load the samples if they exist
-            script = f'''
-{self._load_block()}
-
-# Set options for better output
-options(width=100)
-options(max.print=1000)
-
-# Capture output
-sink("/dev/stdout", type="output")
-sink("/dev/stderr", type="message")
-
-# User code
-{code}
-
-# Close sinks
-sink(type="output")
-sink(type="message")
-'''
-            f.write(script)
-            script_path = f.name
-
         try:
-            # Run R script
-            result = subprocess.run(
-                ['Rscript', script_path],
-                capture_output=True,
-                text=True,
-                timeout=30
-            )
-
-            if result.stdout:
-                self._print_output(result.stdout)
-            if result.stderr:
-                self._print_output(result.stderr, error=True)
-
-        except subprocess.TimeoutExpired:
-            self._print_output("⏱️ R script timed out (30s limit)\n", error=True)
+            if sys.platform.startswith("win"):
+                os.startfile(self.last_plot)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", self.last_plot])
+            else:
+                subprocess.Popen(["xdg-open", self.last_plot])
         except Exception as e:
-            self._print_output(f"❌ Error: {str(e)}\n", error=True)
-        finally:
-            try:
-                os.unlink(script_path)
-            except Exception as e:
-                pass
+            self._print_output(f"Could not open the picture: {e}\n", True)
 
-        self._print_output("\n")
+    # ------------------------------------------------------------------ hand-over from the rest of the toolkit
+    def load_file_dialog(self):
+        path = filedialog.askopenfilename(title="Load into R",
+                                          filetypes=[("R scripts and tables", "*.R *.r *.csv *.tsv *.txt"), ("All files", "*.*")])
+        if path:
+            self.send_to_r(path=path)
 
-    def _print_output(self, text, error=False):
-        """Print to output"""
-        self.output.config(state=tk.NORMAL)
-        if error:
-            self.output.insert(tk.END, text, 'error')
-            self.output.tag_config('error', foreground='#f48771')
-        else:
-            self.output.insert(tk.END, text)
-        self.output.see(tk.END)
-        self.output.config(state=tk.DISABLED)
+    def send_to_r(self, code=None, rows=None, name="data", path=None, label="", run=False):
+        """Hand something to the R Console and bring it to the front.
+          rows  list of dicts -> becomes the data frame `name` in the R session
+          code  R source      -> put in the input box (run=True runs it at once)
+          path  an .R file    -> its text goes to the input box;  a .csv/.tsv -> read into `name`
+        Returns True when the console took it."""
+        if not self.has_r:
+            return False
+        self._show_console()
+        jobs = []
+        if rows is not None:
+            jobs.append(("table", (rows, name)))
+        if path:
+            ext = os.path.splitext(path)[1].lower()
+            if ext in (".csv", ".tsv", ".txt"):
+                sep = "\t" if ext == ".tsv" else ","
+                code = (code or "") + f'{name} <- read.csv({r_string(path)}, sep = "{sep}", stringsAsFactors = FALSE)\n'
+                run = True
+            else:
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        code = fh.read()
+                except Exception as e:
+                    self._print_output(f"Could not read {path}: {e}\n", True)
+                    return False
+        if label:
+            self._print_output(f"[from the toolkit: {label}]\n")
+        if code and run:
+            self._print_output("R> " + code.strip() + "\n")
+            jobs.append(("code", code))
+        elif code and self.input is not None and self._ui_alive():
+            self.input.delete("1.0", tk.END)
+            self.input.insert("1.0", code)
+            self._print_output("[a script is waiting in the input box: read it, then press Run]\n")
+        if jobs:
+            self._work(jobs)
+        return True
 
+    def _show_console(self):
+        """Bring the Console tab to the front with R selected."""
+        center = getattr(self.app, 'center', None)
+        if center is None:
+            return
+        try:
+            center.notebook.select(center.console_tab)
+            for name, icon, inst in center.console_plugins:
+                if inst is self:
+                    center.console_var.set(f"{icon} {name}")
+                    if not self._ui_alive():
+                        center._switch_console()
+                    break
+        except Exception as e:
+            print(f"R console could not be shown: {e}")
+
+    # ------------------------------------------------------------------ input handling
     def _on_enter(self, event):
-        """Handle Enter key"""
-        if not (event.state & 0x1):  # Not Shift
+        if not (event.state & 0x1):
             self.execute()
             return "break"
         return None
 
     def _insert_newline(self, event):
-        """Insert newline on Shift+Enter"""
         self.input.insert(tk.INSERT, "\n")
         return "break"
 
     def _history_up(self, event):
-        """Navigate history up"""
         if self.history and self.history_index > 0:
             self.history_index -= 1
             self.input.delete("1.0", tk.END)
@@ -383,7 +457,6 @@ sink(type="message")
         return "break"
 
     def _history_down(self, event):
-        """Navigate history down"""
         if self.history and self.history_index < len(self.history) - 1:
             self.history_index += 1
             self.input.delete("1.0", tk.END)
@@ -394,22 +467,25 @@ sink(type="message")
         return "break"
 
     def _clear_screen(self, event=None):
-        """Clear output"""
-        self.output.config(state=tk.NORMAL)
-        self.output.delete("1.0", tk.END)
-        self.output.config(state=tk.DISABLED)
+        self.transcript.clear()
+        if self._ui_alive():
+            self.output.config(state=tk.NORMAL)
+            self.output.delete("1.0", tk.END)
+            self.output.config(state=tk.DISABLED)
         self._print_welcome()
         return "break"
+
+    def close(self):
+        if self.session is not None:
+            self.session.close()
+
 
 def register_plugin(main_app):
     """Register this plugin"""
     plugin = RConsolePlugin(main_app)
-
-    # Use add_console_plugin, not add_tab_plugin
+    # The rest of the toolkit finds R through these two names (see ui/r_bridge.py).
+    main_app.r_console = plugin
+    main_app.send_to_r = plugin.send_to_r
     if hasattr(main_app.center, 'add_console_plugin'):
-        main_app.center.add_console_plugin(
-            console_name="R",
-            console_icon="📊",
-            console_instance=plugin
-        )
+        main_app.center.add_console_plugin(console_name="R", console_icon="📊", console_instance=plugin)
     return None  # Important! Return None so it doesn't go to Advanced menu

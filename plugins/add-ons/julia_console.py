@@ -20,6 +20,13 @@ PLUGIN_INFO = {
     'description': 'High-performance scientific computing with Julia (requires Julia installed: https://julialang.org/downloads/)'
 }
 
+
+try:
+    from engines.text_box import fix_box as _fix_box
+except Exception:                      # pragma: no cover - the box is only cosmetic
+    def _fix_box(t):
+        return t
+
 class JuliaConsolePlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -82,7 +89,7 @@ class JuliaConsolePlugin:
 ║                                                          ║
 ╚══════════════════════════════════════════════════════════╝
 """
-            label = tk.Label(frame, text=msg, font=('Consolas', 10),
+            label = tk.Label(frame, text=_fix_box(msg), font=('Consolas', 10),
                            justify=tk.LEFT, bg='#1e1e1e', fg='#d4d4d4')
             label.pack(expand=True)
 
@@ -472,6 +479,7 @@ end
 
     def _print_output(self, text, error=False):
         """Print to output"""
+        text = _fix_box(text)
         self.output.config(state=tk.NORMAL)
         if error:
             self.output.insert(tk.END, text, 'error')

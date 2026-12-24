@@ -1,0 +1,20 @@
+name: Bug report
+description: Something does not work or results look wrong.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Operating system, `python --version`, ttkbootstrap version, and the full error message (copy-paste).
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce

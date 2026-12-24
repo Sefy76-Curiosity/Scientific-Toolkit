@@ -1,0 +1,34 @@
+name: Hardware test report
+description: You tried a device from the phone Hardware section (or a desktop hardware suite) - tell us what happened, even if it worked.
+title: "Hardware test: "
+labels: ["hardware", "test-report"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device (maker and exact model)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options: ["Worked as described", "Connected but wrong or missing values", "Did not connect", "Browser said the feature is unavailable"]
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model, Android version, Chrome version
+  - type: dropdown
+    id: address
+    attributes:
+      label: Address type used
+      options: ["https tunnel (Cloudflare or ngrok)", "LAN (plain http)", "Not applicable (desktop)"]
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did and what happened
+      description: Steps, exact messages, and whether the value matched the device's own display. Do NOT paste passwords, tokens or keys.
+    validations:
+      required: true

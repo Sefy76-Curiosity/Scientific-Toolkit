@@ -1,3 +1,5 @@
+> **Historical document.** The counts below describe the documentation package of an earlier release and are not updated. For current counts run `python3 scripts/repo_stats.py` (at the time of the last update: 87 classification schemes, 13 protocols, 51 software plugins, 27 add-ons, 16 hardware suites).
+
 Scientific Toolkit v2.5 - Complete Package
 All Features Successfully Integrated
 

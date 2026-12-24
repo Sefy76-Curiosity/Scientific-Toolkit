@@ -18,3 +18,12 @@ config/publication_layouts/
 # API keys saved by the AI assistant plugins must never be committed
 config/*_ai_config.json
 config/ai_keys*.json
+
+# Pictures and sync state from phones (Server Mode) are the user's data, not source code
+field_photos/
+config/server_mode_synced.json
+
+# More Server Mode / field data and downloaded data (user files, not source)
+field_files/
+config/server_mode_settings.json
+config/taxa/

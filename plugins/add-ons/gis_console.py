@@ -43,6 +43,13 @@ PLUGIN_INFO = {
     'description': 'Spatial analysis and mapping for archaeological/geological data'
 }
 
+
+try:
+    from engines.text_box import fix_box as _fix_box
+except Exception:                      # pragma: no cover - the box is only cosmetic
+    def _fix_box(t):
+        return t
+
 class GISConsolePlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -538,6 +545,7 @@ joined.head()
 
     def _print_output(self, text, error=False):
         """Print to output"""
+        text = _fix_box(text)
         self.output.config(state=tk.NORMAL)
         if error:
             self.output.insert(tk.END, text, 'error')

@@ -341,6 +341,17 @@ class DataHub:
         elif kind == 'order':
             _, old, new = op
             self._column_order = list(new if forward else old)
+        elif kind == 'colrename':
+            _, items, add_cols, rm_cols = op
+            seq = items if forward else reversed(items)
+            for idx, old_map, new_map in seq:
+                self._set_cells(idx, new_map if forward else old_map)
+            if forward:
+                self.columns |= add_cols
+                self.columns -= rm_cols
+            else:
+                self.columns -= add_cols
+                self.columns |= rm_cols
 
     def _set_cells(self, idx, mapping):
         row = self.samples[idx]
@@ -594,6 +605,125 @@ class DataHub:
             self._rec(('order', list(self._column_order), list(order)),
                       16 * (len(self._column_order) + len(order)))
             self._column_order = order
+
+    def user_column_order(self):
+        """The column order the user chose by dragging, or None while the table uses its default layout.
+        An order that is simply alphabetical is what the getter above auto-fills, so it is not a choice."""
+        o = self._column_order
+        if not o or list(o) == sorted(o):
+            return None
+        return list(o)
+
+    def set_column_order(self, order, label="Move column"):
+        """Undoable, saved with the project, and the table redraws. An empty list restores the default layout."""
+        with self.operation(label):
+            self._rec(('order', list(self._column_order), list(order)),
+                      16 * (len(self._column_order) + len(order)))
+            self._column_order = list(order)
+            self.mark_unsaved()
+            self._notify('samples_updated')
+
+    def column_filled(self, col):
+        """How many rows hold something in this column (empty text and None do not count)."""
+        return sum(1 for r in self.samples if r.get(col) not in (None, "") and str(r.get(col)).strip() != "")
+
+    def delete_column(self, col, order=None):
+        """Remove a column from every row (one undo step). Returns 'ok', 'missing' or 'bad' (Sample_ID)."""
+        if col not in self.columns:
+            return 'missing'
+        if col == 'Sample_ID' or col == '\u2610':
+            return 'bad'
+        items = [(i, {col: r[col]}, {col: _MISSING}) for i, r in enumerate(self.samples) if col in r]
+        with self.operation(f"Delete column {col}"):
+            if items:
+                self._rec(('colrename', items, set(), {col}), sum(160 + 60 for _ in items))
+                for idx, _o, nm in items:
+                    self._set_cells(idx, nm)
+            self.columns.discard(col)
+            if order is not None:
+                fixed = [c for c in order if c != col]
+                self._rec(('order', list(self._column_order), fixed), 16 * (len(self._column_order) + len(fixed)))
+                self._column_order = fixed
+            self.mark_unsaved()
+            self._notify('samples_updated')
+        return 'ok'
+
+    def rename_conflicts(self, old, new):
+        """Rows where both columns hold different text: renaming `old` onto the existing `new` keeps new's."""
+        n = 0
+        for r in self.samples:
+            a, b = r.get(old), r.get(new)
+            if a not in (None, "") and b not in (None, "") and str(a).strip() != str(b).strip():
+                n += 1
+        return n
+
+    def rename_column(self, old, new, merge=False, order=None):
+        """Rename a column in every row (one undo step). Returns 'ok', 'merged', 'same', 'missing', 'bad' or
+        'exists' (the new name is already a column: call again with merge=True to fold the old one into it;
+        cells already filled in the existing column win, empty ones take the old column's value).
+        `order` = the column order to store afterwards (the caller knows what is on screen)."""
+        new = str(new).strip()
+        if old not in self.columns:
+            return 'missing'
+        if not new or new == '☐' or old == 'Sample_ID' or new == 'Sample_ID':
+            return 'bad'
+        if new == old:
+            return 'same'
+        target = next((c for c in self.columns if c.lower() == new.lower() and c != old), None)
+        if target is not None and not merge:
+            return 'exists'
+        dest = target or new
+        items = []
+        for i, row in enumerate(self.samples):
+            if old not in row:
+                continue
+            val = row[old]
+            prev = row.get(dest, _MISSING)
+            keep = prev if (prev is not _MISSING and str(prev).strip() != "") else val
+            items.append((i, {old: val, dest: prev}, {old: _MISSING, dest: keep}))
+        add_cols = {dest} - self.columns
+        with self.operation(f"Rename column {old} to {dest}"):
+            if items:
+                self._rec(('colrename', items, add_cols, {old}),
+                          sum(160 + 60 * 2 for _ in items))
+                for idx, _o, nm in items:
+                    self._set_cells(idx, nm)
+            self.columns.discard(old)
+            self.columns |= {dest}
+            if order is not None:
+                fixed = []
+                for c in order:
+                    c = dest if c == old else c
+                    if c not in fixed:
+                        fixed.append(c)
+                self._rec(('order', list(self._column_order), fixed), 16 * (len(self._column_order) + len(fixed)))
+                self._column_order = fixed
+            self.mark_unsaved()
+            self._notify('samples_updated')
+        return 'merged' if target is not None else 'ok'
+
+    def add_columns(self, names, default=""):
+        """Add empty columns to every row (one undo step). Existing names are left untouched.
+        Returns (added, skipped); needs at least one row, since columns live in the rows."""
+        seen = {c.lower() for c in self.columns}
+        added, skipped = [], []
+        for n in names:
+            n = str(n).strip()
+            if not n:
+                continue
+            if n.lower() in seen:
+                skipped.append(n)
+                continue
+            seen.add(n.lower())
+            added.append(n)
+        if not added or not self.samples:
+            return [], skipped
+        label = f"Add column {added[0]}" if len(added) == 1 else f"Add {len(added)} columns"
+        with self.operation(label):
+            self._do_cells([(i, {n: default for n in added}) for i in range(len(self.samples))])
+            self.mark_unsaved()
+            self._notify('samples_updated')
+        return added, skipped
 
     def notify_all_observers(self, event, *args):
         """Public method to notify all observers of a data change"""

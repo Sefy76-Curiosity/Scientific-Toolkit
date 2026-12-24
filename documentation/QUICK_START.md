@@ -1,7 +1,7 @@
 Quick Start Guide
 
 Get Scientific Toolkit v2.5 running in 5 minutes.
-70 classification engines · 10 protocols · 50 software plugins · 26 add-ons · 16 hardware suites
+87 classification schemes · 13 protocols · 51 software plugins · 27 add-ons · 16 hardware suites
 
 Before You Start
 
@@ -37,7 +37,7 @@ Step 2: Install Dependencies
 
 Choose your installation type:
 Installation    Command                                         What You Get
-Minimal         pip install numpy pandas matplotlib ttkbootstrap   Core features, 70 engines, basic plotting
+Minimal         pip install numpy pandas matplotlib ttkbootstrap   Core features, 87 schemes, basic plotting
 Standard        pip install -r requirements.txt                 All plugins + add-ons
 Hardware        Add pyserial hidapi bleak                       All 16 hardware suites
 Full            pip install -r requirements.txt                 Everything
@@ -183,7 +183,7 @@ Example: Soil Texture
     3. Results show texture class (e.g., "Loam", "Sandy Clay")
     4. Click "Add to Dataset"
 
-Available classifications: 70 across all fields
+Available classifications: 87 across all fields
 
 Task 4: Use a Domain Field Panel
 
@@ -437,7 +437,7 @@ Open Project    File → Open Project             Ctrl+O
 Export CSV      File → Export → CSV             Ctrl+E
 Export Script   File → Export to Python Script  (menu)
 
-Classification (70 engines)
+Classification (87 schemes)
 Field           Menu Path
 Geochemistry    Classify → Geochemistry
 Metamorphic     Classify → Metamorphic
@@ -486,7 +486,7 @@ You're Ready!
 
 You now know enough to:
     Import data from files or instruments
-    Run 70 classification engines
+    Run 87 classification schemes
     Execute scientific protocols
     View domain-specific Field Panels (16 domains)
     Create publication-quality plots
@@ -516,13 +516,13 @@ Quick Contacts
 
 Quick Stats Summary
 Category                Count
-Classification Engines  70
+Classification Schemes  87
 Scientific Protocols    10
 Software Plugins        50
 Add-on Plugins          26
 Hardware Suites         16
-Total Plugins           92
+Total Plugins           94
 Domain Field Panels     16
 Built-in Citations      200+
 Sample Files            24
-Lines of Code           ~210,000
+Lines of Code           ~254,000

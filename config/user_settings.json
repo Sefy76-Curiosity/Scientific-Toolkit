@@ -48,5 +48,8 @@
   },
   "manual_entry": {
     "field": "general"
+  },
+  "dialogs": {
+    "project": "/mnt/utilities/Documents/Scientific Toolkit/imports"
   }
 }

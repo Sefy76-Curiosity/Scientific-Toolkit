@@ -19,6 +19,14 @@ SOURCE_GLOBS = ("docs/*.md", "documentation/*.md", "README.md")
 
 # Short notes about recent features. Each statement here was checked against the code of this version.
 FEATURE_NOTES = [
+    {"title": "R Console: one persistent R session on your data, and Send to R",
+     "keywords": "r console rstudio r language rscript send to r script export lm regression ggplot plot samples data frame persistent session variables install r",
+     "text": "The Console tab has an R console. One R session stays open, so variables and models stay between commands. "
+             "Your Data Table is the data frame samples and is reloaded when the table changes (Refresh data forces it). "
+             "Other parts hand things over: right-click a row, Send selected rows (or the table) to R Console; Tools, Send data "
+             "to R Console; the Zooarchaeology suite's Send to R button and R-Script export; the Script Exporter's R script. "
+             "A script arrives in the input box so you can read it before pressing Run. Plots are saved as PNG files (Open last "
+             "plot). R itself is a program: Tools, Check dependencies can install it. Stop interrupts a command, Restart R starts afresh."},
     {"title": "Left panel: Data Import, Manual Entry, Hardware Devices",
      "keywords": "left panel manual entry column pulldown field hardware devices accordion add row free text column data folder storage settings",
      "text": "The left panel has three bars. Data Import opens the importer. Manual Entry unfolds a form: Sample ID, Notes, a Field "
@@ -35,8 +43,7 @@ FEATURE_NOTES = [
      "keywords": "stratigraphy harris matrix locus above below cuts cut by sequence level latest earliest contradiction loop excavation context strat",
      "text": "A table with a locus column and loci_above / loci_below / cut_by / cuts_into columns (for example the locus-card "
              "PDF import) gets the columns strat_group, strat_level (1 = latest), strat_levels_in_group, strat_position, "
-             "strat_relations, strat_check and strat_note when it is imported, or on demand from Tools > Stratigraphic "
-             "sequence (Harris matrix). 'adjoins' gives no order. Schemes: Stratigraphic Position, Stratigraphic Recording "
+             "strat_relations, strat_check and strat_note when it is imported, or when the Stratigraphic Position / Recording Check scheme is run on rows already loaded (it works the sequence out itself). 'adjoins' gives no order. Schemes: Stratigraphic Position, Stratigraphic Recording "
              "Check (loops, self references, loci not in the table, one-sided relations), Locus Type (recorded), Basket "
              "Material (recorded). Relative order only, no dates. Source: Harris 1979, World Archaeology 11(1), 111-117. "
              "Schemes that have a fallback class now say INSUFFICIENT DATA when a row holds none of their fields, and "
@@ -75,6 +82,28 @@ FEATURE_NOTES = [
              "need your own API key (⚙ Settings in the chat panel); Ollama runs a model on your own computer. The "
              "chat panel only sends your table data if you tick 'Include my data'. Model names change often, so type "
              "a current model ID into the Model box if the listed ones stop working."},
+    {"title": "Table columns: right-click a column heading",
+     "keywords": "column add columns rename delete move drag hide show filter filter by value show only rows by taxon sort find replace fill tidy split combine heading header right-click spreadsheet spelling typos variants inconsistent capitals clean fix",
+     "text": "Right-click a column heading to: add one or several columns (type the names separated by commas; the new columns are "
+             "placed right after the one you clicked, and a similar existing name such as a typo or a different spelling is "
+             "pointed out first); rename a column (if the new name is already a column you can merge them: empty cells take "
+             "the other column's value); delete a column (a plain confirmation when it is empty, a warning with the number of "
+             "rows when it holds data); filter this column (tick the values to keep; a bar above the table shows active filters "
+             "with Clear filters); Find & Replace (this column or all, match case, whole cell, with a preview); Fill (every row, "
+             "empty cells only, or empty cells from the row above); Tidy column (trim spaces, collapse double spaces, change "
+             "capitals, make listed values such as n.a. empty); Split column (at a separator into new columns); Combine columns "
+             "(join several into a new one); Hide this column / Show / hide columns (hidden columns stay in the data); Move "
+             "left / right; Reset column order. You can also drag a heading sideways to move the column. A plain click on a "
+             "heading sorts; Shift+click adds a second sort key (the headings show 1, 2 ...). Changes to the data are one step for "
+             "Undo (Ctrl+Z); hidden columns, column filters and extra sort keys are saved with the project (they do not change the data)."},
+    {"title": "Table rows: right-click a row, edit a cell",
+     "keywords": "row cell edit duplicate blank add row fill down selected rows dropdown double-click copy delete row",
+     "text": "Right-click a row for: Classify This Sample, Edit Cell, Copy Value, Copy Row, Delete Row, Fill selected rows in "
+             "this column (one value for all ticked rows), Fill down from the first selected row, Duplicate selected row(s) "
+             "(copies get a new Sample_ID and are added at the end of the table) and Add blank row (also at the end). While "
+             "you edit a cell, a column that reuses a few words (side, taxon ...) shows a drop-down of those words; anything "
+             "else can still be typed. Double-click a row to open its detail view. The AI tab can include a summary of your "
+             "data when you tick Include my data, and What will be sent? shows exactly what would leave the computer."}
 ]
 
 _STOP = set("""a an the of to in on for and or is are was were be been it its this that these those with as at by from

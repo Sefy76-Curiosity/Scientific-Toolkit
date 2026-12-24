@@ -116,7 +116,7 @@ c.showPage(); c.save()
 imgdir = os.path.join(tmp, "pics_images")
 l3, b3, n3 = lc.read_cards(p3, images_dir=imgdir)
 check(sorted(os.listdir(imgdir)) == ["51_photo.jpg", "51_plan.jpg"], f"plan and photo saved, logo skipped ({sorted(os.listdir(imgdir))})")
-check(l3[0]["plan_image"] == "pics_images/51_plan.jpg" and l3[0]["photo_image"] == "pics_images/51_photo.jpg", "paths stored in the locus row")
+check(l3[0]["plan_image"] == os.path.join(os.path.abspath(imgdir), "51_plan.jpg") and os.path.isfile(l3[0]["plan_image"]) and l3[0]["photo_image"] == os.path.join(os.path.abspath(imgdir), "51_photo.jpg"), "paths stored in the locus row")
 check(Image.open(os.path.join(imgdir, "51_plan.jpg")).size == (80, 60), "picture content intact")
 # cancel
 try:

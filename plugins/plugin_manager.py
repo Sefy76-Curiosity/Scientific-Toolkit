@@ -425,6 +425,16 @@ class PluginManager(tk.Toplevel):
         return {"store": "☁️", "local": "🖥", "both": "🔄"}.get(source_type, "🖥")
 
     # ── Remote fetch ──────────────────────────────────────────────────
+    @staticmethod
+    def _store_allow_list():
+        """Optional plugins/store_allow.json: a list of plugin ids. When the file exists the store shows only these
+        (used by focused builds of the toolkit that ship only part of the engines). No file = the whole store."""
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "store_allow.json"), encoding="utf-8") as fh:
+                return set(json.load(fh))
+        except Exception:
+            return None
+
     def _fetch_remote_index(self):
         with self._fetch_lock:
             if self._fetching:
@@ -490,9 +500,11 @@ class PluginManager(tk.Toplevel):
             )
             self.after(0, lambda: self.source_var.set(f"📡 {version_info}"))
 
+            allow = self._store_allow_list()
             for cat in self.remote_plugins_by_category:
                 self.remote_plugins_by_category[cat] = [
                     p for p in best["data"] if p.get("category") == cat
+                    and (allow is None or p.get("id") in allow)
                 ]
 
             self.remote_fetched = True

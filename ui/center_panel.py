@@ -23,6 +23,9 @@ from ui.row_detail_dialog import short_name
 from ui import text_direction as td
 from ui.column_fit import ColumnFitter
 from ui.table_logic import TableLogic, sort_key as _tl_sort_key
+from ui import table_logic
+from engines import column_ops
+from ui import column_tools
 
 class CenterPanel:
     # Icon map shared by set_status / show_progress / show_operation_complete
@@ -58,6 +61,10 @@ class CenterPanel:
         # >>> COLUMNS SORTING <<<
         self.sort_column = None
         self.sort_reverse = False
+        self.extra_sort = []            # more sort keys [(column, reverse)] after the main one (Shift+click a header)
+        self.col_filters = {}           # {column: set of shown texts to keep} (header menu > Filter this column)
+        self.hidden_columns = set()     # columns not shown in the table (they stay in the data)
+        self._all_cols_order = []       # every column in table order, hidden ones included
         self.sorted_indices = None      # see the property below (column sort -> cached order; else an external order)
         self._tl = TableLogic()         # cached view index (search / class filter / sort), see ui/table_logic.py
         self._view_only = False         # True while an INTERNAL refresh runs (data unchanged, caches stay valid)
@@ -188,8 +195,18 @@ class CenterPanel:
         )
         self.sel_label.pack(side=tk.RIGHT, padx=10)
 
+        # ============ ACTIVE FILTERS / HIDDEN COLUMNS (shown only while there are some) ============
+        self._filter_bar = ttk.Frame(self.table_tab, bootstyle="dark")
+        self._filter_lbl = ttk.Label(self._filter_bar, text="", bootstyle="warning")
+        self._filter_lbl.pack(side=tk.LEFT, padx=6)
+        ttk.Button(self._filter_bar, text="Show all columns", bootstyle="secondary-outline", width=16,
+                   command=self.show_all_columns).pack(side=tk.RIGHT, padx=2, pady=1)
+        ttk.Button(self._filter_bar, text="Clear filters", bootstyle="warning-outline", width=12,
+                   command=self.clear_filters).pack(side=tk.RIGHT, padx=2, pady=1)
+
         # ============ TABLE with MINIMAL BORDERS ============
         table_container = ttk.Frame(self.table_tab, bootstyle="dark")
+        self._table_container = table_container
         table_container.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
 
         # Create treeview with minimal border
@@ -200,6 +217,9 @@ class CenterPanel:
         )
 
         self.tree.bind("<Button-1>", self._on_tree_click)
+        self._hdr_press = None
+        self.tree.bind("<B1-Motion>", self._on_header_drag, add="+")
+        self.tree.bind("<ButtonRelease-1>", self._on_header_release, add="+")
 
         # Scrollbars - minimal styling
         vsb = ttk.Scrollbar(
@@ -633,6 +653,17 @@ class CenterPanel:
             self.console_combo.current(0)
             self._switch_console()
 
+    def select_console(self, name):
+        """Bring the console area to the front with the console called `name` selected."""
+        for n, icon, _ in self.console_plugins:
+            if n == name:
+                self.notebook.select(self.console_tab)
+                if self.console_var.get() != f"{icon} {n}":
+                    self.console_var.set(f"{icon} {n}")
+                    self._switch_console()
+                return True
+        return False
+
     def _switch_console(self, event=None):
         """Switch to selected console"""
         if not self.console_plugins or not self.console_var.get():
@@ -811,10 +842,24 @@ class CenterPanel:
             col=getattr(self, 'sort_column', None),
             rev=getattr(self, 'sort_reverse', False),
             ext_order=self.__dict__.get('_si'),
-            stamp=self._hub_stamp())
+            stamp=self._hub_stamp(),
+            col_filters={c: set(v) for c, v in self.col_filters.items()} or None,
+            extra_sort=list(self.extra_sort) or None)
 
     def _compute_view(self, state, build=True):
-        return self._logic().view(self.app.data_hub.get_all(), build=build, **state)
+        st = dict(state)
+        filters = st.pop('col_filters', None)
+        extra = st.pop('extra_sort', None)
+        samples = self.app.data_hub.get_all()
+        if (filters or extra) and not build:
+            return None                      # filtered / multi-key views are built, not cached
+        view = self._logic().view(samples, build=build, **st)
+        if view is None or not (filters or extra):
+            return view
+        seq = column_ops.filter_rows(samples, view.seq, filters) if filters else view.seq
+        if extra and st.get('col') is not None:
+            seq = column_ops.multi_sort(samples, seq, [(st['col'], st.get('rev', False))] + list(extra))
+        return table_logic.View(list(seq), False, view.gen)
 
     def _current_view(self):
         return self._compute_view(self._view_state())
@@ -1000,9 +1045,29 @@ class CenterPanel:
 
         final_cols.extend(remaining)
 
+        # a column order the user chose (dragging / Add column) wins; columns it does not know follow in the default order
+        user_order = self.app.data_hub.user_column_order() if hasattr(self.app.data_hub, "user_column_order") else None
+        if user_order:
+            body = [c for c in final_cols[1:]]
+            chosen = [c for c in user_order if c in body]
+            final_cols = ["☐"] + chosen + [c for c in body if c not in set(chosen)]
+
+        # hidden columns stay in the data and in the order, they are just not drawn
+        self._all_cols_order = list(final_cols[1:])
+        self.hidden_columns &= set(self._all_cols_order)
+        self.hidden_columns.discard("Sample_ID")
+        for _c in [c for c in self.col_filters if c not in self._all_cols_order]:
+            self.col_filters.pop(_c, None)             # the column was deleted or renamed
+        self.extra_sort = [k for k in self.extra_sort if k[0] in self._all_cols_order]
+        if self.hidden_columns:
+            final_cols = [c for c in final_cols if c not in self.hidden_columns]
+        self._update_filter_bar()
+
         # Update tree columns if needed
         if list(self.tree["columns"]) != final_cols:
             self._update_tree_columns(final_cols, priority_order, classification_columns)
+        if self.col_filters or self.extra_sort or self.sort_column:
+            self._update_header_indicators()
 
         # Clear existing items
         self.tree.delete(*self.tree.get_children())
@@ -1182,13 +1247,16 @@ class CenterPanel:
                              Shift+click selects the range from the last clicked row.
         """
         region = self.tree.identify("region", event.x, event.y)
+        self._hdr_press = None
         if region == "heading":
             column = self.tree.identify_column(event.x)
             if column and column != "#1":
                 col_index = int(column[1:]) - 1
                 cols = self.tree["columns"]
                 if col_index < len(cols):
-                    self._sort_by_column(cols[col_index])
+                    # a click sorts, a drag moves the column: which one it was is known on release
+                    self._hdr_press = {"col": cols[col_index], "x": event.x, "drag": False,
+                                       "shift": bool(event.state & 0x0001)}
         elif region == "cell":
             item = self.tree.identify_row(event.y)
             if item:
@@ -1562,11 +1630,19 @@ class CenterPanel:
                 continue
 
             display_name = self._get_display_name(col)
+            mark = " \u25be" if col in self.col_filters else ""
             if col == self.sort_column:
                 indicator = " ↑" if not self.sort_reverse else " ↓"
-                self.tree.heading(col, text=td.visual(display_name) + indicator)
+                if self.extra_sort:
+                    indicator += "1"
+                self.tree.heading(col, text=td.visual(display_name) + mark + indicator)
             else:
-                self.tree.heading(col, text=td.visual(display_name))
+                ex = [i for i, k in enumerate(self.extra_sort) if k[0] == col]
+                if ex:
+                    ind = (" ↓" if self.extra_sort[ex[0]][1] else " ↑") + str(ex[0] + 2)
+                    self.tree.heading(col, text=td.visual(display_name) + mark + ind)
+                else:
+                    self.tree.heading(col, text=td.visual(display_name) + mark)
 
     def clear_sort(self):
         """Clear sorting and restore natural order"""
@@ -1779,8 +1855,412 @@ class CenterPanel:
         self.app.right.run_target.set("selected")
         self.app.right._run_classification()
 
+    # ------------------------------------------------------------------ column header: add / move
+    def _col_edges(self):
+        """[(column, left, right)] of the shown columns in widget coordinates (honours horizontal scroll)."""
+        cols = list(self.tree["columns"])
+        widths = [int(self.tree.column(c, "width")) for c in cols]
+        total = sum(widths) or 1
+        x = -int(round(self.tree.xview()[0] * total))
+        out = []
+        for c, w in zip(cols, widths):
+            out.append((c, x, x + w))
+            x += w
+        return out
+
+    def _drop_index(self, x):
+        """Position (0 = right after the tick-box column) where a column dropped at x would land."""
+        edges = [e for e in self._col_edges() if e[0] != "☐"]
+        for i, (_, l, r) in enumerate(edges):
+            if x < (l + r) / 2:
+                return i
+        return len(edges)
+
+    def _on_header_drag(self, event):
+        st = self._hdr_press
+        if not st:
+            return
+        if not st["drag"]:
+            if abs(event.x - st["x"]) < 8:
+                return
+            st["drag"] = True
+            self.tree.configure(cursor="fleur")
+            self._drag_tip = tk.Label(self.tree, text=" " + self._get_display_name(st["col"]) + " ",
+                                      bg="#444444", fg="#ffffff", relief=tk.SOLID, bd=1)
+            self._drag_line = tk.Frame(self.tree, bg="#00aaff", width=3)
+        self._drag_tip.place(x=event.x + 8, y=max(2, event.y - 4))
+        i = self._drop_index(event.x)
+        edges = [e for e in self._col_edges() if e[0] != "☐"]
+        lx = edges[i][1] if i < len(edges) else (edges[-1][2] if edges else 0)
+        self._drag_line.place(x=max(0, lx - 1), y=0, relheight=1.0)
+        return "break"
+
+    def _end_header_drag(self):
+        for n in ("_drag_tip", "_drag_line"):
+            w = getattr(self, n, None)
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+                setattr(self, n, None)
+        try:
+            self.tree.configure(cursor="")
+        except Exception:
+            pass
+
+    def _on_header_release(self, event):
+        st, self._hdr_press = self._hdr_press, None
+        if not st:
+            return
+        if st["drag"]:
+            self._end_header_drag()
+            self._move_column(st["col"], self._drop_index(event.x))
+            return "break"
+        if self.tree.identify("region", event.x, event.y) == "heading" \
+                and self.tree.identify_column(event.x) == self.tree.identify_column(st["x"]):
+            if st.get("shift") and self.sort_column and st["col"] != self.sort_column:
+                self._toggle_extra_sort(st["col"])          # Shift+click: one more sort key
+            else:
+                self.extra_sort = []                        # a plain click starts a new sort
+                self._sort_by_column(st["col"])
+
+    def _toggle_extra_sort(self, col):
+        """Shift+click: add `col` as a further sort key; again = descending; a third time removes it."""
+        for i, (c, rev) in enumerate(self.extra_sort):
+            if c == col:
+                if rev:
+                    del self.extra_sort[i]
+                else:
+                    self.extra_sort[i] = (c, True)
+                break
+        else:
+            self.extra_sort.append((col, False))
+        self._update_header_indicators()
+        self._refresh_view()
+
+    def _move_column(self, col, index):
+        """Put `col` at position `index` of the shown columns (not counting the tick box)."""
+        order = self.shown_columns()
+        if col not in order:
+            return
+        old_pos = order.index(col)
+        order.remove(col)
+        if index > old_pos:
+            index -= 1
+        index = max(0, min(index, len(order)))
+        order.insert(index, col)
+        if index == old_pos:
+            return
+        self.app.data_hub.set_column_order(self._with_hidden(order), f"Move column {col}")
+
+    def _shift_column(self, col, delta):
+        order = self.shown_columns()
+        if col in order:
+            i = order.index(col)
+            j = max(0, min(len(order) - 1, i + delta))
+            if j != i:
+                order.insert(j, order.pop(i))
+                self.app.data_hub.set_column_order(self._with_hidden(order), f"Move column {col}")
+
+    def _show_header_menu(self, event):
+        col = None
+        c = self.tree.identify_column(event.x)
+        cols = list(self.tree["columns"])
+        if c and c.startswith("#") and c[1:].isdigit() and 0 < int(c[1:]) <= len(cols):
+            col = cols[int(c[1:]) - 1]
+        if col == "☐":
+            col = None
+        menu = tk.Menu(self.tree, tearoff=0)
+        menu.add_command(label="➕ Add column(s)…", command=lambda: self.add_columns_dialog(col))
+        if col:
+            menu.add_command(label="✏ Rename column…", command=lambda: self.rename_column_dialog(col))
+            menu.add_command(label="🗑 Delete column…", command=lambda: self.delete_column_dialog(col))
+            menu.add_separator()
+            menu.add_command(label="▾ Filter this column…", command=lambda: column_tools.filter_dialog(self, col))
+            if col in self.col_filters:
+                menu.add_command(label="   Clear filter on this column", command=lambda: self._clear_filter(col))
+            menu.add_command(label="🔎 Find & Replace…", command=lambda: column_tools.find_replace_dialog(self, col))
+            fill = tk.Menu(menu, tearoff=0)
+            fill.add_command(label="Fill every row with a value…", command=lambda: column_tools.fill_dialog(self, col, "all"))
+            fill.add_command(label="Fill empty cells with a value…", command=lambda: column_tools.fill_dialog(self, col, "empty"))
+            fill.add_command(label="Fill empty cells from the row above", command=lambda: column_tools.fill_dialog(self, col, "down"))
+            menu.add_cascade(label="⬇ Fill", menu=fill)
+            menu.add_command(label="🧹 Tidy column…", command=lambda: column_tools.tidy_dialog(self, col))
+            menu.add_command(label="✂ Split column…", command=lambda: column_tools.split_dialog(self, col))
+            menu.add_command(label="🔗 Combine columns…", command=lambda: column_tools.combine_dialog(self, col))
+            menu.add_separator()
+            menu.add_command(label="🙈 Hide this column", command=lambda: self.hide_column(col))
+            menu.add_command(label="◀ Move left", command=lambda: self._shift_column(col, -1))
+            menu.add_command(label="Move right ▶", command=lambda: self._shift_column(col, 1))
+        else:
+            menu.add_command(label="🔗 Combine columns…", command=lambda: column_tools.combine_dialog(self, None))
+        menu.add_command(label="👁 Show / hide columns…", command=lambda: column_tools.columns_dialog(self))
+        if self.col_filters:
+            menu.add_command(label="Clear all filters", command=self.clear_filters)
+        if self.extra_sort:
+            menu.add_command(label="Clear extra sort keys", command=self._clear_extra_sort)
+        if self.app.data_hub.user_column_order():
+            menu.add_command(label="↺ Reset column order",
+                             command=lambda: self.app.data_hub.set_column_order([], "Reset column order"))
+        menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    # ------------------------------------------------------------------ spreadsheet-style helpers
+    def shown_columns(self):
+        """Columns drawn in the table, in order (no tick box)."""
+        return [c for c in self.tree["columns"] if c != "☐"]
+
+    def all_table_columns(self):
+        """Every column in table order, hidden ones included."""
+        return list(self._all_cols_order) or self.shown_columns()
+
+    def full_order(self):
+        """Order to hand to the data hub: all columns, hidden ones in their place."""
+        return self.all_table_columns()
+
+    def _with_hidden(self, visible_order):
+        """`visible_order` plus the hidden columns, each kept right after the column it followed."""
+        old = self.all_table_columns()
+        out = list(visible_order)
+        pos_after = {}
+        prev = None
+        for c in old:
+            if c in self.hidden_columns:
+                at = (out.index(prev) + 1 + pos_after.get(prev, 0)) if prev in out else pos_after.get(None, 0)
+                out.insert(at, c)
+                pos_after[prev] = pos_after.get(prev, 0) + 1
+            else:
+                prev = c
+        return out
+
+    def _col_at(self, col_id):
+        cols = list(self.tree["columns"])
+        if col_id and col_id.startswith("#") and col_id[1:].isdigit() and 0 < int(col_id[1:]) <= len(cols):
+            c = cols[int(col_id[1:]) - 1]
+            return None if c == "☐" else c
+        return None
+
+    def hide_column(self, col):
+        if col and col != "Sample_ID":
+            self.hidden_columns.add(col)
+            self._first_refresh = True
+            self._refresh_view()
+
+    def columns_visibility_changed(self):
+        self._fit_sig = None
+        self._refresh_view()
+
+    def show_all_columns(self):
+        self.hidden_columns = set()
+        self._fit_sig = None
+        self._refresh_view()
+
+    def filters_changed(self):
+        self.current_page = 0
+        self._update_header_indicators()
+        self._refresh_view()
+
+    def _clear_filter(self, col):
+        self.col_filters.pop(col, None)
+        self.filters_changed()
+
+    def clear_filters(self):
+        self.col_filters = {}
+        self.filters_changed()
+
+    def _clear_extra_sort(self):
+        self.extra_sort = []
+        self._update_header_indicators()
+        self._refresh_view()
+
+    def _update_filter_bar(self):
+        """Show a line above the table while column filters or hidden columns are active."""
+        parts = []
+        if self.col_filters:
+            parts.append("Filtered: " + ", ".join(self._get_display_name(c) for c in self.col_filters))
+        if self.hidden_columns:
+            parts.append(f"{len(self.hidden_columns)} column(s) hidden")
+        bar = getattr(self, "_filter_bar", None)
+        if bar is None:
+            return
+        if parts:
+            self._filter_lbl.configure(text="   ".join(parts))
+            if not bar.winfo_manager():
+                bar.pack(fill=tk.X, padx=1, before=self._table_container)
+        elif bar.winfo_manager():
+            bar.pack_forget()
+
+    def rename_column_dialog(self, col):
+        """Rename `col` in every row. If the new name is already a column, offer to merge instead."""
+        hub = self.app.data_hub
+        if col == "Sample_ID":
+            messagebox.showinfo("Rename column", "Sample_ID identifies the rows and cannot be renamed.", parent=self.frame)
+            return
+        win = tk.Toplevel(self.frame)
+        win.title("Rename column")
+        win.transient(self.frame.winfo_toplevel())
+        frm = ttk.Frame(win, padding=12)
+        frm.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frm, text=f"New name for \u201c{col}\u201d:").pack(anchor="w")
+        var = tk.StringVar(value=col)
+        ent = ttk.Entry(frm, textvariable=var, width=40)
+        ent.pack(fill=tk.X, pady=(4, 2))
+        msg = ttk.Label(frm, text="", wraplength=360)
+        msg.pack(anchor="w", pady=(6, 0))
+
+        def go(event=None):
+            new = var.get().strip()
+            if not new:
+                msg.configure(text="Type a name.")
+                return
+            if new == col:
+                win.destroy()
+                return
+            order = self.full_order()
+            res = hub.rename_column(col, new, order=order)
+            if res == "exists":
+                target = next(c for c in hub.columns if c.lower() == new.lower())
+                n = hub.rename_conflicts(col, target)
+                text = (f"\u201c{target}\u201d is already a column.\n\nMerge \u201c{col}\u201d into it? Cells that are "
+                        f"empty in \u201c{target}\u201d take the value from \u201c{col}\u201d, then \u201c{col}\u201d is removed.")
+                if n:
+                    text += (f"\n\n{n} row(s) have different text in both; \u201c{target}\u201d is kept there "
+                             f"(Ctrl+Z undoes the merge).")
+                if not messagebox.askyesno("Merge columns", text, parent=win):
+                    return
+                res = hub.rename_column(col, target, merge=True, order=order)
+            if res in ("ok", "merged"):
+                if self.sort_column == col:
+                    self.sort_column = new if res == "ok" else None
+                fit = getattr(self, "fitter", None)
+                if fit is not None and col in fit.user:
+                    fit.user[new] = fit.user.pop(col)
+                win.destroy()
+            elif res == "bad":
+                msg.configure(text="That name cannot be used.")
+            else:
+                win.destroy()
+        btns = ttk.Frame(frm)
+        btns.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(btns, text="Rename", command=go, bootstyle="primary").pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Cancel", command=win.destroy, bootstyle="secondary").pack(side=tk.RIGHT, padx=6)
+        ent.bind("<Return>", go)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.update_idletasks()
+        try:
+            top = self.frame.winfo_toplevel()
+            win.geometry(f"+{top.winfo_rootx() + 120}+{top.winfo_rooty() + 120}")
+        except Exception:
+            pass
+        win.grab_set()
+        ent.focus_set()
+        ent.selection_range(0, tk.END)
+
+    def delete_column_dialog(self, col):
+        """Delete a column. An empty one only asks to confirm; one that holds data warns first and says how much."""
+        hub = self.app.data_hub
+        if col == "Sample_ID":
+            messagebox.showinfo("Delete column", "Sample_ID identifies the rows and cannot be deleted.", parent=self.frame)
+            return
+        total = hub.row_count()
+        filled = hub.column_filled(col)
+        if filled == 0:
+            ok = messagebox.askyesno("Delete column", f"Delete the empty column \u201c{col}\u201d?", parent=self.frame)
+        else:
+            ok = messagebox.askyesno(
+                "Delete column \u2013 it contains data",
+                f"\u201c{col}\u201d is not empty: {filled} of {total} row(s) have a value in it.\n\n"
+                f"Deleting it removes those values from the table. Ctrl+Z brings them back, but not after "
+                f"you close the toolkit without saving the project.\n\nDelete \u201c{col}\u201d anyway?",
+                icon="warning", default="no", parent=self.frame)
+        if not ok:
+            return
+        shown = [c for c in self.tree["columns"] if c != "\u2610"]
+        if hub.delete_column(col, order=shown) == "ok":
+            if self.sort_column == col:
+                self.sort_column = None
+            fit = getattr(self, "fitter", None)
+            if fit is not None:
+                fit.user.pop(col, None)
+
+    def add_columns_dialog(self, after_col=None):
+        """Ask for one name, or several separated by commas, and add them as empty columns after `after_col`."""
+        hub = self.app.data_hub
+        if hub.row_count() == 0:
+            messagebox.showinfo("Add column", "The table has no rows yet. Load or add at least one row first, "
+                                              "then add columns.", parent=self.frame)
+            return
+        win = tk.Toplevel(self.frame)
+        win.title("Add column(s)")
+        win.transient(self.frame.winfo_toplevel())
+        frm = ttk.Frame(win, padding=12)
+        frm.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frm, text="Column name, or several separated by commas:").pack(anchor="w")
+        var = tk.StringVar()
+        ent = ttk.Entry(frm, textvariable=var, width=52)
+        ent.pack(fill=tk.X, pady=(4, 2))
+        ttk.Label(frm, text="e.g.  side, frctr, epifusion, Wthr, notes", foreground="#888888").pack(anchor="w")
+        msg = ttk.Label(frm, text="", wraplength=380)
+        msg.pack(anchor="w", pady=(6, 0))
+
+        def go(event=None):
+            names = [n.strip() for n in var.get().replace(";", ",").replace("\n", ",").split(",")]
+            names = [n for n in names if n and n != "☐"]
+            if not names:
+                msg.configure(text="Type at least one name.")
+                return
+            shown = self.full_order()
+            from engines.column_names import similar_columns
+            keep = []
+            for n in names:
+                sim = [] if n.lower() in {c.lower() for c in hub.columns} else similar_columns(n, hub.columns)
+                if sim:
+                    col, why = sim[0]
+                    a = messagebox.askyesnocancel(
+                        "Similar column",
+                        f"\u201c{n}\u201d looks like the column \u201c{col}\u201d that is already in the table ({why}).\n\n"
+                        f"Yes: don't add it, use \u201c{col}\u201d\n"
+                        f"No: add \u201c{n}\u201d as a separate column\n"
+                        f"Cancel: go back and change the names", parent=win)
+                    if a is None:
+                        return
+                    if a:
+                        continue
+                keep.append(n)
+            names = keep
+            if not names:
+                win.destroy()
+                return
+            with hub.operation("Add columns"):          # adding and placing them is one undo step
+                added, skipped = hub.add_columns(names)
+                if added:
+                    base = list(shown)
+                    at = base.index(after_col) + 1 if after_col in base else len(base)
+                    hub.set_column_order(base[:at] + added + base[at:], "Place new columns")
+            win.destroy()
+            if skipped:
+                messagebox.showinfo("Add column", "Already in the table, left as they are: " + ", ".join(skipped),
+                                    parent=self.frame)
+        btns = ttk.Frame(frm)
+        btns.pack(fill=tk.X, pady=(10, 0))
+        ttk.Button(btns, text="Add", command=go, bootstyle="primary").pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Cancel", command=win.destroy, bootstyle="secondary").pack(side=tk.RIGHT, padx=6)
+        ent.bind("<Return>", go)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.update_idletasks()
+        try:
+            top = self.frame.winfo_toplevel()
+            win.geometry(f"+{top.winfo_rootx() + 120}+{top.winfo_rooty() + 120}")
+        except Exception:
+            pass
+        win.grab_set()
+        ent.focus_set()
+
     def _show_context_menu(self, event):
         """Show right-click context menu with correct sample index"""
+        if self.tree.identify("region", event.x, event.y) == "heading":
+            return self._show_header_menu(event)
         item = self.tree.identify_row(event.y)
         if not item:
             return
@@ -1807,9 +2287,41 @@ class CenterPanel:
         menu.add_command(label="Copy Row", command=lambda: self._copy_row(sample))
         menu.add_separator()
         menu.add_command(label="Delete Row", command=lambda: self._delete_row(sample_idx))
+        menu.add_separator()
+        cc = self._col_at(clicked_col)
+        if cc:
+            menu.add_command(label=f"⬇ Fill selected rows in \u201c{cc}\u201d…",
+                             command=lambda: column_tools.fill_dialog(self, cc, "selected"))
+            menu.add_command(label="⬇ Fill down from the first selected row",
+                             command=lambda: column_tools.fill_dialog(self, cc, "first"))
+        menu.add_command(label="⧉ Duplicate selected row(s)", command=self.duplicate_selected_rows)
+        menu.add_command(label="➕ Add blank row (at the end)", command=self.add_blank_row)
+        try:
+            from ui import r_bridge
+            if r_bridge.available(self.app):          # R Console enabled and R installed
+                menu.add_separator()
+                menu.add_command(label="▶ Send selected rows to R Console" if self.selected_rows
+                                 else "▶ Send table to R Console", command=self.send_rows_to_r)
+        except Exception:
+            pass
 
         menu.tk_popup(event.x_root, event.y_root)
         return "break"
+
+    def send_rows_to_r(self):
+        """Selected rows (or the whole table) become a data frame in the R Console."""
+        from ui import r_bridge
+        hub = self.app.data_hub
+        if self.selected_rows:
+            rows = hub.get_selected(sorted(self.selected_rows))
+            name = "selected"
+        else:
+            rows = hub.get_all()
+            name = "samples"
+        if not rows:
+            return
+        r_bridge.send(self.app, parent=self.frame, rows=list(rows), name=name,
+                      label=f"Data Table: {len(rows)} row(s) as `{name}`")
 
     def _add_suite_menu(self, menu, sample_idx=None, clicked_col=None):
         """Add 'Send to suite' for the detected scientific field, if it has loaded suites."""
@@ -1925,24 +2437,70 @@ class CenterPanel:
 
     def _create_edit_popup(self, event, item, col_name, current_value, sample_idx):
         x, y, width, height = self.tree.bbox(item, column=col_name)
-        entry = ttk.Entry(self.tree, bootstyle="light")
+        try:
+            choices = column_ops.dropdown_values(self.app.data_hub, col_name)
+        except Exception:
+            choices = []
+        if choices:
+            # a column that reuses a few words (side, taxon ...): offer them, but anything can still be typed
+            entry = ttk.Combobox(self.tree, values=choices)
+        else:
+            entry = ttk.Entry(self.tree, bootstyle="light")
         entry.place(x=x, y=y, width=width, height=height)
         entry.insert(0, current_value)
         entry.select_range(0, tk.END)
         entry.focus()
+        done = []
 
         def save_edit(event=None):
+            if done:
+                return
+            done.append(1)
             new_value = entry.get().strip()
             entry.destroy()
             if new_value != current_value:
                 self.app.data_hub.update_row(sample_idx, {col_name: new_value})
 
         def cancel_edit(event=None):
+            if done:
+                return
+            done.append(1)
             entry.destroy()
+
+        def focus_out(event=None):
+            if not choices:
+                return save_edit()
+
+            def later():                 # the drop-down list takes the focus while it is open: that is no "done"
+                if done:
+                    return
+                try:
+                    f = str(entry.tk.call("focus"))
+                except Exception:
+                    f = ""
+                if f == str(entry) or "popdown" in f:
+                    return
+                save_edit()
+            entry.after(150, later)
 
         entry.bind("<Return>", save_edit)
         entry.bind("<Escape>", cancel_edit)
-        entry.bind("<FocusOut>", save_edit)
+        entry.bind("<FocusOut>", focus_out)
+        if choices:
+            entry.bind("<<ComboboxSelected>>", save_edit)
+
+    def duplicate_selected_rows(self):
+        rows = sorted(self.selected_rows)
+        if not rows:
+            messagebox.showinfo("Duplicate", "Select one or more rows first.", parent=self.frame)
+            return
+        new = column_ops.duplicate_rows(self.app.data_hub, rows)
+        if new:
+            self.selected_rows = set(new)
+
+    def add_blank_row(self):
+        new = column_ops.add_blank_row(self.app.data_hub)
+        self.selected_rows = {new}
 
     def _copy_cell_value(self, item, column="#2"):
         """Copy the value of the right-clicked cell to the clipboard."""

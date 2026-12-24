@@ -1,7 +1,7 @@
 Frequently Asked Questions
 
 Honest answers to common questions about Scientific Toolkit v2.5.
-Updated December 2026 — 70 classification engines, 10 protocols, 92 plugins,
+Updated December 2026 — 87 classification schemes, 13 protocols, 94 plugins,
 16 hardware suites, 16 field panels, Toolkit AI, Statistical Console,
 Macro Recorder (15 action types), thread-safe Auto-Save.
 
@@ -27,15 +27,15 @@ We rely on users to test and report issues. Your bug reports help everyone.
 
 Quick Stats Reference
 Category                Count
-Classification Engines  70
+Classification Schemes  87
 Scientific Protocols    10
 Software Plugins        50
 Add-on Plugins          26
 Hardware Suites         16
 Domain Field Panels     16
-Total Plugins           92
+Total Plugins           94
 Built-in Citations      200+
-Lines of Code           ~210,000
+Lines of Code           ~254,000
 Active Development      2024-2026
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -47,7 +47,7 @@ What is Scientific Toolkit?
 A free, open-source desktop application (Python / ttkbootstrap) for scientific data
 analysis across multiple domains: geochemistry, archaeology, soil science, meteoritics,
 spectroscopy, zooarchaeology, and many more. It combines data management, 70 classification
-engines, scientific protocols, 92 plugins, 16 hardware integration suites,
+engines, scientific protocols, 94 plugins, 16 hardware integration suites,
 16 domain-specific field panels, and a built-in AI assistant — all in one tool.
 
 Who made this?
@@ -86,7 +86,7 @@ Capabilities
 
 What can Scientific Toolkit do?
 Category            Capabilities
-Classification      70 engines (TAS, AFM, REE, soil texture, bone diagenesis,
+Classification      87 schemes (TAS, AFM, REE, soil texture, bone diagenesis,
                     meteorite shock, etc.)
 Protocols           10 multi-stage workflows (Behrensmeyer, EPA, IUGS, Maresha, etc.)
 Software Analysis   50 plugins (PCA/LDA, geochronology, isotope mixing, normative
@@ -95,7 +95,7 @@ Hardware            16 suites (archaeology, barcode, chromatography, clinical,
                     electrochemistry, elemental, geophysics, materials, meteorology,
                     molecular bio, physical, physics, solution chemistry,
                     spectroscopy, thermal, zooarchaeology)
-Plotting            26 add-ons (matplotlib, seaborn, ternary, GIS, ASCII, missingno,
+Plotting            27 add-ons (matplotlib, seaborn, ternary, GIS, ASCII, missingno,
                     6 consoles including Statistical Console, 7+ AI assistants)
 Field Panels        16 domain-specific right panels: geochemistry, spectroscopy,
                     zooarchaeology, structural, spatial, petrology, geochronology,
@@ -219,9 +219,9 @@ Classifications & Analysis
 
 How many classification engines are there?
 
-70 classification engines across 1 engine type, plus 10 multi-stage protocols:
+87 classification schemes across 1 engine type, plus 13 multi-stage protocols:
 Engine Type             Count   Description
-Classification Engine   70      Rule-based JSON schemes
+Classification Engine   87      Rule-based JSON schemes
 Protocol Engine         10      Multi-stage workflows
 
 These cover: Geochemistry (20+), Metamorphic petrology (5+), Sedimentology (12+),

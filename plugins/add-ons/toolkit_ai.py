@@ -53,6 +53,10 @@ except ImportError:
 
 # ─────────────────────────────────────────────────────────────────────────────
 try:
+    from engines import data_questions as dq
+except Exception:
+    dq = None
+try:
     from engines.ai_knowledge import DocIndex, close_matches
 except Exception:                                   # keep the assistant alive if the helper is missing
     DocIndex = None
@@ -501,7 +505,7 @@ _PLUGIN_DEPENDENCIES = {
     "advanced_spectroscopy_suite_compact": ["numpy", "pandas", "scipy", "matplotlib", "joblib"],
     "advanced_chem_ms_suite":           ["numpy", "pandas", "scipy", "matplotlib", "scikit-learn"],
     "arch_isotope_mixing":              ["numpy", "scipy", "matplotlib", "pandas", "arviz", "emcee"],
-    "server_mode":                      ["fastapi", "uvicorn", "websockets", "pyngrok"],
+    "server_mode":                      ["fastapi", "uvicorn", "pyngrok", "segno"],
     "universal_exporter":               [],
     "spectroscopy_analysis_suite":      ["numpy", "pandas", "scipy", "matplotlib"],
     # GIS / Spatial
@@ -2687,6 +2691,15 @@ class ToolkitAIPlugin:
         if not self.enabled:
             return "Toolkit AI is disabled. Enable it in ⚙️ Settings."
 
+        # Questions about the loaded table are worked out from its rows (never guessed)
+        try:
+            ans = self._data_question(prompt)
+        except Exception as e:
+            ans = f"I could not work that out from the table ({e})."
+        if ans:
+            self.record_action("ai_query", details={"intent": "data_question", "prompt": prompt[:80]})
+            return ans
+
         parsed = self.intent.parse(prompt)
         intent = parsed["intent"]
         entity = parsed["entity"]
@@ -2754,6 +2767,56 @@ class ToolkitAIPlugin:
                                  r"what'?s the difference|can i)\b")
     _DIRECT_COMMAND = re.compile(r"(?i)(can you|could you|please)\s+(run|apply|open|launch|install|enable|switch)\b")
 
+    # ── questions about the loaded table, answered by computing on it ─────────
+    _DQ = [
+        ("empty",    re.compile(r"(?i)\b(empty|blank|unused|no data|nothing in)\b.*\bcolumns?\b|\bcolumns?\b.*\b(empty|blank|unused|missing|no values?)\b|which columns? .*(fill|use)")),
+        ("dupes",    re.compile(r"(?i)\b(duplicat\w*|repeated|appears? twice|same id)\b")),
+        ("variants", re.compile(r"(?i)\b(spelling|misspell\w*|typos?|inconsisten\w*|variants?|written (?:in )?(?:different|more than)|different (?:ways|spellings)|same (?:thing|value|word))\b")),
+        ("outliers", re.compile(r"(?i)\b(outliers?|odd values?|unusual values?|suspicious (?:values?|numbers?)|extreme values?|typing slips?)\b")),
+        ("fit",      re.compile(r"(?i)(which|what) (?:classification )?schemes? (?:can|could|will|should|would|fit|work|apply|suit)|schemes? (?:can|could) i (?:run|use)|(?:why|how come) .*(?:classif\w*|scheme).*(?:0|zero|nothing|none|no rows?|not)\b|classif\w* .*\b(?:0|zero|nothing)\b|^classify my data\b|which scheme\b")),
+        ("counts",   re.compile(r"(?i)\b(how many|count|most common|frequen\w*|breakdown|distribution|list the values|different values|unique values?|what values?)\b")),
+    ]
+
+    def _data_question(self, prompt):
+        """A text answer computed from the table, or None when the question is not about the table."""
+        if dq is None:
+            return None
+        q = prompt.strip()
+        if re.match(r"(?i)(how (do|can|could|would|to|should)|where (do|can|is|are)|is there)\b", q):
+            return None            # a "how do I ..." question is about the program, not about the table
+        kind = next((k for k, rx in self._DQ if rx.search(q)), None)
+        if kind is None:
+            return None
+        try:
+            rows = self.app.data_hub.get_all()
+        except Exception:
+            rows = []
+        if not rows:
+            return "No data is loaded in the toolkit yet, so there is nothing to check. Import a file first."
+        cols = dq.columns_of(rows)
+        col = dq.resolve_column(q, cols)
+        if kind == "fit":
+            schemes = getattr(self.kb, "schemes", {}) or {}
+            return "Checked against the columns of your table:\n" + dq.scheme_fit(schemes, cols)
+        if kind == "empty":
+            return dq.empty_columns(rows)
+        if kind == "dupes":
+            return dq.duplicate_ids(rows)
+        if kind == "variants":
+            return dq.value_variants(rows, col)
+        if kind == "outliers":
+            return dq.numeric_outliers(rows, col)
+        # counts: needs a column, or a value that sits in one
+        if re.search(r"(?i)\b(no|without|missing|empty|blank)\b", q) and col:
+            return dq.count_empty(rows, col)
+        if col:
+            return dq.value_counts(rows, col)
+        hit = dq.find_value(rows, q)
+        if hit:
+            c, v, n = hit
+            return f"{n:,} row(s) have {c} = {v}."
+        return None            # no column or value recognised: let the normal routes answer
+
     def _get_docs(self):
         with self._doc_lock:
             if self._doc_index is None and DocIndex is not None:
@@ -2805,8 +2868,8 @@ class ToolkitAIPlugin:
         return out
 
     def _ask_provider(self, question):
-        """Optional hand-off (off by default, Settings > Toolkit AI). Sends ONLY the question and the toolkit notes
-        that matched it, never the table. Returns text, or None when it is off or unavailable."""
+        """Optional hand-off (off by default, Settings > Toolkit AI). Sends ONLY the question, the toolkit notes
+        that matched it and a description of the program (no table data). Returns text, or None when it is off or unavailable."""
         if not self.config.get("llm_fallback"):
             return None
         provs = self._providers()
@@ -2821,7 +2884,12 @@ class ToolkitAIPlugin:
         ctx = ("Notes from the Scientific Toolkit documentation (use them where they apply; if they do not cover the "
                "question, say so instead of guessing menu names):\n" + notes) if notes else None
         try:
-            ans = inst.query(build_prompt(question, None, ctx))
+            try:
+                from engines.ai_common import toolkit_context
+                tk_ctx = toolkit_context(self.app)
+            except Exception:
+                tk_ctx = None
+            ans = inst.query(build_prompt(question, None, ctx, tk_ctx))
         except Exception as e:
             return f"The AI provider could not be reached: {e}"
         if not ans or looks_like_error(ans):

@@ -31,7 +31,7 @@ Quick Install (All Platforms)
     python Scientific-Toolkit.py
 
 That's it for basic functionality! You'll have access to:
-    70 classification engines
+    87 classification schemes
     Scientific protocols
     Data import/export
     Basic plotting
@@ -173,7 +173,7 @@ Test Macro Recorder:
 
 Test Plugin Manager:
     Tools → Plugin Manager
-    Should show 50 software + 26 add-on + 16 hardware suites listed
+    Should show 51 software + 27 add-on + 16 hardware suites listed
 
 Complete Dependency List
 
@@ -368,7 +368,7 @@ After installation, verify:
     Field panel auto-offer appears for geochemistry data
     Classification works: right panel → TAS → Apply
     Protocols work: Protocols → Behrensmeyer Weathering Protocol
-    Plugin Manager loads: Tools → Plugin Manager (50 sw + 26 add-ons + 16 hw)
+    Plugin Manager loads: Tools → Plugin Manager (51 sw + 27 add-ons + 16 hw)
     Toolkit AI listed: Tools → Plugin Manager → Add-ons → Toolkit AI
     Statistical Console listed: Tools → Plugin Manager → Add-ons
     Auto-save folder created: auto_save/ appears after first data import

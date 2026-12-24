@@ -1318,7 +1318,7 @@ Real-time computer vision with OpenCV.
 
 # 🔌 Plugin Citations Reference
 
-This document provides quick reference to citations embedded in each plugin file. All 68 plugins contain their own citation information in the `PLUGIN_INFO` dictionary and in code comments.
+This document provides quick reference to citations embedded in each plugin file. Every plugin contains its own citation information in the `PLUGIN_INFO` dictionary and in code comments.
 
 ---
 
