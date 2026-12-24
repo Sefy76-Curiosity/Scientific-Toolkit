@@ -11,6 +11,8 @@ Version numbers: the application is **2.5.0** (December 2026). Individual files 
 - **Classification from the phone** with *Run All Schemes* as the default; results mirrored to the phone.
 - **Tunnels:** free Cloudflare quick tunnel (recommended, no account), ngrok alternative with optional fixed address; QR code for the phone; password always required; sign-in rate limit.
 - **Hardware section** for phones: Emlid Reach GNSS (Web Serial over Bluetooth), Bluetooth-keyboard calipers and laser meters (iGaging, Leica DISTO), Vernier Go Direct sensors (bundled godirect-js), NFC tags, camera barcode/QR. **All untested on real hardware.** Guide: [HARDWARE_PHONE_GUIDE.md](HARDWARE_PHONE_GUIDE.md).
+- **Analysis tools** on the phone: the Excavation suite's report, loci register, recording checks, finds table, context sheet and Harris matrix run on the Toolkit computer and the result is shown on the phone (`engines/phone_tools.py`, routes `/api/tools` and `/api/tools/run`). Example table: `samples/excavation_test.csv` (made up). Not yet tried on a real excavation table or a real phone.
+- **Side panels** are narrower on touch screens, and each can be **folded** to a thin rail (state remembered), so the table gets the width.
 - Fix: the phone's row-details view no longer shows *Save changes / Cancel* when you are not editing.
 
 ## Table and spreadsheet tools

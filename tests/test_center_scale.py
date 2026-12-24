@@ -181,6 +181,7 @@ class Var:
 
 def make_panel(hub, results=None, page_size=50):
     cp = CP.__new__(CP)
+    cp.col_filters = {}; cp.extra_sort = []; cp.hidden_columns = set()
     cp.app = SimpleNamespace(data_hub=hub, right=SimpleNamespace(classification_results=results or []))
     cp.search_var, cp.filter_var = Var(''), Var('All')
     cp.current_page, cp.page_size = 0, page_size

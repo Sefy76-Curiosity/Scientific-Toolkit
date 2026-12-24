@@ -1979,7 +1979,7 @@ class CenterPanel:
             menu.add_separator()
             menu.add_command(label="▾ Filter this column…", command=lambda: column_tools.filter_dialog(self, col))
             if col in self.col_filters:
-                menu.add_command(label="   Clear filter on this column", command=lambda: self._clear_filter(col))
+                menu.add_command(label="   Clear filter on this column", command=lambda: self._clear_column_filter(col))
             menu.add_command(label="🔎 Find & Replace…", command=lambda: column_tools.find_replace_dialog(self, col))
             fill = tk.Menu(menu, tearoff=0)
             fill.add_command(label="Fill every row with a value…", command=lambda: column_tools.fill_dialog(self, col, "all"))
@@ -2061,7 +2061,7 @@ class CenterPanel:
         self._update_header_indicators()
         self._refresh_view()
 
-    def _clear_filter(self, col):
+    def _clear_column_filter(self, col):
         self.col_filters.pop(col, None)
         self.filters_changed()
 

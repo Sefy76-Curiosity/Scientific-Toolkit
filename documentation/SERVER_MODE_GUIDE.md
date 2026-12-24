@@ -42,6 +42,10 @@ Open the address (scan the QR code), and **Sign in**. On a phone one panel shows
 
 ![Record filled in](../docs/images/phone_07_record_filled.png) ![Waiting to send](../docs/images/phone_08_waiting_to_send.png)
 
+### Making room for the table (computer, tablet, or a phone in the desktop view)
+
+The two side panels are kept narrow on touch screens so the table gets most of the width. Each side panel also has a small **‹ / ›** button in its title bar: it folds the panel into a thin rail at the edge of the screen, and the table takes the space. Tap the rail's button to bring the panel back. The choice is remembered on that device. The phone's one-panel view has no side panels, so the buttons do not appear there.
+
 ### Table and Classify
 
 ![Classify](../docs/images/phone_12_classify.png) ![Table](../docs/images/phone_10_table.png) ![Row details](../docs/images/phone_11_row_details.png)
@@ -51,6 +55,19 @@ Open the address (scan the QR code), and **Sign in**. On a phone one panel shows
 - **Classify** runs a scheme (default: **Run All Schemes**) on all rows or the selected ones, using the Toolkit's own classification engine; rows are tinted with the Toolkit's colours.
 - *Run All Schemes* runs every scheme, including ones built for other kinds of material, so check which schemes apply to your samples (the row details list each scheme's result). The pictures here use the Toolkit's geochemistry sample data, where a bone scheme naturally does not fit.
 - **Download the table as CSV** works offline from the copy kept on the phone.
+
+### Analysis tools
+
+![Tools menu](../docs/images/phone_13_tools_menu.png) ![Harris matrix](../docs/images/phone_14_tools_matrix.png) ![Recording checks](../docs/images/phone_15_tools_checks.png)
+
+The **Analysis tools** fold-out (in *Add data*) lists plugin functions that can run on the Toolkit computer **without opening a window**. The phone asks, the Toolkit computer calculates, and the answer comes back as text, a table or a picture. They work on the table the Toolkit currently holds, they need a connection to the Toolkit, and the section is hidden when you are offline or when the Toolkit has no such tools.
+
+Available now, from the **Excavation Analysis Suite** (these need a table made from locus cards or context sheets; otherwise the buttons are greyed out and say what is missing):
+
+- **Site report**, **Loci register**, **Recording checks**, **Finds table** (baskets or sherds, grouped by phase, area, unit and so on), **Context sheet** (one locus).
+- **Harris matrix**, drawn as a picture. Tap it to enlarge. Rectangle = deposit, oval = cut, dashed line = cuts, colour = phase.
+
+Limits: the phasing checks are not included, because they need your phase order and dates, which are set in the Toolkit window. Tables are cut at 2000 rows in the answer. Only the Excavation suite is connected so far; other plugins keep their calculations inside their windows and would each need to be separated first. A small made-up example, `samples/excavation_test.csv`, is included for trying it: it is **example data, not a real site**.
 
 ### Working with no connection
 
@@ -67,12 +84,12 @@ The status badge at the top says **Online** only when the Toolkit itself is reac
 
 State of testing, plainly:
 
-- Tested: the page and server logic in headless Chrome with a simulated phone screen, the offline queue, sync without duplicates, editing and conflicts, classification, CSV, backup/restore, installability checks, the Hardware section with *simulated* devices.
-- **Not tested**: any real phone; real Android/iOS browsers; a real Cloudflare quick tunnel and a real ngrok fixed address from the author's computer; Tk 8.6 on every platform; behaviour of the service worker update on a real installed app; every Hardware device on real hardware.
+- Tested: the page and server logic in headless Chrome with a simulated phone screen, the offline queue, sync without duplicates, editing and conflicts, classification, CSV, backup/restore, installability checks, the Hardware section with *simulated* devices, and the Analysis tools (the six Excavation tools, checked against the engine's own results on a made-up table).
+- **Not tested**: any real phone; real Android/iOS browsers; a real Cloudflare quick tunnel and a real ngrok fixed address from the author's computer; Tk 8.6 on every platform; behaviour of the service worker update on a real installed app; every Hardware device on real hardware; the Analysis tools on a real excavation table from a real site and on a real phone.
 
 ## 4. Not built (yet)
 
-Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
+Analysis tools for plugins other than the Excavation suite; running a tool on selected rows only; Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
 
 ## 5. Troubleshooting
 

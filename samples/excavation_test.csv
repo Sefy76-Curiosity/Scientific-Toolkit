@@ -1,0 +1,22 @@
+locus,locus_alt,plan_image,photo_image,area,square,phase,locus_type,loci_above,loci_below,cut_by,cuts_into,adjoins,unit,date_opening,date_closing,upper_level,lower_level,locus_description,basket,basket_date,basket_type,sherd_no,sifted
+100,,plan_100.jpg,photo_100.jpg,A,B1,3,TOPSOIL,,"101,102",,,,U1,2025-07-01,2025-07-20,71.2,70.9,"EXAMPLE DATA - made up to try the Toolkit, not a real site",100.01,2025-07-03,Pottery,14,yes
+100,,plan_100.jpg,photo_100.jpg,A,B1,3,TOPSOIL,,"101,102",,,,U1,2025-07-01,2025-07-20,71.2,70.9,"EXAMPLE DATA - made up to try the Toolkit, not a real site",100.02,2025-07-04,Bone,,yes
+101,,plan_101.jpg,photo_101.jpg,A,B1,3,FLOOR,100,103,,,,U1,2025-07-01,2025-07-20,70.9,70.7,"EXAMPLE DATA - made up to try the Toolkit, not a real site",101.01,2025-07-03,Pottery,22,yes
+101,,plan_101.jpg,photo_101.jpg,A,B1,3,FLOOR,100,103,,,,U1,2025-07-01,2025-07-20,70.9,70.7,"EXAMPLE DATA - made up to try the Toolkit, not a real site",101.02,2025-07-04,Bone,,yes
+101,,plan_101.jpg,photo_101.jpg,A,B1,3,FLOOR,100,103,,,,U1,2025-07-01,2025-07-20,70.9,70.7,"EXAMPLE DATA - made up to try the Toolkit, not a real site",101.03,2025-07-05,Pottery,9,yes
+102,,plan_102.jpg,photo_102.jpg,A,B1,3,WALL,100,104,,,,U1,2025-07-01,2025-07-20,70.9,70.5,"EXAMPLE DATA - made up to try the Toolkit, not a real site",102.01,2025-07-03,Pottery,6,yes
+103,,plan_103.jpg,photo_103.jpg,A,B1,2,FILL,101,105,,,,U1,2025-07-01,2025-07-20,70.7,70.3,"EXAMPLE DATA - made up to try the Toolkit, not a real site",103.01,2025-07-03,Pottery,31,yes
+103,,plan_103.jpg,photo_103.jpg,A,B1,2,FILL,101,105,,,,U1,2025-07-01,2025-07-20,70.7,70.3,"EXAMPLE DATA - made up to try the Toolkit, not a real site",103.02,2025-07-04,Bone,,yes
+103,,plan_103.jpg,photo_103.jpg,A,B1,2,FILL,101,105,,,,U1,2025-07-01,2025-07-20,70.7,70.3,"EXAMPLE DATA - made up to try the Toolkit, not a real site",103.03,2025-07-05,Charcoal,,yes
+104,,plan_104.jpg,photo_104.jpg,A,B1,2,FOUNDATION TRENCH,102,105,,106,,U1,2025-07-01,2025-07-20,70.5,70.0,"EXAMPLE DATA - made up to try the Toolkit, not a real site",104.01,2025-07-03,Pottery,11,yes
+106,,plan_106.jpg,photo_106.jpg,A,B1,2,FILL,,107,104,,,U1,2025-07-01,2025-07-20,70.5,70.0,"EXAMPLE DATA - made up to try the Toolkit, not a real site",106.01,2025-07-03,Pottery,4,yes
+106,,plan_106.jpg,photo_106.jpg,A,B1,2,FILL,,107,104,,,U1,2025-07-01,2025-07-20,70.5,70.0,"EXAMPLE DATA - made up to try the Toolkit, not a real site",106.02,2025-07-04,Bone,,yes
+105,,plan_105.jpg,photo_105.jpg,A,B1,2,LAYER,"103,104",107,,,,U1,2025-07-01,2025-07-20,70.3,69.8,"EXAMPLE DATA - made up to try the Toolkit, not a real site",105.01,2025-07-03,Pottery,40,yes
+105,,plan_105.jpg,photo_105.jpg,A,B1,2,LAYER,"103,104",107,,,,U1,2025-07-01,2025-07-20,70.3,69.8,"EXAMPLE DATA - made up to try the Toolkit, not a real site",105.02,2025-07-04,Bone,,yes
+105,,plan_105.jpg,photo_105.jpg,A,B1,2,LAYER,"103,104",107,,,,U1,2025-07-01,2025-07-20,70.3,69.8,"EXAMPLE DATA - made up to try the Toolkit, not a real site",105.03,2025-07-05,Pottery,18,yes
+107,,plan_107.jpg,photo_107.jpg,A,B1,1,LAYER,"105,106",108,,,,U1,2025-07-01,2025-07-20,69.8,69.4,"EXAMPLE DATA - made up to try the Toolkit, not a real site",107.01,2025-07-03,Pottery,27,yes
+107,,plan_107.jpg,photo_107.jpg,A,B1,1,LAYER,"105,106",108,,,,U1,2025-07-01,2025-07-20,69.8,69.4,"EXAMPLE DATA - made up to try the Toolkit, not a real site",107.02,2025-07-04,Bone,,yes
+108,,plan_108.jpg,photo_108.jpg,A,B1,1,FLOOR,107,,,,,U1,2025-07-01,2025-07-20,69.4,69.1,"EXAMPLE DATA - made up to try the Toolkit, not a real site",108.01,2025-07-03,Pottery,8,yes
+108,,plan_108.jpg,photo_108.jpg,A,B1,1,FLOOR,107,,,,,U1,2025-07-01,2025-07-20,69.4,69.1,"EXAMPLE DATA - made up to try the Toolkit, not a real site",108.02,2025-07-04,Bone,,yes
+110,,,,A,B2,2,PIT,,,,,,U2,2025-07-01,2025-07-20,70.6,69.9,"EXAMPLE DATA - made up to try the Toolkit, not a real site",110.01,2025-07-03,Pottery,5,yes
+110,,,,A,B2,2,PIT,,,,,,U2,2025-07-01,2025-07-20,70.6,69.9,"EXAMPLE DATA - made up to try the Toolkit, not a real site",110.02,2025-07-04,Bone,,yes

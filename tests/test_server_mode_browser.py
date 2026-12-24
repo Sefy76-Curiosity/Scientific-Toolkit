@@ -402,6 +402,66 @@ check("a classification run is also kept on the device", wait('''(async()=>{cons
       const v=await new Promise(r=>{const q=d.transaction('kv').objectStore('kv').get('lastrun');q.onsuccess=()=>r(q.result)});
       return !!v&&v.rows.length>50})()''', 15))
 
+# ================= touch screen in desktop view: the table gets the room, the side panels keep what their buttons need =================
+_vp = ev("[innerWidth, innerHeight, devicePixelRatio]"); _vm = ev("viewMode"); ev("viewMode='desktop';applyView()")
+cdp("Emulation.setTouchEmulationEnabled", enabled=True)
+cdp("Emulation.setDeviceMetricsOverride", width=1100, height=520, deviceScaleFactor=1.5, mobile=True); time.sleep(0.6)
+_cols = [float(x[:-2]) for x in ev("getComputedStyle(document.getElementById('panes')).gridTemplateColumns").split()]
+check("touch, 1100 wide: the table is at least 580px and each side panel at most 250px", len(_cols) == 3 and _cols[1] >= 580 and _cols[0] <= 250 and _cols[2] <= 250)
+check("touch, 1100 wide: no button in the Classification panel is cut off",
+      ev("[...document.querySelectorAll('#p-right .seg button')].every(b=>b.scrollWidth<=b.clientWidth+1&&b.getBoundingClientRect().right<=document.getElementById('p-right').getBoundingClientRect().right+0.5)"))
+check("touch, 1100 wide: Save record stays on one line and the page does not scroll sideways", ev("document.getElementById('save').getBoundingClientRect().height<40") and no_overflow())
+# folding a side panel gives its room to the table, is remembered, and can be undone
+_w0 = ev("document.getElementById('p-center').getBoundingClientRect().width")
+click("foldl")
+check("folding Add data leaves a thin rail and widens the table by at least 150px", wait("document.getElementById('p-left').getBoundingClientRect().width<=45&&document.getElementById('p-center').getBoundingClientRect().width>%f+150" % _w0, 5))
+check("the folded panel's contents are hidden but its title button remains", ev("[...document.querySelectorAll('#p-left>:not(.title)')].every(e=>getComputedStyle(e).display==='none')") and ev("document.getElementById('foldl').getBoundingClientRect().width>20") and ev("document.getElementById('foldl').getAttribute('aria-expanded')")=="false")
+click("foldr")
+check("folding both leaves the table nearly the whole width", wait("document.getElementById('p-center').getBoundingClientRect().width>innerWidth-160", 5) and no_overflow())
+cdp("Page.reload"); time.sleep(0.5); wait("document.readyState==='complete'"); ev("viewMode='desktop';applyView()")
+check("the folded state is remembered after a reload", ev("document.getElementById('panes').classList.contains('fl')&&document.getElementById('panes').classList.contains('fr')"))
+click("foldl"); click("foldr")
+check("tapping the rail buttons brings both panels back", wait("document.getElementById('p-left').getBoundingClientRect().width>150&&document.getElementById('p-right').getBoundingClientRect().width>150", 5) and ev("!!document.querySelector('#p-left .sec')&&getComputedStyle(document.querySelector('#p-left .sec')).display!=='none'"))
+ev("viewMode=%s;applyView()" % json.dumps(_vm))
+check("in the phone view the fold buttons are not shown and a saved fold does not hide anything", (lambda: (ev("localStorage.setItem('tk_fold','{\"l\":true,\"r\":true}');fold.l=fold.r=true;applyFold();viewMode='phone';applyView()"), ev("getComputedStyle(document.getElementById('foldl')).display==='none'&&getComputedStyle(document.querySelector('#p-left .sec')).display!=='none'"))[1])())
+ev("fold.l=fold.r=false;localStorage.removeItem('tk_fold');applyFold();viewMode=%s;applyView()" % json.dumps(_vm))
+cdp("Emulation.setDeviceMetricsOverride", width=int(_vp[0]), height=int(_vp[1]), deviceScaleFactor=_vp[2], mobile=True); time.sleep(0.4)
+
+# ================= Analysis tools (run on the Toolkit computer; the Excavation suite is the first) =================
+import csv as _c2
+_saved_rows = list(rows)
+click("clear"); ev("showPane('left')"); ev("loadTools()")
+check("Tools: with an ordinary table the section is shown, but every tool is switched off and says what it needs",
+      wait("!document.getElementById('toolsec').hidden", 10) and ev("[...document.querySelectorAll('#toollist button')].every(b=>b.disabled)") and "locus" in ev("document.querySelector('#toollist small').textContent"))
+rows[:] = list(_c2.DictReader(open(os.path.join(root_dir, "samples", "excavation_test.csv"), encoding="utf-8-sig")))
+ev("loadTools()")
+check("Tools: with locus-card data the six tools can be tapped", wait("document.querySelectorAll('#toollist button:not([disabled])').length===6", 10))
+ev("document.querySelector('.sec[data-sec=tools] .bar').click()")
+check("Tools: it is a fold-out like the others", ev("!document.querySelector('.sec[data-sec=tools] .body').hidden"))
+def tool_btn(name): ev("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent===%s).click()" % json.dumps(name))
+tool_btn("Loci register")
+check("Tools: Loci register shows one row per locus (10)", wait("document.querySelectorAll('#tlb .tlr tbody tr').length===10", 15) and ev("document.querySelector('#tlb .tlr tbody tr td').textContent")=="100")
+check("Tools: the page does not scroll sideways with a wide table in the window", no_overflow())
+click("tlx"); check("Tools: the window closes", ev("document.getElementById('tl').hidden"))
+tool_btn("Finds table")
+ev("document.querySelector('#tlb select').value='phase'; document.querySelectorAll('#tlb select')[1].value='sherds'")
+ev("document.querySelector('#tlb .run').click()")
+check("Tools: Finds table by phase in sherds gives phase 1 = 35 sherds", wait("[...document.querySelectorAll('#tlb .tlr tbody tr')].some(r=>r.cells[0].textContent==='1'&&r.cells[r.cells.length-1].textContent==='35')", 15))
+click("tlx")
+tool_btn("Harris matrix")
+check("Tools: the Harris matrix is a picture that really renders", wait("(()=>{const i=document.querySelector('#tlb .pic img');return !!i&&i.complete&&i.naturalWidth>50})()", 15))
+check("Tools: tapping the picture enlarges it", (ev("document.querySelector('#tlb .pic img').click(),document.querySelector('#tlb .pic').classList.contains('zoom')")))
+shot("tools_matrix")
+click("tlx")
+tool_btn("Recording checks")
+check("Tools: Recording checks lists the missing plan and photo of locus 110", wait("[...document.querySelectorAll('#tlb .tlr tbody tr')].some(r=>r.cells[0].textContent==='PLAN MISSING'&&r.cells[1].textContent==='110')", 15))
+click("tlx")
+cdp("Network.emulateNetworkConditions", offline=True, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+ev("loadTools()")
+check("Tools: with no connection the section is hidden (they need the Toolkit computer)", ev("document.getElementById('toolsec').hidden"))
+cdp("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+rows[:] = _saved_rows; ev("loadTools()"); time.sleep(0.5)
+
 # ================= Hardware section (devices are mocked: no real hardware was available) =================
 def nmea(body):
     c = 0

@@ -244,7 +244,7 @@ input[type=checkbox]{width:auto;min-height:0;padding:0}
 textarea{resize:vertical}
 .pill{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
 .pill.ok{color:var(--ok);border-color:#0a7a5c}.pill.warn{color:var(--warn);border-color:#8a5d0a}
-#panes{flex:1;min-height:0;display:grid;gap:4px;padding:4px;grid-template-columns:minmax(230px,300px) minmax(0,1fr) minmax(230px,320px)}
+#panes{--l:minmax(230px,300px);--r:minmax(230px,320px);flex:1;min-height:0;display:grid;gap:4px;padding:4px;grid-template-columns:var(--l) minmax(0,1fr) var(--r);transition:grid-template-columns .2s}
 .pane{background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .pane>.scroll{overflow:auto;flex:1;min-height:0;padding:8px}
 .title{padding:7px 10px;background:var(--bar);font-weight:600;border-bottom:1px solid var(--line)}
@@ -282,7 +282,7 @@ tbody tr{cursor:pointer}tbody tr:hover td,tbody tr.hov td{filter:brightness(1.25
 .pager{display:flex;gap:8px;align-items:center;padding:6px 8px;border-top:1px solid var(--line)}
 .pager button{min-height:40px;min-width:48px}
 .chip{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;color:#fff}
-.seg{display:flex}.seg button{flex:1;border-radius:0}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg{display:flex}.seg button{flex:1 1 auto;border-radius:0}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
 .seg{flex:1}.seg button{padding:7px 6px;white-space:nowrap}.seg button.on{background:#444;box-shadow:inset 0 -3px var(--pri2)}.seg button.run{background:var(--pri);border-color:var(--pri2);font-weight:600}
 footer{display:flex;gap:14px;align-items:center;padding:4px 10px;background:#2b2b2b;border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap}
 nav{display:none;background:#2b2b2b;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -318,6 +318,11 @@ nav b{background:var(--pri2);border-radius:99px;padding:0 7px;font-size:12px;col
 .cfl .opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cfl button{text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:44px}
 .cfl button.on{outline:2px solid var(--pri2);background:#2e4258}.cfl small{display:block;color:var(--muted)}
 .dgrid small{display:block;color:var(--muted);font-size:11px;margin-bottom:1px}.dgrid span{overflow-wrap:anywhere}
+.tlr{margin:8px 0}.tlr pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#262626;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12px;margin:6px 0}
+.tlr .tw{overflow:auto;max-height:60vh;border:1px solid var(--line);border-radius:6px;margin:6px 0}.tlr table{border-collapse:collapse;font-size:12px;width:100%}
+.tlr th,.tlr td{padding:4px 8px;border-bottom:1px solid #333;text-align:left;white-space:nowrap}.tlr th{position:sticky;top:0;background:#2a2a2a}
+.tlr .pic{overflow:auto;max-height:70vh;background:#fff;border-radius:6px;margin:6px 0;text-align:center}.tlr .pic img{display:block;margin:0 auto;max-width:100%;cursor:zoom-in}.tlr .pic.zoom img{max-width:none;cursor:zoom-out}
+.tlp{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}.tlp .fld{flex:1 1 140px;min-width:0}.tlp select{width:100%}
 .hwf{border-bottom:1px solid var(--line)}.hwf>summary{cursor:pointer;padding:9px 4px;font-weight:600;min-height:40px;display:flex;align-items:center;gap:6px}
 .hwd{display:block;width:100%;text-align:left;margin:0 0 6px;white-space:normal;overflow-wrap:anywhere;min-height:44px}.hwd small{display:block;color:var(--muted);font-weight:400;margin-top:2px}
 #hwb ol{padding-left:22px;margin:6px 0}#hwb li{margin:4px 0}#hwb details summary{cursor:pointer;color:var(--muted);padding:4px 0}
@@ -332,7 +337,17 @@ html.ph footer{padding:3px 10px}
 html.ph #st-cls{display:none}          /* the long result summary is for bigger screens: the list shows each row's result */
 .iconbtn{min-height:40px;min-width:40px;padding:2px 8px;font-size:18px;line-height:1}
 @media(min-width:760px){.tools{flex-wrap:nowrap}.tools input{min-width:60px}.tools button{padding:7px 8px;white-space:nowrap}}
-@media(min-width:760px) and (max-width:1050px){#tot{display:none}#panes{grid-template-columns:minmax(210px,250px) minmax(0,1fr) minmax(210px,250px)}}
+@media(min-width:760px) and (max-width:1050px){#tot{display:none}#panes{--l:minmax(210px,250px);--r:minmax(210px,250px)}}
+/* a touch screen (phone in desktop view, tablet): the table is the part used most, so the two side panels take only what their buttons need */
+/* a side panel can be folded to a thin rail, so the table gets the room; the choice is remembered */
+.title{display:flex;align-items:center;gap:6px}.title span{flex:1;min-width:0}
+.fold{min-height:28px;min-width:28px;padding:0 6px;line-height:1;font-size:16px;margin:-8px 0}
+html.ph .fold{display:none}
+html:not(.ph) #panes.fl{--l:40px}html:not(.ph) #panes.fr{--r:40px}
+html:not(.ph) #panes.fl #p-left>:not(.title),html:not(.ph) #panes.fr #p-right>:not(.title){display:none}
+html:not(.ph) #panes.fl #p-left>.title,html:not(.ph) #panes.fr #p-right>.title{flex-direction:column;padding:6px 0;border-bottom:0;height:100%}
+html:not(.ph) #panes.fl #p-left>.title span,html:not(.ph) #panes.fr #p-right>.title span{flex:0 0 auto;writing-mode:vertical-rl;margin-top:6px;color:var(--muted)}
+@media(pointer:coarse) and (min-width:760px){#panes{--l:minmax(212px,225px);--r:minmax(236px,250px)}}
 @media(max-height:520px) and (orientation:landscape){     /* a phone on its side: give the rows the room */
  header{padding-top:2px;padding-bottom:2px}header img{height:22px;width:22px}header h1{font-size:15px}
  button,select,input,textarea,.btn,.tools button,.pager button{min-height:30px;padding:3px 9px}.item button{min-height:30px}
@@ -345,7 +360,7 @@ html.ph #st-cls{display:none}          /* the long result summary is for bigger 
 <header><img src="/icon-192.png" alt=""><h1>Scientific Toolkit</h1><button id="view" class="iconbtn" aria-label="Switch between phone and desktop view"></button><span id="net" class="pill"></span><button id="acct">Sign in</button></header>
 <div id="panes">
  <section class="pane on" id="p-left">
-  <div class="title">Add data</div>
+  <div class="title"><button type="button" class="fold" id="foldl" aria-label="Fold the Add data panel"></button><span>Add data</span></div>
   <div class="scroll" style="padding:0">
    <div class="sec" data-sec="import"><button class="bar">&#128194; Data Import</button><div class="body" hidden>
     <div class="stack">
@@ -372,6 +387,9 @@ html.ph #st-cls{display:none}          /* the long result summary is for bigger 
    <div class="sec" data-sec="hardware"><button class="bar">&#128268; Hardware</button><div class="body" hidden>
     <p class="small">Devices a phone can use in the field, grouped by scientific field. Only devices whose maker (or browser maker) documents how to connect them are listed.</p>
     <div id="hwtree"></div></div></div>
+   <div class="sec" data-sec="tools" id="toolsec" hidden><button class="bar">&#129514; Analysis tools</button><div class="body" hidden>
+    <p class="small">Plugins that can run on the Toolkit computer without opening a window. The phone asks, the Toolkit computer calculates, and the answer comes back here. They work on the table the Toolkit currently holds.</p>
+    <div id="toollist"></div></div></div>
    <div class="sec" data-sec="queue"><button class="bar">&#128229; Waiting to send <span id="qn2" class="pill" style="margin-left:6px">0</span></button><div class="body" hidden>
     <div class="row"><button id="syncbtn" class="primary">Send to the Toolkit</button></div>
     <div id="syncmsg" class="msg"></div>
@@ -382,7 +400,7 @@ html.ph #st-cls{display:none}          /* the long result summary is for bigger 
   </div></section>
 
  <section class="pane" id="p-center">
-  <div class="title">Data Table</div>
+  <div class="title"><span>Data Table</span></div>
   <div class="tools"><input id="q" type="search" placeholder="Search&hellip;" title="Search the table"><button id="selpage" title="Tick every row on this page">Page</button><button id="selnone" title="Clear the ticked rows">Clear</button></div>
   <div id="tnote" class="note small"></div>
   <div class="tablewrap" id="tw-c"><table id="t"></table></div>
@@ -390,7 +408,7 @@ html.ph #st-cls{display:none}          /* the long result summary is for bigger 
  </section>
 
  <section class="pane" id="p-right">
-  <div class="title">Classification</div>
+  <div class="title"><span>Classification</span><button type="button" class="fold" id="foldr" aria-label="Fold the Classification panel"></button></div>
   <div class="tools"><select id="scheme" aria-label="Classification scheme"></select></div>
   <div id="rnote" class="note msg"></div>
   <div class="tablewrap" id="tw-r"><table id="hud"></table></div>
@@ -413,6 +431,8 @@ html.ph #st-cls{display:none}          /* the long result summary is for bigger 
  <div id="cbody"></div><div class="dfoot"><button id="capply" class="primary">Apply my choices</button><button id="claterb">Decide later</button></div></div></div>
 <div id="hw" class="overlay" hidden><div class="card wide"><div class="dhead"><h3 id="hwt"></h3><button id="hwx" aria-label="Close">&times;</button></div>
  <div id="hwb"></div></div></div>
+<div id="tl" class="overlay" hidden><div class="card wide"><div class="dhead"><h3 id="tlt"></h3><button id="tlx" aria-label="Close">&times;</button></div>
+ <div id="tlb"></div></div></div>
 <div id="toast" class="toast" hidden></div>
 <script>
 "use strict";
@@ -701,6 +721,52 @@ function renderHw(){
     for(const d of ds)det.append(el("button",{type:"button",className:"hwd",onclick:()=>openHw(d)},el("b",{textContent:d.name}),el("small",{textContent:d.how})));
     box.append(det)}}
 $("hwx").onclick=closeHw;renderHw();
+/* ---------- analysis tools (run on the Toolkit computer) ---------- */
+let tlUrl=null,tlFit=null;window.addEventListener("resize",()=>{if(tlFit&&!$("tl").hidden)tlFit()});
+function tlClose(){$("tl").hidden=true;if(tlUrl){URL.revokeObjectURL(tlUrl);tlUrl=null}}
+$("tlx").onclick=tlClose;
+function tlShow(box,res){
+  box.textContent="";
+  for(const b of res.blocks){
+    if(b.type==="text")box.append(el("pre",{textContent:b.text}));
+    else if(b.type==="note")box.append(el("p",{className:"small",textContent:b.text}));
+    else if(b.type==="table"){
+      const t=el("table",{}),h=el("tr",{});for(const c of b.columns)h.append(el("th",{textContent:c}));t.append(el("thead",{},h));
+      const tb=el("tbody",{});for(const r of b.rows){const tr=el("tr",{});for(const c of r)tr.append(el("td",{textContent:c}));tb.append(tr)}
+      t.append(tb);if(b.note)box.append(el("p",{className:"small",textContent:b.note}));
+      box.append(el("div",{className:"tw"},t))}
+    else if(b.type==="svg"){
+      if(tlUrl)URL.revokeObjectURL(tlUrl);tlUrl=URL.createObjectURL(new Blob([b.svg],{type:"image/svg+xml"}));
+      const img=el("img",{src:tlUrl,alt:"Result picture"}),pic=el("div",{className:"pic"},img);
+      // fit = as large as the window allows without scrolling, whatever the picture's shape; zoom = its own size
+      const fit=()=>{if(pic.classList.contains("zoom")){img.style.width=img.style.height="";return}
+        const w=pic.clientWidth||300,r=img.naturalHeight/(img.naturalWidth||1),hh=Math.min(innerHeight*0.68,w*r);img.style.height=hh+"px";img.style.width=(hh/r)+"px"};
+      img.onload=fit;img.onclick=()=>{pic.classList.toggle("zoom");fit()};tlFit=fit;
+      box.append(pic,el("p",{className:"small",textContent:"Tap the picture to enlarge it, tap again to fit the screen."}))}}
+}
+async function tlRun(t,vals,out,btn){
+  btn.disabled=true;out.textContent="";out.append(el("p",{className:"small",textContent:"Running on the Toolkit computer\u2026"}));
+  try{const r=await api("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:t.id,params:vals()})});tlShow(out,await r.json())}
+  catch(e){out.textContent="";out.append(el("div",{className:"msg bad",textContent:e.message}))}
+  btn.disabled=false}
+function openTool(t){
+  $("tlt").textContent=t.name;const b=$("tlb");b.textContent="";
+  b.append(el("p",{className:"small",textContent:t.plugin+" \u2014 "+t.about}));
+  const sel={},row=el("div",{className:"tlp"});
+  for(const p of t.params){const s=el("select",{});for(const c of p.choices)s.append(el("option",{value:c,textContent:c}));sel[p.name]=s;row.append(el("div",{className:"fld"},el("label",{textContent:p.label}),s))}
+  const out=el("div",{className:"tlr"}),go=el("button",{type:"button",className:"run",textContent:"\u25B6 Run"});
+  go.onclick=()=>tlRun(t,()=>Object.fromEntries(Object.entries(sel).map(([k,v])=>[k,v.value])),out,go);
+  row.append(go);b.append(row,out);$("tl").hidden=false;
+  if(!t.params.length)go.click()}
+function renderTools(list){
+  const box=$("toollist");box.textContent="";$("toolsec").hidden=!list.length;
+  for(const t of list){
+    const btn=el("button",{type:"button",className:"hwd",disabled:!t.available,onclick:()=>openTool(t)},el("b",{textContent:t.name}),el("small",{textContent:t.available?t.about:t.why}));
+    box.append(btn)}}
+async function loadTools(){
+  if(!token||!navigator.onLine){$("toolsec").hidden=true;return}
+  try{renderTools(await (await api("/api/tools")).json())}catch(e){$("toolsec").hidden=true}}
+
 async function shrink(file){
   let bmp;
   try{bmp=await createImageBitmap(file,{imageOrientation:"from-image"})}
@@ -1005,12 +1071,12 @@ async function info(){
 }
 async function refreshAll(){
   try{copy=copy||await kvGet("table")||null}catch(e){}
-  if(!token||!navigator.onLine){await restoreRun();showCopy();$("scheme").textContent="";say("rnote",token?"":"Sign in to classify.");return}
+  if(!token||!navigator.onLine){await restoreRun();showCopy();$("scheme").textContent="";say("rnote",token?"":"Sign in to classify.");$("toolsec").hidden=true;return}
   try{
     const s=await (await api("/api/schemes")).json();$("scheme").textContent="";
     if(s.length>1)$("scheme").append(el("option",{value:"__ALL__",textContent:"\u{1F501} Run All Schemes"}));
     for(const x of s)$("scheme").append(el("option",{value:x.id,textContent:x.name}));
-    say("rnote","");await load();rev=(await (await api("/api/info")).json()).revision;autoCopy();
+    say("rnote","");await load();rev=(await (await api("/api/info")).json()).revision;autoCopy();loadTools();
   }catch(e){if(e.auth)showCopy();else say("tnote",e.message,1)}
 }
 $("prev").onclick=()=>{if(page>0){page--;load()}};
@@ -1303,6 +1369,14 @@ function applyView(){
   const b=$("view");b.textContent=ph?"\u{1F4F1}":"\u{1F5A5}\uFE0F";
   b.title=ph?"Showing the phone view. Tap for the desktop view.":"Showing the desktop view. Tap for the phone view.";
 }
+let fold={l:false,r:false};try{Object.assign(fold,JSON.parse(localStorage.getItem("tk_fold")||"{}"))}catch(e){}
+function applyFold(){
+  $("panes").classList.toggle("fl",!!fold.l);$("panes").classList.toggle("fr",!!fold.r);
+  const set=(id,folded,openChar,shutChar,name)=>{const b=$(id);b.textContent=folded?shutChar:openChar;b.title=(folded?"Show the ":"Fold the ")+name+" panel";b.setAttribute("aria-expanded",String(!folded));b.setAttribute("aria-label",b.title)};
+  set("foldl",fold.l,"\u2039","\u203A","Add data");set("foldr",fold.r,"\u203A","\u2039","Classification");
+}
+for(const[k,id]of[["l","foldl"],["r","foldr"]])$(id).onclick=()=>{fold[k]=!fold[k];try{localStorage.setItem("tk_fold",JSON.stringify(fold))}catch(e){}applyFold()};
+applyFold();
 $("view").onclick=()=>{viewMode=document.documentElement.classList.contains("ph")?"desktop":"phone";try{localStorage.setItem("tk_view",viewMode)}catch(e){}applyView()};
 narrow.addEventListener("change",applyView);
 applyView();
@@ -2628,6 +2702,33 @@ class ServerModePlugin:
                 raise HTTPException(404, "No such job")
             return {"state": job["state"], "done": job["done"], "total": job["total"], "error": job.get("error"),
                     "result": job.get("result")}
+
+        @api.get("/api/tools")
+        async def get_tools(authorization: str = Header(None)):
+            """Analysis tools that run without a window, and whether each can run on the table now."""
+            authed(authorization)
+            try:
+                from engines import phone_tools
+            except Exception:
+                return []                      # this copy of the Toolkit does not have them: the page hides the section
+            rows = plugin._rows()
+            return await asyncio.get_running_loop().run_in_executor(None, phone_tools.describe, rows)
+
+        @api.post("/api/tools/run")
+        async def run_tool(data: dict, authorization: str = Header(None)):
+            authed(authorization)
+            try:
+                from engines import phone_tools
+            except Exception:
+                raise HTTPException(404, "Tools are not available in this copy of the Toolkit")
+            tool, params = data.get("tool"), data.get("params") or {}
+            if not isinstance(tool, str) or not isinstance(params, dict):
+                raise HTTPException(400, "Bad request")
+            rows = plugin._rows()
+            try:
+                return await asyncio.get_running_loop().run_in_executor(None, phone_tools.run, tool, rows, params)
+            except phone_tools.ToolError as e:
+                raise HTTPException(422, str(e))
 
         @api.get("/api/classify_row")
         async def classify_row(index: int, authorization: str = Header(None)):
