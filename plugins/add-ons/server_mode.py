@@ -797,7 +797,8 @@ async function tlRun(t,vals,out,btn){
 function showChips(plugin){
   const chips=$("avchips");chips.textContent="";
   for(const t of TOOLS.filter(x=>x.plugin===plugin)){const b=el("button",{type:"button",disabled:!t.available,title:t.available?t.about:t.why,textContent:t.name,onclick:()=>openTool(t)});b.dataset.id=t.id;chips.append(b)}}
-function openPlugin(name){
+async function openPlugin(name,again){
+  if(!again&&!TOOLS.some(t=>t.plugin===name&&t.available)){await loadTools();return openPlugin(name,true)}   // the answer may be out of date: ask once more
   curPlugin=name;curTool=null;showChips(name);centerView("analysis");
   if(document.documentElement.classList.contains("ph")&&pane!=="center")showPane("center");
   const first=TOOLS.find(t=>t.plugin===name&&t.available);
@@ -829,7 +830,10 @@ function renderTools(list){
   if(curPlugin&&!list.some(t=>t.plugin===curPlugin)){curPlugin=null;curTool=null;$("avchips").textContent=""}
   else if(curPlugin){showChips(curPlugin);if(curTool)document.querySelectorAll("#avchips button").forEach(b=>b.classList.toggle("on",b.dataset.id===curTool.id))}
   if(!list.length&&$("p-center").classList.contains("an"))centerView("table")}
-async function loadTools(){
+let tlP=null,tlAgain=false;
+function loadTools(){if(tlP){tlAgain=true;return tlP}
+  tlP=(async()=>{try{await loadToolsNow()}finally{tlP=null;if(tlAgain){tlAgain=false;loadTools()}}})();return tlP}
+async function loadToolsNow(){
   if(!token||!navigator.onLine){$("toolsec").hidden=true;$("cv").hidden=true;if($("p-center").classList.contains("an"))centerView("table");return}
   try{renderTools(await (await api("/api/tools")).json())}catch(e){$("toolsec").hidden=true;$("cv").hidden=true;if($("p-center").classList.contains("an"))centerView("table")}}
 async function shrink(file){
@@ -1117,13 +1121,17 @@ async function load(){
   cur={cols:d.columns,rows:d.samples,indices:d.indices,total:d.total,all:d.all,locked:d.locked||[]};
   say("tnote","");drawTable();
 }
-let tt=0;
+let tt=0,tlTimer=0,nRows=null;
+function toolsSoon(){clearTimeout(tlTimer);tlTimer=setTimeout(()=>{loadTools()},1500)}   // after the table stops changing
 function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,7000)}
 async function info(){
   const d=await (await api("/api/info"+(rev!==null?"?since="+rev:""))).json();
+  if(rev!==null&&d.revision===rev&&nRows!==null&&d.rows!==nRows){await load();toolsSoon()}   // the row count moved without a revision change
+  nRows=d.rows;
   const theirs=(d.changes||[]).filter(c=>c.by!==actor);
   if(rev!==null&&d.revision!==rev){
     await load();
+    toolsSoon();                       // the tools' 'table is empty' / 'needs a locus column' answers depend on the table
     if(theirs.length){
       const who=[...new Set(theirs.map(c=>c.by==="pc"?"the PC":"another device"))].join(" and ");
       const rowsC=[...new Set(theirs.filter(c=>c.event==="update"&&c.sid).map(c=>c.sid))],added=theirs.filter(c=>c.event==="samples_added").reduce((n,c)=>n+(c.n||1),0);
@@ -1558,6 +1566,7 @@ class ServerModePlugin:
         self.password = ""
         self.tokens = {}                 # token -> expiry time
         self.fails = {}                  # client address -> [times of wrong passwords]
+        self._tools_cache = None         # (revision, rows) -> the tool list last worked out
         self.revision = 0                # bumped whenever the Data Table changes; the web page polls it
         self.changes = []                # what changed lately: {rev, by, event, sid, n}; lets each device say what the others did
         self._actor = "pc"               # who is changing the table right now ("pc" or a device's id)
@@ -2768,6 +2777,8 @@ class ServerModePlugin:
             return {"state": job["state"], "done": job["done"], "total": job["total"], "error": job.get("error"),
                     "result": job.get("result")}
 
+        tools_lock = asyncio.Lock()
+
         @api.get("/api/tools")
         async def get_tools(authorization: str = Header(None)):
             """Analysis tools that run without a window, and whether each can run on the table now."""
@@ -2777,7 +2788,13 @@ class ServerModePlugin:
             except Exception:
                 return []                      # this copy of the Toolkit does not have them: the page hides the section
             rows = plugin._rows()
-            return await asyncio.get_running_loop().run_in_executor(None, phone_tools.describe, rows)
+            key = (plugin.revision, len(rows))
+            async with tools_lock:                          # one answer at a time: three page requests used to run side by side and each took minutes
+                if plugin._tools_cache and plugin._tools_cache[0] == key:
+                    return plugin._tools_cache[1]
+                out = await asyncio.get_running_loop().run_in_executor(None, phone_tools.describe, rows)
+                plugin._tools_cache = (key, out)
+                return out
 
         @api.post("/api/tools/run")
         async def run_tool(data: dict, authorization: str = Header(None)):

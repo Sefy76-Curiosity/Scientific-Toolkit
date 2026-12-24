@@ -147,10 +147,11 @@ def _default(param, rows, allowed):
 def describe(rows):
     """What the phone is shown: every tool, whether it can run on the table now, and the allowed choices."""
     out = []
+    rows = rows[:MAX_ROWS]                            # one slice for every tool, so the column counts are made once
     for t in TOOLS:
         if t.get("plugin_file") and _plugin(t["plugin_file"]) is None:
             continue                                  # that plugin is not part of this copy: do not list it
-        ok, why = t.get("applies", _applies)(rows[:MAX_ROWS])
+        ok, why = t.get("applies", _applies)(rows)
         d = {"id": t["id"], "plugin": t["plugin"], "field": t["field"], "name": t["name"], "about": t["about"], "available": ok, "why": why, "params": []}
         if ok:
             for p in t.get("params", []):
@@ -362,13 +363,20 @@ def _sc_ions(sc, row):
     return ions
 
 
+_SC_SEEN = {}
+
+
 def _sc_applies(rows):
     sc = _plugin(_SC_FILE)
     if sc is None:
         return False, "The Solution Chemistry Suite is not part of this copy."
     if not rows:
         return False, "The table is empty."
-    if not any(_sc_ions(sc, r) for r in rows[:2000]):
+    key = (id(rows), len(rows))
+    if _SC_SEEN.get("key") != key:                 # the three solution-chemistry tools share one look at the table
+        _SC_SEEN["key"], _SC_SEEN["rows"] = key, rows
+        _SC_SEEN["ok"] = any(_sc_ions(sc, r) for r in rows[:100])
+    if not _SC_SEEN["ok"]:
         return False, "Needs columns in mg/L for Ca, Mg, Na, Cl, SO4 and HCO3 (or CO3); K, pH, EC and TDS are used when present."
     return True, ""
 
@@ -555,14 +563,33 @@ TOOLS.append({"id": "nr_cipw", "plugin_file": _NR_FILE, "plugin": "Advanced Norm
 _PM_FILE = "physics_test_measurement_suite"
 
 
-def _numeric_cols(rows, lo=5):
-    out = []
+_NC_CACHE = []                       # [(key, rows, {column: (numbers, filled cells)})]: the column counts of the last two tables
+
+
+def _col_counts(rows):
+    """For each column: how many cells hold a number and how many are filled. Counted once per table, not once per tool."""
+    key = (id(rows), len(rows), id(rows[0]) if rows else 0, id(rows[-1]) if rows else 0)
+    for k, _keep, counts in _NC_CACHE:
+        if k == key:
+            return counts
+    counts = {}
     for c in (rows[0].keys() if rows else []):
-        vals = [r.get(c) for r in rows[:MAX_ROWS] if str(r.get(c, "")).strip() != ""]
-        good = [v for v in (_num(x) for x in vals) if v is not None]
-        if len(good) >= lo and len(good) >= 0.9 * len(vals):
-            out.append(c)
-    return out
+        filled = good = 0
+        for r in rows[:MAX_ROWS]:
+            v = r.get(c)
+            if str(v if v is not None else "").strip() == "":
+                continue
+            filled += 1
+            if _num(v) is not None:
+                good += 1
+        counts[c] = (good, filled)
+    _NC_CACHE.insert(0, (key, rows, counts))      # the table itself is kept so that its id cannot be reused while cached
+    del _NC_CACHE[2:]
+    return counts
+
+
+def _numeric_cols(rows, lo=5):
+    return [c for c, (good, filled) in _col_counts(rows).items() if good >= lo and good >= 0.9 * filled]
 
 
 def _pm_applies(rows):

@@ -434,11 +434,19 @@ click("clear"); ev("showPane('left')"); ev("loadTools()")
 check("Tools: with an ordinary table the section is shown, but every tool is switched off and says what it needs",
       wait("!document.getElementById('toolsec').hidden", 10) and "locus" in ev("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent==='Excavation Analysis Suite').querySelector('small').textContent"))
 check("Tools: plugins are grouped in a fold per scientific field, like the Hardware list",
-      ev("[...document.querySelectorAll('#toollist details.hwf summary')].map(x=>x.textContent).join('|')").lower().count("archaeology")==2 and ev("document.querySelectorAll('#toollist details.hwf').length")==4)
+      ev("[...document.querySelectorAll('#toollist details.hwf summary')].map(x=>x.textContent).join('|')").lower().count("archaeology")==2 and ev("document.querySelectorAll('#toollist details.hwf').length")==ev("new Set(TOOLS.map(t=>t.field)).size"))
 check("Tools: the Table / Analysis switch appears in the centre title", ev("!document.getElementById('cv').hidden"))
 rows[:] = list(_c2.DictReader(open(os.path.join(root_dir, "samples", "excavation_test.csv"), encoding="utf-8-sig")))
-ev("loadTools()")
-check("Tools: with locus-card data the Excavation plugin says 6 of 6 tools can run", wait("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent==='Excavation Analysis Suite').querySelector('small').textContent.startsWith('6 of 6')", 10))
+for _o in app.data_hub.obs: _o.on_data_changed("samples_added", 0, len(rows))      # the table changes on the PC; the page is NOT told to reload the tools
+check("Tools: when the table is filled after sign-in the Excavation plugin goes from 'table is empty / needs a locus column' to 6 of 6 tools without reloading the page", wait("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent==='Excavation Analysis Suite').querySelector('small').textContent.startsWith('6 of 6')", 10))
+# the table changes on the PC WITHOUT the hub announcing it (no revision change): the row count alone must make the page ask again
+_keep = list(rows)
+rows[:] = [{"Sample_ID": "x1", "Zr_ppm": "1"}]
+for _o in app.data_hub.obs: _o.on_data_changed("samples_added", 0, 1)
+wait("[...document.querySelectorAll('#toollist button')].some(b=>b.querySelector('b').textContent==='Excavation Analysis Suite'&&!b.querySelector('small').textContent.startsWith('6 of 6'))", 12)
+rows[:] = _keep                                                                   # no notification this time
+check("Tools: a table that changes without announcing it is noticed from its row count (Excavation back to 6 of 6)",
+      wait("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent==='Excavation Analysis Suite').querySelector('small').textContent.startsWith('6 of 6')", 15))
 ev("document.querySelector('.sec[data-sec=tools] .bar').click()")
 check("Tools: it is a fold-out like the others", ev("!document.querySelector('.sec[data-sec=tools] .body').hidden"))
 def tool_btn(name): ev("[...document.querySelectorAll('#avchips button')].find(b=>b.textContent===%s).click()" % json.dumps(name))
@@ -497,7 +505,10 @@ cdp("Network.emulateNetworkConditions", offline=True, latency=0, downloadThrough
 ev("loadTools()")
 check("Tools: with no connection the section and the switch are hidden (they need the Toolkit computer)", ev("document.getElementById('toolsec').hidden&&document.getElementById('cv').hidden"))
 cdp("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
-rows[:] = _saved_rows; ev("loadTools()"); time.sleep(0.5)
+rows[:] = _saved_rows
+for _o in app.data_hub.obs: _o.on_data_changed("samples_added", 0, len(rows))     # tell the page the table changed back, so its offline copy is the 76 rows again
+ev("lastCopy=0")                                                                 # the offline copy is refreshed at most once a minute: allow it now
+wait("copy&&copy.rev===rev", 15); ev("loadTools()"); time.sleep(0.5)
 
 # ================= Hardware section (devices are mocked: no real hardware was available) =================
 def nmea(body):

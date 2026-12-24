@@ -1949,6 +1949,13 @@ check("isochron: the same column for x and y, a missing error column and an unkn
       _gcrun("gc_isochron", {"x": "x", "y": "x", "x_error": "e", "y_error": "e", "rho": "(none)", "err_kind": "Absolute, 1 sigma", "system": "Slope only"})[0] == 422
       and _gcrun("gc_isochron", {"x": "x", "y": "y", "x_error": "(none)", "y_error": "(none)", "rho": "(none)", "err_kind": "Absolute, 1 sigma", "system": "Slope only"})[0] == 422
       and _gcrun("gc_isochron", {"x": "x", "y": "y", "x_error": "e", "y_error": "e", "rho": "(none)", "err_kind": "bogus", "system": "Slope only"})[0] == 422)
+import time as _t
+_big = [{"locus": str(i % 900), "basket": str(i), "n": str(i % 37), "w": str(i * 1.5), "x": str(i % 11), "y": str(i % 13),
+         "z": str(i % 7), "u": str(i % 5), "label": "a" + str(i)} for i in range(5000)]
+_t0 = _t.time(); _d = T.describe(_big); _dt = _t.time() - _t0
+check("describe on 5000 rows takes seconds, not minutes (took %.1f s)" % _dt, _dt < 20)
+_c1 = T._col_counts(_big); _c2 = T._col_counts(_big)
+check("column counts are shared between two asks about the same table", _c1 is _c2)
 hub.rows[:] = [{"SiO2": "50", "Al2O3": "14"}]
 check("norm: without the other main oxides it is not available and says what is needed", [x_ for x_ in c.get("/api/tools", headers=H).json() if x_["id"] == "nr_cipw"][0]["available"] is False)
 hub.rows[:] = rows
