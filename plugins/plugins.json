@@ -466,7 +466,7 @@
     "id": "advanced_normative_calculations",
     "name": "Professional Normative Calculator",
     "version": "5.1",
-    "description": "All industry-standard normative methods: CIPW, Hutchison, Niggli, Mesonorm, Catanorm, Rittmann",
+    "description": "All industry-standard normative methods: CIPW, Hutchison, Niggli, Catanorm, Rittmann",
     "author": "Sefy Levy",
     "category": "software",
     "field": "Petrology & Mineralogy",

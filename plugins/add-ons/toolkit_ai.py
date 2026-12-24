@@ -282,7 +282,7 @@ _PLUGIN_RECOMMENDATIONS = {
          "geochemical fingerprinting and provenance"),
         ("advanced_normative_calculations", "⚖️ Professional Normative Calculator",
          "All industry-standard normative methods: CIPW, Hutchison, Niggli, "
-         "Mesonorm, Catanorm — from bulk major-oxide chemistry"),
+         "Catanorm — from bulk major-oxide chemistry"),
         ("thermobarometry_suite", "🌡️ Thermobarometry Suite",
          "Publication-grade P-T toolkit: Pyroxene, Feldspar, Amphibole, Olivine, "
          "Garnet thermobarometers"),
@@ -314,7 +314,7 @@ _PLUGIN_RECOMMENDATIONS = {
     ],
     "Petrology & Mineralogy": [
         ("advanced_normative_calculations", "⚖️ Professional Normative Calculator",
-         "CIPW, Hutchison, Niggli, Mesonorm, Catanorm norms from bulk chemistry"),
+         "CIPW, Hutchison, Niggli, Catanorm norms from bulk chemistry"),
         ("thermobarometry_suite", "🌡️ Thermobarometry Suite",
          "Pyroxene, feldspar, amphibole, olivine, garnet thermobarometers"),
         ("petrogenetic_modeling_suite", "🔥 Petrogenetic Modeling Suite",

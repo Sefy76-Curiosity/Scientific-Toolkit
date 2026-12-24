@@ -157,40 +157,31 @@ The norm, its variations, and their calculation.
 
 **Implemented in:** `plugins/software/advanced_normative_calculations.py`
 
-### Niggli Norm and Niggli Numbers
+### Mesonorm (Barth 1962)
 
-**Niggli, P. (1936).**  
-Die Magmentypen.  
-*Schweizerische Mineralogische und Petrographische Mitteilungen*, 16, 335-399.
+**Barth, T.F.W. (1962).**  
+*Theoretical Petrology*, 2nd edition (Wiley, New York), pp. 338-342 (mesonorm rules 1-11 and the worked example, Table IV-9: average Pre-Cambrian amphibolite, southern Norway).  
+Checked on Table IV-9 (apatite, sphene, magnetite, anorthite, albite, biotite, actinolite, edenite, hypersthene all within 0.05 cation units of the printed values). The order of the steps and the branches that Table IV-9 does not use (actinolite with wollastonite when Mg is short, riebeckite, hematite, rutile, metasilicates for leftover K or Na) follow the rule set printed in Hutchison (1974), Exercise 13.21 (Hutchison and Jeacocke 1971, after Barth 1962a); no printed example exercises them. Pyrite and that exercise's pyroxene alternative are not done.  
+**Hutchison, C.S. (1974).** *Laboratory Handbook of Petrographic Techniques* (Wiley-Interscience, New York), Exercise 13.21, pp. 423-425, and Exercise 13.20, pp. 419-422.  
+Copyright page: © 1962 John Wiley & Sons, Inc.; the preface to the second edition is dated July 1962.
 
-**Burri, C. (1959).**  
-*Petrochemische Berechnungsmethoden auf äquivalenter Grundlage*. Birkhäuser Verlag.
+**Implemented in:** `plugins/software/advanced_normative_calculations.py` (`BarthMesonormEngine`)
 
-**Barth, T.F.W. (1952).**  
-*Theoretical Petrology*. Wiley.
+### Catanorm (Niggli's molecular norm)
 
-**Implemented in:** `plugins/software/advanced_normative_calculations.py`
+**Barth, T.F.W. (1962).**  
+*Theoretical Petrology* (Wiley, New York), pp. 62-69 (CIPW norm calculation and Niggli's molecular norm, rules 1-10 and worked example, Table III-9) and pp. 338-339 (the catanorm).  
+Barth attributes the change from weight to cation proportions to Niggli (1936); that paper itself was not available to check, so only Barth's account is cited.
 
-### Rittmann Norm
+**Implemented in:** `plugins/software/advanced_normative_calculations.py` (`CatanormEngine`, checked against Table III-9)
+
+### Rittmann Saturated Norm (Key 1)
 
 **Rittmann, A. (1973).**  
-*Stable Mineral Assemblages of Igneous Rocks: A Method of Calculation*. Springer-Verlag.
+*Stable Mineral Assemblages of Igneous Rocks: A Method of Calculation*, with contributions by V. Gottini, W. Hewers, H. Pichler and R. Stengelin (Springer-Verlag, Berlin, Heidelberg, New York), Key 1 (pp. 88-91), Chapter III (unit of calculation, atoms, pp. 22-24) and the worked Examples No. 1 and No. 2 (pp. 140-143).  
+Only the saturated norm (Key 1) is implemented, and it is checked on Examples No. 1 and No. 2 (norm type 7) to within the book's rounding. The other four norm types are read from the printed tables and are not checked against a printed example. The stable-assemblage Keys 2-4 are not implemented. The standardised magnetite factors (his Fig. 40) were read from the printed graph.
 
-**Rittmann, A. (1984).**  
-*Vulkane und ihre Tätigkeit* (3rd ed.). Ferdinand Enke Verlag.
-
-**Implemented in:** `plugins/software/advanced_normative_calculations.py`
-
-### Mesonorm
-
-**Winkler, H.G.F. (1979).**  
-*Petrogenesis of Metamorphic Rocks* (5th ed.). Springer-Verlag.
-
-**Parslow, G.R. (1969).**  
-The granitic mesonorm – a new normative scheme for granitic rocks.  
-*Mineralogical Magazine*, 37, 492-500.
-
-**Implemented in:** `plugins/software/advanced_normative_calculations.py`
+**Implemented in:** `plugins/software/advanced_normative_calculations.py` (`RittmannEngine`)
 
 ---
 
@@ -1357,7 +1348,7 @@ This document provides quick reference to citations embedded in each plugin file
 | Lithic Morphometrics | `lithic_morphometrics.py` | Kuhl & Giardina (1982) – EFA; Kuhn (1995) – lithics |
 | Advanced Export | `advanced_export.py` | Not applicable (utility) |
 | Advanced Normalization | `advanced_normalization.py` | Lucas-Tooth & Pyne (1964); Rousseau (2001) |
-| Advanced Normative | `advanced_normative_calculations.py` | Cross et al. (1902); Hutchison (1974); Niggli (1936); Rittmann (1973); Winkler (1979) |
+| Advanced Normative | `advanced_normative_calculations.py` | Cross et al. (1902); Hutchison (1974); Barth (1962); Rittmann (1973); Parslow (1969) |
 | Advanced Petrogenetic Models | `advanced_petrogenetic_models.py` | DePaolo (1981) – AFC; Harris (1974) – zone refining; Langmuir (1989) – in-situ crystallization |
 | Ague Hg Mobility | `ague_hg_mobility.py` | GB/T 25282-2010; Perin et al. (1985) – RAC; Tessier et al. (1979) – sequential extraction |
 | Compositional Stats PRO | `compositional_stats_pro.py` | Aitchison (1982, 1986); Egozcue et al. (2003) – ilr; Pawlowsky-Glahn & Egozcue (2006) |
@@ -1463,3 +1454,12 @@ Date	Version	Changes
 2025-01-15	1.1.0	Added solution chemistry suite
 2024-12-01	1.0.0	Initial release
 <p align="center"> <i>This document includes 200+ citations to published scientific literature.<br> If you notice missing citations, please open an issue on GitLab.</i> </p> ```
+
+### Granite Mesonorm
+
+**Parslow, G.R. (1969).**  
+Mesonorms of granitic rock analyses.  
+*Mineralogical Magazine*, 37(286), 262-269.
+
+**Implemented in:** `plugins/software/advanced_normative_calculations.py` (biotite-only version, built from the paper's description; provisional)
+

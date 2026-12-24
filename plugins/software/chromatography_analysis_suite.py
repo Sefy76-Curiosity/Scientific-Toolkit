@@ -1695,41 +1695,73 @@ class StandardCurveAnalyzer:
 
     @classmethod
     def fit_curve(cls, concentration, response, model="linear", weights=None):
+        """
+        Calibration curve, by least squares, optionally weighted by 1/x or 1/x^2 (weights, not standard deviations).
+        Returns the coefficients, R^2 (unweighted), "resid_sd" (the residual standard deviation of the regression line,
+        sqrt(SS_res / (n - number of coefficients)), which is the sigma of ICH Q2) and "std_err" (the standard error of the slope).
+        An earlier version gave curve_fit the weights as if they were standard deviations (so 1/x weighting came out as x^2)
+        and ignored the weights for the linear model.
+        """
         if not HAS_SCIPY:
             return None
+        x = np.asarray(concentration, float)
+        y = np.asarray(response, float)
+        floor = np.min(x[x > 0]) if np.any(x > 0) else 1.0
+        xw = np.maximum(x, floor)                       # a zero standard has no 1/x weight: it gets that of the lowest non-zero one
         if weights == "1/x":
-            sigma = 1 / np.maximum(concentration, 1e-10)
+            sigma = np.sqrt(xw)                          # weight 1/x  = 1/sigma^2
         elif weights == "1/x²":
-            sigma = 1 / np.maximum(concentration**2, 1e-10)
+            sigma = xw                                   # weight 1/x^2
         else:
-            sigma = np.ones_like(concentration)
+            sigma = np.ones_like(x)
 
         if model == "linear":
-            slope, intercept, r_value, p_value, std_err = linregress(concentration, response)
+            if weights in ("1/x", "1/x²"):
+                b1, a0 = np.polyfit(x, y, 1, w=1.0 / sigma)
+                res = y - (a0 + b1 * x)
+                ss_tot = np.sum((y - np.mean(y)) ** 2)
+                r2 = 1 - np.sum(res ** 2) / ss_tot if ss_tot > 0 else 0.0
+                n = len(x)
+                sd = float(np.sqrt(np.sum(res ** 2) / (n - 2))) if n > 2 else float("nan")
+                sxx = np.sum((x - np.mean(x)) ** 2)
+                return {"model": "linear", "a": float(a0), "b": float(b1), "r2": float(r2),
+                        "std_err": sd / np.sqrt(sxx) if sxx > 0 else float("nan"), "resid_sd": sd, "weights": weights}
+            slope, intercept, r_value, p_value, std_err = linregress(x, y)
+            res = y - (intercept + slope * x)
+            n = len(x)
+            sd = float(np.sqrt(np.sum(res ** 2) / (n - 2))) if n > 2 else float("nan")
             return {"model": "linear", "a": intercept, "b": slope,
-                    "r2": r_value**2, "std_err": std_err}
+                    "r2": r_value**2, "std_err": std_err, "resid_sd": sd, "weights": None}
         else:
             try:
-                popt, pcov = curve_fit(cls.quadratic, concentration, response,
-                                       sigma=sigma, absolute_sigma=False)
-                residuals = response - cls.quadratic(concentration, *popt)
+                popt, pcov = curve_fit(cls.quadratic, x, y, sigma=sigma, absolute_sigma=False)
+                residuals = y - cls.quadratic(x, *popt)
                 ss_res = np.sum(residuals**2)
-                ss_tot = np.sum((response - np.mean(response))**2)
+                ss_tot = np.sum((y - np.mean(y))**2)
                 r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
+                n = len(x)
+                sd = float(np.sqrt(ss_res / (n - 3))) if n > 3 else float("nan")
                 return {"model": "quadratic", "a": popt[0], "b": popt[1],
-                        "c": popt[2], "r2": r2}
-            except:
+                        "c": popt[2], "r2": r2, "resid_sd": sd, "weights": weights if weights in ("1/x", "1/x²") else None}
+            except Exception:
                 return None
 
     @classmethod
     def lod_loq(cls, calibration, response_blank=None, method="residual"):
+        """
+        Detection and quantitation limits by ICH Q2: DL = 3.3 sigma / S and QL = 10 sigma / S, where S is the slope of the
+        calibration line and sigma its residual standard deviation (ICH Q2(R2), 3.2.3.3). An earlier version used the standard
+        error of the slope as sigma, which is a different (and much smaller) quantity.
+        """
         if method == "residual" and calibration is not None:
-            sigma = calibration.get("std_err", 0.01)
+            sigma = calibration.get("resid_sd")
+            if sigma is None or not np.isfinite(sigma):
+                return None, None
             slope = calibration["b"]
             if slope == 0:
                 return None, None
-            lod = 3.3 * sigma / slope
-            loq = 10 * sigma / slope
+            lod = 3.3 * sigma / abs(slope)
+            loq = 10 * sigma / abs(slope)
             return lod, loq
         elif response_blank is not None:
             mean_blank = np.mean(response_blank)

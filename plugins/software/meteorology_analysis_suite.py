@@ -1598,13 +1598,13 @@ class AQIAnalyzer:
 
     # EPA breakpoints: [low, high] concentration, [low, high] AQI
     EPA_BREAKPOINTS = {
-        "PM2.5": [
-            ([0.0, 12.0], [0, 50]),      # Good
-            ([12.1, 35.4], [51, 100]),   # Moderate
+        "PM2.5": [                       # 24-hour, ug/m3; the 2024 revision (89 FR 16202), as in EPA's AQS table
+            ([0.0, 9.0], [0, 50]),       # Good
+            ([9.1, 35.4], [51, 100]),    # Moderate
             ([35.5, 55.4], [101, 150]),  # Unhealthy for Sensitive
-            ([55.5, 150.4], [151, 200]), # Unhealthy
-            ([150.5, 250.4], [201, 300]), # Very Unhealthy
-            ([250.5, 500.4], [301, 500])  # Hazardous
+            ([55.5, 125.4], [151, 200]), # Unhealthy
+            ([125.5, 225.4], [201, 300]), # Very Unhealthy
+            ([225.5, 325.4], [301, 500])  # Hazardous
         ],
         "PM10": [
             ([0, 54], [0, 50]),
@@ -1620,6 +1620,12 @@ class AQIAnalyzer:
             ([71, 85], [101, 150]),
             ([86, 105], [151, 200]),
             ([106, 200], [201, 300])
+        ],
+        "O3_1hr": [                      # ppb; EPA defines the 1-hour table only from AQI 101 up
+            ([125, 164], [101, 150]),
+            ([165, 204], [151, 200]),
+            ([205, 404], [201, 300]),
+            ([405, 604], [301, 500])
         ],
         "CO": [
             ([0.0, 4.4], [0, 50]),
@@ -1657,36 +1663,42 @@ class AQIAnalyzer:
         ("Hazardous", 301, 500, "#7E0023")
     ]
 
+    # Units the tables are in, and the digits EPA truncates to before the lookup (EPA TAD, Table 6 notes):
+    # ozone ppb (the TAD's 3 decimals of ppm), PM2.5 ug/m3 1 decimal, PM10 ug/m3 integer, CO ppm 1 decimal, SO2 and NO2 ppb integer.
+    TRUNCATE_DECIMALS = {"PM2.5": 1, "PM10": 0, "O3": 0, "O3_1hr": 0, "CO": 1, "SO2": 0, "NO2": 0}
+
     @classmethod
     def calculate_subindex(cls, concentration, pollutant):
         """
-        Calculate AQI sub-index for a single pollutant
+        AQI sub-index for one pollutant (EPA Technical Assistance Document, Equation 1):
 
-        I = (I_high - I_low) / (C_high - C_low) * (C - C_low) + I_low
+            I = (I_high - I_low) / (C_high - C_low) * (C - C_low) + I_low
+
+        The concentration is first truncated (not rounded) to the digits above, and the result is rounded half up
+        to an integer. 8-hour ozone has no sub-index above 200 ppb (use the 1-hour value, "O3_1hr"): None is returned.
+        Above the top breakpoint of the other pollutants the AQI is capped at 500.
         """
         if pollutant not in cls.EPA_BREAKPOINTS:
             return None
-
+        nd = cls.TRUNCATE_DECIMALS.get(pollutant, 1)
+        f = 10 ** nd
+        c = np.floor(float(concentration) * f + 1e-9) / f
         breakpoints = cls.EPA_BREAKPOINTS[pollutant]
+
+        def rnd(x):
+            return int(np.floor(x + 0.5 + 1e-9))
 
         for conc_range, aqi_range in breakpoints:
             c_low, c_high = conc_range
             i_low, i_high = aqi_range
+            if c_low <= c <= c_high:
+                return rnd((i_high - i_low) / (c_high - c_low) * (c - c_low) + i_low)
 
-            if c_low <= concentration <= c_high:
-                # Linear interpolation
-                aqi = ((i_high - i_low) / (c_high - c_low)) * (concentration - c_low) + i_low
-                return int(round(aqi))
-
-        # Above highest breakpoint
-        if concentration > breakpoints[-1][0][1]:
-            c_low, c_high = breakpoints[-1][0]
-            i_low, i_high = breakpoints[-1][1]
-            aqi = ((i_high - i_low) / (c_high - c_low)) * (concentration - c_low) + i_low
-            return min(int(round(aqi)), 500)
-
-        # Below lowest breakpoint
-        return 0
+        if c > breakpoints[-1][0][1]:
+            if pollutant == "O3":
+                return None
+            return 500
+        return 0 if c < breakpoints[0][0][0] or pollutant != "O3_1hr" else None
 
     @classmethod
     def calculate_aqi(cls, concentrations):
@@ -1721,29 +1733,23 @@ class AQIAnalyzer:
     @classmethod
     def nowcast(cls, hourly_values):
         """
-        EPA NowCast algorithm for PM2.5 and PM10
-
-        Weighted average giving more weight to recent hours
+        EPA NowCast for PM2.5 and PM10 (EPA Technical Assistance Document):
+        the last 12 hours, most recent FIRST (index 0 = the current hour; use None or NaN for a missing hour).
+            weight factor w = 1 - (max - min) / max, never below 0.5
+            NowCast = sum(w**k * c_k) / sum(w**k) over the valid hours, k = hours ago
+        At least 2 of the last 3 hours must be valid, otherwise None is returned.
         """
-        if len(hourly_values) == 0:
+        v = np.array([np.nan if x is None else float(x) for x in list(hourly_values)[:12]])
+        if len(v) == 0:
             return None
-
-        # Calculate weight factor
-        hourly_values = np.array(hourly_values)
-        min_val = np.min(hourly_values)
-        max_val = np.max(hourly_values)
-
-        if max_val > 0:
-            rate = min_val / max_val
-            w = 1 - rate if rate > 0.5 else 0.5
-        else:
-            w = 0.5
-
-        # Calculate weighted average
-        weights = w ** np.arange(len(hourly_values))
-        nowcast_val = np.sum(weights * hourly_values) / np.sum(weights)
-
-        return nowcast_val
+        if np.count_nonzero(~np.isnan(v[:3])) < 2:
+            return None
+        ok = ~np.isnan(v)
+        mx, mn = np.max(v[ok]), np.min(v[ok])
+        w = 1.0 - (mx - mn) / mx if mx > 0 else 1.0
+        w = min(1.0, max(0.5, w))
+        k = np.arange(len(v))
+        return float(np.sum((w ** k[ok]) * v[ok]) / np.sum(w ** k[ok]))
 
     @classmethod
     def who_category(cls, concentration, pollutant):
@@ -2195,65 +2201,94 @@ class WindRoseAnalyzer:
         if bins_speed is None:
             bins_speed = [0, 2, 4, 6, 8, 10, np.inf]
 
-        # Convert to radians and bin directions
-        dir_edges = np.linspace(0, 360, bins_dir + 1)
-        dir_centers = (dir_edges[:-1] + dir_edges[1:]) / 2
+        wind_direction = np.asarray(wind_direction, dtype=float)
+        wind_speed = np.asarray(wind_speed, dtype=float)
 
-        # Initialize frequency array
+        # Records with a missing direction or speed are not observations of wind
+        ok = np.isfinite(wind_direction) & np.isfinite(wind_speed)
+        wind_direction = wind_direction[ok]
+        wind_speed = wind_speed[ok]
+        n_obs = len(wind_direction)
+
+        # Sectors are centred on the compass points (N sector = 348.75 to 11.25 degrees for 16 sectors),
+        # as is conventional; 360 degrees is north and any value is wrapped into 0-360.
+        width = 360.0 / bins_dir
+        dir_centers = np.arange(bins_dir) * width
+        dir_edges = np.linspace(-width / 2, 360 - width / 2, bins_dir + 1)
+
         n_dir = bins_dir
         n_speed = len(bins_speed) - 1
         frequencies = np.zeros((n_dir, n_speed))
 
-        # Count calm winds (speed < 0.5 m/s)
+        # Calm winds (speed < 0.5 m/s) are counted separately and left out of the sectors
         calm_mask = wind_speed < 0.5
-        calm_count = np.sum(calm_mask)
+        calm_count = int(np.sum(calm_mask))
 
-        # Remove calms from analysis
         valid_mask = ~calm_mask
         dir_valid = wind_direction[valid_mask]
         speed_valid = wind_speed[valid_mask]
+        sector = (np.floor(((dir_valid % 360.0) + width / 2) / width).astype(int)) % n_dir
 
-        # Bin the data
+        mean_speed_by_dir = np.zeros(n_dir)
         for i in range(n_dir):
-            dir_mask = (dir_valid >= dir_edges[i]) & (dir_valid < dir_edges[i+1])
-
+            dir_mask = sector == i
             if not np.any(dir_mask):
                 continue
-
             speeds_in_dir = speed_valid[dir_mask]
-
+            mean_speed_by_dir[i] = np.mean(speeds_in_dir)
             for j in range(n_speed):
                 speed_min = bins_speed[j]
-                speed_max = bins_speed[j+1]
-
+                speed_max = bins_speed[j + 1]
                 if speed_max == np.inf:
                     speed_mask = speeds_in_dir >= speed_min
                 else:
                     speed_mask = (speeds_in_dir >= speed_min) & (speeds_in_dir < speed_max)
-
                 frequencies[i, j] = np.sum(speed_mask)
 
-        # Convert to percentages
-        total_valid = np.sum(valid_mask)
+        # Percentages of the non-calm records (calm percentage is of all valid records)
+        total_valid = int(np.sum(valid_mask))
         if total_valid > 0:
             frequencies = frequencies / total_valid * 100
-
-        # Calculate mean speed by direction
-        mean_speed_by_dir = np.zeros(n_dir)
-        for i in range(n_dir):
-            dir_mask = (dir_valid >= dir_edges[i]) & (dir_valid < dir_edges[i+1])
-            if np.any(dir_mask):
-                mean_speed_by_dir[i] = np.mean(speed_valid[dir_mask])
 
         return {
             "frequencies": frequencies,
             "dir_centers": dir_centers,
             "dir_edges": dir_edges,
             "speed_edges": bins_speed,
-            "calm_percentage": calm_count / len(wind_direction) * 100 if len(wind_direction) > 0 else 0,
+            "calm_percentage": calm_count / n_obs * 100 if n_obs > 0 else 0,
             "mean_speed_by_dir": mean_speed_by_dir,
             "total_valid": total_valid
         }
+
+    @classmethod
+    def vector_mean_wind(cls, wind_direction, wind_speed=None):
+        """
+        Vector-mean wind direction (degrees, direction the wind comes FROM, 0-360) and speeds.
+
+        Directions cannot be averaged arithmetically (350 and 10 degrees average to 0, not 180).
+        Each record is resolved into components u (towards east) = -S sin(d) and v (towards north) = -S cos(d);
+        the components are averaged and the direction is atan2 of the means. With no speeds every record is
+        a unit vector (unit-vector mean direction).
+
+        Returns dict: direction, vector_mean_speed, scalar_mean_speed, steadiness (vector / scalar mean speed;
+        1 = constant direction, near 0 = directions cancel). direction is None when the mean vector is zero.
+        """
+        d = np.asarray(wind_direction, dtype=float)
+        s = np.ones_like(d) if wind_speed is None else np.asarray(wind_speed, dtype=float)
+        ok = np.isfinite(d) & np.isfinite(s)
+        d, s = d[ok], s[ok]
+        if len(d) == 0:
+            return {"direction": None, "vector_mean_speed": None, "scalar_mean_speed": None, "steadiness": None}
+        rad = np.radians(d)
+        u = np.mean(-s * np.sin(rad))
+        v = np.mean(-s * np.cos(rad))
+        vec = float(np.hypot(u, v))
+        scal = float(np.mean(s))
+        direction = None
+        if vec > 1e-9 * max(scal, 1.0):
+            direction = round(float(np.degrees(np.arctan2(-u, -v))) % 360.0, 9) % 360.0
+        return {"direction": direction, "vector_mean_speed": vec, "scalar_mean_speed": scal,
+                "steadiness": vec / scal if scal > 0 else None}
 
     @classmethod
     def plot_windrose(cls, ax, wind_data, speed_labels=None):
@@ -2657,25 +2692,21 @@ class WindRoseTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 4 — SOLAR RADIATION (ASHRAE Handbook; Haurwitz 1945)
+# ENGINE 4 — SOLAR RADIATION (NOAA GML solar position; Beer-Lambert; ASHRAE unverified)
 # ============================================================================
 class SolarRadiationAnalyzer:
     """
-    Solar radiation models for clear sky conditions.
+    Solar position and simple clear-sky models.
 
-    Haurwitz (1945): I = I0 * exp(-m * τ) * cos(θ)
-        I0 = solar constant (1367 W/m²)
-        m = air mass
-        τ = turbidity factor
+    Solar position: NOAA GML solar calculation equations (fractional-year series for the equation of time
+    and the declination; https://gml.noaa.gov/grad/solcalc/solareqns.PDF). Geometric elevation, no refraction.
 
-    ASHRAE clear sky model:
-        I = A * exp(-B / cos(θ))
-        A = apparent solar constant
-        B = atmospheric extinction coefficient
+    Beer-Lambert beam: I_n = I0 * E0 * exp(-m * tau), tau = broadband optical depth per air mass, chosen by the user
+    (this is NOT the Haurwitz (1945) model; it was mislabelled as that before).
+    E0 = 1 + 0.033 cos(2 pi J / 365) (FAO-56, Allen et al. 1998, Eq. 23).
 
-    References:
-        ASHRAE Handbook - Fundamentals (2017)
-        Haurwitz, B. (1945) "Insolation in relation to cloudiness and cloud density"
+    ASHRAE clear sky: I_n = A * exp(-B / sin(elevation)). The monthly A and B values below could not be checked
+    against a source that is freely available; treat that model as unverified.
     """
 
     # Solar constant (W/m²)
@@ -2698,32 +2729,53 @@ class SolarRadiationAnalyzer:
     }
 
     @classmethod
+    def declination_deg(cls, day_of_year, hour=12, days_in_year=365):
+        """Solar declination (degrees), NOAA GML fractional-year series."""
+        g = 2 * np.pi / days_in_year * (day_of_year - 1 + (hour - 12) / 24.0)
+        decl = (0.006918 - 0.399912 * np.cos(g) + 0.070257 * np.sin(g) - 0.006758 * np.cos(2 * g)
+                + 0.000907 * np.sin(2 * g) - 0.002697 * np.cos(3 * g) + 0.00148 * np.sin(3 * g))
+        return float(np.degrees(decl))
+
+    @classmethod
+    def equation_of_time_min(cls, day_of_year, hour=12, days_in_year=365):
+        """Equation of time (minutes), NOAA GML fractional-year series."""
+        g = 2 * np.pi / days_in_year * (day_of_year - 1 + (hour - 12) / 24.0)
+        return float(229.18 * (0.000075 + 0.001868 * np.cos(g) - 0.032077 * np.sin(g)
+                               - 0.014615 * np.cos(2 * g) - 0.040849 * np.sin(2 * g)))
+
+    @classmethod
+    def earth_sun_factor(cls, day_of_year):
+        """Inverse relative Earth-Sun distance dr = 1 + 0.033 cos(2 pi J / 365) (FAO-56 Eq. 23)."""
+        return float(1 + 0.033 * np.cos(2 * np.pi * day_of_year / 365))
+
+    @classmethod
     def solar_position(cls, latitude, longitude, date, timezone=0):
         """
-        Calculate solar position (elevation, azimuth)
+        Solar elevation and azimuth (degrees) from clock time.
 
-        Simplified algorithm (would use more accurate ephemeris in production)
+        latitude: degrees north; longitude: degrees EAST; date: datetime of the LOCAL clock time;
+        timezone: hours the clock is ahead of UTC (UTC+1 -> 1). Azimuth is clockwise from north.
+        NOAA GML equations: time_offset = eqtime + 4*lon - 60*tz, tst = clock minutes + time_offset,
+        hour angle = tst/4 - 180, sin(elevation) = sin(lat) sin(decl) + cos(lat) cos(decl) cos(ha).
         """
-        # Convert to day of year
         day_of_year = date.timetuple().tm_yday
+        days = 366 if calendar.isleap(date.year) else 365
 
-        # Declination (approximate)
-        declination = 23.45 * np.sin(np.radians(360/365 * (284 + day_of_year)))
+        declination = cls.declination_deg(day_of_year, date.hour, days)
+        eqtime = cls.equation_of_time_min(day_of_year, date.hour, days)
 
-        # Hour angle
-        hour_angle = 15 * (date.hour + date.minute/60 + date.second/3600 - 12)
+        clock_min = date.hour * 60 + date.minute + date.second / 60.0
+        tst = clock_min + eqtime + 4 * longitude - 60 * timezone
+        hour_angle = (tst / 4.0) % 360.0 - 180.0
 
-        # Convert to radians
         lat_rad = np.radians(latitude)
         dec_rad = np.radians(declination)
         ha_rad = np.radians(hour_angle)
 
-        # Solar elevation
         sin_elev = (np.sin(lat_rad) * np.sin(dec_rad) +
                     np.cos(lat_rad) * np.cos(dec_rad) * np.cos(ha_rad))
         elevation = np.degrees(np.arcsin(np.clip(sin_elev, -1, 1)))
 
-        # Solar azimuth
         cos_az = (np.sin(dec_rad) - np.sin(lat_rad) * sin_elev) / \
                  (np.cos(lat_rad) * np.cos(np.radians(elevation)) + 1e-10)
         cos_az = np.clip(cos_az, -1, 1)
@@ -2734,10 +2786,11 @@ class SolarRadiationAnalyzer:
             azimuth = np.degrees(np.arccos(cos_az))
 
         return {
-            "elevation": elevation,
-            "azimuth": azimuth,
+            "elevation": float(elevation),
+            "azimuth": float(azimuth),
             "declination": declination,
-            "hour_angle": hour_angle
+            "hour_angle": float(hour_angle),
+            "equation_of_time_min": eqtime
         }
 
     @classmethod
@@ -2760,19 +2813,20 @@ class SolarRadiationAnalyzer:
             return 1 / (np.sin(elev_rad) + 0.50572 * (6.07995 + elevation) ** -1.6364)
 
     @classmethod
-    def haurwitz_model(cls, elevation, turbidity=2.0):
+    def beer_lambert_model(cls, elevation, turbidity=0.3, day_of_year=None):
         """
-        Haurwitz clear sky model for direct normal irradiance
+        Beer-Lambert direct-normal irradiance (W/m2): I0 * E0 * exp(-m * tau).
 
-        I = I0 * exp(-m * τ) * cos(θ)
+        turbidity is tau, the broadband optical depth per air mass (a value you choose; 0 = no atmosphere,
+        which returns the extraterrestrial value). day_of_year applies the Earth-Sun distance factor.
+        Returns direct NORMAL irradiance; multiply by sin(elevation) for the horizontal plane.
         """
         if elevation <= 0:
             return 0
 
         m = cls.air_mass(elevation)
-        cos_theta = np.sin(np.radians(elevation))
-
-        irradiance = cls.SOLAR_CONSTANT * np.exp(-m * turbidity) * cos_theta
+        e0 = 1.0 if day_of_year is None else cls.earth_sun_factor(day_of_year)
+        irradiance = cls.SOLAR_CONSTANT * e0 * np.exp(-m * turbidity)
 
         return max(0, irradiance)
 
@@ -2840,45 +2894,46 @@ class SolarRadiationAnalyzer:
         return direct_horizontal + diffuse
 
     @classmethod
-    def daily_radiation(cls, latitude, date, turbidity=2.0, model="haurwitz"):
+    def daily_radiation(cls, latitude, date, turbidity=0.3, model="beer_lambert"):
         """
-        Calculate daily total radiation
+        Daily total of DIRECT-beam radiation on a horizontal surface (MJ/m2), clear sky.
 
-        Integrates solar radiation from sunrise to sunset
+        Direct normal irradiance (Beer-Lambert or ASHRAE) times sin(elevation), summed every minute from sunrise to
+        sunset (hour angle step 0.25 degree = 1 minute). With turbidity 0 and the Beer-Lambert model this equals
+        the extraterrestrial radiation of FAO-56 Eq. 21 (to the difference between the two declination formulas).
+        Diffuse radiation is not included.
         """
-        # Calculate sunrise and sunset times (simplified)
         day_of_year = date.timetuple().tm_yday
-        declination = 23.45 * np.sin(np.radians(360/365 * (284 + day_of_year)))
+        days = 366 if calendar.isleap(date.year) else 365
+        declination = cls.declination_deg(day_of_year, 12, days)
 
-        # Hour angle at sunrise/sunset
         lat_rad = np.radians(latitude)
         dec_rad = np.radians(declination)
 
         cos_omega = -np.tan(lat_rad) * np.tan(dec_rad)
         cos_omega = np.clip(cos_omega, -1, 1)
+        omega_s = np.degrees(np.arccos(cos_omega))  # sunset hour angle (degrees)
 
-        omega_s = np.degrees(np.arccos(cos_omega))  # Sunset hour angle
+        step = 0.25  # degrees of hour angle = 1 minute
+        n = int(np.floor(2 * omega_s / step))
+        time_steps = -omega_s + (np.arange(n) + 0.5) * step
 
-        # Time step (15 minutes)
-        time_steps = np.arange(-omega_s, omega_s, 0.25)
-
-        daily_total = 0
+        daily_total = 0.0
         for hour_angle in time_steps:
-            # Calculate elevation
             ha_rad = np.radians(hour_angle)
             sin_elev = (np.sin(lat_rad) * np.sin(dec_rad) +
                         np.cos(lat_rad) * np.cos(dec_rad) * np.cos(ha_rad))
             elevation = np.degrees(np.arcsin(np.clip(sin_elev, -1, 1)))
 
             if elevation > 0:
-                if model == "haurwitz":
-                    irradiance = cls.haurwitz_model(elevation, turbidity)
+                if model in ("beer_lambert", "haurwitz"):
+                    dni = cls.beer_lambert_model(elevation, turbidity, day_of_year)
                 else:
-                    irradiance = cls.ashrae_model(elevation, date.month)
+                    dni = cls.ashrae_model(elevation, date.month)
 
-                daily_total += irradiance * 0.25 * 3600  # Convert to J/m²
+                daily_total += dni * np.sin(np.radians(elevation)) * 60.0  # J/m2 per minute
 
-        return daily_total / 1e6  # Convert to MJ/m²
+        return daily_total / 1e6  # MJ/m2
 
     @classmethod
     def load_solar_data(cls, path):
@@ -3015,7 +3070,7 @@ class SolarRadiationTab(AnalysisTab):
         tk.Label(left, text="☀️ SOLAR RADIATION",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="ASHRAE Handbook · Haurwitz 1945",
+        tk.Label(left, text="NOAA solar position · Beer-Lambert",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Location parameters
@@ -3044,14 +3099,14 @@ class SolarRadiationTab(AnalysisTab):
 
         tk.Label(model_frame, text="Model type:", font=("Arial", 8),
                 bg="white").pack(anchor=tk.W, padx=4)
-        self.solar_model = tk.StringVar(value="Haurwitz")
+        self.solar_model = tk.StringVar(value="Beer-Lambert")
         ttk.Combobox(model_frame, textvariable=self.solar_model,
-                     values=["Haurwitz", "ASHRAE"],
+                     values=["Beer-Lambert", "ASHRAE (unverified)"],
                      width=15, state="readonly").pack(fill=tk.X, padx=4, pady=2)
 
-        tk.Label(model_frame, text="Turbidity:", font=("Arial", 8),
+        tk.Label(model_frame, text="Optical depth tau per air mass:", font=("Arial", 8),
                 bg="white").pack(anchor=tk.W, padx=4)
-        self.solar_turbidity = tk.StringVar(value="2.0")
+        self.solar_turbidity = tk.StringVar(value="0.3")
         ttk.Entry(model_frame, textvariable=self.solar_turbidity, width=8).pack(anchor=tk.W, padx=4)
 
         ttk.Button(left, text="📊 CALCULATE CLEAR SKY",
@@ -3153,11 +3208,13 @@ class SolarRadiationTab(AnalysisTab):
             now = datetime.now()
 
             # Calculate solar position
-            pos = self.engine.solar_position(lat, 0, now)
+            lon = float(self.solar_lon.get())
+            tz_hours = now.astimezone().utcoffset().total_seconds() / 3600.0
+            pos = self.engine.solar_position(lat, lon, now, tz_hours)
 
             # Calculate irradiance
-            if model == "Haurwitz":
-                irradiance = self.engine.haurwitz_model(pos["elevation"], turbidity)
+            if model.startswith("Beer"):
+                irradiance = self.engine.beer_lambert_model(pos["elevation"], turbidity, now.timetuple().tm_yday)
             else:
                 irradiance = self.engine.ashrae_model(pos["elevation"], now.month)
 
@@ -3185,8 +3242,8 @@ class SolarRadiationTab(AnalysisTab):
 
             for month in range(1, 13):
                 date = datetime(2024, month, 15)
-                if model == "Haurwitz":
-                    total = self.engine.daily_radiation(lat, date, turbidity, "haurwitz")
+                if model.startswith("Beer"):
+                    total = self.engine.daily_radiation(lat, date, turbidity, "beer_lambert")
                 else:
                     total = self.engine.daily_radiation(lat, date, 0, "ashrae")
 
@@ -4386,8 +4443,8 @@ class ETAnalyzer:
             computing crop water requirements" FAO Irrigation and Drainage Paper 56
     """
 
-    # Psychrometric constant (kPa/°C)
-    GAMMA = 0.067  # at sea level
+    # Psychrometric constant (kPa/°C) at sea level: 0.665e-3 * 101.3 (FAO-56 Eq. 8 with P = 101.3 kPa)
+    GAMMA = 0.665e-3 * 101.3
 
     # Latent heat of vaporization (MJ/kg)
     LAMBDA = 2.45
@@ -4418,6 +4475,19 @@ class ETAnalyzer:
         """
         es = cls.saturation_vapor_pressure(T)
         return 4098 * es / (T + 237.3) ** 2
+
+    @classmethod
+    def atmospheric_pressure(cls, z):
+        """Atmospheric pressure (kPa) at elevation z (m), FAO-56 Eq. 7: 101.3 * ((293 - 0.0065 z)/293)^5.26."""
+        return 101.3 * ((293.0 - 0.0065 * z) / 293.0) ** 5.26
+
+    @classmethod
+    def daylight_hours(cls, latitude, day_of_year):
+        """Maximum daylight hours N = 24/pi * omega_s (FAO-56 Eq. 34), omega_s from Eq. 25."""
+        phi = np.radians(latitude)
+        delta = 0.409 * np.sin(2 * np.pi * day_of_year / 365 - 1.39)
+        omega_s = np.arccos(np.clip(-np.tan(phi) * np.tan(delta), -1, 1))
+        return float(24 / np.pi * omega_s)
 
     @classmethod
     def extraterrestrial_radiation(cls, latitude, day_of_year):
@@ -4465,11 +4535,14 @@ class ETAnalyzer:
     @classmethod
     def hargreaves_eto(cls, Tmin, Tmax, Tmean, Ra):
         """
-        Hargreaves equation for reference evapotranspiration (mm/day)
+        Hargreaves equation for reference evapotranspiration (mm/day), FAO-56 Eq. 52:
 
         ETo = 0.0023 * (Tmean + 17.8) * (Tmax - Tmin)^0.5 * Ra
+
+        Ra is given here in MJ/m2/day (as extraterrestrial_radiation returns it) and converted to
+        mm/day of evaporation (x 0.408), because Eq. 52 needs Ra in mm/day.
         """
-        return 0.0023 * (Tmean + 17.8) * (Tmax - Tmin) ** 0.5 * Ra
+        return 0.0023 * (Tmean + 17.8) * np.sqrt(max(Tmax - Tmin, 0.0)) * (0.408 * Ra)
 
     @classmethod
     def priestley_taylor_eto(cls, Rn, G, T, alpha=1.26):
@@ -4502,7 +4575,7 @@ class ETAnalyzer:
             P: atmospheric pressure (kPa)
         """
         # Psychrometric constant adjusted for pressure
-        gamma = cls.GAMMA * (P / 101.3)
+        gamma = 0.665e-3 * P  # FAO-56 Eq. 8 (lambda = 2.45 MJ/kg)
 
         delta = cls.slope_vapor_pressure(T)
 
@@ -4527,22 +4600,31 @@ class ETAnalyzer:
         """
         return 0  # For daily steps, G is often negligible
 
+    SIGMA = 4.903e-9  # Stefan-Boltzmann constant, MJ K-4 m-2 day-1
+
+    @classmethod
+    def net_longwave(cls, Tmax, Tmin, ea, Rs, Rso):
+        """
+        Net outgoing longwave radiation (MJ/m2/day), FAO-56 Eq. 39:
+
+        Rnl = sigma * (Tmax_K^4 + Tmin_K^4)/2 * (0.34 - 0.14 sqrt(ea)) * (1.35 Rs/Rso - 0.35)
+
+        Tmax, Tmin in deg C; ea in kPa; Rs/Rso is limited to 0.3-1.0 as FAO-56 prescribes.
+        """
+        ratio = 1.0 if Rso <= 0 else min(max(Rs / Rso, 0.3), 1.0)
+        tk4 = ((Tmax + 273.16) ** 4 + (Tmin + 273.16) ** 4) / 2.0
+        return cls.SIGMA * tk4 * (0.34 - 0.14 * np.sqrt(max(ea, 0.0))) * (1.35 * ratio - 0.35)
+
     @classmethod
     def net_radiation(cls, Rs, albedo=0.23, Rnl=None):
         """
-        Calculate net radiation (MJ/m²/day)
+        Net radiation (MJ/m2/day): Rn = Rns - Rnl, Rns = (1 - albedo) * Rs (FAO-56 Eq. 38).
 
-        Rn = Rns - Rnl
-        Rns = (1 - albedo) * Rs
+        Without Rnl only the NET SHORTWAVE is returned, which overstates Rn (the longwave loss is
+        typically 2-4 MJ/m2/day); give Rnl from net_longwave whenever Tmax, Tmin and ea are known.
         """
         Rns = (1 - albedo) * Rs
-
-        if Rnl is None:
-            # Simplified net longwave
-            Rnl = 0  # Would need T, ea, Rs/Rso
-            return Rns
-        else:
-            return Rns - Rnl
+        return Rns if Rnl is None else Rns - Rnl
 
     @classmethod
     def crop_eto(cls, ETo, Kc):
@@ -4869,7 +4951,13 @@ class ETAnalysisTab(AnalysisTab):
                     elif "Priestley-Taylor" in method:
                         if rs_col and rs_col in row:
                             Rs = row[rs_col]
-                            Rn = self.engine.net_radiation(Rs)
+                            Rnl = None
+                            if rh_col and tmin_col and tmax_col:
+                                Tn, Tx = row[tmin_col], row[tmax_col]
+                                ea_ = self.engine.saturation_vapor_pressure(Tmean) * row[rh_col] / 100.0
+                                Rso_ = 0.75 * self.engine.extraterrestrial_radiation(lat, doy)
+                                Rnl = self.engine.net_longwave(Tx, Tn, ea_, Rs, Rso_)
+                            Rn = self.engine.net_radiation(Rs, Rnl=Rnl)
                             G = 0  # Daily G is negligible
                             eto = self.engine.priestley_taylor_eto(Rn, G, Tmean)
                         else:
@@ -4883,11 +4971,20 @@ class ETAnalysisTab(AnalysisTab):
                             RH = row[rh_col] if rh_col else 70.0
 
                             # Calculate vapor pressures
-                            es = self.engine.saturation_vapor_pressure(Tmean)
-                            # Dew point approximation from RH
-                            ea = es * (RH / 100)
+                            if tmin_col and tmax_col:
+                                # FAO-56 Eq. 12: mean of es at Tmax and Tmin (es at Tmean is too low)
+                                Tn, Tx = row[tmin_col], row[tmax_col]
+                                es = (self.engine.saturation_vapor_pressure(Tx) +
+                                      self.engine.saturation_vapor_pressure(Tn)) / 2
+                                ea = es * (RH / 100)
+                                Rso_ = 0.75 * self.engine.extraterrestrial_radiation(lat, doy)
+                                Rnl = self.engine.net_longwave(Tx, Tn, ea, Rs, Rso_)
+                            else:
+                                es = self.engine.saturation_vapor_pressure(Tmean)
+                                ea = es * (RH / 100)
+                                Rnl = None
 
-                            Rn = self.engine.net_radiation(Rs)
+                            Rn = self.engine.net_radiation(Rs, Rnl=Rnl)
                             G = 0
                             eto = self.engine.penman_monteith_eto(Tmean, Rn, G, u2, es, ea)
                         else:

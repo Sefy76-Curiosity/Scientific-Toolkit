@@ -845,16 +845,36 @@ class TensileAnalyzer:
         return float(sl), float(r**2)
 
     @staticmethod
-    def yield_strength_offset(strain, stress, E, offset=2e-3):
-        off = E * (strain - offset)
+    def youngs_modulus_fit(strain, stress, e_range=(5e-4, 2.5e-3)):
+        """As youngs_modulus, but also returns the intercept of the fitted line: (E, intercept, r2)."""
+        mask = (strain >= e_range[0]) & (strain <= e_range[1])
+        if mask.sum() < 2:
+            n = max(2, int(0.05 * len(strain)))
+            mask = np.zeros(len(strain), bool)
+            mask[:n] = True
+        sl, ic, r, *_ = linregress(strain[mask], stress[mask])
+        return float(sl), float(ic), float(r**2)
+
+    @staticmethod
+    def yield_strength_offset(strain, stress, E, offset=2e-3, intercept=0.0):
+        """Offset yield strength: the stress where the curve falls below the line of slope E shifted right by `offset`
+        (strain, as a fraction). `intercept` is the stress intercept of the elastic fit, so a toe region does not move
+        the line. The curve starts above that line and crosses it going down; NaN when it never does (no yield reached)."""
+        strain = np.asarray(strain, float)
+        stress = np.asarray(stress, float)
+        d = stress - (E * (strain - offset) + intercept)
         for i in range(1, len(stress)):
-            if stress[i] > off[i] and stress[i-1] <= off[i-1]:
-                denom = (stress[i] - stress[i-1]) - (off[i] - off[i-1])
-                if abs(denom) < 1e-14:
-                    return float(stress[i])
-                t = (off[i-1] - stress[i-1]) / denom
-                return float(stress[i-1] + t * (stress[i] - stress[i-1]))
-        return float(stress[-1])
+            if d[i - 1] > 0 and d[i] <= 0:
+                t = d[i - 1] / (d[i - 1] - d[i])
+                return float(stress[i - 1] + t * (stress[i] - stress[i - 1]))
+        return float("nan")
+
+    @staticmethod
+    def true_from_engineering(strain, stress):
+        """True stress and true strain from engineering values (constant volume, uniform deformation, i.e. up to the
+        UTS only): sigma_t = sigma (1 + eps), eps_t = ln(1 + eps)."""
+        e = np.asarray(strain, float)
+        return np.log1p(e), np.asarray(stress, float) * (1 + e)
 
     @staticmethod
     def uts(stress):
@@ -896,7 +916,11 @@ class TensileAnalyzer:
                 n = float(sl)
                 res = sigm - cls.hollomon(eps_pm, K, n)
                 r2 = float(1 - np.sum(res**2) / (np.var(sigm) * len(sigm) + 1e-30))
-                cov = np.diag([(K * 0.05)**2, (n * 0.05)**2])
+                X = np.column_stack([np.ones(len(eps_pm)), np.log(eps_pm + 1e-20)])
+                yl = np.log(sigm + 1e-20)
+                s2 = float(np.sum((yl - X @ np.array([ic, sl]))**2) / max(len(yl) - 2, 1))
+                c = s2 * np.linalg.inv(X.T @ X)          # covariance of (ln K, n) from the regression itself
+                cov = np.array([[K * K * c[0, 0], K * c[0, 1]], [K * c[0, 1], c[1, 1]]])
                 return dict(model="Hollomon", K=K, n=n, r2=r2, cov=cov,
                             func=cls.hollomon, params=[K, n],
                             param_names=["K", "n"], eps_p=eps_pm, sig=sigm)
@@ -1043,23 +1067,55 @@ class BETAnalyzer:
     SIGMA_AR = 0.142e-18
     SIGMA_CO2 = 0.170e-18
 
-    _SIGMA = {"N2": 0.162e-18, "Ar": 0.142e-18, "CO2": 0.170e-18, "Kr": 0.152e-18}
+    # Molecular cross-sectional areas in m2. IUPAC (Thommes et al., Pure Appl. Chem. 87 (2015) 1051, pp. 1062-1063) recommends
+    # 0.162 nm2 for N2 at 77 K and 0.142 nm2 for Ar at 87 K. For Kr at 77 K it recommends no single value (0.17 to 0.23 nm2 are in use),
+    # so Kr is not offered. CO2 (0.170 nm2) is kept from the earlier code but has not been checked against a source.
+    _SIGMA = {"N2": 0.162e-18, "Ar": 0.142e-18, "CO2": 0.170e-18}
+
+    @classmethod
+    def rouquerol_select(cls, p_rel, v_ads, min_points=3):
+        """
+        Pick the pressure range for the BET fit by the consistency criteria of IUPAC 2015 (p. 1063), after Rouquerol et al.:
+          1. C is positive;
+          2. n(1 - p/p0) increases with p/p0 over the whole range (so the range ends at its maximum);
+          3. p/p0 at the monolayer capacity, 1/(sqrt(C)+1), lies inside the range.
+        The widest range of consecutive points that meets all three is returned as
+        {"ok": True, "range": (p_low, p_high), "n_points": n, "C": ..., "V_m": ...}; if none does, {"ok": False, "why": ...}.
+        """
+        p = np.asarray(p_rel, float)
+        v = np.asarray(v_ads, float)
+        mask = (p > 0) & (p < 1) & (v > 0)
+        p, v = p[mask], v[mask]
+        order = np.argsort(p)
+        p, v = p[order], v[order]
+        if len(p) < min_points:
+            return {"ok": False, "why": "fewer than %d points between 0 and 1" % min_points}
+        r = v * (1.0 - p)
+        end = len(p) - 1
+        for i in range(len(r) - 1):                    # the range may not go past the maximum of n(1 - p/p0)
+            if r[i + 1] < r[i]:
+                end = i
+                break
+        y = 1.0 / (v * (1.0 / p - 1.0))
+        for lo in range(0, end - min_points + 2):
+            xs, ys = p[lo:end + 1], y[lo:end + 1]
+            sl, ic = np.polyfit(xs, ys, 1)
+            if ic <= 0 or sl <= 0:
+                continue
+            C = 1.0 + sl / ic
+            if C <= 0:
+                continue
+            pm = 1.0 / (np.sqrt(C) + 1.0)
+            if xs[0] <= pm <= xs[-1]:
+                return {"ok": True, "range": (float(xs[0]), float(xs[-1])), "n_points": int(len(xs)), "C": float(C), "V_m": float(1.0 / (sl + ic))}
+        return {"ok": False, "why": "no range of consecutive points meets the three criteria (C > 0, n(1-p/p0) rising, monolayer inside the range)"}
 
     @classmethod
     def rouquerol_range(cls, p_rel, v_ads):
-        p = np.asarray(p_rel)
-        v = np.asarray(v_ads)
-        mask = (p > 0) & (p < 1) & (v > 0)
-        p, v = p[mask], v[mask]
-        rouq = v * (1 - p)
-        diffs = np.diff(rouq)
-        valid_up_to = np.searchsorted(diffs < 0, True)
-        if valid_up_to < 2:
-            valid_up_to = len(p)
-        p_max = float(p[min(valid_up_to, len(p) - 1)])
-        p_max = min(p_max, 0.35)
-        p_max = max(p_max, 0.10)
-        return (0.05, p_max)
+        sel = cls.rouquerol_select(p_rel, v_ads)
+        if sel["ok"]:
+            return sel["range"]
+        return (0.05, 0.30)                            # no valid range: the usual 0.05-0.30 window, and bet_fit() reports criteria_ok = False
 
     @classmethod
     def bet_transform(cls, p_rel, v_ads):
@@ -1084,15 +1140,19 @@ class BETAnalyzer:
         sl, ic, r, *_ = linregress(xl, yl)
         V_m = 1.0 / (sl + ic + 1e-30)
         C = 1.0 + sl / (ic + 1e-30)
+        pm = 1.0 / (np.sqrt(C) + 1.0) if C > 0 else float("nan")
+        crit = bool(C > 0 and xl.min() <= pm <= xl.max())
         return {"slope": sl, "intercept": ic, "r2": float(r**2),
-                "V_m": V_m, "C": C,
+                "V_m": V_m, "C": C, "p_monolayer": float(pm), "criteria_ok": crit,
                 "x_all": x, "y_all": y,
                 "x_fit": xl, "y_fit": yl,
                 "p_range": p_range}
 
     @classmethod
     def surface_area(cls, V_m, mass_g, adsorbate="N2"):
-        sigma = cls._SIGMA.get(adsorbate, cls.SIGMA_N2)
+        if adsorbate not in cls._SIGMA:
+            raise ValueError("No cross-sectional area for %r: use one of %s" % (adsorbate, ", ".join(cls._SIGMA)))
+        sigma = cls._SIGMA[adsorbate]
         return (V_m * cls.AVOGADRO * sigma) / (cls.MOLAR_VOLUME * mass_g + 1e-30)
 
     @classmethod
@@ -1312,23 +1372,75 @@ class RheologyAnalyzer:
     def fractional_maxwell(t, G_alpha, tau_alpha, alpha):
         return G_alpha * (t / (tau_alpha + 1e-12))**(-alpha) / _gamma(1 - alpha + 1e-12)
 
+    @staticmethod
+    def bingham(gd, tau0, eta_p):
+        return tau0 + eta_p * np.abs(gd)
+
+    @staticmethod
+    def casson(gd, tau0, eta_c):
+        # sqrt(tau) = sqrt(tau0) + sqrt(eta_c * gamma_dot)   (Bonn et al., Rev. Mod. Phys. 89, 035005, Eq. 4)
+        return (np.sqrt(tau0) + np.sqrt(eta_c * np.abs(gd)))**2
+
+    @staticmethod
+    def _eta_of(stress_func):
+        """Wrap a shear-stress model so it returns viscosity (stress / shear rate), the quantity that is plotted."""
+        def f(x, *p):
+            x = np.asarray(x, float)
+            return stress_func(x, *p) / np.abs(x)
+        return f
+
+    @staticmethod
+    def _line_cov(x, y):
+        """Least-squares line y = a + b x: coefficients and their covariance matrix [[var a, cov], [cov, var b]]."""
+        X = np.column_stack([np.ones_like(x), x])
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        dof = max(len(x) - 2, 1)
+        s2 = float(np.sum((y - X @ coef)**2) / dof)
+        return coef, s2 * np.linalg.inv(X.T @ X)
+
     @classmethod
     def fit_flow(cls, gd, eta, model="Power Law"):
+        gd = np.asarray(gd, float)
+        eta = np.asarray(eta, float)
         mask = (gd > 0) & (eta > 0)
         gd, eta = gd[mask], eta[mask]
         if len(gd) < 3:
             return None
+        order = np.argsort(gd)            # the starting guesses and bounds below assume ascending shear rate
+        gd, eta = gd[order], eta[order]
+        tau = eta * gd
+        def r2_of(y, yfit):
+            return float(1 - np.sum((y - yfit)**2) / (np.sum((y - np.mean(y))**2) + 1e-30))
         try:
             if model == "Power Law":
-                sl, ic, r, *_ = linregress(np.log10(gd + 1e-30), np.log10(eta + 1e-30))
-                n = float(sl) + 1
-                K = float(10**ic)
-                def f(x, K, n): return cls.power_law(x, K, n)
-                res = eta - K * gd**(n - 1)
-                r2 = float(1 - np.sum(res**2) / (np.var(eta) * len(eta) + 1e-30))
-                return dict(model="Power Law", K=K, n=n, r2=r2,
-                            cov=np.diag([(K * 0.05)**2, (n * 0.05)**2]),
-                            func=f, params=[K, n], param_names=["K", "n"])
+                # eta = K gd^(n-1): straight line in log-log; covariance from the regression itself
+                coef, c = cls._line_cov(np.log(gd), np.log(eta))
+                K, n = float(np.exp(coef[0])), float(coef[1]) + 1
+                cov = np.array([[K * K * c[0, 0], K * c[0, 1]], [K * c[0, 1], c[1, 1]]])
+                r2 = r2_of(eta, K * gd**(n - 1))
+                return dict(model="Power Law", K=K, n=n, r2=r2, cov=cov,
+                            func=cls._eta_of(cls.power_law), params=[K, n], param_names=["K", "n"])
+            elif model == "Bingham":
+                # tau = tau0 + eta_p gd, both coefficients kept non-negative
+                from scipy.optimize import lsq_linear
+                A = np.column_stack([np.ones_like(gd), gd])
+                sol = lsq_linear(A, tau, bounds=(0, np.inf))
+                tau0, eta_p = float(sol.x[0]), float(sol.x[1])
+                coef, cov = cls._line_cov(gd, tau)
+                return dict(model="Bingham", tau0=tau0, eta_p=eta_p, r2=r2_of(tau, tau0 + eta_p * gd), cov=cov,
+                            func=cls._eta_of(cls.bingham), params=[tau0, eta_p], param_names=["τ₀", "η_p"])
+            elif model == "Casson":
+                # sqrt(tau) is linear in sqrt(gd); tau0 = a^2, eta_c = b^2
+                from scipy.optimize import lsq_linear
+                A = np.column_stack([np.ones_like(gd), np.sqrt(gd)])
+                sol = lsq_linear(A, np.sqrt(tau), bounds=(0, np.inf))
+                a, b = float(sol.x[0]), float(sol.x[1])
+                tau0, eta_c = a * a, b * b
+                _, c = cls._line_cov(np.sqrt(gd), np.sqrt(tau))
+                J = np.diag([2 * a, 2 * b])
+                return dict(model="Casson", tau0=tau0, eta_c=eta_c, r2=r2_of(tau, cls.casson(gd, tau0, eta_c)),
+                            cov=J @ c @ J.T, func=cls._eta_of(cls.casson), params=[tau0, eta_c],
+                            param_names=["τ₀", "η_c"])
             elif model == "Carreau-Yasuda":
                 eta0_0 = float(eta[0])
                 eta_inf_0 = float(eta[-1])
@@ -1357,16 +1469,15 @@ class RheologyAnalyzer:
                             func=cls.cross, params=list(popt),
                             param_names=["η₀", "η∞", "K", "m"])
             elif model == "Herschel-Bulkley":
-                p0 = [float(eta[0] * gd[0] * 0.1), 1.0, 0.5]
+                p0 = [float(tau[0] * 0.1), float(max(tau[-1], 1e-12) / gd[-1]**0.5), 0.5]
                 bnds = ([0, 0, 0], [np.inf, np.inf, 2.0])
-                tau = eta * gd
                 popt, pcov = curve_fit(cls.herschel_bulkley, gd, tau,
                                        p0=p0, bounds=bnds, maxfev=12000)
                 res = tau - cls.herschel_bulkley(gd, *popt)
                 r2 = float(1 - np.sum(res**2) / (np.var(tau) * len(tau) + 1e-30))
                 return dict(model="Herschel-Bulkley", tau0=popt[0],
                             K=popt[1], n=popt[2], r2=r2, cov=pcov,
-                            func=cls.herschel_bulkley, params=list(popt),
+                            func=cls._eta_of(cls.herschel_bulkley), params=list(popt),
                             param_names=["τ₀", "K", "n"])
         except Exception:
             return None
@@ -1418,7 +1529,7 @@ class RheologyAnalyzer:
 # ══════════════════════════════════════════════════════════════════
 
 class DMAAnalyzer:
-    R_GAS = 8.314
+    R_GAS = 8.314462618   # J/(mol K), exact in the 2019 SI (NIST CODATA)
 
     @classmethod
     def find_tg_tan_delta(cls, T, tan_delta):
@@ -1449,10 +1560,12 @@ class DMAAnalyzer:
         return np.exp((Ea / cls.R_GAS) * (1 / T_K - 1 / T_ref_K))
 
     @classmethod
-    def fit_wlf(cls, T_arr, log_aT):
+    def fit_wlf(cls, T_arr, log_aT, T_ref=None):
         if not HAS_SCIPY or len(T_arr) < 3:
             return None
-        T_ref = float(T_arr[len(T_arr) // 2])
+        if T_ref is None:
+            T_ref = float(T_arr[len(T_arr) // 2])
+        T_ref = float(T_ref)
 
         def wlf_model(T, C1, C2):
             return -C1 * (T - T_ref) / (C2 + (T - T_ref) + 1e-12)
@@ -1477,36 +1590,76 @@ class DMAAnalyzer:
         return dict(Ea_kJ=Ea_kJ, slope=sl, intercept=ic, r2=float(r**2))
 
     @classmethod
+    def shift_factors(cls, freq_lists, E_lists, T_list, T_ref, span=15.0):
+        """Horizontal shift factors found from the data, not assumed: each isotherm is moved along log10(frequency) until
+        its log10(modulus) best overlaps the neighbouring isotherm already placed (least squares over the overlap), working
+        outward from the isotherm nearest T_ref. Returns (log10 a_T for each curve in input order, index of the reference
+        curve), or None when two neighbouring curves overlap in fewer than 3 points. No vertical shift is applied, and a
+        flat plateau (no slope in the overlap) cannot fix a shift."""
+        n = len(T_list)
+        T = np.asarray(T_list, float)
+        lf = [np.log10(np.asarray(f, float)) for f in freq_lists]
+        ly = [np.log10(np.asarray(e, float)) for e in E_lists]
+        order = [np.argsort(x) for x in lf]
+        lf = [x[o] for x, o in zip(lf, order)]
+        ly = [y[o] for y, o in zip(ly, order)]
+        ref = int(np.argmin(np.abs(T - T_ref)))
+        shift = np.zeros(n)
+        idx = np.argsort(T)
+        pos = int(np.where(idx == ref)[0][0])
+
+        def cost(x, i, j):
+            xi = lf[i] + x
+            xj = lf[j] + shift[j]
+            m = (xi >= xj.min()) & (xi <= xj.max())
+            if m.sum() < 3:
+                return np.inf
+            return float(np.mean((ly[i][m] - np.interp(xi[m], xj, ly[j]))**2))
+
+        for direction in (+1, -1):
+            k = pos + direction
+            prev = ref
+            while 0 <= k < n:
+                i = int(idx[k])
+                grid = np.arange(-15.0, 15.0, 0.01)
+                c = np.array([cost(x, i, prev) for x in grid])
+                if not np.isfinite(c).any():
+                    return None
+                x0 = float(grid[int(np.argmin(c))])
+                r = minimize_scalar(lambda x: cost(x, i, prev), bounds=(x0 - 0.01, x0 + 0.01), method="bounded")
+                shift[i] = float(r.x) if np.isfinite(r.fun) else x0
+                prev = i
+                k += direction
+        return shift, ref
+
+    @classmethod
     def build_master_curve(cls, freq_lists, E_prime_lists, E_dbl_lists, T_list, T_ref, method="WLF"):
         n = len(T_list)
-        if n < 2:
+        if n < 2 or not HAS_SCIPY:
             return None
-        T_ref_K = T_ref + 273.15
-        log_aT_init = np.zeros(n)
-        for i, T in enumerate(T_list):
-            dT = (T + 273.15) - T_ref_K
-            log_aT_init[i] = -17.4 * dT / (51.6 + dT + 1e-12)
+        sf = cls.shift_factors(freq_lists, E_prime_lists, T_list, T_ref)
+        if sf is None:
+            return None
+        log_aT, ref = sf
+        T_ref_used = float(T_list[ref])          # the master curve is referred to the measured isotherm nearest T_ref
 
-        master_freq = []
-        master_Ep = []
-        master_Edp = []
+        master_freq, master_Ep, master_Edp = [], [], []
         for i, (f, Ep, Edp) in enumerate(zip(freq_lists, E_prime_lists, E_dbl_lists)):
-            f_shifted = np.asarray(f) * 10**log_aT_init[i]
-            master_freq.append(f_shifted)
-            master_Ep.append(np.asarray(Ep))
-            master_Edp.append(np.asarray(Edp))
+            master_freq.append(np.asarray(f, float) * 10**log_aT[i])
+            master_Ep.append(np.asarray(Ep, float))
+            master_Edp.append(np.asarray(Edp, float))
 
         mf = np.concatenate(master_freq)
         mEp = np.concatenate(master_Ep)
         mEd = np.concatenate(master_Edp)
         order = np.argsort(mf)
 
-        T_arr_K = np.array(T_list) + 273.15
-        arr_result = cls.fit_arrhenius(T_arr_K, log_aT_init)
-        wlf_result = cls.fit_wlf(np.array(T_list, dtype=float), log_aT_init)
+        T_arr_K = np.array(T_list, dtype=float) + 273.15
+        arr_result = cls.fit_arrhenius(T_arr_K, log_aT)
+        wlf_result = cls.fit_wlf(np.array(T_list, dtype=float), log_aT, T_ref_used)
 
         return dict(master_freq=mf[order], master_Ep=mEp[order], master_Edp=mEd[order],
-                    log_aT=log_aT_init, T_list=T_list,
+                    log_aT=log_aT, T_list=T_list, T_ref_used=T_ref_used,
                     arrhenius=arr_result, wlf=wlf_result)
 
     @staticmethod
@@ -2964,9 +3117,9 @@ class StaticMechanicalTab(AnalysisTab):
             try:
                 e_min = float(self.v_emin.get())
                 e_max = float(self.v_emax.get())
-                E, _ = TensileAnalyzer.youngs_modulus(self.strain, self.stress, (e_min, e_max))
+                E, E_int, _ = TensileAnalyzer.youngs_modulus_fit(self.strain, self.stress, (e_min, e_max))
                 sy = TensileAnalyzer.yield_strength_offset(
-                    self.strain, self.stress, E, float(self.v_offset.get()))
+                    self.strain, self.stress, E, float(self.v_offset.get()), E_int)
                 uts = TensileAnalyzer.uts(self.stress)
                 ef = TensileAnalyzer.fracture_strain(self.strain, self.stress)
                 fit = TensileAnalyzer.fit_hardening(
@@ -3002,7 +3155,7 @@ class StaticMechanicalTab(AnalysisTab):
                             self.ax.plot((ep_sm + strain_offset) * 100, sg_sm,
                                         "--", color=C_WARN, lw=2,
                                         label=f"{fit['model']} fit")
-                            self.ax.axvline(sy, color=C_ACCENT2, ls=":", lw=1,
+                            self.ax.axhline(sy, color=C_ACCENT2, ls=":", lw=1,
                                             label=f"σy={sy:.0f}")
                             self.ax.legend(fontsize=7)
                             self.canvas.draw()
@@ -3550,7 +3703,7 @@ class DynamicMechanicalTab(AnalysisTab):
                 font=("Arial", 7), bg="white").pack(side=tk.LEFT)
 
         model_combo = ttk.Combobox(model_frame, textvariable=self.v_model,
-                                   values=["Power Law", "Carreau-Yasuda", "Cross",
+                                   values=["Power Law", "Bingham", "Casson", "Carreau-Yasuda", "Cross",
                                           "Herschel-Bulkley", "Burgers", "Fractional Maxwell"],
                                    state="readonly", width=18)
         model_combo.pack(side=tk.LEFT, padx=2)
@@ -4293,7 +4446,7 @@ class PorosityTab(AnalysisTab):
         tk.Label(gas_row, text="Adsorbate:", width=10, anchor=tk.W,
                 font=("Arial", 7), bg="white").pack(side=tk.LEFT)
         ttk.Combobox(gas_row, textvariable=self.v_ads_gas,
-                    values=["N2", "Ar", "CO2", "Kr"], state="readonly",
+                    values=["N2", "Ar", "CO2"], state="readonly",
                     width=8).pack(side=tk.LEFT)
 
         # Analysis type selector
@@ -4492,7 +4645,10 @@ class PorosityTab(AnalysisTab):
                     self.ax_bet.grid(True, alpha=0.3)
                     self.canvas.draw()
 
-                    self.status_label.config(text=f"✅ S_BET = {S:.2f} m²/g")
+                    if bet.get("criteria_ok"):
+                        self.status_label.config(text=f"✅ S_BET = {S:.2f} m²/g")
+                    else:
+                        self.status_label.config(text=f"⚠ S_BET = {S:.2f} m²/g — this range does not meet the IUPAC consistency criteria")
                     self.log_action("BET calculation", {"S": S, "C": bet['C']})
                     if self.project:
                         self.project.add_data('porosity', 'bet', {

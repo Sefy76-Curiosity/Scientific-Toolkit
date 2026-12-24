@@ -74,7 +74,15 @@ Available now, from two plugins. **Excavation Analysis Suite** (field: Archaeolo
 - **Cross-tabulation and test**: pick any two columns of the table (for example Taxon and Element); you get the counts, the test the program chose (chi-square, Fisher or permutation) with the reason, and the sample size. A blank cell means "not recorded" and is left out, never counted as "no".
 - **Locus summary**: one row per area and locus with NISP, main taxa and mark frequencies from the specimens examined for each mark (needs a `locus` column).
 
-Limits: the phasing checks are not included, because they need your phase order and dates, which are set in the Toolkit window. You cannot edit relations from the phone. Tables are cut at 2000 rows in the answer. Only these two plugins are connected so far; most other plugins keep their calculations inside their windows and would each need to be separated first. The zooarchaeology correspondence analysis is not on the phone yet. A small made-up example, `samples/excavation_test.csv`, is included for trying it: it is **example data, not a real site**.
+**Solution Chemistry Suite** (field: Solution Chemistry & Water Quality). The calculations are the plugin's own functions, one row per water sample; columns must be in **mg/L** (a column in meq/L or mmol/L is never read as mg/L) and Ca, Mg, Na, Cl, SO4 and HCO3 (or CO3) must be present; K, pH, EC, TDS and temperature are used when present.
+
+- **Charge balance and water type**: cations and anions in meq/L, the charge error with a within-5-% flag, the Piper water type and ionic strength.
+- **Water quality indices**: hardness, SAR, Na %, Kelley ratio, permeability index, RSC and, with pH and EC or TDS, the USSL class, LSI and RSI.
+- **Mineral saturation**: saturation indices of calcite, aragonite, dolomite, gypsum, anhydrite and halite (needs pH; ion pairs are not modelled).
+
+**Advanced Normative Calculations** (field: Petrology & Mineralogy): **CIPW norm** per sample from oxide columns in wt % (SiO2, Al2O3, CaO, MgO, Na2O, K2O and FeO or Fe2O3), with a mass-balance column that should read 100. Only the standard CIPW norm is offered; it is checked against a published worked example (Pruseth 2009). The other methods in that plugin are not verified yet (see the changelog).
+
+Limits: the phasing checks are not included, because they need your phase order and dates, which are set in the Toolkit window. You cannot edit relations from the phone. Tables are cut at 2000 rows in the answer. Only these four plugins are connected so far; most other plugins keep their calculations inside their windows and would each need to be separated first. The zooarchaeology correspondence analysis is not on the phone yet. A small made-up example, `samples/excavation_test.csv`, is included for trying it: it is **example data, not a real site**.
 
 ### Working with no connection
 
@@ -96,7 +104,7 @@ State of testing, plainly:
 
 ## 4. Not built (yet)
 
-Analysis tools for plugins other than the Excavation and Zooarchaeology suites; running a tool on selected rows only; Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
+Analysis tools for plugins other than the Excavation, Zooarchaeology and Solution Chemistry suites; running a tool on selected rows only; Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
 
 ## 5. Troubleshooting
 

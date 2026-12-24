@@ -340,12 +340,18 @@ class CellCountingEngine:
         Returns:
             concentration in cells/mL, viability %
         """
+        if squares_counted <= 0 or square_volume <= 0:
+            raise ValueError("squares_counted and square_volume must be positive")
         total_cells = live_count + dead_count
+        # 1 mL = 1000 uL, so cells/mL = (cells per square / uL per square) * 1000 * dilution.
+        # 'concentration_cells_per_mL' counts live AND dead cells; the viable concentration is given separately.
         concentration = (total_cells / squares_counted) * dilution_factor * (1000 / square_volume)
+        viable_concentration = (live_count / squares_counted) * dilution_factor * (1000 / square_volume)
         viability = (live_count / total_cells * 100) if total_cells > 0 else 0
 
         return {
             'concentration_cells_per_mL': concentration,
+            'viable_concentration_cells_per_mL': viable_concentration,
             'viability_percent': viability,
             'live_cells': live_count,
             'dead_cells': dead_count,
@@ -637,7 +643,8 @@ class CellCountingTab(AnalysisTab):
                 summary = (
                     f"Hemocytometer Results\n"
                     f"{'─'*20}\n"
-                    f"Concentration: {result['concentration_cells_per_mL']:.2e} cells/mL\n"
+                    f"All cells (live + dead): {result['concentration_cells_per_mL']:.2e} cells/mL\n"
+                    f"Viable cells: {result['viable_concentration_cells_per_mL']:.2e} cells/mL\n"
                     f"Viability: {result['viability_percent']:.1f}%\n"
                     f"Live: {live}, Dead: {dead}\n"
                     f"Total: {result['total_cells']}"
@@ -1114,6 +1121,8 @@ class FluorescenceEngine:
         elif std_curve['model'] == 'quadratic':
             # Solve quadratic: c*C² + b*C + (a - RFU) = 0
             a, b, c = std_curve['a'], std_curve['b'], std_curve['c']
+            if c == 0:
+                return (rfu - a) / b if b != 0 else None
             discriminant = b**2 - 4*c*(a - rfu)
             if discriminant < 0:
                 return None
@@ -1122,7 +1131,8 @@ class FluorescenceEngine:
         elif std_curve['model'] == '4PL':
             # Inverse of 4PL: C = C * ((B-A)/(RFU-A) - 1)^(1/D)
             A, B, C, D = std_curve['A'], std_curve['B'], std_curve['C'], std_curve['D']
-            if rfu <= A or rfu >= B:
+            # B is the upper asymptote for a rising curve and the lower one for a falling curve (A > B)
+            if not (min(A, B) < rfu < max(A, B)):
                 return None
             return C * ((B - A) / (rfu - A) - 1) ** (1/D)
         return None
@@ -1141,11 +1151,12 @@ class FluorescenceEngine:
         std_pos = np.std(positive_controls, ddof=1)
         std_neg = np.std(negative_controls, ddof=1)
 
+        # Z' = 1 - 3(sd_p + sd_n) / |mean_p - mean_n|. It is at most 1 and has no lower bound, so it is not clipped;
+        # with equal means it is minus infinity (no separation at all).
         if mean_pos == mean_neg:
-            return 0
+            return float('-inf')
 
-        z = 1 - (3 * (std_pos + std_neg)) / abs(mean_pos - mean_neg)
-        return max(-1, min(1, z))
+        return float(1 - (3 * (std_pos + std_neg)) / abs(mean_pos - mean_neg))
 
     @classmethod
     def signal_to_noise(cls, signal, background):
@@ -1408,32 +1419,41 @@ class LiquidHandlingEngine:
         Hamilton Guide to Pipetting
     """
 
-    # Water density at different temperatures (kg/m³)
+    # Density of air-free water at 101.325 kPa, kg/m3, 15-30 C in 1 C steps: NIST Chemistry WebBook,
+    # Thermophysical Properties of Fluid Systems (IAPWS-95), isobaric table. Air-saturated water is lighter by a few
+    # parts per million, far below pipette tolerances.
     WATER_DENSITY = {
-        15: 999.1, 16: 998.9, 17: 998.8, 18: 998.6, 19: 998.4,
-        20: 998.2, 21: 998.0, 22: 997.8, 23: 997.6, 24: 997.3,
-        25: 997.0, 26: 996.8, 27: 996.5, 28: 996.2, 29: 995.9,
-        30: 995.7
+        15: 999.10, 16: 998.95, 17: 998.78, 18: 998.60, 19: 998.41,
+        20: 998.21, 21: 998.00, 22: 997.77, 23: 997.54, 24: 997.30,
+        25: 997.05, 26: 996.79, 27: 996.52, 28: 996.24, 29: 995.95,
+        30: 995.65
     }
 
-    Z_FACTOR = 1.0003  # Air buoyancy correction factor
+    # Air buoyancy as in NIST SOP 14 (NISTIR 7383-2019), Eqn. 1: V = M (1 - rho_a/rho_s) / (rho_w - rho_a), where M is
+    # the true mass. A balance adjusted with conventional mass reads M (1 - rho_a/rho_s) with the conventional values
+    # rho_s = 8.0 g/cm3 and rho_a = 0.0012 g/cm3 (NISTIR 6969, SOP 2), so V = reading * (1 - rho_a/rho_s) / (rho_w - rho_a).
+    AIR_DENSITY_G_CM3 = 0.0012
+    WEIGHT_DENSITY_G_CM3 = 8.0
+
+    @classmethod
+    def water_density(cls, temp_C):
+        """Water density in kg/m3 at 15-30 C (linear interpolation between the tabulated whole degrees)."""
+        t = float(temp_C)
+        if not (15.0 <= t <= 30.0):
+            raise ValueError("Water temperature must be between 15 and 30 C")
+        lo = int(np.floor(t))
+        hi = min(lo + 1, 30)
+        d_lo, d_hi = cls.WATER_DENSITY[lo], cls.WATER_DENSITY[hi]
+        return d_lo + (d_hi - d_lo) * (t - lo)
 
     @classmethod
     def gravimetric_volume(cls, mass_g, temp_C, correction=True):
-        """Convert mass to volume using water density"""
-        # Get density at given temperature
-        temp_int = int(round(temp_C))
-        density = cls.WATER_DENSITY.get(temp_int, 998.2)  # Default to 20°C
-
-        # Volume in µL (mass in g, density in kg/m³ = mg/µL?)
-        # 1 g = 1000 mg, 1 µL = 1 mm³
-        volume_ul = mass_g * 1000 / density * 1000  # Convert to µL
-
+        """Convert the balance reading of delivered water (g) to volume (uL) at the water temperature."""
+        rho_w = cls.water_density(temp_C) / 1000.0            # g/cm3
         if correction:
-            # Air buoyancy correction (Z factor)
-            volume_ul *= cls.Z_FACTOR
-
-        return volume_ul
+            rho_a = cls.AIR_DENSITY_G_CM3
+            return mass_g * (1 - rho_a / cls.WEIGHT_DENSITY_G_CM3) / (rho_w - rho_a) * 1000.0
+        return mass_g / rho_w * 1000.0                          # 1 cm3 = 1000 uL
 
     @classmethod
     def pipette_calibration(cls, target_vol_ul, measured_vols_ul):
@@ -1444,7 +1464,7 @@ class LiquidHandlingEngine:
         Precision (CV%) = (std / mean) * 100
         """
         mean_vol = np.mean(measured_vols_ul)
-        std_vol = np.std(measured_vols_ul, ddof=1)
+        std_vol = np.std(measured_vols_ul, ddof=1) if len(measured_vols_ul) > 1 else float('nan')
 
         accuracy_pct = (mean_vol / target_vol_ul) * 100
         cv_pct = (std_vol / mean_vol) * 100 if mean_vol > 0 else 0
@@ -1468,21 +1488,10 @@ class LiquidHandlingEngine:
 
     @classmethod
     def iso_8655_limits(cls, volume_ul):
-        """
-        ISO 8655 maximum permissible errors
-
-        Returns (systematic error limit, random error limit) in percent
-        """
-        if volume_ul < 50:
-            return (4.0, 2.0)
-        elif volume_ul < 100:
-            return (2.0, 1.0)
-        elif volume_ul < 200:
-            return (1.5, 0.8)
-        elif volume_ul < 1000:
-            return (1.0, 0.5)
-        else:
-            return (0.6, 0.3)
+        """ISO 8655 limits are not given: the standard is paywalled and the earlier table here (limits by volume
+        bracket) could not be checked against it. Returns (None, None); compare with the limits printed on your
+        pipette's certificate or in ISO 8655-2 itself."""
+        return (None, None)
 
     @classmethod
     def evaporation_correction(cls, mass_readings, times_s, temp_C, humidity=50):
@@ -1649,7 +1658,7 @@ class LiquidHandlingTab(AnalysisTab):
             self.lh_results["cv"].set(f"{result['cv_percent']:.2f}%")
             self.lh_results["accuracy"].set(f"{result['accuracy_percent']:.2f}%")
             self.lh_results["sys_err"].set(f"{result['systematic_error_percent']:.2f}%")
-            self.lh_results["iso"].set(f"{sys_limit:.1f}% / {ran_limit:.1f}%")
+            self.lh_results["iso"].set("not verified" if sys_limit is None else f"{sys_limit:.1f}% / {ran_limit:.1f}%")
 
             if HAS_MPL:
                 self.lh_ax_hist.clear()
@@ -1664,8 +1673,9 @@ class LiquidHandlingTab(AnalysisTab):
                 self.lh_ax_control.clear()
                 self.lh_ax_control.plot(volumes, 'bo-', markersize=5)
                 self.lh_ax_control.axhline(target, color='r', ls='--', lw=2, label="Target")
-                self.lh_ax_control.axhline(target * (1 + sys_limit/100), color='orange', ls=':', lw=1)
-                self.lh_ax_control.axhline(target * (1 - sys_limit/100), color='orange', ls=':', lw=1)
+                if sys_limit is not None:
+                    self.lh_ax_control.axhline(target * (1 + sys_limit/100), color='orange', ls=':', lw=1)
+                    self.lh_ax_control.axhline(target * (1 - sys_limit/100), color='orange', ls=':', lw=1)
                 self.lh_ax_control.set_xlabel("Measurement #", fontsize=8)
                 self.lh_ax_control.set_ylabel("Volume (µL)", fontsize=8)
                 self.lh_ax_control.legend(fontsize=7)
@@ -1759,6 +1769,10 @@ class TimeLapseEngine:
 
         Fits exponential: N = N0 * 2^(t/Td)
         """
+        cell_counts = np.asarray(cell_counts, dtype=float)
+        times = np.asarray(times, dtype=float)
+        ok = np.isfinite(cell_counts) & np.isfinite(times) & (cell_counts > 0)   # ln of a zero or negative count is undefined
+        cell_counts, times = cell_counts[ok], times[ok]
         if len(cell_counts) < 3:
             return None
 
@@ -1776,7 +1790,7 @@ class TimeLapseEngine:
         return {
             'doubling_time': doubling_time,
             'growth_rate': slope,
-            'r2': r2**2,
+            'r2': r2**2,           # linregress returns r, so this is r squared
             'N0': np.exp(intercept)
         }
 
@@ -1985,8 +1999,8 @@ class TimeLapseTab(AnalysisTab):
             messagebox.showerror("Error", str(e))
 
     def _calc_migration(self):
-        messagebox.showinfo("Migration", "Migration analysis would use tracking data")
-        self.tl_results["speed"].set("15.2")
+        messagebox.showinfo("Migration", "Migration analysis needs cell tracking data, which is not loaded here; no speed is shown.")
+        self.tl_results["speed"].set("n/a")
 
 
 # ============================================================================
@@ -2013,6 +2027,18 @@ class PlateLayoutEngine:
         '1536': {'rows': 32, 'cols': 48, 'wells': 1536}
     }
 
+    @staticmethod
+    def row_label(r):
+        """A..Z, then AA, AB, ... (a 1536-well plate has 32 rows)."""
+        return chr(65 + r) if r < 26 else 'A' + chr(65 + r - 26)
+
+    @staticmethod
+    def parse_well(well):
+        """'B07' -> (1, 6); 'AB12' -> (27, 11)."""
+        letters = ''.join(ch for ch in well if ch.isalpha())
+        r = ord(letters[0]) - 65 if len(letters) == 1 else 26 + ord(letters[1]) - 65
+        return r, int(well[len(letters):]) - 1
+
     @classmethod
     def generate_layout(cls, conditions, replicates=3, plate_type='96',
                         randomize=True, avoid_edges=True):
@@ -2037,7 +2063,7 @@ class PlateLayoutEngine:
         all_wells = []
         for r in range(rows):
             for c in range(cols):
-                well = f"{chr(65 + r)}{c+1:02d}"
+                well = f"{cls.row_label(r)}{c+1:02d}"
                 all_wells.append(well)
 
         # Remove edge wells if requested
@@ -2046,7 +2072,7 @@ class PlateLayoutEngine:
             for r in range(rows):
                 for c in range(cols):
                     if r == 0 or r == rows-1 or c == 0 or c == cols-1:
-                        edge_wells.append(f"{chr(65 + r)}{c+1:02d}")
+                        edge_wells.append(f"{cls.row_label(r)}{c+1:02d}")
             available_wells = [w for w in all_wells if w not in edge_wells]
         else:
             available_wells = all_wells
@@ -2093,9 +2119,7 @@ class PlateLayoutEngine:
             condition = row['Condition']
             rep = row['Replicate']
 
-            # Parse well
-            r = ord(well[0]) - 65
-            c = int(well[1:]) - 1
+            r, c = cls.parse_well(well)
 
             matrix[r, c] = f"{condition}_{rep}"
 
@@ -2113,18 +2137,18 @@ class PlateLayoutEngine:
         }
 
     @classmethod
-    def edge_effect_test(cls, data, layout_df):
+    def edge_effect_test(cls, data, layout_df, plate_type='96'):
         """Test for edge effects by comparing edge vs center wells"""
+        n_rows, n_cols = cls.PLATE_SIZES[plate_type]['rows'], cls.PLATE_SIZES[plate_type]['cols']
         # Identify edge wells
         edge_wells = []
         center_wells = []
 
         for _, row in layout_df.iterrows():
             well = row['Well']
-            r = ord(well[0]) - 65
-            c = int(well[1:]) - 1
+            r, c = cls.parse_well(well)
 
-            if r == 0 or r == 7 or c == 0 or c == 11:  # 96-well plate edges
+            if r == 0 or r == n_rows - 1 or c == 0 or c == n_cols - 1:
                 edge_wells.append(row['Well'])
             else:
                 center_wells.append(row['Well'])
@@ -2317,11 +2341,12 @@ class AssayVariabilityEngine:
         std_pos = np.std(positive_controls, ddof=1)
         std_neg = np.std(negative_controls, ddof=1)
 
+        # Z' = 1 - 3(sd_p + sd_n) / |mean_p - mean_n|. It is at most 1 and has no lower bound, so it is not clipped;
+        # with equal means it is minus infinity (no separation at all).
         if mean_pos == mean_neg:
-            return 0
+            return float('-inf')
 
-        z = 1 - (3 * (std_pos + std_neg)) / abs(mean_pos - mean_neg)
-        return max(-1, min(1, z))
+        return float(1 - (3 * (std_pos + std_neg)) / abs(mean_pos - mean_neg))
 
     @classmethod
     def z_prime_factor(cls, positive_controls, negative_controls):
@@ -2557,7 +2582,7 @@ class AssayVariabilityTab(AnalysisTab):
             mean_neg = np.mean(neg_values)
 
             s_to_b = self.engine.signal_to_background(mean_pos, mean_neg)
-            s_to_n = self.engine.signal_to_noise(mean_pos, np.std(neg_values))
+            s_to_n = None   # S/N has no definition checked against a source here, so none is shown
 
             cv_pos = self.engine.cv_percent(pos_values)
             cv_neg = self.engine.cv_percent(neg_values)
@@ -2567,7 +2592,7 @@ class AssayVariabilityTab(AnalysisTab):
             self.assay_results["z_prime"].set(f"{z_prime:.4f}")
             self.assay_results["ssmd"].set(f"{ssmd:.4f}")
             self.assay_results["sb"].set(f"{s_to_b:.2f}")
-            self.assay_results["sn"].set(f"{s_to_n:.2f}")
+            self.assay_results["sn"].set("not verified")
             self.assay_results["cv_pos"].set(f"{cv_pos:.2f}%")
             self.assay_results["cv_neg"].set(f"{cv_neg:.2f}%")
 

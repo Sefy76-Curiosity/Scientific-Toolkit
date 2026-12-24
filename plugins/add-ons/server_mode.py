@@ -391,10 +391,8 @@ html:not(.ph) #panes.fl #p-left>.title span,html:not(.ph) #panes.fr #p-right>.ti
     <div class="row savebar"><button id="save" class="primary" style="flex:1">&#10133; Save record</button><button id="clear">Clear</button></div>
     <p id="offl" class="small"></p><button id="install" hidden>Install this app</button><p id="inmsg" class="small"></p></div></div>
    <div class="sec" data-sec="hardware"><button class="bar">&#128268; Hardware</button><div class="body" hidden>
-    <p class="small">Devices a phone can use in the field, grouped by scientific field. Only devices whose maker (or browser maker) documents how to connect them are listed.</p>
     <div id="hwtree"></div></div></div>
    <div class="sec" data-sec="tools" id="toolsec" hidden><button class="bar">&#129514; Analysis</button><div class="body" hidden>
-    <p class="small">Plugins whose calculations can run on the Toolkit computer without opening a window, by scientific field. Choose one: it opens in the middle panel in place of the table (switch back with Table at the top). They work on the table the Toolkit currently holds.</p>
     <div id="toollist"></div></div></div>
    <div class="sec" data-sec="queue"><button class="bar">&#128229; Waiting to send <span id="qn2" class="pill" style="margin-left:6px">0</span></button><div class="body" hidden>
     <div class="row"><button id="syncbtn" class="primary">Send to the Toolkit</button></div>
@@ -727,7 +725,7 @@ function renderHw(){
     box.append(det)}}
 $("hwx").onclick=closeHw;renderHw();
 /* ---------- analysis tools (run on the Toolkit computer; shown in the centre in place of the table) ---------- */
-let TOOLS=[],curTool=null,curPlugin=null;const ATI={"Zooarchaeology":"\u{1F9B4}","Archaeology":"\u{1F3FA}"};
+let TOOLS=[],curTool=null,curPlugin=null;const ATI={"Zooarchaeology":"\u{1F9B4}","Archaeology":"\u{1F3FA}","Solution Chemistry & Water Quality":"\u{1F4A7}"};
 const SVGNS="http://www.w3.org/2000/svg";
 function svgEl(n,a={},...k){const e=document.createElementNS(SVGNS,n);for(const[x,y]of Object.entries(a))e.setAttribute(x,y);e.append(...k);return e}
 function centerView(v){

@@ -354,12 +354,25 @@ class CVAnalyzer:
             'E1/2': (Epa + Epc)/2 if (Epa is not None and Epc is not None) else None
         }
 
+    # Randles-Sevcik: ip = 0.4463 n F A C sqrt(n F v D / (R T)) = 0.4463 (F^3 / R T)^0.5 n^1.5 A D^0.5 C v^0.5
+    # (Bard and Faulkner; the 25 C form has the constant 2.68648e5). Units: ip in A, A in cm2, C in mol/cm3, v in V/s, D in cm2/s.
+    _F = 96485.33212
+    _R = 8.314462618
+
     @classmethod
-    def randles_sevcik(cls, ip, n, A, C, v, T=298):
+    def rs_constant(cls, T=298.15):
+        """The factor 0.4463 (F^3 / R T)^0.5 in front of n^1.5 A D^0.5 C v^0.5 (2.68648e5 at 298.15 K)."""
+        return 0.4463 * np.sqrt(cls._F ** 3 / (cls._R * T))
+
+    @classmethod
+    def randles_sevcik(cls, ip, n, A, C, v, T=298.15):
+        """Diffusion coefficient (cm2/s) from one peak current of a reversible couple. The temperature was ignored before
+        (the 25 C constant 2.69e5 was always used); T is now in kelvin and defaults to 298.15."""
         if ip is None or n <= 0 or A <= 0 or C <= 0 or v <= 0:
             return None
-        D = (ip / (2.69e5 * n**(3/2) * A * C * np.sqrt(v))) ** 2
-        return D
+        if T is None:
+            T = 298.15
+        return (abs(ip) / (cls.rs_constant(T) * n ** 1.5 * A * C * np.sqrt(v))) ** 2
 
     @classmethod
     def diffusion_coefficient(cls, ip_vs_sqrtv):
@@ -652,13 +665,25 @@ class EISAnalyzer:
 
     @classmethod
     def fit_randles(cls, f, Z_real, Z_imag, initial_guess=None):
+        """
+        Fit Rs + [Cdl in parallel with (Rct + Warburg)] by weighted least squares (weight 1/|Z|). Z_imag is the imaginary part as
+        it is in the model, so negative for a capacitive arc. The starting values were taken from the first and last points
+        and so assumed the frequencies run from high to low; the data are now sorted first, and Cdl starts from the top of
+        the arc (1 / (Rct * omega) at the largest -Z'') instead of a fixed 1e-5 F.
+        """
+        f = np.asarray(f, float)
+        Z_real = np.asarray(Z_real, float)
+        Z_imag = np.asarray(Z_imag, float)
+        order = np.argsort(-f)
+        f, Z_real, Z_imag = f[order], Z_real[order], Z_imag[order]
         Z_obs = Z_real + 1j * Z_imag
         if initial_guess is None:
-            Rs_guess = Z_real[-1]
-            Rct_guess = Z_real[0] - Z_real[-1]
-            Cdl_guess = 1e-5
+            Rs_guess = max(float(Z_real[0]), 0.0)
+            Rct_guess = max(float(Z_real[-1] - Z_real[0]), 1e-6)
+            k = int(np.argmax(-Z_imag))
+            Cdl_guess = 1.0 / (Rct_guess * 2 * np.pi * f[k]) if f[k] > 0 else 1e-5
             sigma_guess = 0
-            initial_guess = [Rs_guess, Rct_guess, Cdl_guess, sigma_guess]
+            initial_guess = [Rs_guess, Rct_guess, min(max(Cdl_guess, 1e-11), 0.5), sigma_guess]
 
         def objective(params):
             Rs, Rct, Cdl, sigma = params
@@ -1334,51 +1359,81 @@ class EISAnalysisTab(AnalysisTab):
 # ============================================================================
 class TafelAnalyzer:
     @classmethod
-    def tafel_fit(cls, potential, current, range_start=-0.25, range_end=0.25):
-        abs_current = np.abs(current)
-        Ecorr_idx = np.argmin(abs_current)
-        Ecorr = potential[Ecorr_idx]
-        overpotential = potential - Ecorr
+    def zero_crossing(cls, potential, current):
+        """Corrosion potential: where the current changes sign, by linear interpolation (the crossing nearest the smallest
+        |current| if there are several). Before, it was the potential of the sample with the smallest |current|, which is
+        only as good as the point spacing. With no sign change it falls back to that sample."""
+        E = np.asarray(potential, float)
+        i = np.asarray(current, float)
+        k0 = int(np.argmin(np.abs(i)))
+        idx = np.where(i[:-1] * i[1:] < 0)[0]
+        if len(idx) == 0:
+            return float(E[k0]), False
+        k = idx[np.argmin(np.abs(idx - k0))]
+        t = i[k] / (i[k] - i[k + 1])
+        return float(E[k] + t * (E[k + 1] - E[k])), True
 
-        anodic_mask = overpotential > 0
-        cathodic_mask = overpotential < 0
-
-        βa = None
-        if np.any(anodic_mask):
-            anodic_range = (overpotential >= range_start) & (overpotential <= range_end) & anodic_mask
-            if np.any(anodic_range):
-                log_i_anodic = np.log10(np.abs(current[anodic_range]))
-                v_anodic = overpotential[anodic_range]
-                slope, intercept, r2, _, _ = linregress(v_anodic, log_i_anodic)
-                βa = 1 / slope if slope != 0 else None
-
-        βc = None
-        if np.any(cathodic_mask):
-            cathodic_range = (overpotential >= -range_end) & (overpotential <= -range_start) & cathodic_mask
-            if np.any(cathodic_range):
-                log_i_cathodic = np.log10(np.abs(current[cathodic_range]))
-                v_cathodic = overpotential[cathodic_range]
-                slope, intercept, r2, _, _ = linregress(v_cathodic, log_i_cathodic)
-                βc = 1 / slope if slope != 0 else None
-
-        linear_range = np.abs(overpotential) < 0.02
-        Rp = None
-        if np.any(linear_range):
-            Rp_slope, _, _, _, _ = linregress(overpotential[linear_range], current[linear_range])
-            Rp = 1 / Rp_slope if Rp_slope != 0 else None
-
-        icorr = None
-        if βa is not None and βc is not None and Rp is not None:
-            B = (βa * βc) / (2.303 * (βa + βc))
-            icorr = B / Rp
-
-        return {
-            "Ecorr": Ecorr,
-            "βa": βa,
-            "βc": βc,
-            "Rp": Rp,
-            "icorr": icorr
-        }
+    @classmethod
+    def tafel_fit(cls, potential, current, range_start=-0.25, range_end=0.25, min_eta=0.03):
+        """
+        Corrosion parameters from a polarization curve.
+          * Ecorr: zero crossing of the current.
+          * Rp: slope of E against i within 20 mV of Ecorr (includes any uncompensated solution resistance).
+          * beta_a, beta_c (V per decade, both positive) and icorr: Butler-Volmer equation
+                i = icorr [ exp(2.303 eta / beta_a) - exp(-2.303 eta / beta_c) ],  eta = E - Ecorr,
+            fitted to log10|i| over min_eta <= |eta| <= the range, with Ecorr also free. This replaces two straight lines fitted
+            from eta = 0 outwards, which included the curved part next to Ecorr, and a negative cathodic slope that made the
+            Stern-Geary constant, and so icorr, wrong.
+          * icorr_sg: Stern-Geary icorr = B / Rp with B = beta_a beta_c / (2.303 (beta_a + beta_c)), for comparison.
+        The fit assumes activation control over the range: a diffusion-limited or passive branch inside the range gives
+        wrong slopes, so choose the range accordingly. The current is used as given (use current density for icorr in A/cm2).
+        """
+        from scipy.optimize import least_squares
+        E = np.asarray(potential, float)
+        i = np.asarray(current, float)
+        ok = np.isfinite(E) & np.isfinite(i)
+        E, i = E[ok], i[ok]
+        Ecorr0, crossed = cls.zero_crossing(E, i)
+        win = abs(range_end)
+        out = {"Ecorr": Ecorr0, "βa": None, "βc": None, "Rp": None, "icorr": None, "icorr_sg": None,
+               "rms_log10": None, "fit_points": 0, "crossed_zero": crossed}
+        eta = E - Ecorr0
+        lin = np.abs(eta) < 0.02
+        if lin.sum() >= 3 and np.ptp(eta[lin]) > 0:
+            slope = linregress(eta[lin], i[lin])[0]
+            out["Rp"] = 1.0 / slope if slope > 0 else None
+        m = (np.abs(eta) >= min_eta) & (np.abs(eta) <= win) & (i != 0)
+        if m.sum() < 8 or not (np.any(eta[m] > 0) and np.any(eta[m] < 0)):
+            return out
+        Em, ym = E[m], np.abs(i[m])
+        # starting values from a straight line in each branch
+        def slope_b(sel):
+            if sel.sum() < 3:
+                return 0.1
+            sl = linregress(np.abs(eta[m][sel]), np.log10(ym[sel]))[0]
+            return 1.0 / sl if sl > 0 else 0.1
+        ba0, bc0 = slope_b(eta[m] > 0), slope_b(eta[m] < 0)
+        ic0 = float(np.min(ym) if np.min(ym) > 0 else 1e-9)
+        def model(par, Ev):
+            lic, lba, lbc, Ec = par
+            e = Ev - Ec
+            return np.exp(lic) * (np.exp(2.302585 * e / np.exp(lba)) - np.exp(-2.302585 * e / np.exp(lbc)))
+        def resid(par):
+            mod = np.abs(model(par, Em))
+            return np.log10(np.maximum(mod, 1e-300)) - np.log10(ym)
+        x0 = [np.log(ic0), np.log(ba0), np.log(bc0), Ecorr0]
+        try:
+            r = least_squares(resid, x0, method="lm", max_nfev=2000)
+        except Exception:
+            return out
+        lic, lba, lbc, Ec = r.x
+        ba, bc, ic = float(np.exp(lba)), float(np.exp(lbc)), float(np.exp(lic))
+        out.update({"Ecorr": float(Ec), "βa": ba, "βc": bc, "icorr": ic, "rms_log10": float(np.sqrt(np.mean(r.fun ** 2))),
+                    "fit_points": int(m.sum())})
+        if out["Rp"]:
+            B = ba * bc / (2.303 * (ba + bc))
+            out["icorr_sg"] = B / out["Rp"]
+        return out
 
     @classmethod
     def load_tafel_data(cls, path):

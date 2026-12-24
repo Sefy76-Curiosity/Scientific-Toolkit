@@ -434,7 +434,7 @@ click("clear"); ev("showPane('left')"); ev("loadTools()")
 check("Tools: with an ordinary table the section is shown, but every tool is switched off and says what it needs",
       wait("!document.getElementById('toolsec').hidden", 10) and "locus" in ev("[...document.querySelectorAll('#toollist button')].find(b=>b.querySelector('b').textContent==='Excavation Analysis Suite').querySelector('small').textContent"))
 check("Tools: plugins are grouped in a fold per scientific field, like the Hardware list",
-      ev("[...document.querySelectorAll('#toollist details.hwf summary')].map(x=>x.textContent).join('|')").lower().count("archaeology")==2 and ev("document.querySelectorAll('#toollist details.hwf').length")==2)
+      ev("[...document.querySelectorAll('#toollist details.hwf summary')].map(x=>x.textContent).join('|')").lower().count("archaeology")==2 and ev("document.querySelectorAll('#toollist details.hwf').length")==4)
 check("Tools: the Table / Analysis switch appears in the centre title", ev("!document.getElementById('cv').hidden"))
 rows[:] = list(_c2.DictReader(open(os.path.join(root_dir, "samples", "excavation_test.csv"), encoding="utf-8-sig")))
 ev("loadTools()")

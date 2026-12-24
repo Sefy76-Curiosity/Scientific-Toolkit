@@ -566,52 +566,121 @@ class FFTAnalyzer:
     - Window functions (Hanning, Hamming, Blackman)
     """
 
+    # Periodic ("DFT-even") windows, the form used for spectral analysis. The Hann window was the symmetric np.hanning, and "flattop"
+    # was a copy of the Hann window under another name; the flat-top is now the five-term cosine window of scipy.signal.windows.
     WINDOW_FUNCTIONS = {
         "none": lambda n: np.ones(n),
-        "hanning": np.hanning,
-        "hamming": np.hamming,
-        "blackman": np.blackman,
-        "flattop": lambda n: 0.5 - 0.5 * np.cos(2*np.pi*np.arange(n)/(n-1))  # approx
+        "rectangular": lambda n: np.ones(n),
+        "hanning": lambda n: 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n),
+        "hann": lambda n: 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n),
+        "hamming": lambda n: 0.54 - 0.46 * np.cos(2 * np.pi * np.arange(n) / n),
+        "blackman": lambda n: (0.42 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n) + 0.08 * np.cos(4 * np.pi * np.arange(n) / n)),
+        "flattop": lambda n: signal.windows.flattop(n, sym=False),
     }
+    # bins on each side of a spectral line that are counted as belonging to it (main lobe plus the first sidelobes)
+    LOBE_BINS = {"none": 1, "rectangular": 1, "hanning": 3, "hann": 3, "hamming": 3, "blackman": 4, "flattop": 5}
+
+    @classmethod
+    def _window(cls, name, n):
+        name = name if name in cls.WINDOW_FUNCTIONS else "none"
+        return name, cls.WINDOW_FUNCTIONS[name](n)
 
     @classmethod
     def power_spectrum(cls, signal, fs, window="hanning"):
         """
-        Calculate power spectrum of signal
+        Single-sided spectrum.
 
-        Args:
-            signal: time-domain signal
-            fs: sampling frequency (Hz)
-            window: window function to apply
-
-        Returns:
-            freqs: frequency array (Hz)
-            psd: power spectral density
-            magnitude: magnitude spectrum
+        Returns freqs (Hz), psd (power spectral density, signal units squared per Hz) and magnitude (amplitude spectrum: a sine of
+        amplitude A at a bin centre reads A). The amplitude was divided by the number of samples only, so any window other than
+        "none" under-read it (by half for a Hann window); it is now divided by the sum of the window (its coherent gain).
+        The density is the periodogram, |X|^2 / (fs * sum(w^2)), doubled except at DC and Nyquist, which is what
+        scipy.signal.periodogram(scaling="density") returns; the old expression magnitude^2 / (fs/2) has no such meaning.
         """
-        n = len(signal)
+        x = np.asarray(signal, float)
+        n = len(x)
+        name, win = cls._window(window, n)
+        X = fft(x * win)[:n // 2 + 1]
+        freqs = np.arange(n // 2 + 1) * fs / n
+        magnitude = np.abs(X) * 2 / np.sum(win)
+        magnitude[0] /= 2
+        if n % 2 == 0:
+            magnitude[-1] /= 2
+        psd = np.abs(X) ** 2 / (fs * np.sum(win ** 2))
+        psd[1:(-1 if n % 2 == 0 else None)] *= 2
+        return freqs[:n // 2], psd[:n // 2], magnitude[:n // 2]
 
-        # Apply window
-        if window in cls.WINDOW_FUNCTIONS:
-            win = cls.WINDOW_FUNCTIONS[window](n)
-            signal_win = signal * win
+    @classmethod
+    def spectral_metrics(cls, signal, fs, window="hanning", n_harmonics=5, fundamental=None):
+        """
+        Fundamental, harmonics, noise, SNR, THD, SINAD and ENOB of a sampled signal.
+
+        Power in each bin is 2 |X_k|^2 / (N sum(w^2)) (signal units squared, summing to the mean square by Parseval), so a window,
+        or a frequency between bins, does not change a line's power once the bins around it are added up. A line is the peak bin
+        plus LOBE_BINS[window] bins either side. The fundamental is the largest line outside the DC lobe unless a frequency is
+        given. Harmonics 2..n_harmonics+1 fold back below fs/2 when they alias. Noise is everything that remains after the DC lobe,
+        the fundamental and the harmonics are taken out.
+            SNR   = P_fundamental / P_noise
+            THD   = sqrt(sum P_harmonics) / sqrt(P_fundamental)
+            SINAD = P_fundamental / (P_noise + sum P_harmonics)
+            ENOB  = (SINAD_dB - 1.76) / 6.02, which assumes the signal fills the converter's full scale (an ideal N-bit converter
+                    driven by a full-scale sine has SINAD = 6.02 N + 1.76 dB)
+        Leakage beyond the counted bins is counted as noise, which limits what a Hann window can show to roughly 60 to 70 dB below
+        the fundamental; use coherent sampling (a whole number of cycles) for better.
+        """
+        x = np.asarray(signal, float)
+        n = len(x)
+        name, win = cls._window(window, n)
+        L = cls.LOBE_BINS.get(name, 1)
+        X = fft(x * win)[:n // 2 + 1]
+        P = 2 * np.abs(X) ** 2 / (n * np.sum(win ** 2))
+        P[0] /= 2
+        if n % 2 == 0:
+            P[-1] /= 2
+        nb = len(P)
+        df = fs / n
+        used = np.zeros(nb, bool)
+        used[:L + 1] = True                       # the DC lobe
+        dc_power = float(P[:L + 1].sum())
+        masked = P.copy()
+        masked[:L + 1] = 0
+        if fundamental is None:
+            k0 = int(np.argmax(masked))
         else:
-            signal_win = signal
-
-        # FFT
-        fft_vals = fft(signal_win)
-        fft_vals = fft_vals[:n//2]  # Single-sided
-
-        # Frequency axis
-        freqs = fftfreq(n, 1/fs)[:n//2]
-
-        # Magnitude spectrum
-        magnitude = np.abs(fft_vals) * 2 / n
-
-        # Power spectral density (V²/Hz)
-        psd = magnitude**2 / (fs/2)
-
-        return freqs, psd, magnitude
+            k0 = int(round(fundamental / df))
+        if k0 <= L or k0 >= nb - 1 or masked[k0] <= 0:
+            return None
+        k0 = int(np.argmax(masked[max(k0 - 1, 0):k0 + 2])) + max(k0 - 1, 0)
+        def take(k):
+            lo, hi = max(k - L, 0), min(k + L, nb - 1)
+            sel = ~used[lo:hi + 1]
+            pw = float(P[lo:hi + 1][sel].sum())
+            used[lo:hi + 1] = True
+            return pw
+        pf = take(k0)
+        f0 = k0 * df
+        ph, harm = 0.0, []
+        for h in range(2, n_harmonics + 2):
+            fh = (h * f0) % fs
+            if fh > fs / 2:
+                fh = fs - fh
+            kh = int(round(fh / df))
+            if kh <= L or kh >= nb - 1:
+                continue
+            if used[kh]:
+                continue
+            pw = take(kh)
+            ph += pw
+            harm.append((h, kh * df, pw))
+        total = float(P.sum())
+        pn = max(total - dc_power - pf - ph, 0.0)
+        out = {"f0": f0, "amplitude": float(np.sqrt(2 * pf)), "dc_power": dc_power, "p_fundamental": pf, "p_harmonics": ph,
+               "p_noise": pn, "harmonics": harm, "total_power": total}
+        out["thd_pct"] = float(np.sqrt(ph / pf) * 100)
+        out["snr_db"] = float(10 * np.log10(pf / pn)) if pn > 0 else float("inf")
+        nd = pn + ph
+        out["sinad_db"] = float(10 * np.log10(pf / nd)) if nd > 0 else float("inf")
+        out["enob"] = float((out["sinad_db"] - 1.76) / 6.02)
+        return out
 
     @classmethod
     def find_peaks(cls, freqs, magnitude, min_height=0.01, min_distance=5):
@@ -677,70 +746,22 @@ class FFTAnalyzer:
         return thd_value
 
     @classmethod
-    def snr(cls, signal, fs, fundamental_freq=None):
-        """
-        Calculate Signal-to-Noise Ratio
-
-        SNR = 20 * log10(Signal_rms / Noise_rms)
-        """
-        # Get spectrum
-        freqs, psd, mag = cls.power_spectrum(signal, fs)
-
-        if fundamental_freq is None:
-            # Find largest peak
-            peaks = cls.find_peaks(freqs, mag)
-            if len(peaks) == 0:
-                return 0
-            fundamental_freq = peaks[0][0]
-
-        # Signal power: integrate around fundamental
-        f_bandwidth = 0.1 * fundamental_freq
-        signal_mask = (freqs > fundamental_freq - f_bandwidth) & \
-                      (freqs < fundamental_freq + f_bandwidth)
-
-        signal_power = np.sum(psd[signal_mask])
-
-        # Noise power: everything else
-        noise_power = np.sum(psd) - signal_power
-
-        if noise_power <= 0:
-            return 100  # Infinite SNR
-
-        snr_db = 10 * np.log10(signal_power / noise_power)
-
-        return snr_db
+    def snr(cls, signal, fs, fundamental_freq=None, window="hanning"):
+        """SNR in dB: fundamental power over the noise left after the DC, the fundamental and its harmonics are removed
+        (spectral_metrics). The earlier version took the spectrum's whole power (with the window's amplitude error) as noise
+        apart from a band of 10 % around the fundamental, so the DC bin and every harmonic counted as noise."""
+        m = cls.spectral_metrics(signal, fs, window, fundamental=fundamental_freq)
+        if m is None:
+            return 0
+        return min(m["snr_db"], 200.0)
 
     @classmethod
-    def sinad(cls, signal, fs):
-        """
-        Signal-to-Noise and Distortion ratio
-        """
-        freqs, psd, mag = cls.power_spectrum(signal, fs)
-
-        # Total power
-        total_power = np.sum(psd)
-
-        # Find fundamental
-        peaks = cls.find_peaks(freqs, mag)
-        if len(peaks) == 0:
+    def sinad(cls, signal, fs, window="hanning"):
+        """Signal-to-noise-and-distortion ratio in dB (spectral_metrics)."""
+        m = cls.spectral_metrics(signal, fs, window)
+        if m is None:
             return 0
-
-        f_fund = peaks[0][0]
-
-        # Fundamental power (integrate around fundamental)
-        f_bandwidth = 0.05 * f_fund
-        fund_mask = (freqs > f_fund - f_bandwidth) & (freqs < f_fund + f_bandwidth)
-        fund_power = np.sum(psd[fund_mask])
-
-        # Noise + distortion power
-        nd_power = total_power - fund_power
-
-        if nd_power <= 0:
-            return 100
-
-        sinad_db = 10 * np.log10(fund_power / nd_power)
-
-        return sinad_db
+        return min(m["sinad_db"], 200.0)
 
     @classmethod
     def enob(cls, sinad_db):
@@ -1438,15 +1459,16 @@ class IVAnalyzer:
     - Vt: thermal voltage (kT/q)
     """
 
-    # Thermal voltage at 300K (mV)
-    VT_300K = 25.85
+    # Thermal voltage kT/q at 300 K, in VOLTS. It was 25.85 (millivolts) while every voltage in this class is in volts, so
+    # V / (n Vt) was wrong by a factor 1000 and fitted ideality factors came out a thousand times too small.
+    VT_300K = 0.025852
 
     @classmethod
     def vt(cls, T=300):
-        """Calculate thermal voltage at temperature T (K)"""
+        """Thermal voltage kT/q at temperature T (K), in volts (it returned millivolts)."""
         k = 1.380649e-23  # Boltzmann constant
-        q = 1.60217662e-19  # Electron charge
-        return k * T / q * 1000  # in mV
+        q = 1.602176634e-19  # Electron charge
+        return k * T / q
 
     @classmethod
     def diode_forward(cls, V, Is, n, Vt=None):
@@ -1505,39 +1527,38 @@ class IVAnalyzer:
         return I
 
     @classmethod
-    def fit_diode(cls, V, I, Vt=None):
+    def fit_diode(cls, V, I, Vt=None, vmin=0.1, vmax=None):
         """
-        Fit diode parameters to forward I-V curve
-
-        Returns: Is, n, R²
+        Saturation current and ideality factor from a forward I-V curve, by fitting ln I = ln(Is (exp(V / (n Vt)) - 1)) over
+        the points with V between vmin and vmax and I > 0 (volts and amperes; Vt in volts). The earlier version fitted a straight
+        line to ln I, which ignores the "-1" (2 % of the current at 0.1 V), took Vt in millivolts against volts (n a thousand
+        times too small), and replaced currents below 1e-12 A by 1e-12. Series resistance is not modelled: at high current it
+        bends the curve, so choose vmax below that region.
+        Returns Is_A, n, r2 (of ln I) and the number of points used.
         """
+        from scipy.optimize import least_squares
         if Vt is None:
             Vt = cls.VT_300K
-
-        # Use only forward bias (V > 0)
-        mask = V > 0.1
-        V_fwd = V[mask]
-        I_fwd = I[mask]
-
-        if len(V_fwd) < 3:
+        V = np.asarray(V, float)
+        I = np.asarray(I, float)
+        mask = (V >= vmin) & (I > 0) & np.isfinite(V) & np.isfinite(I)
+        if vmax is not None:
+            mask &= V <= vmax
+        V_fwd, I_fwd = V[mask], I[mask]
+        if len(V_fwd) < 4 or np.ptp(V_fwd) <= 0:
             return None
-
-        # In linear region, ln(I) vs V
-        # ln(I) = ln(Is) + V/(n*Vt)
-
-        y = np.log(np.maximum(I_fwd, 1e-12))
-        x = V_fwd
-
-        slope, intercept, r_value, _, _ = linregress(x, y)
-
-        n = 1 / (slope * Vt)
-        Is = np.exp(intercept)
-
-        return {
-            "Is_A": Is,
-            "n": n,
-            "r2": r_value**2
-        }
+        slope, intercept = np.polyfit(V_fwd, np.log(I_fwd), 1)
+        if slope <= 0:
+            return None
+        def resid(par):
+            lis, n = par
+            return lis + np.log(np.maximum(np.expm1(V_fwd / (n * Vt)), 1e-300)) - np.log(I_fwd)
+        r = least_squares(resid, [intercept, 1 / (slope * Vt)], bounds=([-120, 0.2], [0, 20]))
+        lis, n = r.x
+        ss_res = float(np.sum(r.fun ** 2))
+        ly = np.log(I_fwd)
+        ss_tot = float(np.sum((ly - ly.mean()) ** 2))
+        return {"Is_A": float(np.exp(lis)), "n": float(n), "r2": 1 - ss_res / ss_tot if ss_tot > 0 else 0.0, "points": int(len(V_fwd))}
 
     @classmethod
     def series_resistance(cls, V, I):
@@ -1588,48 +1609,47 @@ class IVAnalyzer:
         return 1 / slope  # Ohms
 
     @classmethod
-    def solar_parameters(cls, V, I, area_cm2=1):
+    def solar_parameters(cls, V, I, area_cm2=1, irradiance_w_m2=1000.0):
         """
-        Extract solar cell performance parameters
+        Short-circuit current, open-circuit voltage, maximum power point, fill factor and efficiency of an illuminated I-V curve
+        (volts, amperes, cm2).
 
-        Returns:
-        - Voc: open circuit voltage
-        - Isc: short circuit current
-        - Pmax: maximum power
-        - Vmp: voltage at max power
-        - Imp: current at max power
-        - FF: fill factor
-        - Efficiency
+        The data are sorted by voltage and, if the photocurrent is recorded as negative, the current sign is flipped. Voc and Isc
+        are interpolated where the current and the voltage cross zero; the maximum power point is searched between 0 and Voc.
+        The earlier version interpolated Voc with np.interp on a current that falls with voltage (np.interp needs increasing
+        values, so Voc was meaningless) and Isc on voltages assumed to run upwards, and took the largest V*I over all points,
+        which for a curve recorded with negative photocurrent was the wrong end. The irradiance was fixed at 1000 W/m2; it is a
+        parameter now. Efficiency = Pmax / (irradiance * area). Returns None when the curve has no usable power quadrant.
         """
-        # Find Isc (current at V=0)
-        Isc = np.interp(0, V[::-1], I[::-1])
-
-        # Find Voc (voltage at I=0)
-        Voc = np.interp(0, I, V)
-
-        # Find maximum power point
-        P = V * I
-        Pmax_idx = np.argmax(P)
-        Pmax = P[Pmax_idx]
-        Vmp = V[Pmax_idx]
-        Imp = I[Pmax_idx]
-
-        # Fill factor
-        FF = Pmax / (Voc * Isc) if Voc * Isc != 0 else 0
-
-        # Efficiency (assuming 1000 W/m² irradiance)
-        Pin = 0.1 * area_cm2  # 1000 W/m² * area in m²
-        efficiency = Pmax / Pin * 100 if Pin > 0 else 0
-
-        return {
-            "Isc_A": Isc,
-            "Voc_V": Voc,
-            "Pmax_W": Pmax,
-            "Vmp_V": Vmp,
-            "Imp_A": Imp,
-            "FF": FF,
-            "efficiency_pct": efficiency
-        }
+        V = np.asarray(V, float)
+        I = np.asarray(I, float)
+        ok = np.isfinite(V) & np.isfinite(I)
+        V, I = V[ok], I[ok]
+        order = np.argsort(V)
+        V, I = V[order], I[order]
+        if len(V) < 5 or V[0] > 0 or V[-1] <= 0:
+            return None
+        Isc0 = float(np.interp(0.0, V, I))
+        if Isc0 < 0:
+            I = -I
+            Isc0 = -Isc0
+        if Isc0 <= 0:
+            return None
+        pos = np.where(V >= 0)[0]
+        Vp, Ip = V[pos[0] - 1 if pos[0] > 0 else pos[0]:], I[pos[0] - 1 if pos[0] > 0 else pos[0]:]
+        cross = np.where((Ip[:-1] > 0) & (Ip[1:] <= 0))[0]
+        if len(cross) == 0:
+            return None
+        k = cross[0]
+        Voc = float(Vp[k] + (0 - Ip[k]) * (Vp[k + 1] - Vp[k]) / (Ip[k + 1] - Ip[k]))
+        m = (V >= 0) & (V <= Voc)
+        P = V[m] * I[m]
+        j = int(np.argmax(P))
+        Pmax, Vmp, Imp = float(P[j]), float(V[m][j]), float(I[m][j])
+        FF = Pmax / (Voc * Isc0) if Voc * Isc0 > 0 else 0.0
+        Pin = irradiance_w_m2 * area_cm2 * 1e-4
+        return {"Isc_A": Isc0, "Voc_V": Voc, "Pmax_W": Pmax, "Vmp_V": Vmp, "Imp_A": Imp, "FF": FF,
+                "efficiency_pct": Pmax / Pin * 100 if Pin > 0 else 0.0}
 
     @classmethod
     def load_iv(cls, path):
@@ -1810,6 +1830,10 @@ class IVAnalysisTab(AnalysisTab):
         def worker():
             try:
                 sp = self.engine.solar_parameters(self.voltage, self.current)
+                if sp is None:
+                    self.ui_queue.schedule(lambda: messagebox.showwarning(
+                        "Solar Parameters", "The curve needs points on both sides of zero volts, a photocurrent at 0 V and a current that falls to zero (Voc)."))
+                    return
                 def update_ui():
                     msg = (f"Isc={sp['Isc_A']:.3e} A, Voc={sp['Voc_V']:.3f} V, "
                            f"Pmax={sp['Pmax_W']:.3e} W, FF={sp['FF']:.3f}, eff={sp['efficiency_pct']:.2f}%")
@@ -2200,21 +2224,23 @@ class AllanAnalyzer:
         Calculate Allan deviation for different averaging times
 
         Args:
-            data: phase or frequency data
-            taus: list of averaging times (in samples)
+            data: fractional-frequency values (not phase data: phase would need the phase form of the estimator)
+            taus: averaging factors (in samples)
             rate: sampling rate (samples per second)
 
         Returns:
             tau: averaging times (seconds)
             adev: Allan deviation
         """
+        data = np.asarray(data, dtype=float)
         n = len(data)
 
         if taus is None:
             # Generate logarithmically spaced taus
-            max_tau = n // 4
+            max_tau = max(1, n // 4)
             taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
             taus = np.unique(taus)
+        taus = np.asarray(taus)
 
         adev = np.zeros(len(taus))
 
@@ -2245,12 +2271,14 @@ class AllanAnalyzer:
         """
         Overlapping Allan deviation (better confidence)
         """
+        data = np.asarray(data, dtype=float)
         n = len(data)
 
         if taus is None:
-            max_tau = n // 4
+            max_tau = max(1, n // 4)
             taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
             taus = np.unique(taus)
+        taus = np.asarray(taus)
 
         adev = np.zeros(len(taus))
 

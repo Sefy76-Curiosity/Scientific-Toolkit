@@ -2490,20 +2490,27 @@ class BaselineEngine:
         except ImportError:
             raise ImportError("SciPy sparse modules required for ALS baseline. Please install scipy with: pip install scipy")
 
+        y = np.asarray(y, dtype=float)
         L = len(y)
-        D = diags([1, -2, 1], [0, -1, -2], shape=(L-2, L))
+        if L < 3:
+            raise ValueError("ALS baseline needs at least 3 points")
+        # Second-difference matrix D, shape (L-2, L): row i is [1, -2, 1] at columns i, i+1, i+2.
+        # (The previous construction, diags(..., shape=(L-2, L)) with offsets 0, -1, -2, produced
+        # truncated first rows [1] and [-2, 1] instead of full second differences.)
+        D = diags([1, -2, 1], [0, 1, 2], shape=(L - 2, L), dtype=float)
+        DtD = (D.T @ D).tocsc()
         w = np.ones(L)
 
         for i in range(niter):
-            W = diags(w, 0)
-            Z = W + lam * D.T @ D
+            W = diags(w, 0, format="csc")
+            Z = (W + lam * DtD).tocsc()
             try:
                 z = spsolve(Z, w * y)
-            except:
+            except Exception:
                 # Fallback to dense solver
-                Z_dense = W.toarray() + lam * D.T @ D
-                z = np.linalg.solve(Z_dense, w * y)
+                z = np.linalg.solve(Z.toarray(), w * y)
 
+            # Eilers & Boelens 2005: w = p where y > z, 1 - p otherwise
             w = p * (y > z) + (1 - p) * (y <= z)
 
         return z
@@ -2573,14 +2580,17 @@ class BaselineEngine:
         except ImportError:
             raise ImportError("SciPy sparse modules required for Whittaker baseline. Please install scipy with: pip install scipy")
 
+        y = np.asarray(y, dtype=float)
         L = len(y)
-        D = diags([1, -2, 1], [0, -1, -2], shape=(L-2, L))
+        if L < 3:
+            raise ValueError("Whittaker smoother needs at least 3 points")
+        # (I + lam D'D) z = y with D the full second-difference matrix (see als_baseline)
+        D = diags([1, -2, 1], [0, 1, 2], shape=(L - 2, L), dtype=float)
+        A = (eye(L, format="csc") + lam * (D.T @ D)).tocsc()
         try:
-            baseline = spsolve(eye(L) + lam * D.T @ D, y)
-        except:
-            I = np.eye(L)
-            D_dense = D.toarray()
-            baseline = np.linalg.solve(I + lam * D_dense.T @ D_dense, y)
+            baseline = spsolve(A, y)
+        except Exception:
+            baseline = np.linalg.solve(A.toarray(), y)
         return baseline
 
     @classmethod
@@ -2848,6 +2858,10 @@ class BaselineTab(AnalysisTab):
 # ============================================================================
 # ENGINE 4 — PEAK FITTING (ASTM E386; Thompson-Cox-Hastings 1987)
 # ============================================================================
+_FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))   # Gaussian FWHM = 2 sqrt(2 ln 2) sigma = 2.3548 sigma
+_MIN_W = 1e-9   # smallest peak width as a fraction of the x range (keeps sigma/gamma off zero)
+
+
 class PeakFittingEngine:
     """
     Peak fitting with various profile functions.
@@ -2877,19 +2891,21 @@ class PeakFittingEngine:
     @classmethod
     def pseudo_voigt(cls, x, A, mu, sigma, eta):
         """Pseudo-Voigt (linear combination of Gaussian and Lorentzian)"""
+        # Both components share one FWHM = 2*sqrt(2 ln 2)*sigma (the Gaussian's sigma), so the
+        # Lorentzian half-width is gamma = sqrt(2 ln 2)*sigma. (Before, the Lorentzian used
+        # gamma = sigma, i.e. a narrower FWHM than the Gaussian part, so eta changed the width.)
+        gamma = _FWHM_PER_SIGMA / 2.0 * sigma
         gauss = A * np.exp(-(x - mu)**2 / (2 * sigma**2))
-        lorentz = A / (1 + ((x - mu) / sigma)**2)
+        lorentz = A / (1 + ((x - mu) / gamma)**2)
         return eta * lorentz + (1 - eta) * gauss
 
     @classmethod
     def voigt(cls, x, A, mu, sigma, gamma):
-        """Voigt profile (convolution) - approximate using pseudo-Voigt"""
-        # This is an approximation; full Voigt uses complex error function
-        fwhm_g = 2.355 * sigma
-        fwhm_l = 2 * gamma
-        fwhm_v = 0.5346 * fwhm_l + np.sqrt(0.2166 * fwhm_l**2 + fwhm_g**2)
-        eta = 1.36603 * (fwhm_l / fwhm_v) - 0.47719 * (fwhm_l / fwhm_v)**2 + 0.11116 * (fwhm_l / fwhm_v)**3
-        return cls.pseudo_voigt(x, A, mu, fwhm_v / 2.355, eta)
+        """Voigt profile: Gaussian (std sigma) convolved with Lorentzian (half-width gamma),
+        scaled so the peak height is A. Exact (scipy.special.voigt_profile), not an approximation."""
+        from scipy.special import voigt_profile
+        peak = voigt_profile(0.0, sigma, gamma)
+        return A * voigt_profile(np.asarray(x, dtype=float) - mu, sigma, gamma) / peak
 
     @classmethod
     def pearson_vii(cls, x, A, mu, sigma, m):
@@ -2957,15 +2973,15 @@ class PeakFittingEngine:
 
             if model == 'gaussian':
                 p0.extend([A0, pos, (x[-1]-x[0])/50])
-                bounds_low.extend([0, x[0], 0])
+                bounds_low.extend([0, x[0], _MIN_W * (x[-1]-x[0])])
                 bounds_high.extend([np.inf, x[-1], np.inf])
             elif model == 'lorentzian':
                 p0.extend([A0, pos, (x[-1]-x[0])/50])
-                bounds_low.extend([0, x[0], 0])
+                bounds_low.extend([0, x[0], _MIN_W * (x[-1]-x[0])])
                 bounds_high.extend([np.inf, x[-1], np.inf])
             elif model == 'pseudovoigt':
                 p0.extend([A0, pos, (x[-1]-x[0])/50, 0.5])
-                bounds_low.extend([0, x[0], 0, 0])
+                bounds_low.extend([0, x[0], _MIN_W * (x[-1]-x[0]), 0])
                 bounds_high.extend([np.inf, x[-1], np.inf, 1])
 
         try:
@@ -2990,7 +3006,7 @@ class PeakFittingEngine:
                         'amplitude': A,
                         'position': mu,
                         'sigma': sigma,
-                        'fwhm': 2.355 * sigma,
+                        'fwhm': _FWHM_PER_SIGMA * sigma,
                         'area': A * sigma * np.sqrt(2 * np.pi)
                     })
                 elif model == 'lorentzian':
@@ -3011,8 +3027,8 @@ class PeakFittingEngine:
                         'position': mu,
                         'sigma': sigma,
                         'eta': eta,
-                        'fwhm': 2.355 * sigma,  # approximate
-                        'area': A * sigma * (eta * np.pi + (1-eta) * np.sqrt(2*np.pi))
+                        'fwhm': _FWHM_PER_SIGMA * sigma,  # both components share this FWHM
+                        'area': A * sigma * (eta * np.pi * _FWHM_PER_SIGMA / 2.0 + (1-eta) * np.sqrt(2*np.pi))
                     })
 
             return {
@@ -3759,19 +3775,30 @@ class PreprocessingEngine:
     @classmethod
     def msc(cls, spectrum, reference):
         """Multiplicative Scatter Correction"""
-        # Fit spectrum = a * reference + b
+        # Fit spectrum = a * reference + b (Geladi et al. 1985), corrected = (spectrum - b) / a
+        reference = np.asarray(reference, dtype=float)
+        if np.ptp(reference) == 0:
+            return spectrum        # a constant reference carries no scatter information
         coeffs = np.polyfit(reference, spectrum, 1)
+        if coeffs[0] == 0:
+            return spectrum
         corrected = (spectrum - coeffs[1]) / coeffs[0]
         return corrected
 
     @classmethod
-    def savgol(cls, spectrum, window_length=11, polyorder=3, deriv=0):
-        """Savitzky-Golay filter"""
+    def savgol(cls, spectrum, window_length=11, polyorder=3, deriv=0, delta=1.0):
+        """Savitzky-Golay filter. For deriv > 0 pass delta = the x spacing so the result is
+        d^deriv y / dx^deriv rather than per sample."""
         if not HAS_SCIPY:
             return spectrum
+        spectrum = np.asarray(spectrum, dtype=float)
+        window_length = int(window_length)
         if window_length % 2 == 0:
             window_length += 1
-        return savgol_filter(spectrum, window_length, polyorder, deriv=deriv)
+        if window_length > len(spectrum):          # savgol_filter's mode="interp" needs window <= length
+            window_length = len(spectrum) if len(spectrum) % 2 == 1 else len(spectrum) - 1
+        polyorder = min(int(polyorder), window_length - 1)
+        return savgol_filter(spectrum, window_length, polyorder, deriv=deriv, delta=delta)
 
     @classmethod
     def first_derivative(cls, spectrum, delta_x=1):
@@ -3801,9 +3828,9 @@ class PreprocessingEngine:
         return spectrum / norm
 
     @classmethod
-    def normalize_area(cls, spectrum):
-        """Normalize to unit area"""
-        area = trapz(np.abs(spectrum))
+    def normalize_area(cls, spectrum, x=None):
+        """Normalize to unit area (trapezoid rule on |spectrum|; against x when given, else unit spacing)"""
+        area = abs(trapz(np.abs(spectrum)) if x is None else trapz(np.abs(spectrum), x))
         if area == 0:
             return spectrum
         return spectrum / area
@@ -3976,14 +4003,14 @@ class PreprocessingTab(AnalysisTab):
                     data = self.engine.snv(data)
 
                 if self.preproc_vars['msc'].get():
-                    # Use mean spectrum as reference
-                    reference = np.mean(self.intensity)
-                    data = self.engine.msc(data, reference * np.ones_like(data))
+                    # MSC needs a reference spectrum (normally the mean of a set). With one
+                    # spectrum the mean spectrum is the spectrum itself, so MSC changes nothing.
+                    data = self.engine.msc(data, self.intensity)
 
                 if self.preproc_vars['savgol'].get():
                     window = int(self.preproc_window.get())
                     order = int(self.preproc_order.get())
-                    data = self.engine.savgol(data, window, order)
+                    data = self.engine.savgol(data, window, order)   # smoothing only (deriv = 0)
 
                 if self.preproc_vars['deriv1'].get():
                     data = self.engine.first_derivative(data, self.wavelength[1]-self.wavelength[0])
@@ -3998,7 +4025,7 @@ class PreprocessingTab(AnalysisTab):
                     data = self.engine.normalize_vector(data)
 
                 if self.preproc_vars['norm_area'].get():
-                    data = self.engine.normalize_area(data)
+                    data = self.engine.normalize_area(data, self.wavelength)
 
                 if self.preproc_vars['detrend'].get():
                     data = self.engine.detrend(data)
@@ -5265,8 +5292,8 @@ class SpectroscopyAnalysisSuite:
         self.tabs['preproc'] = PreprocessingTab(notebook, self.app, self.ui_queue)
         notebook.add(self.tabs['preproc'].frame, text=" Preprocess ")
 
-        self.tabs['intensity'] = IntensityCorrectionTab(notebook, self.app, self.ui_queue)
-        notebook.add(self.tabs['intensity'].frame, text=" Intensity ")
+        # The Intensity tab (NIST SRM 2241-2243 correction) is not offered: its correction curves were
+        # invented placeholder exponentials, not the certified NIST data.
 
         # New feature tabs
         self.tabs['qc'] = QCPassFailTab(notebook, self.app, self.ui_queue)
@@ -5289,7 +5316,7 @@ class SpectroscopyAnalysisSuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="Stein & Scott 1994 · ASTM E1655 · Eilers & Boelens 2005 · ASTM E386 · Tauler 1995 · Savitzky & Golay 1964 · NIST SRM 2241 · QC · Validation · Contaminant ID · Statistics",
+                text="Stein & Scott 1994 · ASTM E1655 · Eilers & Boelens 2005 · ASTM E386 · Tauler 1995 · Savitzky & Golay 1964 · QC · Validation · Contaminant ID · Statistics",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)

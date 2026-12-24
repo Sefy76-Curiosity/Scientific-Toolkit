@@ -1589,12 +1589,12 @@ class KineticsAnalyzer:
 
                 # Interpolate to find T at X_target
                 from scipy.interpolate import interp1d
-                f = interp1d(X_profile, T_profile, bounds_error=False, fill_value='extrapolate')
+                f = interp1d(X_profile, T_profile, bounds_error=False, fill_value=np.nan)
                 T_X = f(X_target)
 
                 # Calculate dX/dt at this point
                 dXdt = np.gradient(X_profile, T_profile / phi)  # dt = dT/φ
-                f_dXdt = interp1d(X_profile, dXdt, bounds_error=False, fill_value='extrapolate')
+                f_dXdt = interp1d(X_profile, dXdt, bounds_error=False, fill_value=np.nan)
                 dXdt_X = f_dXdt(X_target)
 
                 if not np.isnan(T_X) and not np.isnan(dXdt_X) and dXdt_X > 0:
@@ -1660,7 +1660,7 @@ class TGAAnalyzer:
 
                 # Interpolate to find T at alpha
                 from scipy.interpolate import interp1d
-                f = interp1d(alpha_profile, T_profile, bounds_error=False, fill_value='extrapolate')
+                f = interp1d(alpha_profile, T_profile, bounds_error=False, fill_value=np.nan)
                 T_alpha = f(alpha)
 
                 if not np.isnan(T_alpha) and T_alpha > 0:
@@ -1686,47 +1686,13 @@ class TGAAnalyzer:
         """
         Friedman differential isoconversional method
 
-        ln(dα/dt) = ln[A f(α)] - Ea/RT
+        ln(dalpha/dt) = ln[A f(alpha)] - Ea/RT
+
+        (An earlier version passed time *steps* to numpy.gradient as if they were positions and so returned no result at all;
+        the working implementation in KineticsAnalyzer is used. Temperatures in deg C, heating rates in K per time unit.)
         """
-        results = {}
-
-        alpha_levels = np.arange(0.1, 0.9, 0.1)
-
-        for alpha in alpha_levels:
-            x_vals = []
-            y_vals = []
-
-            for i, phi in enumerate(heating_rates):
-                T_profile = temperatures[i]
-                alpha_profile = conversions[i]
-
-                # Calculate dα/dt
-                dt = np.gradient(T_profile) / phi
-                dalpha_dt = np.gradient(alpha_profile, dt)
-
-                # Interpolate to find values at alpha
-                from scipy.interpolate import interp1d
-                f_T = interp1d(alpha_profile, T_profile, bounds_error=False, fill_value='extrapolate')
-                f_dalpha = interp1d(alpha_profile, dalpha_dt, bounds_error=False, fill_value='extrapolate')
-
-                T_alpha = f_T(alpha)
-                dalpha_alpha = f_dalpha(alpha)
-
-                if not np.isnan(T_alpha) and not np.isnan(dalpha_alpha) and dalpha_alpha > 0:
-                    x_vals.append(1000 / (T_alpha + 273.15))
-                    y_vals.append(np.log(dalpha_alpha))
-
-            if len(x_vals) >= 3:
-                slope, intercept, r2, _, _ = linregress(x_vals, y_vals)
-                Ea = -slope * 8.314  # kJ/mol
-
-                results[f"{alpha*100:.0f}%"] = {
-                    "Ea_kJ_mol": Ea,
-                    "ln_Af": intercept,
-                    "r2": r2**2
-                }
-
-        return results
+        res = KineticsAnalyzer.isoconversional_friedman(heating_rates, temperatures, conversions)
+        return {k: {"Ea_kJ_mol": v["Ea_kJ_mol"], "ln_Af": v["ln_AfX"], "r2": v["r2"]} for k, v in res.items()}
 
     @classmethod
     def kissinger_analysis(cls, heating_rates, peak_temps):
@@ -2446,14 +2412,15 @@ class KineticsTab(AnalysisTab):
                 # Friedman: need dα/dt
                 if len(ds['conversion']) > 2 and len(ds['temperature']) > 2:
                     # Calculate dα/dt
-                    dt = np.gradient(ds['temperature']) / ds['rate'] * 60  # Convert to seconds
-                    dalpha_dt = np.gradient(ds['conversion'], dt)
+                    # time in seconds from the heating rate (K/min); numpy.gradient wants positions, not steps
+                    t_sec = (np.asarray(ds['temperature'], float) - float(ds['temperature'][0])) / ds['rate'] * 60
+                    dalpha_dt = np.gradient(ds['conversion'], t_sec)
 
                     # Interpolate to find values at alpha
                     f_temp = interp1d(ds['conversion'], ds['temperature'],
-                                     bounds_error=False, fill_value='extrapolate')
+                                     bounds_error=False, fill_value=np.nan)
                     f_rate = interp1d(ds['conversion'], dalpha_dt,
-                                     bounds_error=False, fill_value='extrapolate')
+                                     bounds_error=False, fill_value=np.nan)
 
                     T_alpha = f_temp(alpha)
                     rate_alpha = f_rate(alpha)
@@ -2467,7 +2434,7 @@ class KineticsTab(AnalysisTab):
 
                 # OFW: need temperature at alpha for each rate
                 f_temp = interp1d(ds['conversion'], ds['temperature'],
-                                 bounds_error=False, fill_value='extrapolate')
+                                 bounds_error=False, fill_value=np.nan)
                 T_alpha = f_temp(alpha)
 
                 if not np.isnan(T_alpha):
@@ -2721,7 +2688,7 @@ class KineticsTab(AnalysisTab):
                 # OFW points at specific conversions
                 for alpha in np.arange(0.2, 0.9, 0.2):
                     f_temp = interp1d(ds['conversion'], ds['temperature'],
-                                     bounds_error=False, fill_value='extrapolate')
+                                     bounds_error=False, fill_value=np.nan)
                     T_alpha = f_temp(alpha)
                     if not np.isnan(T_alpha):
                         self.kin_ax_ofw.scatter(1000 / (T_alpha + 273.15),

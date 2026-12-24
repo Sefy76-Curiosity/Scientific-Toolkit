@@ -1314,9 +1314,15 @@ class SettlingVelocityAnalyzer:
         R2 = np.log10(1 - (1 - CSF) / 0.85) - (1 - CSF)**2.3 * np.tanh(log_Dstar - 4.6) \
              + 0.3 * (0.5 - CSF) * (1 - CSF)**2 * (log_Dstar - 4.6)
 
-        log_Wstar = R1 + R2
-        Wstar = 10**log_Wstar
-        ws = Wstar * (R * cls.G * nu)**(1/3)
+        # R3 (roundness) was left out, so W* was too large by the factor R3 = (0.65 - CSF/2.83 tanh(log D* - 4.6))^(1 + (3.5 - P)/2.5),
+        # about 0.65 to 0.9 for natural grains. R1, R2 and the form W* = R3 10^(R1+R2) agree with two independent published
+        # implementations; the exponent on R3 comes from one of them only (Dietrich's paper is not freely available), and equals 1
+        # at the average roundness P = 3.5.
+        R3 = (0.65 - (CSF / 2.83) * np.tanh(log_Dstar - 4.6)) ** (1 + (3.5 - P) / 2.5)
+        Wstar = R3 * 10 ** (R1 + R2)
+        # W* = ws^3 / (R g nu), so ws = (W* R g nu)^(1/3). The cube root was applied to R g nu only, so W* entered to the first
+        # power and the speed of 1 mm sand came out near 3 m/s.
+        ws = (Wstar * R * cls.G * nu) ** (1 / 3)
         Re = ws * d_m / nu
         return ws, Re
 
@@ -1562,69 +1568,69 @@ class PSDAnalyzer:
 
     @classmethod
     def fit_lognormal(cls, d_mm, frequency):
+        """
+        Log-normal parameters from the mass-weighted mean and standard deviation of ln(size) (sizes are the class sizes, the
+        frequencies the mass in each class). The earlier code also tried curve_fit on a density built from the first two class
+        spacings, with bounds meant for sizes applied to the log-scale mean, and fell back to these moments anyway.
+        d16 and d84 are exp(mu -/+ sigma); the geometric standard deviation is exp(sigma).
+        """
         freq = np.asarray(frequency, dtype=float)
         freq = freq / freq.sum()
-        d    = np.asarray(d_mm, dtype=float)
-
+        d = np.asarray(d_mm, dtype=float)
         ln_d = np.log(d)
-        mu   = np.sum(ln_d * freq)
-        sigma = np.sqrt(np.sum((ln_d - mu)**2 * freq))
-
-        def lognorm_pdf(x, mu_, sigma_):
-            return (1/(x * sigma_ * np.sqrt(2*np.pi))) * \
-                   np.exp(-(np.log(x) - mu_)**2 / (2 * sigma_**2))
-
-        try:
-            popt, _ = curve_fit(lognorm_pdf, d, freq / (d[1]-d[0]) if len(d) > 1 else freq,
-                                 p0=[mu, sigma], maxfev=5000,
-                                 bounds=([d.min()*0.01, 1e-4], [d.max()*100, 10]))
-            mu_fit, sigma_fit = popt
-        except Exception:
-            mu_fit, sigma_fit = mu, sigma
-
-        d50 = np.exp(mu_fit)
-        d16 = np.exp(mu_fit - sigma_fit)
-        d84 = np.exp(mu_fit + sigma_fit)
-
-        return {"mu": mu_fit, "sigma": sigma_fit,
-                "d50_mm": d50, "d16_mm": d16, "d84_mm": d84,
-                "method": "Log-normal"}
+        mu = float(np.sum(ln_d * freq))
+        sigma = float(np.sqrt(np.sum((ln_d - mu) ** 2 * freq)))
+        return {"mu": mu, "sigma": sigma, "d50_mm": float(np.exp(mu)), "d16_mm": float(np.exp(mu - sigma)),
+                "d84_mm": float(np.exp(mu + sigma)), "gsd": float(np.exp(sigma)), "method": "Log-normal (moments of ln d)"}
 
     @classmethod
     def fit_rosin_rammler(cls, d_mm, cumulative_pct):
-        d  = np.asarray(d_mm, dtype=float)
-        R  = np.asarray(cumulative_pct, dtype=float)
-        R  = np.clip(R, 0.5, 99.5)
-
-        Y = np.log(-np.log(R / 100.0))
-        X = np.log(d)
-
-        mask = np.isfinite(Y) & np.isfinite(X)
-        slope, intercept, r2, _, _ = linregress(X[mask], Y[mask])
-
-        n   = slope
-        d_p = np.exp(-intercept / n) if n != 0 else 0
-
-        return {"n": n, "d_prime_mm": d_p,
-                "d50_mm": d_p * (np.log(2))**(1/n) if n != 0 else 0,
-                "r2": r2**2,
-                "method": "Rosin-Rammler (1933)"}
+        """
+        Rosin-Rammler (Weibull) fit to the cumulative PERCENT FINER: F(d) = 1 - exp(-(d/d')^n), so
+        ln(-ln(1 - F)) = n ln d - n ln d'. It was applied to the percent finer as if it were the percent coarser
+        (R = 100 exp(-(d/d')^n)), which gave a negative n and a wrong d'. Points at 0 or 100 % are left out (the
+        transform is infinite there). d' is the size with 63.2 % finer; d50 = d' (ln 2)^(1/n).
+        """
+        d = np.asarray(d_mm, dtype=float)
+        F = np.asarray(cumulative_pct, dtype=float) / 100.0
+        m = (F > 0.005) & (F < 0.995) & (d > 0)
+        if m.sum() < 3:
+            return {"n": float("nan"), "d_prime_mm": float("nan"), "d50_mm": float("nan"), "r2": float("nan"),
+                    "method": "Rosin-Rammler (1933)"}
+        Y = np.log(-np.log(1.0 - F[m]))
+        X = np.log(d[m])
+        slope, intercept, r, _, _ = linregress(X, Y)
+        n = float(slope)
+        d_p = float(np.exp(-intercept / n)) if n > 0 else float("nan")
+        return {"n": n, "d_prime_mm": d_p, "d50_mm": d_p * np.log(2) ** (1 / n) if n > 0 else float("nan"),
+                "r2": float(r ** 2), "method": "Rosin-Rammler (1933)"}
 
     @classmethod
     def cumulative_from_frequency(cls, d_mm, frequency):
+        """Percent finer at each class size: the share of the mass in classes of that size or smaller, whatever the order of the
+        rows (it was a running sum down the table, right only when the sizes ran from fine to coarse)."""
         freq = np.asarray(frequency, dtype=float)
+        d = np.asarray(d_mm, dtype=float)
         freq = freq / freq.sum() * 100.0
-        cumulative = np.cumsum(freq)
-        return cumulative
+        return np.array([freq[d <= di].sum() for di in d])
 
     @classmethod
     def percentile_diameters(cls, d_mm, cumulative):
-        f_interp = interp1d(cumulative, d_mm, kind='linear',
-                            bounds_error=False, fill_value=(d_mm[0], d_mm[-1]))
-        d10 = float(f_interp(10))
-        d50 = float(f_interp(50))
-        d90 = float(f_interp(90))
-        span = (d90 - d10) / d50 if d50 > 0 else 0
+        """d10, d50, d90 and span, interpolating ln(size) linearly against the percent finer (size classes are spaced
+        geometrically; linear interpolation in size overstates the sizes). A percentile outside the measured range is None
+        instead of the nearest class size."""
+        d = np.asarray(d_mm, dtype=float)
+        c = np.asarray(cumulative, dtype=float)
+        o = np.argsort(c, kind="stable")
+        d, c = d[o], c[o]
+        keep = np.concatenate(([True], np.diff(c) > 0))
+        d, c = d[keep], c[keep]
+        def at(q):
+            if len(c) < 2 or q < c[0] or q > c[-1]:
+                return None
+            return float(np.exp(np.interp(q, c, np.log(d))))
+        d10, d50, d90 = at(10), at(50), at(90)
+        span = (d90 - d10) / d50 if None not in (d10, d50, d90) and d50 > 0 else None
         return {"d10": d10, "d50": d50, "d90": d90, "span": span}
 
     @classmethod
@@ -1795,7 +1801,7 @@ class PSDTab(AnalysisTab):
 
                 def update_ui():
                     for key, val in pct_diams.items():
-                        self.psd_pct[key].set(f"{val:.4f}")
+                        self.psd_pct[key].set(f"{val:.4f}" if val is not None else "— (outside the data)")
 
                     self.psd_fit["ln_mu"].set(f"{ln_fit['mu']:.4f}")
                     self.psd_fit["ln_sigma"].set(f"{ln_fit['sigma']:.4f}")
@@ -1807,10 +1813,11 @@ class PSDTab(AnalysisTab):
                     if HAS_MPL:
                         self._plot_psd()
                         for pct_key, color in [("d10", "#2980B9"), ("d50", C_WARN), ("d90", "#2980B9")]:
-                            self.psd_ax_cum.axvline(pct_diams[pct_key], color=color, ls='--', lw=1.5)
+                            if pct_diams[pct_key] is not None:
+                                self.psd_ax_cum.axvline(pct_diams[pct_key], color=color, ls='--', lw=1.5)
 
-                        R = np.clip(100 - cumulative, 0.5, 99.5)
-                        Y = np.log(-np.log(R / 100.0))
+                        F = np.clip(cumulative, 0.5, 99.5) / 100.0          # percent finer
+                        Y = np.log(-np.log(1.0 - F))
                         X = np.log(self.d_mm)
                         self.psd_ax_rr.clear()
                         self.psd_ax_rr.scatter(X, Y, c=C_ACCENT2, s=20, alpha=0.7, label="Data")
@@ -1819,7 +1826,7 @@ class PSDTab(AnalysisTab):
                         self.psd_ax_rr.plot(x_fit, y_fit, 'r-', lw=2,
                                              label=f"RR fit (R²={rr_fit['r2']:.3f})")
                         self.psd_ax_rr.set_xlabel("ln(d)", fontsize=8)
-                        self.psd_ax_rr.set_ylabel("ln(-ln(R/100))", fontsize=8)
+                        self.psd_ax_rr.set_ylabel("ln(-ln(1 - F)),  F = fraction finer", fontsize=8)
                         self.psd_ax_rr.legend(fontsize=7)
                         self.psd_ax_rr.grid(True, alpha=0.3)
 
@@ -1844,7 +1851,7 @@ class PSDTab(AnalysisTab):
                         self.psd_canvas.draw()
 
                     self.status_label.config(
-                        text=f"✅ d50={pct_diams['d50']:.3f} mm | RR n={rr_fit['n']:.2f} | d'={rr_fit['d_prime_mm']:.3f} mm")
+                        text="✅ d50=" + (f"{pct_diams['d50']:.3f}" if pct_diams['d50'] else "—") + " mm | RR n=" + f"{rr_fit['n']:.2f}" + " | d'=" + f"{rr_fit['d_prime_mm']:.3f}" + " mm")
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
@@ -1868,7 +1875,7 @@ class ShapeAnalyzer:
     Sneed & Folk (1958) ternary:
         Uses c/a ratio and (b-c)/(a-c) elongation index.
 
-    Sphericity (Wadell 1932):
+    Sphericity index (not Wadell's true sphericity, which needs the surface area):
         ψ = (c²/ab)^(1/3)
     """
 
@@ -1881,10 +1888,12 @@ class ShapeAnalyzer:
         r2 = c / b
 
         thresh = cls.ZINGG_THRESHOLD
+        # Zingg (1935): b/a > 2/3 and c/b < 2/3 is OBLATE (disc: two long axes, one short); b/a < 2/3 and c/b > 2/3 is PROLATE
+        # (rod: one long axis, two short ones). The two names were swapped.
         classes = np.where(
             (r1 >= thresh) & (r2 >= thresh), "Sphere",
-            np.where((r1 < thresh) & (r2 >= thresh), "Disc",
-            np.where((r1 >= thresh) & (r2 < thresh), "Rod",
+            np.where((r1 >= thresh) & (r2 < thresh), "Disc",
+            np.where((r1 < thresh) & (r2 >= thresh), "Rod",
                      "Blade")))
 
         return r1, r2, classes
@@ -1897,9 +1906,13 @@ class ShapeAnalyzer:
         return c_over_a, elongation
 
     @classmethod
-    def wadell_sphericity(cls, a, b, c):
+    def sphericity_index(cls, a, b, c):
+        """(c^2 / (a b))^(1/3), an axis-ratio index of sphericity. It is not Wadell's sphericity, which is the surface area of
+        the sphere of equal volume over the particle's surface area and needs more than the three axes."""
         a, b, c = np.asarray(a), np.asarray(b), np.asarray(c)
         return (c**2 / (a * b))**(1/3)
+
+    wadell_sphericity = sphericity_index      # old name, kept so that saved projects and the window still work
 
     @classmethod
     def load_shape_data(cls, path):
@@ -1969,7 +1982,7 @@ class ShapeTab(AnalysisTab):
 
         tk.Label(left, text="🪨 SHAPE ANALYSIS",
                  font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="Zingg 1935 · Sneed & Folk 1958 · Wadell 1932",
+        tk.Label(left, text="Zingg 1935 · Sneed & Folk 1958",
                  font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         entry_frame = tk.LabelFrame(left, text="Quick Entry (mm, single particle)", bg="white",
@@ -2027,10 +2040,10 @@ class ShapeTab(AnalysisTab):
         ax.set_ylim(0, 1)
         ax.set_xlabel("b/a  (width/length)", fontsize=8)
         ax.set_ylabel("c/b  (thickness/width)", fontsize=8)
-        ax.text(t/2, (1+t)/2, "DISC", ha='center', fontsize=8, color='gray')
+        ax.text(t/2, (1+t)/2, "ROD", ha='center', fontsize=8, color='gray')
         ax.text((1+t)/2, (1+t)/2, "SPHERE", ha='center', fontsize=8, color='gray')
         ax.text(t/2, t/2, "BLADE", ha='center', fontsize=8, color='gray')
-        ax.text((1+t)/2, t/2, "ROD", ha='center', fontsize=8, color='gray')
+        ax.text((1+t)/2, t/2, "DISC", ha='center', fontsize=8, color='gray')
         ax.grid(True, alpha=0.2)
 
     def _setup_sneed_base(self):
