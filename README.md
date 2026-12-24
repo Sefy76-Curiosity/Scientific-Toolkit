@@ -493,7 +493,7 @@ Server Mode turns the Toolkit's Data Table into a web page you can open from a p
 - Start: **Tools > Plugin Manager > Add-Ons > Server Mode**, then **Console > Server**. A password is always required.
 - Reach it from anywhere with the free Cloudflare quick tunnel (no account) or an ngrok tunnel; on the same Wi-Fi with LAN access.
 - **Hardware** section on the phone, by scientific field: Emlid Reach GNSS, iGaging calipers, Leica DISTO laser meters, Vernier Go Direct sensors, NFC tags, camera barcodes. Only devices whose maker documents a phone connection are listed, and **none has been tested on real hardware yet**.
-- **Analysis tools** on the phone: the Excavation suite's report, loci register, recording checks, finds table, context sheets and a Harris matrix picture, calculated on the Toolkit computer and shown on the phone. Only this suite so far; **not yet tried on a real excavation table**.
+- **Analysis** on the phone, by scientific field: the Zooarchaeology Suite's cross-tabulation with test and locus summary, and the Excavation suite's report, loci register, recording checks, finds table, context sheets and a Harris matrix picture, calculated on the Toolkit computer and shown in the middle panel in place of the table; the Harris matrix is interactive. Only these two suites so far; **not yet tried on a real excavation table**.
 
 Guides: [Server Mode](documentation/SERVER_MODE_GUIDE.md) · [Hardware on phones](documentation/HARDWARE_PHONE_GUIDE.md) · [Field tester guide](documentation/FIELD_TESTER_GUIDE.md)
 

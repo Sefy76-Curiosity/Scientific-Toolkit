@@ -58,16 +58,23 @@ The two side panels are kept narrow on touch screens so the table gets most of t
 
 ### Analysis tools
 
-![Tools menu](../docs/images/phone_13_tools_menu.png) ![Harris matrix](../docs/images/phone_14_tools_matrix.png) ![Recording checks](../docs/images/phone_15_tools_checks.png)
+![Harris matrix on a computer](../docs/images/browser_tools_matrix.png)
+![Both side panels folded](../docs/images/browser_tools_matrix_folded.png)
+![Analysis menu on a phone](../docs/images/phone_13_tools_menu.png) ![Harris matrix on a phone](../docs/images/phone_14_tools_matrix.png) ![Recording checks on a phone](../docs/images/phone_15_tools_checks.png)
 
-The **Analysis tools** fold-out (in *Add data*) lists plugin functions that can run on the Toolkit computer **without opening a window**. The phone asks, the Toolkit computer calculates, and the answer comes back as text, a table or a picture. They work on the table the Toolkit currently holds, they need a connection to the Toolkit, and the section is hidden when you are offline or when the Toolkit has no such tools.
+The **Analysis** fold-out (in *Add data*, next to Hardware) lists, **by scientific field**, the plugins whose calculations can run on the Toolkit computer **without opening a window**. Choose a plugin and it opens **in the middle panel, in place of the table**, with that plugin's tools as buttons along the top. There is no Run button: a tool runs as soon as it opens and again whenever you change one of its selections. The **Table / Analysis** switch in the middle panel's title bar goes back and forth; the last result stays where you left it. Fold the two side panels (see above) and the result gets the whole width. The tools need a connection to the Toolkit and work on the table it currently holds; the section and the switch are hidden when you are offline or when the Toolkit has no such tools.
 
-Available now, from the **Excavation Analysis Suite** (these need a table made from locus cards or context sheets; otherwise the buttons are greyed out and say what is missing):
+Available now, from two plugins. **Excavation Analysis Suite** (field: Archaeology; these need a table made from locus cards or context sheets; otherwise the buttons are greyed out and say what is missing):
 
 - **Site report**, **Loci register**, **Recording checks**, **Finds table** (baskets or sherds, grouped by phase, area, unit and so on), **Context sheet** (one locus).
-- **Harris matrix**, drawn as a picture. Tap it to enlarge. Rectangle = deposit, oval = cut, dashed line = cuts, colour = phase.
+- **Harris matrix.** The matrix uses the full width of the panel. Rectangle = deposit, oval = cut, dashed line = cuts, colour = phase. **Tap a locus** to light up everything above and below it (the rest fades) and to see its context sheet in the space below the matrix. **+ / − / Fit** zoom it, **Show all** clears the highlight, and **Save picture** saves it as an SVG file.
 
-Limits: the phasing checks are not included, because they need your phase order and dates, which are set in the Toolkit window. Tables are cut at 2000 rows in the answer. Only the Excavation suite is connected so far; other plugins keep their calculations inside their windows and would each need to be separated first. A small made-up example, `samples/excavation_test.csv`, is included for trying it: it is **example data, not a real site**.
+**Zooarchaeology Suite** (field: Zooarchaeology), from the same statistics code as the desktop window:
+
+- **Cross-tabulation and test**: pick any two columns of the table (for example Taxon and Element); you get the counts, the test the program chose (chi-square, Fisher or permutation) with the reason, and the sample size. A blank cell means "not recorded" and is left out, never counted as "no".
+- **Locus summary**: one row per area and locus with NISP, main taxa and mark frequencies from the specimens examined for each mark (needs a `locus` column).
+
+Limits: the phasing checks are not included, because they need your phase order and dates, which are set in the Toolkit window. You cannot edit relations from the phone. Tables are cut at 2000 rows in the answer. Only these two plugins are connected so far; most other plugins keep their calculations inside their windows and would each need to be separated first. The zooarchaeology correspondence analysis is not on the phone yet. A small made-up example, `samples/excavation_test.csv`, is included for trying it: it is **example data, not a real site**.
 
 ### Working with no connection
 
@@ -89,7 +96,7 @@ State of testing, plainly:
 
 ## 4. Not built (yet)
 
-Analysis tools for plugins other than the Excavation suite; running a tool on selected rows only; Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
+Analysis tools for plugins other than the Excavation and Zooarchaeology suites; running a tool on selected rows only; Deleting rows from the phone; adding columns to the desktop table from the phone; classification while offline (the last run is kept and shown, marked as old); a local offline password; files over 50 MB.
 
 ## 5. Troubleshooting
 

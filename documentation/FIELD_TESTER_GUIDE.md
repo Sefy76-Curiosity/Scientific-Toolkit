@@ -29,11 +29,11 @@ Report: phone model, Android and Chrome versions, what happened at each step.
 
 Please report even if the browser said the feature is not available - that is useful too (include the message).
 
-## Test 3 - Analysis tools (only if you have excavation records; about 5 minutes)
+## Test 3 - Analysis (only if you have excavation or zooarchaeology records; about 5 minutes)
 
 1. In the Toolkit, load a table made from locus cards or context sheets (or the made-up `samples/excavation_test.csv` first, to see what to expect).
-2. On the phone, signed in and online: **Add data > Analysis tools**.
-3. Open **Harris matrix**, **Recording checks** and **Loci register**. Compare them with the Excavation Analysis Suite window on the computer.
+2. On the phone, signed in and online: **Add data > Analysis**, open a field, then choose a plugin.
+3. In the Excavation Analysis Suite open **Harris matrix**, **Recording checks** and **Loci register**; in the Zooarchaeology Suite try **Cross-tabulation and test** and **Locus summary**. Compare them with the plugin windows on the computer.
 4. Report anything that differs, any tool that is greyed out when it should work, and whether the picture is readable on your screen.
 
 ## How to report

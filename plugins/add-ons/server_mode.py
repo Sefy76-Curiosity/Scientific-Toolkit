@@ -318,11 +318,17 @@ nav b{background:var(--pri2);border-radius:99px;padding:0 7px;font-size:12px;col
 .cfl .opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cfl button{text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:44px}
 .cfl button.on{outline:2px solid var(--pri2);background:#2e4258}.cfl small{display:block;color:var(--muted)}
 .dgrid small{display:block;color:var(--muted);font-size:11px;margin-bottom:1px}.dgrid span{overflow-wrap:anywhere}
-.tlr{margin:8px 0}.tlr pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#262626;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12px;margin:6px 0}
-.tlr .tw{overflow:auto;max-height:60vh;border:1px solid var(--line);border-radius:6px;margin:6px 0}.tlr table{border-collapse:collapse;font-size:12px;width:100%}
+#av{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+#avchips{display:flex;flex-wrap:wrap;gap:6px}#avchips button{min-height:36px}#avchips button.on{background:#444;box-shadow:inset 0 -3px var(--pri2)}
+.tlr pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#262626;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12px;margin:6px 0}
+.tlr .tw{overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:6px;margin:6px 0}.tlr table{border-collapse:collapse;font-size:12px;width:100%}
 .tlr th,.tlr td{padding:4px 8px;border-bottom:1px solid #333;text-align:left;white-space:nowrap}.tlr th{position:sticky;top:0;background:#2a2a2a}
-.tlr .pic{overflow:auto;max-height:70vh;background:#fff;border-radius:6px;margin:6px 0;text-align:center}.tlr .pic img{display:block;margin:0 auto;max-width:100%;cursor:zoom-in}.tlr .pic.zoom img{max-width:none;cursor:zoom-out}
-.tlp{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}.tlp .fld{flex:1 1 140px;min-width:0}.tlp select{width:100%}
+.mx{display:flex;flex-direction:column;gap:8px}.mx .mxd{width:100%;min-width:0;display:flex;flex-direction:column;gap:6px}
+.mx .mxp{width:100%;min-width:0;max-height:40vh;overflow:auto}.mxbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mxs{overflow:auto;background:#fff;border-radius:6px;max-height:70vh;min-height:200px}.mxs svg{display:block;margin:0 auto}.mxs g.nd{cursor:pointer}
+.tlp{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.tlp .fld{flex:1 1 140px;min-width:0}.tlp select{width:100%}
+#p-center.an>:not(.title):not(#av){display:none}
+.cv{margin:-8px 0 -8px auto;display:flex}.cv button{min-height:28px;padding:0 10px;font-size:13px;border-radius:0}.cv button:first-child{border-radius:6px 0 0 6px}.cv button:last-child{border-radius:0 6px 6px 0}.cv button.on{background:#444;box-shadow:inset 0 -3px var(--pri2)}
 .hwf{border-bottom:1px solid var(--line)}.hwf>summary{cursor:pointer;padding:9px 4px;font-weight:600;min-height:40px;display:flex;align-items:center;gap:6px}
 .hwd{display:block;width:100%;text-align:left;margin:0 0 6px;white-space:normal;overflow-wrap:anywhere;min-height:44px}.hwd small{display:block;color:var(--muted);font-weight:400;margin-top:2px}
 #hwb ol{padding-left:22px;margin:6px 0}#hwb li{margin:4px 0}#hwb details summary{cursor:pointer;color:var(--muted);padding:4px 0}
@@ -387,8 +393,8 @@ html:not(.ph) #panes.fl #p-left>.title span,html:not(.ph) #panes.fr #p-right>.ti
    <div class="sec" data-sec="hardware"><button class="bar">&#128268; Hardware</button><div class="body" hidden>
     <p class="small">Devices a phone can use in the field, grouped by scientific field. Only devices whose maker (or browser maker) documents how to connect them are listed.</p>
     <div id="hwtree"></div></div></div>
-   <div class="sec" data-sec="tools" id="toolsec" hidden><button class="bar">&#129514; Analysis tools</button><div class="body" hidden>
-    <p class="small">Plugins that can run on the Toolkit computer without opening a window. The phone asks, the Toolkit computer calculates, and the answer comes back here. They work on the table the Toolkit currently holds.</p>
+   <div class="sec" data-sec="tools" id="toolsec" hidden><button class="bar">&#129514; Analysis</button><div class="body" hidden>
+    <p class="small">Plugins whose calculations can run on the Toolkit computer without opening a window, by scientific field. Choose one: it opens in the middle panel in place of the table (switch back with Table at the top). They work on the table the Toolkit currently holds.</p>
     <div id="toollist"></div></div></div>
    <div class="sec" data-sec="queue"><button class="bar">&#128229; Waiting to send <span id="qn2" class="pill" style="margin-left:6px">0</span></button><div class="body" hidden>
     <div class="row"><button id="syncbtn" class="primary">Send to the Toolkit</button></div>
@@ -400,10 +406,11 @@ html:not(.ph) #panes.fl #p-left>.title span,html:not(.ph) #panes.fr #p-right>.ti
   </div></section>
 
  <section class="pane" id="p-center">
-  <div class="title"><span>Data Table</span></div>
+  <div class="title"><span id="ctitle">Data Table</span><div class="cv" id="cv" hidden><button type="button" id="cvt" class="on">Table</button><button type="button" id="cva">Analysis</button></div></div>
   <div class="tools"><input id="q" type="search" placeholder="Search&hellip;" title="Search the table"><button id="selpage" title="Tick every row on this page">Page</button><button id="selnone" title="Clear the ticked rows">Clear</button></div>
   <div id="tnote" class="note small"></div>
   <div class="tablewrap" id="tw-c"><table id="t"></table></div>
+  <div id="av" hidden><div id="avchips"></div><div class="tlp" id="avp"></div><div class="tlr" id="avout"></div></div>
   <div class="pager"><button id="prev">&laquo;</button><span id="pg"></span><button id="next">&raquo;</button><span class="small" id="tot" style="margin-left:auto"></span></div>
  </section>
 
@@ -431,8 +438,6 @@ html:not(.ph) #panes.fl #p-left>.title span,html:not(.ph) #panes.fr #p-right>.ti
  <div id="cbody"></div><div class="dfoot"><button id="capply" class="primary">Apply my choices</button><button id="claterb">Decide later</button></div></div></div>
 <div id="hw" class="overlay" hidden><div class="card wide"><div class="dhead"><h3 id="hwt"></h3><button id="hwx" aria-label="Close">&times;</button></div>
  <div id="hwb"></div></div></div>
-<div id="tl" class="overlay" hidden><div class="card wide"><div class="dhead"><h3 id="tlt"></h3><button id="tlx" aria-label="Close">&times;</button></div>
- <div id="tlb"></div></div></div>
 <div id="toast" class="toast" hidden></div>
 <script>
 "use strict";
@@ -721,52 +726,114 @@ function renderHw(){
     for(const d of ds)det.append(el("button",{type:"button",className:"hwd",onclick:()=>openHw(d)},el("b",{textContent:d.name}),el("small",{textContent:d.how})));
     box.append(det)}}
 $("hwx").onclick=closeHw;renderHw();
-/* ---------- analysis tools (run on the Toolkit computer) ---------- */
-let tlUrl=null,tlFit=null;window.addEventListener("resize",()=>{if(tlFit&&!$("tl").hidden)tlFit()});
-function tlClose(){$("tl").hidden=true;if(tlUrl){URL.revokeObjectURL(tlUrl);tlUrl=null}}
-$("tlx").onclick=tlClose;
+/* ---------- analysis tools (run on the Toolkit computer; shown in the centre in place of the table) ---------- */
+let TOOLS=[],curTool=null,curPlugin=null;const ATI={"Zooarchaeology":"\u{1F9B4}","Archaeology":"\u{1F3FA}"};
+const SVGNS="http://www.w3.org/2000/svg";
+function svgEl(n,a={},...k){const e=document.createElementNS(SVGNS,n);for(const[x,y]of Object.entries(a))e.setAttribute(x,y);e.append(...k);return e}
+function centerView(v){
+  const an=v==="analysis";$("p-center").classList.toggle("an",an);$("av").hidden=!an;
+  $("cvt").classList.toggle("on",!an);$("cva").classList.toggle("on",an);$("ctitle").textContent=an?(curPlugin?curPlugin+(curTool?" \u203A "+curTool.name:""):"Analysis"):"Data Table";
+  try{sessionStorage.setItem("tk_cview",v)}catch(e){}}
+$("cvt").onclick=()=>centerView("table");$("cva").onclick=()=>{if(!curPlugin&&TOOLS.length){const t=TOOLS.find(t=>t.available)||TOOLS[0];openPlugin(t.plugin)}else centerView("analysis")};
+function drawMatrix(b,box){
+  const w=64,h=28,gx=14,gy=34,pad=16,mw=b.width*w+(b.width-1)*gx,W=Math.max(pad*2+mw,210),x0=(W-mw)/2,H=pad*2+b.ranks*h+(b.ranks-1)*gy;
+  const col=Object.fromEntries(b.phases.map(p=>[p.name,p.color])),byId=Object.fromEntries(b.nodes.map(n=>[n.id,n]));
+  const up={},down={};for(const[a,c]of b.edges){(down[a]=down[a]||[]).push(c);(up[c]=up[c]||[]).push(a)}
+  const cx=n=>x0+n.pos*(w+gx)+w/2,cy=n=>pad+(n.rank-1)*(h+gy)+h/2;
+  const svg=svgEl("svg",{xmlns:SVGNS,viewBox:`0 0 ${W} ${H}`,"font-family":"sans-serif","font-size":"10"});
+  svg.append(svgEl("rect",{width:"100%",height:"100%",fill:"#fff"}));
+  const lines=b.edges.map(([a,c,k])=>{const A=byId[a],C=byId[c],l=svgEl("line",{x1:cx(A),y1:cy(A)+h/2,x2:cx(C),y2:cy(C)-h/2,stroke:"#555"});if(k==="cuts")l.setAttribute("stroke-dasharray","4,3");l.dataset.a=a;l.dataset.c=c;svg.append(l);return l});
+  const gs={};
+  for(const n of b.nodes){
+    const g=svgEl("g",{class:"nd",tabindex:"0",role:"button","aria-label":"Locus "+n.label});
+    const sh=n.cut?svgEl("ellipse",{cx:cx(n),cy:cy(n),rx:w/2,ry:h/2}):svgEl("rect",{x:cx(n)-w/2,y:cy(n)-h/2,width:w,height:h});
+    sh.setAttribute("fill",col[n.phase]||"#999");sh.setAttribute("stroke","#222");
+    const t=svgEl("text",{x:cx(n),y:cy(n)+3.5,"text-anchor":"middle",fill:"#000"});t.textContent=n.label.length>11?n.label.slice(0,10)+"\u2026":n.label;
+    const ti=svgEl("title");ti.textContent=n.label;g.append(sh,t,ti);svg.append(g);gs[n.id]=g}
+  let z=1,sel=null;const sc=el("div",{className:"mxs"}),pan=el("div",{className:"mxp"});
+  const apply=()=>{svg.setAttribute("width",W*z);svg.setAttribute("height",H*z)};
+  const fit=()=>{const aw=(sc.clientWidth||W)-4,ah=Math.min(innerHeight*0.58,2000);z=Math.max(0.4,Math.min(aw/W,ah/H,2.4));apply()};
+  const chain=(id,m)=>{const s=new Set();const go=x=>{for(const y of (m[x]||[]))if(!s.has(y)){s.add(y);go(y)}};go(id);return s};
+  function pick(id){
+    sel=id;const U=chain(id,up),D=chain(id,down),on=new Set([id,...U,...D]);
+    for(const n of b.nodes){gs[n.id].style.opacity=on.has(n.id)?1:0.22;gs[n.id].firstChild.setAttribute("stroke-width",n.id===id?3:1)}
+    lines.forEach(l=>l.style.opacity=(on.has(l.dataset.a)&&on.has(l.dataset.c))?1:0.15);
+    const n=byId[id];pan.textContent="";pan.append(el("h4",{textContent:"Locus "+n.label,style:"margin:0 0 4px"}),
+      el("p",{className:"small",textContent:"Later than: "+([...D].map(x=>byId[x].label).join(", ")||"nothing recorded")+" \u2014 Earlier than: "+([...U].map(x=>byId[x].label).join(", ")||"nothing recorded")}));
+    const pre=el("pre",{textContent:"Loading the context sheet\u2026"});pan.append(pre);
+    api("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:"exc_context",params:{locus:n.members[0]}})}).then(r=>r.json()).then(r=>{if(sel===id)pre.textContent=r.blocks[0].text}).catch(e=>{if(sel===id)pre.textContent=e.message})}
+  for(const n of b.nodes){gs[n.id].onclick=()=>pick(n.id);gs[n.id].onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick(n.id)}}}
+  sc.append(svg);
+  const bar=el("div",{className:"mxbar"},
+    el("button",{type:"button",textContent:"+",title:"Zoom in",onclick:()=>{z=Math.min(z*1.25,5);apply()}}),
+    el("button",{type:"button",textContent:"\u2212",title:"Zoom out",onclick:()=>{z=Math.max(z/1.25,0.25);apply()}}),
+    el("button",{type:"button",textContent:"Fit",title:"Fit the window",onclick:fit}),
+    el("button",{type:"button",textContent:"Show all",title:"Clear the highlight",onclick:()=>{sel=null;for(const n of b.nodes){gs[n.id].style.opacity=1;gs[n.id].firstChild.setAttribute("stroke-width",1)}lines.forEach(l=>l.style.opacity=1);pan.textContent="";pan.append(el("p",{className:"small",textContent:"Tap a locus to see what is above and below it, and its context sheet."}))}}),
+    el("button",{type:"button",textContent:"Save picture",title:"Save the matrix as an SVG picture",onclick:()=>{const c=svg.cloneNode(true);c.setAttribute("width",W);c.setAttribute("height",H);c.querySelectorAll("[style]").forEach(e=>e.removeAttribute("style"));
+      const key=svgEl("g");let y=H+8;const full=svgEl("svg",{xmlns:SVGNS,width:W,height:H+16+14*(b.phases.length+1),viewBox:`0 0 ${W} ${H+16+14*(b.phases.length+1)}`,"font-family":"sans-serif","font-size":"10"});
+      full.append(svgEl("rect",{width:"100%",height:"100%",fill:"#fff"}),...c.childNodes);
+      const t0=svgEl("text",{x:pad,y:y+4,fill:"#555"});t0.textContent="Rectangle = deposit, oval = cut, dashed = cuts";full.append(t0);
+      b.phases.forEach((p,i)=>{const yy=y+16+i*14;full.append(svgEl("rect",{x:pad,y:yy-9,width:10,height:10,fill:p.color,stroke:"#222"}));const tt=svgEl("text",{x:pad+16,y:yy});tt.textContent="phase "+(p.name||"(none)");full.append(tt)});
+      saveBlob(new Blob([new XMLSerializer().serializeToString(full)],{type:"image/svg+xml"}),"harris_matrix.svg")}}));
+  const key=el("p",{className:"small",textContent:"Rectangle = deposit, oval = cut, dashed line = cuts. Colour = phase: "+b.phases.map(p=>(p.name||"(none)")).join(", ")+"."});
+  const left=el("div",{className:"mxd"},bar,sc,key);pan.append(el("p",{className:"small",textContent:"Tap a locus to see what is above and below it, and its context sheet."}));
+  box.append(el("div",{className:"mx"},left,pan));requestAnimationFrame(fit);window.addEventListener("resize",fit,{once:true})}
 function tlShow(box,res){
   box.textContent="";
   for(const b of res.blocks){
     if(b.type==="text")box.append(el("pre",{textContent:b.text}));
     else if(b.type==="note")box.append(el("p",{className:"small",textContent:b.text}));
+    else if(b.type==="matrix")drawMatrix(b,box);
     else if(b.type==="table"){
       const t=el("table",{}),h=el("tr",{});for(const c of b.columns)h.append(el("th",{textContent:c}));t.append(el("thead",{},h));
       const tb=el("tbody",{});for(const r of b.rows){const tr=el("tr",{});for(const c of r)tr.append(el("td",{textContent:c}));tb.append(tr)}
       t.append(tb);if(b.note)box.append(el("p",{className:"small",textContent:b.note}));
-      box.append(el("div",{className:"tw"},t))}
-    else if(b.type==="svg"){
-      if(tlUrl)URL.revokeObjectURL(tlUrl);tlUrl=URL.createObjectURL(new Blob([b.svg],{type:"image/svg+xml"}));
-      const img=el("img",{src:tlUrl,alt:"Result picture"}),pic=el("div",{className:"pic"},img);
-      // fit = as large as the window allows without scrolling, whatever the picture's shape; zoom = its own size
-      const fit=()=>{if(pic.classList.contains("zoom")){img.style.width=img.style.height="";return}
-        const w=pic.clientWidth||300,r=img.naturalHeight/(img.naturalWidth||1),hh=Math.min(innerHeight*0.68,w*r);img.style.height=hh+"px";img.style.width=(hh/r)+"px"};
-      img.onload=fit;img.onclick=()=>{pic.classList.toggle("zoom");fit()};tlFit=fit;
-      box.append(pic,el("p",{className:"small",textContent:"Tap the picture to enlarge it, tap again to fit the screen."}))}}
+      box.append(el("div",{className:"tw"},t))}}
 }
+let tlSeq=0;
 async function tlRun(t,vals,out,btn){
-  btn.disabled=true;out.textContent="";out.append(el("p",{className:"small",textContent:"Running on the Toolkit computer\u2026"}));
-  try{const r=await api("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:t.id,params:vals()})});tlShow(out,await r.json())}
-  catch(e){out.textContent="";out.append(el("div",{className:"msg bad",textContent:e.message}))}
-  btn.disabled=false}
+  const my=++tlSeq;if(btn)btn.disabled=true;out.textContent="";out.append(el("p",{className:"small",textContent:"Running on the Toolkit computer\u2026"}));
+  try{const r=await api("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:t.id,params:vals()})});const j=await r.json();if(my!==tlSeq)return;tlShow(out,j)}
+  catch(e){if(my!==tlSeq)return;out.textContent="";out.append(el("div",{className:"msg bad",textContent:e.message}))}
+  if(btn)btn.disabled=false}
+function showChips(plugin){
+  const chips=$("avchips");chips.textContent="";
+  for(const t of TOOLS.filter(x=>x.plugin===plugin)){const b=el("button",{type:"button",disabled:!t.available,title:t.available?t.about:t.why,textContent:t.name,onclick:()=>openTool(t)});b.dataset.id=t.id;chips.append(b)}}
+function openPlugin(name){
+  curPlugin=name;curTool=null;showChips(name);centerView("analysis");
+  if(document.documentElement.classList.contains("ph")&&pane!=="center")showPane("center");
+  const first=TOOLS.find(t=>t.plugin===name&&t.available);
+  $("avp").textContent="";$("avout").textContent="";
+  if(first)openTool(first);else $("avout").append(el("div",{className:"msg bad",textContent:(TOOLS.find(t=>t.plugin===name)||{}).why||"Nothing here can run on this table."}))}
 function openTool(t){
-  $("tlt").textContent=t.name;const b=$("tlb");b.textContent="";
-  b.append(el("p",{className:"small",textContent:t.plugin+" \u2014 "+t.about}));
-  const sel={},row=el("div",{className:"tlp"});
-  for(const p of t.params){const s=el("select",{});for(const c of p.choices)s.append(el("option",{value:c,textContent:c}));sel[p.name]=s;row.append(el("div",{className:"fld"},el("label",{textContent:p.label}),s))}
-  const out=el("div",{className:"tlr"}),go=el("button",{type:"button",className:"run",textContent:"\u25B6 Run"});
-  go.onclick=()=>tlRun(t,()=>Object.fromEntries(Object.entries(sel).map(([k,v])=>[k,v.value])),out,go);
-  row.append(go);b.append(row,out);$("tl").hidden=false;
-  if(!t.params.length)go.click()}
+  curTool=t;curPlugin=t.plugin;if($("avchips").dataset.p!==t.plugin){showChips(t.plugin);$("avchips").dataset.p=t.plugin}
+  centerView("analysis");
+  if(document.documentElement.classList.contains("ph")&&pane!=="center")showPane("center");
+  document.querySelectorAll("#avchips button").forEach(b=>b.classList.toggle("on",b.dataset.id===t.id));
+  const row=$("avp");row.textContent="";const out=$("avout");out.textContent="";
+  row.append(el("p",{className:"small",style:"flex:1 1 100%;margin:0",textContent:t.about}));
+  const sel={};
+  for(const p of t.params){const s=el("select",{});for(const c of p.choices)s.append(el("option",{value:c,textContent:c}));if(p.default!=null)s.value=p.default;sel[p.name]=s;row.append(el("div",{className:"fld"},el("label",{textContent:p.label}),s))}
+  const runIt=()=>tlRun(t,()=>Object.fromEntries(Object.entries(sel).map(([k,v])=>[k,v.value])),out,null);
+  for(const k in sel)sel[k].onchange=runIt;
+  runIt()}
 function renderTools(list){
-  const box=$("toollist");box.textContent="";$("toolsec").hidden=!list.length;
-  for(const t of list){
-    const btn=el("button",{type:"button",className:"hwd",disabled:!t.available,onclick:()=>openTool(t)},el("b",{textContent:t.name}),el("small",{textContent:t.available?t.about:t.why}));
-    box.append(btn)}}
+  TOOLS=list;const box=$("toollist");box.textContent="";$("toolsec").hidden=!list.length;$("cv").hidden=!list.length;
+  const fields=[...new Set(list.map(t=>t.field))].sort();
+  for(const f of fields){
+    const plugins=[...new Set(list.filter(t=>t.field===f).map(t=>t.plugin))].sort();
+    const det=el("details",{className:"hwf"},el("summary",{},(ATI[f]||"")+" "+f+" ",el("span",{className:"pill",textContent:String(plugins.length)})));
+    for(const pl of plugins){
+      const ts=list.filter(t=>t.plugin===pl),ok=ts.filter(t=>t.available).length;
+      det.append(el("button",{type:"button",className:"hwd",onclick:()=>openPlugin(pl)},el("b",{textContent:pl}),
+        el("small",{textContent:ok?ok+" of "+ts.length+" tools can run on this table":ts[0].why})))}
+    box.append(det)}
+  if(curPlugin&&!list.some(t=>t.plugin===curPlugin)){curPlugin=null;curTool=null;$("avchips").textContent=""}
+  else if(curPlugin){showChips(curPlugin);if(curTool)document.querySelectorAll("#avchips button").forEach(b=>b.classList.toggle("on",b.dataset.id===curTool.id))}
+  if(!list.length&&$("p-center").classList.contains("an"))centerView("table")}
 async function loadTools(){
-  if(!token||!navigator.onLine){$("toolsec").hidden=true;return}
-  try{renderTools(await (await api("/api/tools")).json())}catch(e){$("toolsec").hidden=true}}
-
+  if(!token||!navigator.onLine){$("toolsec").hidden=true;$("cv").hidden=true;if($("p-center").classList.contains("an"))centerView("table");return}
+  try{renderTools(await (await api("/api/tools")).json())}catch(e){$("toolsec").hidden=true;$("cv").hidden=true;if($("p-center").classList.contains("an"))centerView("table")}}
 async function shrink(file){
   let bmp;
   try{bmp=await createImageBitmap(file,{imageOrientation:"from-image"})}
