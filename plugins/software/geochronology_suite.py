@@ -18,7 +18,7 @@ PLUGIN_INFO = {
     "icon": "⏳",
     "version": "1.5.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "scikit-learn"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -53,6 +53,120 @@ except ImportError:
     HAS_SKLEARN = False
 
 
+# ============================================================================
+# CALCULATION CORE (module level so it can be tested without a window)
+# Every formula below is checked in the test-suite against an exact analytic answer.
+# ============================================================================
+def york_fit(x, y, sx, sy, rho=None, tol=1e-15, max_iter=200):
+    """Straight line y = a + b x with errors in both variables (York et al. 2004, Am. J. Phys. 72, 367).
+
+    sx, sy are the 1-sigma errors of x and y; rho the error correlation of each point (default 0).
+    Returns dict(slope, intercept, sigma_slope, sigma_intercept, S, dof, mswd, iterations) or None.
+    sigma_* are 1 sigma, not multiplied by sqrt(MSWD).
+    """
+    x = np.asarray(x, float); y = np.asarray(y, float)
+    sx = np.asarray(sx, float); sy = np.asarray(sy, float)
+    n = len(x)
+    if n < 3 or len(y) != n or len(sx) != n or len(sy) != n:
+        return None
+    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y)) and np.all(sx > 0) and np.all(sy > 0)):
+        return None
+    r = np.zeros(n) if rho is None else np.asarray(rho, float)
+    if np.any(np.abs(r) >= 1):
+        return None
+    wx = 1.0 / sx ** 2
+    wy = 1.0 / sy ** 2
+    alpha = np.sqrt(wx * wy)
+    b = np.polyfit(x, y, 1)[0]          # starting value: ordinary least squares
+    it = 0
+    for it in range(1, max_iter + 1):
+        W = wx * wy / (wx + b * b * wy - 2.0 * b * r * alpha)
+        xbar = np.sum(W * x) / np.sum(W)
+        ybar = np.sum(W * y) / np.sum(W)
+        U = x - xbar
+        V = y - ybar
+        beta = W * (U / wy + b * V / wx - (b * U + V) * r / alpha)
+        den = np.sum(W * beta * U)
+        if den == 0:
+            return None
+        b_new = np.sum(W * beta * V) / den
+        done = abs(b_new - b) <= tol * max(1.0, abs(b_new))
+        b = b_new
+        if done:
+            break
+    W = wx * wy / (wx + b * b * wy - 2.0 * b * r * alpha)
+    xbar = np.sum(W * x) / np.sum(W)
+    ybar = np.sum(W * y) / np.sum(W)
+    a = ybar - b * xbar
+    U = x - xbar
+    V = y - ybar
+    beta = W * (U / wy + b * V / wx - (b * U + V) * r / alpha)
+    xa = xbar + beta
+    xabar = np.sum(W * xa) / np.sum(W)
+    u = xa - xabar
+    sb = np.sqrt(1.0 / np.sum(W * u ** 2))
+    sa = np.sqrt(1.0 / np.sum(W) + xabar ** 2 * sb ** 2)
+    S = float(np.sum(W * (y - b * x - a) ** 2))
+    return {"slope": float(b), "intercept": float(a), "sigma_slope": float(sb), "sigma_intercept": float(sa),
+            "S": S, "dof": n - 2, "mswd": S / (n - 2), "iterations": it}
+
+
+def weighted_mean(values, sigmas):
+    """Inverse-variance weighted mean, its 1-sigma error (no MSWD scaling) and the MSWD (chi-square / (n-1))."""
+    v = np.asarray(values, float); s = np.asarray(sigmas, float)
+    if len(v) < 1 or len(v) != len(s) or np.any(s <= 0):
+        return None
+    w = 1.0 / s ** 2
+    m = float(np.sum(w * v) / np.sum(w))
+    err = float(1.0 / np.sqrt(np.sum(w)))
+    mswd = float(np.sum(w * (v - m) ** 2) / (len(v) - 1)) if len(v) > 1 else float("nan")
+    return {"mean": m, "sigma": err, "mswd": mswd, "dof": len(v) - 1}
+
+
+def mswd_limits(dof, level=0.95):
+    """Two-sided interval of MSWD expected for a consistent data set of dof degrees of freedom (chi-square / dof)."""
+    from scipy.stats import chi2 as _chi2
+    lo = (1.0 - level) / 2.0
+    return float(_chi2.ppf(lo, dof) / dof), float(_chi2.ppf(1.0 - lo, dof) / dof)
+
+
+def isochron_age(slope, lam):
+    """Age (yr) from an isochron slope of daughter/stable versus parent/stable: t = ln(1 + slope) / lambda."""
+    return float(np.log1p(slope) / lam)
+
+
+def ar_ar_age(R, J, lam):
+    """40Ar/39Ar age (yr): t = ln(1 + J R) / lambda, R = 40Ar*/39ArK, J the irradiation parameter, lambda the total 40K constant."""
+    return float(np.log1p(J * R) / lam)
+
+
+def ar_ar_age_sigma(R, sR, J, sJ, lam):
+    """First-order 1-sigma of the Ar-Ar age from independent errors on R and J (decay constant error not included)."""
+    d = 1.0 + J * R
+    return float(np.sqrt((J * sR) ** 2 + (R * sJ) ** 2) / (d * lam))
+
+
+def upb_ages(r68, r75, l238, l235):
+    """Single-system U-Pb ages (yr): t68 = ln(1 + 206Pb*/238U)/l238 and t75 = ln(1 + 207Pb*/235U)/l235."""
+    return float(np.log1p(r68) / l238), float(np.log1p(r75) / l235)
+
+
+def pbpb_age(r76, l238, l235, u238_u235, t_max=1.0e10):
+    """Pb-Pb age (yr): solve 207Pb*/206Pb* = (1/U)(exp(l235 t) - 1)/(exp(l238 t) - 1) for t by bisection.
+    The right side rises with t (from (l235/l238)/U at t = 0), so a root, if any, is unique."""
+    f = lambda t: (np.expm1(l235 * t) / np.expm1(l238 * t)) / u238_u235 - r76
+    lo, hi = 1.0e3, t_max
+    if f(lo) > 0 or f(hi) < 0:
+        return None
+    for _ in range(300):
+        mid = 0.5 * (lo + hi)
+        if f(mid) < 0:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
 class GeochronologySuitePlugin:
     """
     GEOCHRONOLOGY SUITE - Complete geochronology toolkit
@@ -65,6 +179,8 @@ class GeochronologySuitePlugin:
     LAMBDA_238 = 1.55125e-10  # ²³⁸U decay constant (yr⁻¹)
     LAMBDA_235 = 9.8485e-10    # ²³⁵U decay constant (yr⁻¹)
     U238_U235 = 137.818        # Present-day ²³⁸U/²³⁵U
+
+    LAMBDA_87RB = 1.3972e-11   # 87Rb (yr-1), IUPAC-IUGS recommendation, Villa et al. 2015
 
     DECAY_CONSTANTS = {
         'Rb87': 1.42e-11,
@@ -92,6 +208,7 @@ class GeochronologySuitePlugin:
 
         # Isochron data
         self.isochron_points = []   # list of (x, y, sigma_x, sigma_y, sample_id)
+        self.last_york = None
 
         # ============ RESULTS ============
         self.results = {}
@@ -350,7 +467,7 @@ class GeochronologySuitePlugin:
 
         # Draw concordia curve
         if self.upb_show_concordia_var.get():
-            t_ma = np.linspace(self.upb_age_min_var.get(), self.upb_age_max_var.get(), 500)
+            t_ma = np.linspace(max(self.upb_age_min_var.get(), 1e-3), self.upb_age_max_var.get(), 500)   # t = 0 would divide by zero
             u206 = 1 / (np.exp(self.LAMBDA_238 * t_ma * 1e6) - 1)
             pb207_206 = (1/self.U238_U235) * (np.exp(self.LAMBDA_235 * t_ma * 1e6) - 1) / \
                        (np.exp(self.LAMBDA_238 * t_ma * 1e6) - 1)
@@ -430,29 +547,35 @@ class GeochronologySuitePlugin:
             self.ar_ax.add_patch(rect)
             left += pct
 
-        # Find and plot plateau (simplified - consecutive steps with >50% gas)
-        if len(ages) >= 3:
+        # Plateau: >= 3 contiguous steps holding >= 50 % of the 39Ar whose ages agree (MSWD below the 95 % chi-square
+        # limit, errors as given in the file). Of the windows that qualify the one with most gas is drawn.
+        # (Before: the gas of the first step of a window was left out of its share and of its drawn extent, and
+        # the ages were never tested for agreement, so any 3 steps with enough gas were called a plateau.)
+        ages_a = np.asarray(ages, float)
+        errs_a = np.asarray(errors, float)
+        starts = cum_gas - pct_gas
+        best = None
+        if len(ages) >= 3 and np.all(errs_a > 0):
             for i in range(len(ages)):
-                for j in range(i+2, len(ages)):
-                    if cum_gas[j] - cum_gas[i] > 50:
-                        plateau_ages = ages[i:j+1]
-                        plateau_errs = errors[i:j+1]
-
-                        # Weighted mean
-                        weights = 1 / np.array(plateau_errs)**2
-                        plateau_age = np.sum(np.array(plateau_ages) * weights) / np.sum(weights)
-                        plateau_err = 1 / np.sqrt(np.sum(weights))
-
-                        # Draw plateau rectangle
-                        rect = plt.Rectangle((cum_gas[i], plateau_age - plateau_err),
-                                           cum_gas[j] - cum_gas[i], 2*plateau_err,
-                                           facecolor='red', alpha=0.2, edgecolor='red', linewidth=2)
-                        self.ar_ax.add_patch(rect)
-
-                        self.ar_ax.axhline(y=plateau_age, xmin=cum_gas[i]/100, xmax=cum_gas[j]/100,
-                                         color='red', linewidth=2,
-                                         label=f'Plateau: {plateau_age:.1f} ± {plateau_err:.1f} Ma')
-                        break
+                for j in range(i + 2, len(ages)):
+                    gas = cum_gas[j] - starts[i]
+                    if gas < 50:
+                        continue
+                    wm = weighted_mean(ages_a[i:j + 1], errs_a[i:j + 1])
+                    if HAS_SCIPY and wm['mswd'] > mswd_limits(wm['dof'])[1]:
+                        continue
+                    if best is None or gas > best[0]:
+                        best = (gas, i, j, wm)
+        if best is not None:
+            gas, i, j, wm = best
+            plateau_age, plateau_err = wm['mean'], wm['sigma']
+            rect = plt.Rectangle((starts[i], plateau_age - plateau_err),
+                                 cum_gas[j] - starts[i], 2*plateau_err,
+                                 facecolor='red', alpha=0.2, edgecolor='red', linewidth=2)
+            self.ar_ax.add_patch(rect)
+            self.ar_ax.axhline(y=plateau_age, xmin=starts[i]/100, xmax=cum_gas[j]/100,
+                               color='red', linewidth=2,
+                               label=f'Plateau: {plateau_age:.1f} ± {plateau_err:.1f} Ma (MSWD {wm["mswd"]:.2f}, {gas:.0f}% ³⁹Ar)')
 
         self.ar_ax.set_xlim(0, 100)
         self.ar_ax.set_xlabel('Cumulative ³⁹Ar Released (%)')
@@ -572,19 +695,13 @@ class GeochronologySuitePlugin:
     # ISOCHRON METHODS
     # ============================================================================
     def _york_regression(self, x, y, sigma_x, sigma_y):
-        """Simplified York regression"""
-        if len(x) < 3:
+        """York regression (errors in both x and y). Returns (slope, intercept, mswd), or None for fewer than 3 points.
+        The full result (with 1-sigma errors) is kept in self.last_york."""
+        res = york_fit(x, y, sigma_x, sigma_y)
+        self.last_york = res
+        if res is None:
             return None
-
-        # Simple weighted least squares
-        weights = 1 / sigma_y**2
-        slope, intercept = np.polyfit(x, y, 1, w=weights)
-
-        # MSWD
-        y_pred = intercept + slope * x
-        mswd = np.sum(((y - y_pred) / sigma_y)**2) / (len(x) - 2)
-
-        return slope, intercept, mswd
+        return res['slope'], res['intercept'], res['mswd']
 
     def _plot_isochron(self):
         """Plot isochron for selected system"""
@@ -624,8 +741,14 @@ class GeochronologySuitePlugin:
             slope, intercept, mswd = result
             x_fit = np.linspace(min(x), max(x), 50)
             y_fit = intercept + slope * x_fit
-            self.iso_ax.plot(x_fit, y_fit, 'b-', linewidth=2,
-                            label=f'Slope: {slope:.4f}\nMSWD: {mswd:.2f}')
+            lab = f'Slope: {slope:.5g}'
+            if self.last_york:
+                lab += f" ± {self.last_york['sigma_slope']:.2g} (1σ)"
+            lab += f'\nIntercept: {intercept:.5f}\nMSWD: {mswd:.2f}'
+            if system == 'Rb-Sr' and slope > -1:
+                # IUPAC-IUGS recommendation (Villa et al. 2015): 1.3972e-11 per year
+                lab += f'\nAge: {isochron_age(slope, self.LAMBDA_87RB) / 1e6:.1f} Ma'
+            self.iso_ax.plot(x_fit, y_fit, 'b-', linewidth=2, label=lab)
 
         # Labels based on system
         if system == 'Rb-Sr':
@@ -641,7 +764,6 @@ class GeochronologySuitePlugin:
         self.iso_ax.set_title(f'{system} Isochron')
         self.iso_ax.grid(True, alpha=0.3)
         self.iso_ax.legend(loc='best')
-        self.iso_ax.set_aspect('equal')
 
         self.iso_canvas.draw()
         self.status_var.set(f"✅ {system} isochron plotted ({len(points)} points)")

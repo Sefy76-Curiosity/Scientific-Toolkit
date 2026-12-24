@@ -3,7 +3,7 @@ Structural Suite v1.1 - Merged enhanced version
 Stereonets · Rose Diagrams · Contouring · Fold Analysis
 WITH improved great circles, data list, and modular structure
 
-Author: Sefy Levy & Claude
+Author: Sefy Levy & DeepSeek
 """
 
 PLUGIN_INFO = {
@@ -15,7 +15,7 @@ PLUGIN_INFO = {
     "icon": "🧭",
     "version": "1.1.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -50,6 +50,108 @@ except ImportError:
     HAS_SCIPY = False
 
 
+class StructMath:
+    """Pure orientation maths (no window). Conventions: strike by the right-hand rule (the plane dips to the
+    right of the strike direction, dip direction = strike + 90); lines as trend (degrees clockwise from north)
+    and plunge (degrees below horizontal, positive down). Unit vectors are (North, East, Down)."""
+
+    @staticmethod
+    def vec(trend, plunge):
+        t, p = np.radians(trend), np.radians(plunge)
+        return np.array([np.cos(p) * np.cos(t), np.cos(p) * np.sin(t), np.sin(p)])
+
+    @staticmethod
+    def to_line(v, lower=True):
+        """(trend, plunge) of a vector; with lower=True the axis is turned into the lower hemisphere."""
+        v = np.asarray(v, float)
+        v = v / np.linalg.norm(v)
+        if lower and v[2] < 0:
+            v = -v
+        return float(np.degrees(np.arctan2(v[1], v[0])) % 360.0), float(np.degrees(np.arcsin(np.clip(v[2], -1, 1))))
+
+    @staticmethod
+    def dip_direction(strike):
+        return (strike + 90.0) % 360.0
+
+    @staticmethod
+    def pole_of_plane(strike, dip):
+        """Trend and plunge of the pole (normal, lower hemisphere): trend = dip direction + 180 = strike - 90."""
+        return (strike - 90.0) % 360.0, 90.0 - dip
+
+    @staticmethod
+    def great_circle(strike, dip, n=91):
+        """Points (N, E, Down) along the lower-hemisphere half of the plane, from one end of the strike line to the other."""
+        st, dp = np.radians(strike), np.radians(dip)
+        s = np.array([np.cos(st), np.sin(st), 0.0])
+        d = np.array([np.cos(dp) * np.cos(st + np.pi / 2), np.cos(dp) * np.sin(st + np.pi / 2), np.sin(dp)])
+        phi = np.linspace(0, np.pi, n)
+        return np.outer(np.cos(phi), s) + np.outer(np.sin(phi), d)
+
+    @staticmethod
+    def fisher(vectors, p=0.05):
+        """Fisher (1953) statistics for unit vectors: resultant R, mean direction, k = (N-1)/(N-R) and the
+        confidence cone alpha = arccos(1 - (N-R)/R * ((1/p)^(1/(N-1)) - 1)) (Tauxe, Essentials of Paleomagnetism, Eqs 11.14-11.17)."""
+        V = np.asarray(vectors, float)
+        N = len(V)
+        if N < 2:
+            raise ValueError("Fisher statistics need at least 2 vectors")
+        S = V.sum(axis=0)
+        R = float(np.linalg.norm(S))
+        if R < 1e-12:
+            raise ValueError("The vectors cancel (R = 0): no mean direction")
+        k = (N - 1) / (N - R) if N - R > 1e-12 else float("inf")
+        arg = 1.0 - (N - R) / R * ((1.0 / p) ** (1.0 / (N - 1)) - 1.0)
+        return {"N": N, "R": R, "mean": S / R, "k": k, "alpha": float(np.degrees(np.arccos(np.clip(arg, -1.0, 1.0))))}
+
+    @staticmethod
+    def orientation_tensor(vectors):
+        """Normalised orientation tensor T = (1/N) sum v v^T; eigenvalues S1>=S2>=S3 (sum 1) and eigenvectors V1,V2,V3 (columns)."""
+        V = np.asarray(vectors, float)
+        V = V / np.linalg.norm(V, axis=1)[:, None]
+        T = V.T @ V / len(V)
+        w, vec = np.linalg.eigh(T)
+        o = np.argsort(w)[::-1]
+        return w[o], vec[:, o]
+
+    @staticmethod
+    def woodcock(S):
+        """Woodcock shape K = ln(S1/S2)/ln(S2/S3) and strength C = ln(S1/S3); None where undefined."""
+        S1, S2, S3 = [float(x) for x in S]
+        if S3 <= 1e-15 or S2 <= 0:
+            return None, None
+        C = math.log(S1 / S3)
+        a, b = math.log(S1 / S2), math.log(S2 / S3)
+        if b <= 1e-15:
+            return (float("inf") if a > 1e-15 else None), C
+        return a / b, C
+
+    @staticmethod
+    def angle_between(v1, v2):
+        """Angle between two axes (acute, 0 to 90 degrees)."""
+        return float(np.degrees(np.arccos(np.clip(abs(float(np.dot(v1, v2))), 0.0, 1.0))))
+
+    @staticmethod
+    def apparent_dip(strike, dip, direction):
+        """Signed apparent dip along a horizontal direction (positive = the plane descends that way, negative = rises).
+        Same as tan(a) = tan(dip) sin(direction - strike)."""
+        n = StructMath.vec(*StructMath.pole_of_plane(strike, dip))
+        t = np.radians(direction)
+        return float(np.degrees(np.arctan2(-(n[0] * np.cos(t) + n[1] * np.sin(t)), n[2])))
+
+    @staticmethod
+    def rose_counts(azimuths, bin_size, axial=False):
+        """Counts per bin [0, b), [b, 2b), ... for azimuths in degrees. Axial data (lines with no sense, such as strikes)
+        are entered twice, at az and az + 180."""
+        if bin_size <= 0 or abs(360.0 / bin_size - round(360.0 / bin_size)) > 1e-9:
+            raise ValueError("The bin size must divide 360")
+        a = np.mod(np.asarray(azimuths, float), 360.0)
+        if axial:
+            a = np.concatenate([a, np.mod(a + 180.0, 360.0)])
+        n = int(round(360.0 / bin_size))
+        idx = np.minimum(np.floor(a / bin_size).astype(int), n - 1)
+        return np.bincount(idx, minlength=n)
+
+
 class StructuralSuitePlugin:
     """
     STRUCTURAL SUITE - Complete structural geology toolkit
@@ -61,25 +163,21 @@ class StructuralSuitePlugin:
     # ============================================================================
     @staticmethod
     def equal_area(plunge, trend):
-        """Schmidt net (equal area) projection"""
-        plunge_rad = np.radians(plunge)
+        """Schmidt net (equal area, Lambert azimuthal) of a lower-hemisphere line: the vertical line (plunge 90)
+        is at the centre and a horizontal line (plunge 0) on the primitive circle, r = sqrt(2) sin(c/2) with
+        c = 90 - plunge the angle from the vertical. North is up (+y), east right (+x)."""
+        c = np.radians(90.0 - np.asarray(plunge, float))
         trend_rad = np.radians(trend)
-        r = np.sqrt(2) * np.sin(plunge_rad / 2)
-        x = r * np.sin(trend_rad)
-        y = r * np.cos(trend_rad)
-        return x, y
+        r = np.sqrt(2) * np.sin(c / 2)
+        return r * np.sin(trend_rad), r * np.cos(trend_rad)
 
     @staticmethod
     def equal_angle(plunge, trend):
-        """Wulff net (equal angle) projection"""
-        plunge_rad = np.radians(plunge)
+        """Wulff net (equal angle, stereographic): r = tan(c/2), c = 90 - plunge."""
+        c = np.radians(90.0 - np.asarray(plunge, float))
         trend_rad = np.radians(trend)
-        if plunge >= 90:
-            return 0, 0
-        r = np.tan((90 - plunge) * np.pi / 360)
-        x = r * np.sin(trend_rad)
-        y = r * np.cos(trend_rad)
-        return x, y
+        r = np.tan(c / 2)
+        return r * np.sin(trend_rad), r * np.cos(trend_rad)
 
     def _project(self, trend, plunge):
         """Project a point based on selected projection"""
@@ -99,15 +197,13 @@ class StructuralSuitePlugin:
         ax.add_patch(circle)
 
         if self.show_grid_var.get():
-            # Draw great circles (every 20° dip)
+            # Great circles: planes striking north-south, dipping 20, 40, 60, 80 degrees east and west
             for dip in range(20, 90, 20):
-                x_great, y_great = [], []
-                for trend in np.linspace(0, 360, 91):
-                    x, y = self._project(trend, dip)
-                    if not np.isnan(x) and not np.isnan(y):
-                        x_great.append(x)
-                        y_great.append(y)
-                ax.plot(x_great, y_great, 'gray', linewidth=0.3, alpha=0.5)
+                for strike in (0, 180):
+                    pts = StructMath.great_circle(strike, dip, 91)
+                    xs, ys = self._project(np.degrees(np.arctan2(pts[:, 1], pts[:, 0])),
+                                           np.degrees(np.arcsin(np.clip(pts[:, 2], -1, 1))))
+                    ax.plot(xs, ys, 'gray', linewidth=0.3, alpha=0.5)
 
             # Draw small circles (every 20° plunge)
             for plunge in range(20, 90, 20):
@@ -134,22 +230,15 @@ class StructuralSuitePlugin:
         ax.set_title(f'{proj_name} Net', fontsize=9)
 
     def _plot_great_circle(self, ax, strike, dip, **kwargs):
-        """Plot a plane as a great circle using apparent dip method (more accurate)"""
-        x_circle, y_circle = [], []
-        for trend in range(0, 361, 2):  # 2° step for smooth curve
-            # Apparent dip in the direction 'trend'
-            angle_diff = np.radians(trend - strike)
-            apparent_dip = np.degrees(np.arctan(np.tan(np.radians(dip)) * np.sin(angle_diff)))
-            if apparent_dip > 0:
-                x, y = self._project(trend, apparent_dip)
-                x_circle.append(x)
-                y_circle.append(y)
-        ax.plot(x_circle, y_circle, **kwargs)
+        """Plot a plane as its lower-hemisphere great circle (exact: points of the plane itself)"""
+        pts = StructMath.great_circle(strike, dip, 91)
+        xs, ys = self._project(np.degrees(np.arctan2(pts[:, 1], pts[:, 0])) % 360,
+                               np.degrees(np.arcsin(np.clip(pts[:, 2], -1, 1))))
+        ax.plot(xs, ys, **kwargs)
 
     def _plot_pole(self, ax, strike, dip, **kwargs):
         """Plot pole to a plane"""
-        trend = (strike + 90) % 360
-        plunge = 90 - dip
+        trend, plunge = StructMath.pole_of_plane(strike, dip)
         x, y = self._project(trend, plunge)
         ax.scatter([x], [y], **kwargs)
 
@@ -200,35 +289,17 @@ class StructuralSuitePlugin:
     # FOLD ANALYSIS (from structural_suite)
     # ============================================================================
     def _analyze_fold(self):
-        """Analyze fold axis from poles to bedding"""
+        """Fold axis (pi-axis) from poles to bedding: the pole to the best-fit plane of the poles, i.e. the eigenvector
+        of the smallest eigenvalue of the orientation tensor of the poles. The second value is the mean angle
+        between the poles and that axis (90 degrees for poles on a perfect girdle)."""
         if len(self.poles) < 3:
             return None, None
-        vectors = []
-        for pole in self.poles:
-            trend_rad = np.radians(pole['trend'])
-            plunge_rad = np.radians(pole['plunge'])
-            x = np.cos(plunge_rad) * np.sin(trend_rad)
-            y = np.cos(plunge_rad) * np.cos(trend_rad)
-            z = np.sin(plunge_rad)
-            vectors.append([x, y, z])
-        vectors = np.array(vectors)
-        mean_vec = np.mean(vectors, axis=0)
-        if np.linalg.norm(mean_vec) > 0:
-            mean_vec = mean_vec / np.linalg.norm(mean_vec)
-            fold_axis_vec = np.cross(mean_vec, [0, 0, 1])
-            if np.linalg.norm(fold_axis_vec) > 0:
-                fold_axis_vec = fold_axis_vec / np.linalg.norm(fold_axis_vec)
-                fold_trend = np.degrees(np.arctan2(fold_axis_vec[0], fold_axis_vec[1])) % 360
-                fold_plunge = np.degrees(np.arcsin(fold_axis_vec[2]))
-                angles = []
-                for vec in vectors:
-                    dot = np.abs(np.dot(vec, fold_axis_vec))
-                    if abs(dot) <= 1:
-                        angle = np.degrees(np.arccos(dot))
-                        angles.append(angle)
-                cone_angle = np.mean(angles) if angles else None
-                return (fold_trend, fold_plunge), cone_angle
-        return None, None
+        vectors = np.array([StructMath.vec(p['trend'], p['plunge']) for p in self.poles])
+        S, V = StructMath.orientation_tensor(vectors)
+        axis = V[:, 2]
+        fold_trend, fold_plunge = StructMath.to_line(axis)
+        angles = np.degrees(np.arccos(np.clip(np.abs(vectors @ axis), 0.0, 1.0)))
+        return (fold_trend, fold_plunge), float(np.mean(angles))
 
     # ============================================================================
     # ROSE DIAGRAM (enhanced with options from structural_suite + modular)
@@ -244,10 +315,14 @@ class StructuralSuitePlugin:
         if not azimuths:
             ax.text(0.5, 0.5, "No data", ha='center', va='center', fontsize=9)
             return
-        az_rad = np.radians(azimuths)
         bin_size = self.rose_bin_size_var.get()
-        bins = np.radians(np.arange(0, 361, bin_size))
-        counts, edges = np.histogram(az_rad, bins=bins)
+        axial = self.rose_axial_var.get()
+        try:
+            counts = StructMath.rose_counts(azimuths, bin_size, axial).astype(float)
+        except ValueError:
+            ax.text(0.5, 0.5, "Bin size must divide 360", ha='center', va='center', fontsize=9)
+            return
+        edges = np.radians(np.arange(0, 360 + bin_size, bin_size))[:len(counts) + 1]
         if self.rose_normalize_var.get() and counts.max() > 0:
             counts = counts / counts.max()
         ax.set_theta_zero_location('N')
@@ -258,7 +333,7 @@ class StructuralSuitePlugin:
                color=self.rose_color_var.get(), alpha=0.7,
                edgecolor='black', linewidth=0.3)
         ax.set_ylim(0, counts.max() * 1.1)
-        ax.set_title(f'Rose (n={len(azimuths)})', fontsize=9)
+        ax.set_title(f'Rose (n={len(azimuths)}{", axial" if axial else ""})', fontsize=9)
         ax.grid(True, alpha=0.2)
 
     # ============================================================================
@@ -289,6 +364,7 @@ class StructuralSuitePlugin:
         self.contour_levels_var = tk.IntVar(value=6)
         self.rose_bin_size_var = tk.IntVar(value=10)
         self.rose_normalize_var = tk.BooleanVar(value=True)
+        self.rose_axial_var = tk.BooleanVar(value=False)
         self.rose_color_var = tk.StringVar(value="steelblue")
         self.fold_search_radius_var = tk.DoubleVar(value=30)
 
@@ -378,8 +454,7 @@ class StructuralSuitePlugin:
     def _update_poles(self):
         self.poles = []
         for plane in self.planes:
-            trend = (plane['strike'] + 90) % 360
-            plunge = 90 - plane['dip']
+            trend, plunge = StructMath.pole_of_plane(plane['strike'], plane['dip'])
             self.poles.append({'sample_id': plane['sample_id'], 'trend': trend, 'plunge': plunge, 'source_plane': plane})
 
     def _update_ui_counts(self):
@@ -711,11 +786,15 @@ class StructuralSuitePlugin:
         bin_frame = tk.Frame(opt_frame, bg="#f5f5f5")
         bin_frame.pack(fill=tk.X)
         tk.Label(bin_frame, text="Bin:", bg="#f5f5f5", font=("Arial", 7)).pack(side=tk.LEFT)
-        tk.Spinbox(bin_frame, from_=5, to=30, increment=5,
+        tk.Spinbox(bin_frame, values=(5, 10, 15, 20, 30),
                   textvariable=self.rose_bin_size_var, width=3,
                   command=self._update_rose, font=("Arial", 7)).pack(side=tk.LEFT, padx=2)
 
         tk.Checkbutton(opt_frame, text="Norm", variable=self.rose_normalize_var,
+                      command=self._update_rose, bg="#f5f5f5",
+                      font=("Arial", 7)).pack(anchor=tk.W)
+
+        tk.Checkbutton(opt_frame, text="Axial (double)", variable=self.rose_axial_var,
                       command=self._update_rose, bg="#f5f5f5",
                       font=("Arial", 7)).pack(anchor=tk.W)
 

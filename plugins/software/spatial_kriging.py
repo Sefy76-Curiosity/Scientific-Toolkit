@@ -47,6 +47,88 @@ from scipy.spatial import cKDTree
 import warnings
 warnings.filterwarnings('ignore')
 
+
+# ---------------------------------------------------------------------------------------------
+# Calculation functions (no window): used by the plugin and by the phone tools
+# Variogram models: nugget n, PARTIAL sill s (total sill n + s), range a as the PRACTICAL (effective) range, the
+# distance where the model reaches 95 % of its sill (Zimmerman & Stein, Handbook of Spatial Statistics, ch. 3).
+# gamma(0) = 0 by definition; gamma(0+) = nugget.
+# ---------------------------------------------------------------------------------------------
+def variogram_model(h, model, nugget, sill, range_val):
+    h = np.asarray(h, dtype=float)
+    r = float(range_val)
+    if model == "Spherical":
+        u = np.minimum(h / r, 1.0)
+        g = nugget + sill * (1.5 * u - 0.5 * u ** 3)
+    elif model == "Exponential":
+        g = nugget + sill * (1.0 - np.exp(-3.0 * h / r))
+    elif model == "Gaussian":
+        g = nugget + sill * (1.0 - np.exp(-3.0 * (h / r) ** 2))
+    else:
+        raise ValueError(f"Unknown variogram model: {model}")
+    return np.where(h > 0, g, 0.0)
+
+
+def experimental_variogram(x, y, z, n_bins=15, max_dist=None):
+    """Matheron estimator: gamma(h) = 1/(2 N(h)) * sum (z_i - z_j)^2 over the N(h) pairs whose distance falls in the bin.
+    Bins are equal width on [0, max_dist] (default: the largest pair distance, which belongs to the last bin).
+    Returns (mean pair distance, gamma, pair count) of the non-empty bins."""
+    x = np.asarray(x, float); y = np.asarray(y, float); z = np.asarray(z, float)
+    d = pdist(np.column_stack([x, y]))
+    sq = 0.5 * pdist(z[:, None], metric="sqeuclidean")
+    if max_dist is None:
+        max_dist = d.max()
+    edges = np.linspace(0, max_dist, n_bins + 1)
+    idx = np.searchsorted(edges, d, side="right") - 1
+    idx[d == max_dist] = n_bins - 1
+    ok = (idx >= 0) & (idx < n_bins)
+    cnt = np.bincount(idx[ok], minlength=n_bins)
+    sg = np.bincount(idx[ok], weights=sq[ok], minlength=n_bins)
+    sh = np.bincount(idx[ok], weights=d[ok], minlength=n_bins)
+    keep = cnt > 0
+    return sh[keep] / cnt[keep], sg[keep] / cnt[keep], cnt[keep]
+
+
+def fit_variogram(h, gamma, model):
+    """Least-squares fit of (nugget, partial sill, practical range) to experimental points, unweighted, range <= largest lag.
+    Returns (params, converged); when the fit fails the starting guess is returned with converged False."""
+    h = np.asarray(h, float); gamma = np.asarray(gamma, float)
+    p0 = [float(np.min(gamma)), float(np.max(gamma) - np.min(gamma)), float(np.max(h)) / 2]
+    bounds = ([0, 0, 1e-12], [np.inf, np.inf, float(np.max(h))])
+    try:
+        popt, _ = curve_fit(lambda hh, n, sl, r: variogram_model(hh, model, n, sl, r), h, gamma, p0=p0, bounds=bounds, maxfev=5000)
+        return popt, True
+    except Exception:
+        return np.array(p0), False
+
+def idw_point(d_near, z_near, power):
+    """Inverse distance weighting: sum(z / d^p) / sum(1 / d^p); a sample at distance 0 is returned as it is."""
+    d_near = np.asarray(d_near, float); z_near = np.asarray(z_near, float)
+    if np.any(d_near == 0):
+        return float(z_near[int(np.argmin(d_near))])
+    w = 1.0 / d_near ** power
+    return float(np.sum(w * z_near) / np.sum(w))
+
+
+def ordinary_kriging_point(xs, ys, zs, x0, y0, model, nugget, sill, range_val):
+    """Ordinary kriging in variogram form: [[Gamma, 1], [1', 0]] [lambda; mu] = [gamma0; 1], with Gamma_ij = gamma(|s_i - s_j|)
+    (zero on the diagonal) and gamma0_i = gamma(|s_i - s0|). Returns (estimate, kriging variance = lambda'gamma0 + mu, weights).
+    Raises numpy.linalg.LinAlgError when the system is singular (e.g. two samples at one place)."""
+    xs = np.asarray(xs, float); ys = np.asarray(ys, float); zs = np.asarray(zs, float)
+    n = len(xs)
+    D = np.hypot(xs[:, None] - xs[None, :], ys[:, None] - ys[None, :])
+    A = np.zeros((n + 1, n + 1))
+    A[:n, :n] = variogram_model(D, model, nugget, sill, range_val)
+    A[:n, n] = 1.0
+    A[n, :n] = 1.0
+    b = np.zeros(n + 1)
+    b[:n] = variogram_model(np.hypot(xs - x0, ys - y0), model, nugget, sill, range_val)
+    b[n] = 1.0
+    sol = np.linalg.solve(A, b)
+    w = sol[:n]
+    return float(w @ zs), float(w @ b[:n] + sol[n]), w
+
+
 class SpatialKrigingPlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -75,9 +157,9 @@ class SpatialKrigingPlugin:
 
         # Variogram models
         self.VARIOGRAM_MODELS = {
-            "Spherical": "γ(h) = n + s * (1.5*(h/a) - 0.5*(h/a)³) for h ≤ a, else n + s",
-            "Exponential": "γ(h) = n + s * (1 - exp(-3h/a))",
-            "Gaussian": "γ(h) = n + s * (1 - exp(-3h²/a²))"
+            "Spherical": "γ(h) = n + s * (1.5*(h/a) - 0.5*(h/a)³) for 0 < h ≤ a, else n + s (n nugget, s partial sill, a range)",
+            "Exponential": "γ(h) = n + s * (1 - exp(-3h/a))  (a = practical range, 95% of sill)",
+            "Gaussian": "γ(h) = n + s * (1 - exp(-3h²/a²))  (a = practical range, 95% of sill)"
         }
 
         # Color maps
@@ -925,9 +1007,8 @@ class SpatialKrigingPlugin:
                     z_near = z[indices[0][valid]]
                     d_near = distances[0][valid]
 
-                    # IDW weights
-                    weights = 1.0 / (d_near**power + 1e-10)
-                    ZI[i, j] = np.sum(weights * z_near) / np.sum(weights)
+                    # IDW weights: w = 1 / d^power; at a sample location the sample value is returned exactly
+                    ZI[i, j] = idw_point(d_near, z_near, power)
 
                 processed += 1
                 if processed % 100 == 0:
@@ -948,29 +1029,10 @@ class SpatialKrigingPlugin:
         """Optimized Ordinary Kriging implementation"""
         self._update_progress(10, "Calculating variogram...")
 
-        # Calculate experimental variogram
-        coords = np.column_stack([x, y])
-        distances = pdist(coords)
-        z_diff = pdist(z[:, None], metric=lambda u, v: 0.5 * (u - v)**2)
-
-        # Bin distances
-        max_dist = np.max(distances)
-        n_bins = 15
-        bin_edges = np.linspace(0, max_dist, n_bins + 1)
-
-        exp_gamma = np.zeros(n_bins)
-        exp_h = np.zeros(n_bins)
-
-        for i in range(n_bins):
-            mask = (distances >= bin_edges[i]) & (distances < bin_edges[i + 1])
-            if np.sum(mask) > 0:
-                exp_gamma[i] = np.mean(z_diff[mask])
-                exp_h[i] = np.mean(distances[mask])
-
-        # Remove empty bins
-        valid = exp_h > 0
-        exp_h = exp_h[valid]
-        exp_gamma = exp_gamma[valid]
+        # Calculate experimental variogram (Matheron estimator)
+        exp_h, exp_gamma, _exp_n = experimental_variogram(x, y, z, 15)
+        _pos = exp_h > 0
+        exp_h, exp_gamma = exp_h[_pos], exp_gamma[_pos]
 
         if self.cancelled:
             return None
@@ -1030,6 +1092,7 @@ class SpatialKrigingPlugin:
         min_neighbors = self.min_neighbors_var.get()
 
         self._update_progress(70, "Performing kriging...")
+        model_name = self.variogram_var.get()
 
         # Process in blocks for optimization
         ZI = np.full((grid_y, grid_x), np.nan)
@@ -1077,7 +1140,7 @@ class SpatialKrigingPlugin:
 
                             # Kriging interpolation
                             ZI[ii, jj] = self._kriging_point(x_near, y_near, z_near, d_near,
-                                                            nugget_fit, sill_fit, range_fit)
+                                                            nugget_fit, sill_fit, range_fit, model=model_name)
 
                         point_idx += 1
 
@@ -1104,67 +1167,30 @@ class SpatialKrigingPlugin:
 
     def _fit_variogram(self, h, gamma):
         """Fit variogram model to experimental data"""
-        model = self.variogram_var.get()
+        return fit_variogram(h, gamma, self.variogram_var.get())[0]
 
-        if model == "Spherical":
-            def func(h, nugget, sill, range_val):
-                h = np.asarray(h)
-                gamma = np.full_like(h, nugget + sill)
-                mask = h <= range_val
-                gamma[mask] = nugget + sill * (1.5 * (h[mask]/range_val) - 0.5 * (h[mask]/range_val)**3)
-                return gamma
-        elif model == "Exponential":
-            def func(h, nugget, sill, range_val):
-                return nugget + sill * (1 - np.exp(-3 * h / range_val))
-        else:  # Gaussian
-            def func(h, nugget, sill, range_val):
-                return nugget + sill * (1 - np.exp(-3 * (h / range_val)**2))
-
-        # Initial guess
-        p0 = [np.min(gamma), np.max(gamma) - np.min(gamma), np.max(h)/2]
-        bounds = ([0, 0, 0], [np.inf, np.inf, np.max(h)])
-
+    def _kriging_point(self, x_near, y_near, z_near, d_near, nugget, sill, range_val, model=None):
+        """Ordinary kriging for a single point with the selected variogram model (gamma(0) = 0 on the matrix diagonal)"""
+        if model is None:
+            model = self.variogram_var.get()
+        d_near = np.asarray(d_near, float)
+        if np.any(d_near == 0):                      # the point is a sample: kriging is an exact interpolator
+            return z_near[int(np.argmin(d_near))]
         try:
-            popt, _ = curve_fit(func, h, gamma, p0=p0, bounds=bounds, maxfev=5000)
-            return popt
-        except:
-            return p0
-
-    def _kriging_point(self, x_near, y_near, z_near, d_near, nugget, sill, range_val):
-        """Kriging interpolation for a single point"""
-        n = len(x_near)
-
-        # Create kriging matrix
-        C = np.zeros((n + 1, n + 1))
-
-        # Calculate distances between samples
-        for k in range(n):
-            for l in range(n):
-                dist = np.sqrt((x_near[k] - x_near[l])**2 + (y_near[k] - y_near[l])**2)
-                h = dist / range_val
-                if h <= 1:
-                    C[k, l] = nugget + sill * (1.5 * h - 0.5 * h**3)
-                else:
-                    C[k, l] = nugget + sill
-
-        # Lagrange multiplier
-        C[:n, n] = 1
-        C[n, :n] = 1
-
-        # Right-hand side
-        b = np.zeros(n + 1)
-        h_near = d_near / range_val
-        mask = h_near <= 1
-        b[:n][mask] = nugget + sill * (1.5 * h_near[mask] - 0.5 * h_near[mask]**3)
-        b[:n][~mask] = nugget + sill
-        b[n] = 1
-
-        try:
-            weights = solve(C, b)
-            return np.sum(weights[:n] * z_near)
-        except:
-            # Fallback to IDW
-            weights = 1.0 / (d_near**2 + 1e-10)
+            n = len(x_near)
+            D = np.hypot(x_near[:, None] - x_near[None, :], y_near[:, None] - y_near[None, :])
+            A = np.zeros((n + 1, n + 1))
+            A[:n, :n] = variogram_model(D, model, nugget, sill, range_val)
+            A[:n, n] = 1.0
+            A[n, :n] = 1.0
+            b = np.zeros(n + 1)
+            b[:n] = variogram_model(d_near, model, nugget, sill, range_val)
+            b[n] = 1.0
+            weights = np.linalg.solve(A, b)[:n]
+            return float(np.sum(weights * z_near))
+        except np.linalg.LinAlgError:
+            # Singular system (e.g. two samples at one place): fall back to inverse distance (power 2)
+            weights = 1.0 / d_near ** 2
             return np.sum(weights * z_near) / np.sum(weights)
 
     def _update_progress(self, value, message):
@@ -1309,14 +1335,7 @@ class SpatialKrigingPlugin:
             sill = vario['sill']
             range_val = vario['range']
 
-            if model == "Spherical":
-                mask = h_model <= range_val
-                gamma_model = np.full_like(h_model, nugget + sill)
-                gamma_model[mask] = nugget + sill * (1.5 * (h_model[mask]/range_val) - 0.5 * (h_model[mask]/range_val)**3)
-            elif model == "Exponential":
-                gamma_model = nugget + sill * (1 - np.exp(-3 * h_model / range_val))
-            else:  # Gaussian
-                gamma_model = nugget + sill * (1 - np.exp(-3 * (h_model / range_val)**2))
+            gamma_model = variogram_model(h_model, model, nugget, sill, range_val)
 
             self.vario_ax.plot(h_model, gamma_model, 'r-', linewidth=2, label='Fitted')
 

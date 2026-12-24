@@ -71,6 +71,64 @@ except ImportError:
     HAS_PANDAS = False
 
 
+# ============ PURE MIXING FUNCTIONS (no GUI; checked against analytic and synthetic cases) ============
+# Mass balance of the denominator element: for end-members with isotope ratios R and denominator concentrations C,
+# mixed in mass fractions f (EM1) and 1-f (EM2):  R_mix = (f C1 R1 + (1-f) C2 R2) / (f C1 + (1-f) C2).
+# Used with equal C (or no C) this reduces to linear mixing in ratio (or delta) space.
+# Hyperbola in a ratio-ratio plane and its curvature c = (a1/b1)/(a2/b2): Sohn (2005), Geochem. Geophys. Geosyst. 6, Q11007.
+def mix_ratio(R1, C1, R2, C2, f):
+    """Isotope ratio of a mixture; f is the mass fraction of end-member 1."""
+    f = np.asarray(f, dtype=float)
+    return (f * C1 * R1 + (1 - f) * C2 * R2) / (f * C1 + (1 - f) * C2)
+
+
+def fraction_from_ratio(R, R1, C1, R2, C2):
+    """Mass fraction of end-member 1 that gives ratio R (inverse of mix_ratio); not clipped to [0, 1]."""
+    R = np.asarray(R, dtype=float)
+    return C2 * (R2 - R) / (C1 * (R - R1) + C2 * (R2 - R))
+
+
+def mixing_curvature(a1, b1, a2, b2):
+    """Sohn (2005) eq. 3: c = (a1/b1)/(a2/b2), a = denominator concentration of the y ratio, b = of the x ratio.
+    c = 1 gives a straight mixing line."""
+    return (a1 / b1) / (a2 / b2)
+
+
+def hyperbola_residual(x, y, X1, Y1, a1, b1, X2, Y2, a2, b2):
+    """Sohn (2005) eqs. 1-2: A x + B x y + C y + D, zero for any mixture of the two end-members."""
+    A = a2 * b1 * Y2 - a1 * b2 * Y1
+    B = a1 * b2 - a2 * b1
+    C = a2 * b1 * X1 - a1 * b2 * X2
+    D = a1 * b2 * X2 * Y1 - a2 * b1 * X1 * Y2
+    return A * x + B * x * y + C * y + D
+
+
+def solve_fractions(end_members, sample):
+    """Fractions w (sum 1) with sample = sum w_i end_member_i, least squares over the columns when there are more
+    columns than end-members minus one. end_members: (k, d); sample: (d,). Returns (w, residual norm)."""
+    E = np.asarray(end_members, dtype=float)
+    s = np.asarray(sample, dtype=float)
+    A = np.vstack([E.T, np.ones(E.shape[0])])
+    b = np.append(s, 1.0)
+    if np.linalg.matrix_rank(A) < E.shape[0]:
+        raise ValueError("End-members are collinear or coincide in the chosen isotope space: the fractions are not determined.")
+    w = np.linalg.lstsq(A, b, rcond=None)[0]
+    return w, float(np.linalg.norm(A @ w - b))
+
+
+def project_on_segment(point, p1, p2):
+    """Fraction t (0 at p1, 1 at p2) of the orthogonal projection of point on the line p1-p2, not clipped."""
+    p1 = np.asarray(p1, dtype=float); v = np.asarray(p2, dtype=float) - p1
+    return float(np.dot(np.asarray(point, dtype=float) - p1, v) / np.dot(v, v))
+
+
+def rayleigh_ratio(R0, f, alpha):
+    """Rayleigh distillation: ratio of the residue, R = R0 f^(alpha-1); f = fraction of the denominator
+    (light) isotope remaining, alpha = instantaneous R_product / R_residue."""
+    return R0 * np.power(f, alpha - 1.0)
+
+
+
 class IsotopeMixingModelsPlugin:
     """
     ============================================================================
@@ -1003,10 +1061,7 @@ class IsotopeMixingModelsPlugin:
         for key in [col_name, col_name.replace('/', '_'), col_name.split('/')[0]]:
             if key in em:
                 return em[key]
-        # Fallback: return first numeric value
-        for v in em.values():
-            if isinstance(v, (int, float)):
-                return v
+        # No fallback to "the first numeric value": that returned a different isotope's value as if it were this one
         return None
 
     def _initialize_plot(self):
@@ -1120,8 +1175,9 @@ class IsotopeMixingModelsPlugin:
             # Generate mixing curve
             f = np.linspace(0, 1, 100)
 
-            # Binary mixing equation (after Faure, 1986)
-            # For isotope ratios, mixing is linear in isotope space
+            # Linear mixing line between the end-members. This is the mass-balance result only when both end-members
+            # have the same concentration of the denominator element (or for deltas); otherwise the line is a
+            # hyperbola (mix_ratio / hyperbola_residual above), which this model does not use.
             mix_x = em1_x * (1-f) + em2_x * f
             mix_y = em1_y * (1-f) + em2_y * f
 
@@ -1139,10 +1195,10 @@ class IsotopeMixingModelsPlugin:
 
             for i, (x, y) in enumerate(zip(x_data, y_data)):
                 # Find closest point on mixing line
-                distances = np.sqrt((mix_x - x)**2 + (mix_y - y)**2)
-                idx = np.argmin(distances)
-
-                prop = f[idx]
+                # exact orthogonal projection on the end-member segment (the old 100-point grid quantised the
+                # fraction to 1 %); fraction of EM2, clipped to [0, 1]
+                prop = min(1.0, max(0.0, project_on_segment([x, y], [em1_x, em1_y], [em2_x, em2_y])))
+                idx = int(np.argmin(np.abs(f - prop)))
                 proportions.append(prop)
 
                 # Calculate Mahalanobis distance (simplified)
@@ -1257,6 +1313,11 @@ class IsotopeMixingModelsPlugin:
             # Calculate ternary mixing proportions for each sample
             # Using barycentric coordinates
             proportions = []
+            n_outside = 0
+            if np.linalg.matrix_rank(np.array([[em_values[0][0], em_values[1][0], em_values[2][0]],
+                                               [em_values[0][1], em_values[1][1], em_values[2][1]], [1, 1, 1]])) < 3:
+                messagebox.showerror("Error", "The three end-members lie on one line in this plot: the fractions are not determined.")
+                return
             for x, y in zip(x_data, y_data):
                 # Convert to barycentric coordinates
                 # Method: solve for weights w1, w2, w3 such that:
@@ -1272,12 +1333,14 @@ class IsotopeMixingModelsPlugin:
 
                 try:
                     w = np.linalg.solve(A, b)
+                    if np.any(w < -1e-9) or np.any(w > 1 + 1e-9):
+                        n_outside += 1
                     # Clip to [0,1] and renormalize
                     w = np.clip(w, 0, 1)
                     w = w / np.sum(w)
                     proportions.append(w)
-                except:
-                    proportions.append([1/3, 1/3, 1/3])
+                except np.linalg.LinAlgError:
+                    proportions.append(np.array([np.nan, np.nan, np.nan]))
 
                 # Draw tie lines to vertices (optional - would clutter)
                 # for (em_x, em_y) in em_values:
@@ -1311,6 +1374,8 @@ class IsotopeMixingModelsPlugin:
                            f"EM2={100*np.mean([w[1] for w in proportions]):.1f}%, "
                            f"EM3={100*np.mean([w[2] for w in proportions]):.1f}%")
             self._log_result(f"   Samples analyzed: {len(proportions)}")
+            if n_outside:
+                self._log_result(f"   {n_outside} sample(s) lie outside the end-member triangle; their fractions were clipped to 0-1")
 
             # Format plot
             self.ax.set_xlabel(self.available_isotopes[x_sys]['display'])
@@ -1382,22 +1447,17 @@ class IsotopeMixingModelsPlugin:
             # Using barycentric coordinates in 3D
             proportions = []
             for x, y, z in zip(x_data, y_data, z_data):
-                # Solve for weights
-                A = np.array([
-                    [em_values[0][0], em_values[1][0], em_values[2][0]],
-                    [em_values[0][1], em_values[1][1], em_values[2][1]],
-                    [em_values[0][2], em_values[1][2], em_values[2][2]]
-                ])
-                b = np.array([x, y, z])
-
+                # Fractions w with sum(w) = 1 and sample = sum(w_i * EM_i) in the three isotope ratios (4 equations,
+                # 3 unknowns, least squares). The old code solved the 3x3 system without the sum = 1 condition and then
+                # rescaled, which gives wrong fractions for any ratio not centred on zero.
                 try:
-                    w = np.linalg.solve(A, b)
-                    # Clip to [0,1] and ensure sum to 1
+                    w, _res = solve_fractions(em_values, [x, y, z])
                     w = np.clip(w, 0, 1)
                     w = w / np.sum(w)
                     proportions.append(w)
-                except:
-                    proportions.append([1/3, 1/3, 1/3])
+                except ValueError:
+                    messagebox.showerror("Error", "The three end-members lie on one line in this 3-isotope space: the fractions are not determined.")
+                    return
 
             # Store results
             self.current_results = {
@@ -1803,12 +1863,14 @@ class IsotopeMixingModelsPlugin:
 
             # End-member bounds - per isotope with individual scaling
             for i in range(n_isotopes):  # EM1
-                bounds_low.append(isotope_mins[i] * 0.9)
-                bounds_high.append(isotope_maxs[i] * 1.1)
+                _m = 0.1 * max(abs(isotope_mins[i]), abs(isotope_maxs[i]))   # min*0.9 / max*1.1 excluded the data when negative (deltas, epsilon)
+                bounds_low.append(isotope_mins[i] - _m)
+                bounds_high.append(isotope_maxs[i] + _m)
 
             for i in range(n_isotopes):  # EM2
-                bounds_low.append(isotope_mins[i] * 0.9)
-                bounds_high.append(isotope_maxs[i] * 1.1)
+                _m = 0.1 * max(abs(isotope_mins[i]), abs(isotope_maxs[i]))   # min*0.9 / max*1.1 excluded the data when negative (deltas, epsilon)
+                bounds_low.append(isotope_mins[i] - _m)
+                bounds_high.append(isotope_maxs[i] + _m)
 
             # Proportion bounds [0,1]
             for i in range(n_samples):
@@ -1903,7 +1965,7 @@ class IsotopeMixingModelsPlugin:
             # Log per-isotope bounds for verification
             self._log_result(f"   Per-isotope bounds used:")
             for i, iso in enumerate(isotope_names):
-                self._log_result(f"     {iso}: [{isotope_mins[i]*0.9:.4f}, {isotope_maxs[i]*1.1:.4f}]")
+                self._log_result(f"     {iso}: [{isotope_mins[i] - 0.1 * max(abs(isotope_mins[i]), abs(isotope_maxs[i])):.4f}, {isotope_maxs[i] + 0.1 * max(abs(isotope_mins[i]), abs(isotope_maxs[i])):.4f}]")
 
             self.status_indicator.config(text="● LEAST-SQUARES INVERSION COMPLETE", fg="#2ecc71")
             self.notebook.select(2)  # Show inversion tab

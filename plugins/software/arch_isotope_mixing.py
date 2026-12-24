@@ -1570,7 +1570,8 @@ class ArchIsotopeProfessional:
                     continue
                 dist = np.sqrt((mix_x - x)**2 + (mix_y - y)**2)
                 idx = np.argmin(dist)
-                proportions.append(f[idx])
+                # f is the mass fraction of EM1 in the mixing equation above; the table and log report the EM2 fraction
+                proportions.append(1.0 - f[idx])
 
                 if i < len(self.samples):
                     sid = self.samples[i].get('Sample_ID', f'Sample_{i}')

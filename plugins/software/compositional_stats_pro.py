@@ -929,14 +929,21 @@ class CompositionalStatsProPlugin:
 
                 progress.update(i, f"Sample {i+1}/{n}")
 
-                # Bootstrap resample
+                # Bootstrap resample. Each resample gets its own PCA; the ORIGINAL samples are
+                # projected on its axes (row k of the output is always sample k), and each axis
+                # sign is aligned with the full-data axis, because a PCA axis has no fixed sign.
                 idx = np.random.choice(len(X), len(X), replace=True)
                 X_boot = X[idx]
-
-                # PCA
-                pca = PCA()
-                scores = pca.fit_transform(X_boot)
-                boot_scores.append(scores[:, :2])
+                mu = X_boot.mean(axis=0)
+                sd = X_boot.std(axis=0)
+                sd[sd == 0] = 1.0
+                pca = PCA(n_components=2).fit((X_boot - mu) / sd)
+                comps = pca.components_.copy()
+                ref = np.asarray(self.pca['loadings'])[:, :2].T
+                for k in range(min(2, comps.shape[0])):
+                    if float(np.dot(comps[k], ref[k])) < 0:
+                        comps[k] = -comps[k]
+                boot_scores.append(((X - mu) / sd) @ comps.T)
 
             progress.close()
 

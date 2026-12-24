@@ -1034,7 +1034,7 @@ class PCALDAExplorerPlugin:
             fig, ax = plt.subplots(figsize=(6, 5))
 
             if self.tsne_color_var.get() == "group" and hasattr(self, 'group_subset') and self.group_subset is not None:
-                unique = list(set(self.group_subset))
+                unique = sorted(set(self.group_subset))
                 colors = plt.cm.tab10(np.linspace(0, 1, len(unique)))
 
                 for i, g in enumerate(unique):
@@ -2342,7 +2342,7 @@ p-value: {p_value:.4f}
     def _update_group(self):
         if self.group_var.get() != "None" and self.samples:
             self.group_labels = [str(s.get(self.group_var.get(), 'Unknown')) for s in self.samples]
-            self.unique_groups = list(set(self.group_labels))
+            self.unique_groups = sorted(set(self.group_labels))
             self.n_groups = len(self.unique_groups)
 
     def _handle_missing(self, data):
@@ -2384,6 +2384,17 @@ p-value: {p_value:.4f}
                     row.append(np.nan)
             data.append(row)
 
+        # SimpleImputer silently drops all-NaN columns, which would misalign
+        # the element names with the matrix columns: drop them explicitly.
+        _arr = np.array(data, dtype=float)
+        _keep = ~np.isnan(_arr).all(axis=0)
+        if not _keep.all():
+            elements = [e for e, k in zip(elements, _keep) if k]
+            data = _arr[:, _keep].tolist()
+            if len(elements) < 2:
+                messagebox.showwarning("Warning", "Fewer than 2 elements have numeric values")
+                return
+
         X, self.valid_indices = self._handle_missing(data)
         if len(X) < 3:
             messagebox.showwarning("Warning", "Need at least 3 valid samples")
@@ -2392,7 +2403,7 @@ p-value: {p_value:.4f}
         if self.group_var.get() != "None" and self.samples:
             self.group_labels = [str(s.get(self.group_var.get(), 'Unknown')) for s in self.samples]
             group_subset = [self.group_labels[i] for i in self.valid_indices]
-            self.unique_groups = list(set(group_subset))
+            self.unique_groups = sorted(set(group_subset))
             self.n_groups = len(self.unique_groups)
         else:
             group_subset = None
@@ -2434,7 +2445,7 @@ p-value: {p_value:.4f}
         exp_var = self.current_pca.explained_variance_ratio_
 
         if hasattr(self, 'group_subset') and self.group_subset is not None:
-            unique = list(set(self.group_subset))
+            unique = sorted(set(self.group_subset))
             colors = plt.cm.tab10(np.linspace(0, 1, len(unique)))
 
             for i, g in enumerate(unique):
@@ -2488,7 +2499,7 @@ p-value: {p_value:.4f}
         scores = self.current_scores
 
         if hasattr(self, 'group_subset') and self.group_subset is not None:
-            unique = list(set(self.group_subset))
+            unique = sorted(set(self.group_subset))
             colors = plt.cm.tab10(np.linspace(0, 1, len(unique)))
 
             for i, g in enumerate(unique):
@@ -2561,7 +2572,17 @@ p-value: {p_value:.4f}
         lda.fit(X, y)
         y_pred = lda.predict(X)
         self.lda_model = lda
+        # Training-set accuracy is optimistic; also report stratified k-fold CV accuracy.
+        cv_acc = None
+        try:
+            min_class = min(int(np.sum(y == c)) for c in np.unique(y))
+            if min_class >= 2:
+                skf = StratifiedKFold(n_splits=min(5, min_class), shuffle=True, random_state=0)
+                cv_acc = float(np.mean(cross_val_score(LDA(), X, y, cv=skf))) * 100
+        except Exception:
+            cv_acc = None
         self.model_results['LDA'] = {
+            'cv_accuracy': cv_acc,
             'accuracy': accuracy_score(y, y_pred) * 100,
             'balanced': balanced_accuracy_score(y, y_pred) * 100,
             'kappa': cohen_kappa_score(y, y_pred)
@@ -2644,11 +2665,13 @@ p-value: {p_value:.4f}
             ax1.set_xlabel('LD1')
             ax1.set_ylabel('Jitter')
 
-        ax1.set_title(f'LDA - acc: {self.model_results["LDA"]["accuracy"]:.0f}%')
+        _cv = self.model_results["LDA"].get("cv_accuracy")
+        ax1.set_title(f'LDA - train acc: {self.model_results["LDA"]["accuracy"]:.0f}%'
+                      + (f', CV acc: {_cv:.0f}%' if _cv is not None else ''))
         ax1.grid(True, alpha=0.3)
 
         y_pred = self.lda_model.predict(X)
-        cm = confusion_matrix(y, y_pred)
+        cm = confusion_matrix(y, y_pred, labels=self.unique_groups)
         sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax2,
                    xticklabels=self.unique_groups, yticklabels=self.unique_groups)
         ax2.set_title('Confusion Matrix')

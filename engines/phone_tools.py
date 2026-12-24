@@ -2449,4 +2449,1669 @@ TOOLS += [
                 {"name": "count", "label": "Cell count column", "choices": _mol_num(3), "default": _mol_pick(1)}], "run": _mol_doubling},
 ]
 
+# ---- Multivariate and Compositional tools: PCA, Fisher/linear discriminant analysis, log-ratio transforms of compositions
+# Checked by analytic or synthetic tests with known answers (tests in agents/multi/tests.py), and for the compositional
+# definitions against Sections 2.1 (Eqs 2, 4, 5 and the Helmert ilr) of arXiv:2110.07967; the 65 % zero substitute is the value
+# recommended for multiplicative replacement in Martin-Fernandez et al. (2003), as quoted in Boletin Geologico y Minero 122(4) (igme.es)
+# and PMC7542467. Not offered: variation matrix, total variance, robust (MCD) PCA, PLS-DA, random forest, SVM, t-SNE (no source or test read).
+_MV_FILE = "pca_lda_explorer"
+_CS_FILE = "compositional_stats_pro"
+MVPLUGIN = "PCA+LDA Explorer Pro"
+MVFIELD = "Multivariate Statistics"
+CSPLUGIN = "Compositional Data Analysis PRO"
+CSFIELD = "Geology & Geochemistry"
+_MV_MAXCOL = 20
+
+
+def _mv_features(rows, exclude=None, nmax=_MV_MAXCOL):
+    return [c for c in _numeric_cols(rows, 5) if c != exclude][:nmax]
+
+
+def _mv_matrix(rows, cols, labels=None, groups=None):
+    import numpy as np
+    X, lab, grp = [], [], []
+    for i, r in enumerate(rows[:MAX_ROWS]):
+        v = [_num(r.get(c)) for c in cols]
+        if all(x is not None for x in v):
+            X.append(v)
+            lab.append(labels[i] if labels else str(i + 1))
+            if groups is not None:
+                grp.append(groups[i])
+    return np.array(X, dtype=float).reshape(len(X), len(cols)), lab, grp
+
+
+def _mv_pca_core(X, standardise):
+    """PCA by singular value decomposition of the centred (and optionally unit-variance) matrix.
+    Returns scores, loadings (unit eigenvectors as columns), eigenvalues (variance of each score, n-1 divisor)."""
+    import numpy as np
+    Xc = X - X.mean(axis=0)
+    if standardise:
+        sd = Xc.std(axis=0, ddof=1)
+        sd[sd == 0] = 1.0
+        Xc = Xc / sd
+    U, s, Vt = np.linalg.svd(Xc, full_matrices=False)
+    # a PCA axis has no sign: make the largest loading of each axis positive so the answer is repeatable
+    for k in range(Vt.shape[0]):
+        if Vt[k][np.argmax(np.abs(Vt[k]))] < 0:
+            Vt[k] = -Vt[k]
+    scores = Xc @ Vt.T
+    ev = s ** 2 / (X.shape[0] - 1)
+    return scores, Vt.T, ev
+
+
+def _mv_applies(rows):
+    if _plugin(_MV_FILE) is None:
+        return False, "PCA+LDA Explorer Pro is not part of this copy."
+    if len(_numeric_cols(rows, 5)) < 2:
+        return False, "Needs at least two columns of numbers (5 or more rows)."
+    return True, ""
+
+
+def _mv_pca(rows, p):
+    import numpy as np
+    cols = _mv_features(rows)
+    X, lab, _ = _mv_matrix(rows, cols, _sample_labels(rows))
+    if X.shape[0] < 3:
+        raise ToolError("Needs at least 3 rows with a number in every one of the first %d number columns." % len(cols))
+    std = p.get("scaling") == "standardise (correlation matrix)"
+    scores, load, ev = _mv_pca_core(X, std)
+    k = min(int(p.get("components")), len(cols), X.shape[0] - 1)
+    tot = ev.sum()
+    ratio = ev / tot if tot > 0 else ev * 0
+    var = [["PC%d" % (i + 1), _sg(ev[i], 5), _sg(100 * ratio[i], 4), _sg(100 * ratio[:i + 1].sum(), 4)] for i in range(min(len(ev), 10))]
+    ld = [[cols[j]] + [_sg(load[j, i], 4) for i in range(k)] for j in range(len(cols))]
+    sc = [[lab[r]] + [_sg(scores[r, i], 5) for i in range(k)] for r in range(min(len(lab), 200))]
+    note = ("Principal components from the singular value decomposition of the %s matrix of the %d number columns %s (%d complete rows of %d). "
+            "Eigenvalue = variance of the component scores (n - 1 divisor). Loadings are unit-length eigenvectors; the sign of each axis is arbitrary and is set so its largest loading is positive. "
+            "Checked against an eigendecomposition of the covariance or correlation matrix and against exact scores of constructed data. "
+            "Only the first %d columns are used, so choose the table accordingly." % ("standardised" if std else "centred", len(cols), ", ".join(cols[:6]) + (" ..." if len(cols) > 6 else ""), X.shape[0], len(rows), _MV_MAXCOL))
+    return {"title": "Principal component analysis", "blocks": [{"type": "note", "text": note},
+            _cap(["Component", "Eigenvalue", "Variance, %", "Cumulative, %"], var),
+            _cap(["Variable"] + ["PC%d" % (i + 1) for i in range(k)], ld),
+            _cap(["Row"] + ["PC%d" % (i + 1) for i in range(k)], sc)]}
+
+
+def _mv_group_cols(rows):
+    seen = {}
+    n = 0
+    for r in rows[:MAX_ROWS]:
+        n += 1
+        for kk, v in r.items():
+            s = str(v).strip()
+            if s:
+                seen.setdefault(kk, set()).add(s)
+    return [kk for kk, vals in seen.items() if 2 <= len(vals) <= 20 and len(vals) * 3 <= n]
+
+
+def _mv_lda_fit(X, y_idx, K, prior):
+    """Linear discriminant analysis with a pooled within-class covariance (Gaussian classes, equal covariance).
+    Score of class k: x' W^-1 m_k - m_k' W^-1 m_k / 2 + ln prior_k. Returns means, W^-1 m_k, constants and Fisher axes."""
+    import numpy as np
+    n, d = X.shape
+    mu = np.array([X[y_idx == k].mean(axis=0) for k in range(K)])
+    Sw = sum((X[y_idx == k] - mu[k]).T @ (X[y_idx == k] - mu[k]) for k in range(K)) / (n - K)
+    Wi = np.linalg.pinv(Sw)
+    coef = mu @ Wi
+    const = -0.5 * np.sum(coef * mu, axis=1) + np.log(prior)
+    return mu, coef, const, Sw
+
+
+def _mv_lda_predict(X, coef, const):
+    import numpy as np
+    return np.argmax(X @ coef.T + const, axis=1)
+
+
+def _mv_folds(y_idx, K, nf):
+    """Deterministic stratified folds: the members of each class are dealt out in row order."""
+    import numpy as np
+    f = np.zeros(len(y_idx), dtype=int)
+    for k in range(K):
+        for j, i in enumerate(np.where(y_idx == k)[0]):
+            f[i] = j % nf
+    return f
+
+
+def _mv_lda(rows, p):
+    import numpy as np
+    g = p.get("group")
+    if g not in _mv_group_cols(rows):
+        raise ToolError("Choose a column that names the group (2 to 20 different values, each used a few times).")
+    cols = _mv_features(rows, exclude=g)
+    if len(cols) < 2:
+        raise ToolError("Needs at least two number columns besides the group column.")
+    gl = [str(r.get(g, "")).strip() for r in rows[:MAX_ROWS]]
+    X, lab, grp = _mv_matrix(rows, cols, _sample_labels(rows), gl)
+    keep = [i for i, v in enumerate(grp) if v]
+    X = X[keep]; grp = [grp[i] for i in keep]
+    names = sorted(set(grp))
+    K = len(names)
+    y = np.array([names.index(v) for v in grp])
+    counts = np.bincount(y, minlength=K)
+    if K < 2 or counts.min() < 2:
+        raise ToolError("Each group needs at least 2 complete rows, and there must be at least 2 groups.")
+    n, d = X.shape
+    if n <= d + K:
+        raise ToolError("Too few rows (%d) for %d variables and %d groups: need more rows than variables plus groups." % (n, d, K))
+    prior = counts / n if p.get("priors") == "proportional to group size" else np.full(K, 1.0 / K)
+    mu_all = X.mean(axis=0)
+    sd = X.std(axis=0, ddof=1)
+    sd[sd == 0] = 1.0
+    Z = (X - mu_all) / sd                    # linear discriminant analysis does not change under scaling; this only conditions the arithmetic
+    mu, coef, const, Sw = _mv_lda_fit(Z, y, K, prior)
+    pred = _mv_lda_predict(Z, coef, const)
+    resub = float(np.mean(pred == y))
+    cvp = np.full(n, -1)
+    nfs = p.get("folds")
+    nf = int(counts.min()) if nfs == "leave one out" else min(int(nfs), int(counts.min()))
+    if nfs == "leave one out":
+        folds = np.arange(n)
+    else:
+        folds = _mv_folds(y, K, nf)
+    for f in sorted(set(folds.tolist())):
+        te = folds == f
+        tr = ~te
+        trc = np.bincount(y[tr], minlength=K)
+        if trc.min() < 2 or tr.sum() <= d + K:
+            continue
+        pr = trc / tr.sum() if p.get("priors") == "proportional to group size" else np.full(K, 1.0 / K)
+        m = Z[tr].mean(axis=0)
+        s2 = Z[tr].std(axis=0, ddof=1); s2[s2 == 0] = 1.0
+        mu_f, coef_f, const_f, _ = _mv_lda_fit((Z[tr] - m) / s2, y[tr], K, pr)
+        cvp[te] = _mv_lda_predict((Z[te] - m) / s2, coef_f, const_f)
+    ok = cvp >= 0
+    if ok.sum() == 0:
+        raise ToolError("Cross-validation could not be done: too few rows in a training set.")
+    cv = float(np.mean(cvp[ok] == y[ok]))
+    cm = np.zeros((K, K), dtype=int)
+    for a, b in zip(y[ok], cvp[ok]):
+        cm[a, b] += 1
+    # Fisher axes: eigenvectors of Sw^-1 Sb, scaled so that the pooled within-group variance of the axis is 1
+    Sb = sum(counts[k] * np.outer(mu[k] - Z.mean(axis=0), mu[k] - Z.mean(axis=0)) for k in range(K))
+    vals, vecs = np.linalg.eig(np.linalg.pinv(Sw) @ Sb)
+    order = np.argsort(-vals.real)[:min(K - 1, d)]
+    ax = []
+    for o in order:
+        v = vecs[:, o].real
+        v = v / np.sqrt(v @ Sw @ v)
+        if v[np.argmax(np.abs(v))] < 0:
+            v = -v
+        ax.append((float(vals[o].real), v))
+    summ = [["Rows used", str(n)], ["Variables", str(d)], ["Groups", str(K)], ["Priors", "group sizes" if p.get("priors") == "proportional to group size" else "equal"],
+            ["Accuracy on the same rows (optimistic), %", _sg(100 * resub, 4)],
+            ["Cross-validated accuracy (%s folds), %%" % ("leave-one-out" if nfs == "leave one out" else nf), _sg(100 * cv, 4)]]
+    cmr = [[names[a]] + [str(int(v)) for v in cm[a]] + [str(int(counts[a]))] for a in range(K)]
+    axr = [["LD%d" % (i + 1), _sg(v, 4)] for i, (v, _) in enumerate(ax)]
+    note = ("Linear discriminant analysis with a pooled within-group covariance (equal-covariance Gaussian groups): a row goes to the group with the largest x'W^-1 m_k - m_k'W^-1 m_k/2 + ln(prior_k). "
+            "The Fisher axes are the eigenvectors of W^-1 B (W within-group, B between-group scatter); the eigenvalue is the between/within variance ratio of that axis. "
+            "The confusion matrix is cross-validated (rows = true group, columns = predicted; deterministic stratified folds, the training part re-standardised each time). "
+            "Checked against an independent Fisher derivation and on separable and overlapping synthetic groups. The first %d number columns are used; rows with a gap are left out." % _MV_MAXCOL)
+    return {"title": "Linear discriminant analysis", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], summ),
+            _cap(["True \\ predicted"] + names + ["Rows"], cmr), _cap(["Fisher axis", "Between/within ratio"], axr)]}
+
+
+# ---- compositional data
+def _cs_cols(rows, n):
+    cols = _numeric_cols(rows, 3)
+    return cols if n == "all" else cols[:int(n)]
+
+
+def _cs_applies(rows):
+    if _plugin(_CS_FILE) is None:
+        return False, "Compositional Data Analysis PRO is not part of this copy."
+    if len(_numeric_cols(rows, 3)) < 3:
+        return False, "Needs at least three columns of numbers (the parts of the composition), 3 or more rows."
+    return True, ""
+
+
+_CS_PARTS = ["all", "3", "4", "5", "6", "8", "10", "12", "15", "20"]
+_CS_ZERO = ["stop if any value is 0 or below", "replace 0 by 65 % of the column's smallest positive value"]
+
+
+def _cs_matrix(rows, p):
+    """Complete rows of the chosen parts as an array; zeros handled as chosen. Returns X, labels, parts, number of zeros replaced."""
+    import numpy as np
+    pl = _plugin(_CS_FILE)
+    cols = _cs_cols(rows, p.get("parts"))
+    if len(cols) < 3:
+        raise ToolError("Needs at least three parts (number columns).")
+    X, lab, _ = _mv_matrix(rows, cols, _sample_labels(rows))
+    if X.shape[0] < 3:
+        raise ToolError("Needs at least 3 rows with a number in every chosen column.")
+    if (X < 0).any():
+        raise ToolError("A negative value cannot be a part of a composition.")
+    nz = int((X <= 0).sum())
+    if nz and not p.get("zeros", _CS_ZERO[0]).startswith("replace"):
+        raise ToolError("%d value(s) are 0: a log-ratio is undefined for 0. Choose the option that replaces zeros, or remove those columns." % nz)
+    if (X > 0).sum(axis=0).min() == 0:
+        raise ToolError("A column has no value above zero in any row; leave it out.")
+    obj = pl.CompositionalStatsProPlugin.__new__(pl.CompositionalStatsProPlugin)
+    Xf = obj._fix_zeros(X)
+    return Xf, X, lab, cols, obj, nz
+
+
+def _cs_zero_note(nz):
+    return (" %d zero value(s) were replaced by 65 %% of the smallest positive value in their column. That 65 %% is the fraction recommended for a detection limit (Martin-Fernandez et al. 2003, multiplicative replacement); here the smallest positive value stands in for the detection limit and the other values are only re-closed, so treat it as a rough substitute." % nz) if nz else ""
+
+
+def _cs_transform(rows, p):
+    import numpy as np
+    Xf, X, lab, cols, obj, nz = _cs_matrix(rows, p)
+    t = p.get("transform")
+    if t == "closure (percent)":
+        Y = 100 * Xf / Xf.sum(axis=1, keepdims=True)
+        head = cols
+    elif t == "clr":
+        Y = obj._clr(X)
+        head = cols
+    elif t == "ilr":
+        Y, _ = obj._ilr(X)
+        head = ["ilr%d" % (i + 1) for i in range(Y.shape[1])]
+    else:
+        den = p.get("denominator")
+        if den not in cols:
+            raise ToolError("Choose a denominator among the parts used.")
+        j = cols.index(den)
+        order = [j] + [i for i in range(len(cols)) if i != j]
+        Y = obj._alr(X[:, order])
+        head = ["ln(%s/%s)" % (cols[i], den) for i in order[1:]]
+    out = [[lab[r]] + [_sg(v, 5) for v in Y[r]] for r in range(min(len(lab), 200))]
+    if t == "closure (percent)":
+        chk = "Each row sums to 100."
+    elif t == "clr":
+        chk = "Each row sums to 0 (largest deviation %s)." % _sg(float(np.abs(Y.sum(axis=1)).max()), 2)
+    elif t == "ilr":
+        chk = "Basis: row i contrasts part i against the geometric mean of the parts after it, coefficients sqrt(s/(1+s)) and -sqrt(1/(s(1+s))) with s the number of parts after part i, in the column order of the table (a different order gives a different but equivalent set of coordinates). Orthonormal; Euclidean distances of the ilr coordinates equal Aitchison distances."
+    else:
+        chk = "ln of each other part over the chosen denominator."
+    note = "Transform of %d rows by %d parts (%s). %s" % (len(lab), len(cols), ", ".join(cols[:6]) + (" ..." if len(cols) > 6 else ""), chk) + _cs_zero_note(nz)
+    note += " Definitions of closure, clr and ilr: arXiv:2110.07967 Section 2.1. Checked exactly (sums, scale invariance, isometry)."
+    return {"title": "Log-ratio transform (" + t + ")", "blocks": [{"type": "note", "text": note}, _cap(["Row"] + head, out)]}
+
+
+def _cs_distance(rows, p):
+    import numpy as np
+    Xf, X, lab, cols, obj, nz = _cs_matrix(rows, p)
+    C = Xf / Xf.sum(axis=1, keepdims=True)
+    L = np.log(C)
+    clr = L - L.mean(axis=1, keepdims=True)
+    gm = np.exp(L.mean(axis=0))
+    centre = gm / gm.sum()
+    cc = np.log(centre) - np.log(centre).mean()
+    dc = np.sqrt(((clr - cc) ** 2).sum(axis=1))
+    k = min(int(p.get("matrix")), len(lab))
+    D = np.sqrt(((clr[:k, None, :] - clr[None, :k, :]) ** 2).sum(axis=2))
+    cen = [[c, _sg(100 * v, 5)] for c, v in zip(cols, centre)]
+    dist = [[lab[r], _sg(dc[r], 5)] for r in range(min(len(lab), 200))]
+    mat = [[lab[i]] + [_sg(D[i, j], 4) for j in range(k)] for i in range(k)]
+    note = ("The centre is the closed geometric mean of each part over the %d rows (percent). Aitchison distance between two compositions = Euclidean distance between their clr vectors "
+            "(= sqrt(1/(2D) sum_i sum_j (ln(x_i/x_j) - ln(y_i/y_j))^2); arXiv:2110.07967 Eq. 4). It does not change when a row is multiplied by a constant. Checked against the double-sum formula." % len(lab)) + _cs_zero_note(nz)
+    return {"title": "Compositional centre and Aitchison distance", "blocks": [{"type": "note", "text": note},
+            _cap(["Part", "Centre, %"], cen), _cap(["Row", "Distance to the centre"], dist), _cap(["Aitchison distance"] + lab[:k], mat)]}
+
+
+def _cs_pca(rows, p):
+    import numpy as np
+    Xf, X, lab, cols, obj, nz = _cs_matrix(rows, p)
+    clr = obj._clr(X)
+    std = p.get("scaling") == "standardise the clr columns (as the plugin does)"
+    scores, load, ev = _mv_pca_core(clr, std)
+    r = len(cols) - 1                         # the clr columns sum to zero: rank is at most D - 1
+    ev = ev[:r]
+    ratio = ev / ev.sum() if ev.sum() > 0 else ev * 0
+    k = min(2, r)
+    var = [["PC%d" % (i + 1), _sg(100 * ratio[i], 4), _sg(100 * ratio[:i + 1].sum(), 4)] for i in range(min(r, 10))]
+    ld = [[cols[j]] + [_sg(load[j, i], 4) for i in range(k)] for j in range(len(cols))]
+    sc = [[lab[i]] + [_sg(scores[i, q], 5) for q in range(k)] for i in range(min(len(lab), 200))]
+    note = ("PCA of the clr-transformed parts (%d rows, %d parts), by singular value decomposition. With the clr columns only centred this is the usual compositional PCA of Aitchison geometry; "
+            "standardising the columns first (what the plugin does) weights every part's log-ratio equally and changes the result. Only D - 1 components exist because the clr columns sum to zero. "
+            "Checked: scores equal those of the ilr coordinates up to a rotation when only centred." % (len(lab), len(cols))) + _cs_zero_note(nz)
+    return {"title": "Compositional PCA (clr)", "blocks": [{"type": "note", "text": note},
+            _cap(["Component", "Variance, %", "Cumulative, %"], var), _cap(["Part"] + ["PC%d" % (i + 1) for i in range(k)], ld),
+            _cap(["Row"] + ["PC%d" % (i + 1) for i in range(k)], sc)]}
+
+
+_CS_P_PARTS = {"name": "parts", "label": "Number of number-columns used as parts (from the first)", "choices": _CS_PARTS, "default": "all"}
+_CS_P_ZERO = {"name": "zeros", "label": "Zeros", "choices": _CS_ZERO, "default": _CS_ZERO[0]}
+TOOLS += [
+    {"id": "mv_pca", "plugin_file": _MV_FILE, "plugin": MVPLUGIN, "field": MVFIELD, "name": "Principal component analysis",
+     "about": "Eigenvalues, variance explained, loadings and scores of the number columns, with correlation or covariance scaling.",
+     "applies": _mv_applies,
+     "params": [{"name": "scaling", "label": "Scaling", "choices": ["standardise (correlation matrix)", "centre only (covariance matrix)"], "default": "standardise (correlation matrix)"},
+                {"name": "components", "label": "Components shown", "choices": ["2", "3", "4", "5"], "default": "3"}], "run": _mv_pca},
+    {"id": "mv_lda", "plugin_file": _MV_FILE, "plugin": MVPLUGIN, "field": MVFIELD, "name": "Linear discriminant analysis",
+     "about": "Classify rows into groups from the number columns: cross-validated accuracy, confusion matrix and Fisher axes.",
+     "applies": lambda rows: (_mv_applies(rows) if _mv_applies(rows)[0] and _mv_group_cols(rows) else ((False, "Needs a column that names the group (2 to 20 values) and two number columns.") if _mv_applies(rows)[0] else _mv_applies(rows))),
+     "params": [{"name": "group", "label": "Group column", "choices": _mv_group_cols, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "priors", "label": "Prior probabilities", "choices": ["proportional to group size", "equal"], "default": "proportional to group size"},
+                {"name": "folds", "label": "Cross-validation", "choices": ["5", "10", "leave one out"], "default": "5"}], "run": _mv_lda},
+    {"id": "cs_transform", "plugin_file": _CS_FILE, "plugin": CSPLUGIN, "field": CSFIELD, "name": "Log-ratio transform (clr, alr, ilr)",
+     "about": "Closure to percent, centred, additive or isometric log-ratio coordinates of a composition (the parts are number columns).",
+     "applies": _cs_applies,
+     "params": [{"name": "transform", "label": "Transform", "choices": ["closure (percent)", "clr", "alr", "ilr"], "default": "clr"},
+                {"name": "denominator", "label": "alr denominator part", "choices": lambda rows: _numeric_cols(rows, 3), "default": lambda rows, ch: ch[-1] if ch else ""}, _CS_P_PARTS, _CS_P_ZERO],
+     "run": _cs_transform},
+    {"id": "cs_distance", "plugin_file": _CS_FILE, "plugin": CSPLUGIN, "field": CSFIELD, "name": "Compositional centre and Aitchison distance",
+     "about": "Closed geometric-mean centre, each row's Aitchison distance to it and a distance matrix of the first rows.",
+     "applies": _cs_applies,
+     "params": [{"name": "matrix", "label": "Rows in the distance matrix", "choices": ["5", "8", "10", "12", "15"], "default": "8"}, _CS_P_PARTS, _CS_P_ZERO], "run": _cs_distance},
+    {"id": "cs_pca", "plugin_file": _CS_FILE, "plugin": CSPLUGIN, "field": CSFIELD, "name": "Compositional PCA (clr)",
+     "about": "Principal components of the clr-transformed composition: variance explained, loadings of each part and scores.",
+     "applies": _cs_applies,
+     "params": [{"name": "scaling", "label": "Scaling of the clr columns", "choices": ["centre only (Aitchison geometry)", "standardise the clr columns (as the plugin does)"], "default": "centre only (Aitchison geometry)"}, _CS_P_PARTS, _CS_P_ZERO],
+     "run": _cs_pca},
+]
+
+# ---- Spatial Kriging & Density: experimental variogram and model fit, ordinary kriging on a grid, leave-one-out cross-validation, inverse distance weighting
+# The calculations are the plugin's own module-level functions (variogram_model, experimental_variogram, fit_variogram, ordinary_kriging_point), so the phone and the window cannot disagree.
+# Sources actually read: Zimmerman and Stein, Classical Geostatistical Methods, ch. 3 of the Handbook of Spatial Statistics (homepage.divms.uiowa.edu/~dzimmer/spatialstats/Chapter3.pdf):
+# method-of-moments semivariogram estimator, effective range = 95 % of the sill (about 3a for the exponential and sqrt(3) a for the Gaussian model), gamma(0) = 0, kriging system Gamma lambda + X phi = gamma with X' lambda = x0.
+# Checked by tests with known answers (agents/spatial/tests.py): hand-computed estimator, kriging against a variance minimisation from the covariance, exactness, weights summing to 1, parameter recovery.
+# Not offered: simple kriging (needs a known mean that a choice list cannot give), anisotropy, universal kriging, block kriging, and the KDE and histogram tabs (no source read).
+_KR_FILE = "spatial_kriging"
+_KR_MAX_POINTS = 1500
+_KR_MODELS = ["Spherical", "Exponential", "Gaussian"]
+_KR_PLUG = {"plugin_file": _KR_FILE, "plugin": "Spatial Kriging & Density", "field": "GIS & Spatial Science"}
+
+
+def _kr_pick(ch, keys, pos):
+    for k in keys:
+        for c in ch:
+            if k in str(c).lower().replace(" ", "").replace("_", ""):
+                return c
+    return ch[pos] if len(ch) > pos else ""
+
+
+def _kr_applies(rows):
+    if _plugin(_KR_FILE) is None:
+        return False, "Spatial Kriging & Density is not part of this copy."
+    if len(_numeric_cols(rows, 5)) < 3:
+        return False, "Needs three columns of numbers (at least 5 points): easting or longitude, northing or latitude, and the measured value."
+    return True, ""
+
+
+def _kr_data(rows, p):
+    import numpy as np
+    cols = _numeric_cols(rows, 5)
+    names = [p.get("x"), p.get("y"), p.get("value")]
+    if any(n not in cols for n in names) or len(set(names)) != 3:
+        raise ToolError("Choose a different number column for each of x, y and value.")
+    pts, dropped = [], 0
+    for r in rows:
+        v = [_num(r.get(n)) for n in names]
+        if None in v:
+            dropped += 1
+        else:
+            pts.append(v)
+    if len(pts) < 5:
+        raise ToolError("Needs at least 5 rows with a number in all three columns.")
+    if len(pts) > _KR_MAX_POINTS:
+        raise ToolError(f"This tool runs on at most {_KR_MAX_POINTS} points from the phone; the table has {len(pts)} complete rows.")
+    a = np.array(pts, float)
+    if len({(x, y) for x, y in a[:, :2]}) < len(a):
+        raise ToolError("Some rows share the same x and y. Remove or average them first: two samples at one place make the kriging system singular.")
+    if np.ptp(a[:, 0]) == 0 or np.ptp(a[:, 1]) == 0 or np.ptp(a[:, 2]) == 0:
+        raise ToolError("Needs variation in x, y and the value.")
+    return a[:, 0], a[:, 1], a[:, 2], dropped
+
+
+def _kr_fit(K, x, y, z, model, nb):
+    h, g, n = K.experimental_variogram(x, y, z, nb)
+    keep = h > 0
+    h, g, n = h[keep], g[keep], n[keep]
+    if len(h) < 4:
+        raise ToolError("Too few non-empty distance classes to fit a variogram; use fewer classes or more points.")
+    (nug, sl, rg), ok = K.fit_variogram(h, g, model)
+    return h, g, n, float(nug), float(sl), float(rg), ok
+
+
+def _kr_note(dropped):
+    return f"{dropped} rows without a number in all three columns were left out. " if dropped else ""
+
+
+def _kr_krige_at(K, tree, x, y, z, qx, qy, k, model, nug, sl, rg):
+    """Ordinary kriging with the k nearest samples; returns estimates and kriging variances."""
+    import numpy as np
+    kk = min(k, len(x))
+    q = np.column_stack([qx, qy])
+    _, idx = tree.query(q, k=kk)
+    idx = np.atleast_2d(idx).reshape(len(q), kk)
+    est = np.empty(len(q)); var = np.empty(len(q))
+    for i in range(len(q)):
+        j = idx[i]
+        try:
+            est[i], var[i], _ = K.ordinary_kriging_point(x[j], y[j], z[j], q[i, 0], q[i, 1], model, nug, sl, rg)
+        except np.linalg.LinAlgError:
+            est[i], var[i] = float("nan"), float("nan")
+    return est, var
+
+
+def _kr_variogram(rows, p):
+    K = _plugin(_KR_FILE)
+    x, y, z, dropped = _kr_data(rows, p)
+    model = p["model"]
+    h, g, n, nug, sl, rg, ok = _kr_fit(K, x, y, z, model, int(p["classes"]))
+    fit = K.variogram_model(h, model, nug, sl, rg)
+    res = float(((g - fit) ** 2).sum() ** 0.5)
+    note = (_kr_note(dropped) + f"Matheron estimator: for each distance class, half the mean squared difference of the pairs in it. {len(x)} points, {int(n.sum())} pairs. "
+            "Nugget n, partial sill s (total sill n + s) and range a are a least-squares fit to all classes, unweighted, with a no larger than the largest class distance; "
+            "a is the practical range, where the model reaches 95 % of its sill (exponential: n + s(1 - exp(-3h/a)); Gaussian: n + s(1 - exp(-3h^2/a^2))).")
+    if not ok:
+        note += " The fit did not converge; the values shown are only the starting guess."
+    return {"title": f"Variogram ({model})", "blocks": [
+        {"type": "note", "text": note},
+        _cap(["Parameter", "Value"], [["Model", model], ["Nugget", _sg(nug)], ["Partial sill", _sg(sl)], ["Total sill (nugget + partial sill)", _sg(nug + sl)],
+                                     ["Practical range", _sg(rg)], ["Root of summed squared residuals", _sg(res)]]),
+        _cap(["Mean distance", "Semivariance", "Pairs", "Fitted model"], [[_sg(a), _sg(b), str(int(c)), _sg(d)] for a, b, c, d in zip(h, g, n, fit)])]}
+
+
+def _kr_grid(rows, p):
+    import numpy as np
+    from scipy.spatial import cKDTree
+    K = _plugin(_KR_FILE)
+    x, y, z, dropped = _kr_data(rows, p)
+    model, ng = p["model"], int(p["grid"])
+    h, g, n, nug, sl, rg, ok = _kr_fit(K, x, y, z, model, int(p["classes"]))
+    gx = np.linspace(x.min(), x.max(), ng); gy = np.linspace(y.min(), y.max(), ng)
+    GX, GY = np.meshgrid(gx, gy)
+    qx, qy = GX.ravel(), GY.ravel()
+    est, var = _kr_krige_at(K, cKDTree(np.column_stack([x, y])), x, y, z, qx, qy, int(p["neighbors"]), model, nug, sl, rg)
+    good = np.isfinite(est)
+    note = (_kr_note(dropped) + f"Ordinary kriging with the {min(int(p['neighbors']), len(x))} nearest samples of each cell, {model} variogram fitted to the data "
+            f"(nugget {_sg(nug)}, partial sill {_sg(sl)}, practical range {_sg(rg)}). The grid spans the bounding box of the samples; kriging variance = sum of weight x semivariance to the cell + the Lagrange multiplier. "
+            "Kriging variance depends only on where the samples are and on the fitted variogram, not on the sample values.")
+    if not ok:
+        note += " The variogram fit did not converge; the estimates use its starting guess."
+    if (~good).any():
+        note += f" {int((~good).sum())} cells could not be solved and are left blank."
+    rowsout = [[_sg(a), _sg(b), _sg(c) if np.isfinite(c) else "", _sg(d) if np.isfinite(d) else ""] for a, b, c, d in zip(qx, qy, est, var)]
+    summ = [["Cells", str(len(qx))], ["Estimate: minimum", _sg(np.nanmin(est))], ["Estimate: mean", _sg(np.nanmean(est))], ["Estimate: maximum", _sg(np.nanmax(est))],
+            ["Sample values: minimum and maximum", f"{_sg(z.min())} and {_sg(z.max())}"], ["Kriging variance: mean", _sg(np.nanmean(var))]]
+    return {"title": "Ordinary kriging on a grid", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], summ),
+                                                              _cap(["x", "y", "Estimate", "Kriging variance"], rowsout)]}
+
+
+def _kr_loo(rows, p):
+    import numpy as np
+    from scipy.spatial import cKDTree
+    K = _plugin(_KR_FILE)
+    x, y, z, dropped = _kr_data(rows, p)
+    model, k = p["model"], int(p["neighbors"])
+    h, g, n, nug, sl, rg, ok = _kr_fit(K, x, y, z, model, int(p["classes"]))
+    est = np.full(len(x), np.nan); var = np.full(len(x), np.nan)
+    kk = min(k, len(x) - 1)
+    tree = cKDTree(np.column_stack([x, y]))
+    _, idx = tree.query(np.column_stack([x, y]), k=kk + 1)
+    for i in range(len(x)):
+        j = [m for m in idx[i] if m != i][:kk]
+        try:
+            est[i], var[i], _ = K.ordinary_kriging_point(x[j], y[j], z[j], x[i], y[i], model, nug, sl, rg)
+        except np.linalg.LinAlgError:
+            pass
+    good = np.isfinite(est)
+    e = est[good] - z[good]
+    note = (_kr_note(dropped) + f"Each sample is left out in turn and predicted by ordinary kriging from its {kk} nearest other samples; error = prediction minus measured value. "
+            f"The {model} variogram is fitted once to all the data (nugget {_sg(nug)}, partial sill {_sg(sl)}, practical range {_sg(rg)}), so it has seen each left-out value; this makes the errors somewhat optimistic.")
+    summ = [["Samples predicted", str(int(good.sum()))], ["Mean error", _sg(e.mean())], ["Mean absolute error", _sg(np.abs(e).mean())],
+            ["Root mean squared error", _sg(float(np.sqrt((e ** 2).mean())))], ["Standard deviation of the measured values", _sg(z.std(ddof=1))]]
+    worst = np.argsort(-np.abs(np.where(good, est - z, 0)))[:min(20, int(good.sum()))]
+    return {"title": "Leave-one-out cross-validation (kriging)", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], summ),
+                                                                            _cap(["x", "y", "Measured", "Predicted", "Error"], [[_sg(x[i]), _sg(y[i]), _sg(z[i]), _sg(est[i]), _sg(est[i] - z[i])] for i in worst])]}
+
+
+def _kr_idw_at(K, x, y, z, qx, qy, power, k, skip_self=False):
+    """Inverse distance weighting over the k nearest samples (the plugin's idw_point); skip_self leaves each sample out of its own estimate."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    kk = min(k, len(x) - (1 if skip_self else 0))
+    d, idx = cKDTree(np.column_stack([x, y])).query(np.column_stack([qx, qy]), k=kk + (1 if skip_self else 0))
+    d = np.asarray(d).reshape(len(qx), -1); idx = np.asarray(idx).reshape(len(qx), -1)
+    out = np.empty(len(qx))
+    for i in range(len(qx)):
+        d_i, j = d[i], idx[i]
+        if skip_self:
+            d_i, j = d_i[1:], j[1:]
+        out[i] = K.idw_point(d_i, z[j], power)
+    return out
+
+
+def _kr_idw(rows, p):
+    import numpy as np
+    K = _plugin(_KR_FILE)
+    x, y, z, dropped = _kr_data(rows, p)
+    power, ng, k = float(p["power"]), int(p["grid"]), int(p["neighbors"])
+    gx = np.linspace(x.min(), x.max(), ng); gy = np.linspace(y.min(), y.max(), ng)
+    GX, GY = np.meshgrid(gx, gy)
+    qx, qy = GX.ravel(), GY.ravel()
+    est = _kr_idw_at(K, x, y, z, qx, qy, power, k)
+    loo = _kr_idw_at(K, x, y, z, x, y, power, k, skip_self=True)
+    e = loo - z
+    note = (_kr_note(dropped) + f"Inverse distance weighting: estimate = sum(z / d^{_sg(power)}) / sum(1 / d^{_sg(power)}) over the {min(k, len(x))} nearest samples; a cell on a sample takes its value. "
+            "The grid spans the bounding box of the samples. IDW gives no measure of uncertainty and never predicts outside the range of the sample values. The error summary is leave-one-out.")
+    summ = [["Cells", str(len(qx))], ["Estimate: minimum", _sg(est.min())], ["Estimate: mean", _sg(est.mean())], ["Estimate: maximum", _sg(est.max())],
+            ["Leave-one-out mean error", _sg(e.mean())], ["Leave-one-out root mean squared error", _sg(float(np.sqrt((e ** 2).mean())))]]
+    return {"title": "Inverse distance weighting on a grid", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], summ),
+                                                                         _cap(["x", "y", "Estimate"], [[_sg(a), _sg(b), _sg(c)] for a, b, c in zip(qx, qy, est)])]}
+
+
+_KR_NUM = lambda rows: _numeric_cols(rows, 5)
+_KR_XYV = [{"name": "x", "label": "Easting or longitude column", "choices": _KR_NUM, "default": lambda rows, ch: _kr_pick(ch, ["easting", "lon", "x"], 0)},
+           {"name": "y", "label": "Northing or latitude column", "choices": _KR_NUM, "default": lambda rows, ch: _kr_pick(ch, ["northing", "lat", "y"], 1)},
+           {"name": "value", "label": "Value column", "choices": _KR_NUM, "default": lambda rows, ch: next((c for c in ch if c != _kr_pick(ch, ["easting", "lon", "x"], 0) and c != _kr_pick(ch, ["northing", "lat", "y"], 1)), ch[-1] if ch else "")}]
+_KR_MODEL = {"name": "model", "label": "Variogram model", "choices": _KR_MODELS, "default": "Spherical"}
+_KR_CLASSES = {"name": "classes", "label": "Distance classes", "choices": ["8", "10", "12", "15", "20"], "default": "15"}
+_KR_NEIGH = {"name": "neighbors", "label": "Nearest samples used", "choices": ["6", "8", "12", "16"], "default": "12"}
+_KR_GRID = {"name": "grid", "label": "Grid size (cells per side)", "choices": ["10", "15", "20", "25"], "default": "15"}
+TOOLS += [
+    dict(_KR_PLUG, id="kr_variogram", name="Experimental variogram and model fit", about="Matheron semivariogram by distance class and a fitted spherical, exponential or Gaussian model (nugget, sill, practical range).",
+         applies=_kr_applies, params=_KR_XYV + [_KR_MODEL, _KR_CLASSES], run=_kr_variogram),
+    dict(_KR_PLUG, id="kr_grid", name="Ordinary kriging on a grid", about="Kriged estimate and kriging variance on a regular grid over the sample area, with the variogram fitted to the data.",
+         applies=_kr_applies, params=_KR_XYV + [_KR_MODEL, _KR_CLASSES, _KR_NEIGH, _KR_GRID], run=_kr_grid),
+    dict(_KR_PLUG, id="kr_loo", name="Kriging cross-validation (leave one out)", about="Predicts each sample from its neighbours without it: mean error, mean absolute error, RMSE and the worst misses.",
+         applies=_kr_applies, params=_KR_XYV + [_KR_MODEL, _KR_CLASSES, _KR_NEIGH], run=_kr_loo),
+    dict(_KR_PLUG, id="kr_idw", name="Inverse distance weighting on a grid", about="IDW estimate on a regular grid with leave-one-out error, for comparison with kriging.",
+         applies=_kr_applies, params=_KR_XYV + [{"name": "power", "label": "Distance power", "choices": ["1", "2", "3", "4"], "default": "2"}, _KR_NEIGH, _KR_GRID], run=_kr_idw),
+]
+
+# ---- Structural Suite: orientation conversions, Fisher statistics, orientation tensor (Woodcock K and C), angles, apparent dip, rose counts
+# Sources actually read: Tauxe, Essentials of Paleomagnetism, chapter 11 (pmagpy.github.io/Essentials-JupyterBook/chapter11: Eqs 11.14-11.18, Fisher 1953 statistics) and the open-access Geological Magazine paper
+# "Magnetic shape fabric analysis from syntectonic granites: a study based on the eigenvalue method" (cambridge.org, S0016756822000747: orientation tensor, S1 >= S2 >= S3, K = ln(S1/S2)/ln(S2/S3), C = ln(S1/S3); K > 1 cluster, K < 1 girdle).
+# The rest is checked analytically: pole = dip direction + 180, plane points satisfy n.v = 0, equal-area ring areas, conformal scale of the equal-angle net, apparent dip tan a = tan(dip) sin(beta), angles from direction cosines, rose counts of known sets.
+# Not offered: density contouring (the plugin's method is its own heuristic, not Kamb or Fisher counting), bootstrap cones and the Bingham/Kent statistics, fold-axis statistics beyond the tensor eigenvector.
+import numpy as _st_np
+_ST_FILE = "structural_suite"
+_ST_PLUG = {"plugin_file": _ST_FILE, "plugin": "Structural Suite", "field": "Structural Geology"}
+_ST_NUM = lambda rows: _numeric_cols(rows, 1)
+_ST_PLANE_FMT = ["Strike (right-hand rule) / dip", "Dip direction / dip"]
+
+
+def _st_pick(ch, *keys, pos=0):
+    for k in keys:
+        for c in ch:
+            if k in str(c).lower().replace(" ", "").replace("_", ""):
+                return c
+    return ch[pos] if len(ch) > pos else ""
+
+
+def _st_applies(n, msg):
+    return lambda rows: (True, "") if len(_numeric_cols(rows, 1)) >= n and _plugin(_ST_FILE) is not None else (False, msg)
+
+
+def _st_cols(rows, p, names):
+    cols = _numeric_cols(rows, 1)
+    pick = [p.get(n) for n in names]
+    if any(c not in cols for c in pick) or len(set(pick)) != len(pick):
+        raise ToolError("Choose a different number column for each of: " + ", ".join(names) + ".")
+    return pick
+
+
+def _st_label(r, i):
+    return str(i + 1)
+
+
+def _st_pairs(rows, p, a, b, kind):
+    """Rows with both numbers inside the range of the data kind; returns (index, first, second) and the count left out."""
+    ca, cb = _st_cols(rows, p, [a, b])
+    out, bad = [], 0
+    for i, r in enumerate(rows[:MAX_ROWS]):
+        x, y = _num(r.get(ca)), _num(r.get(cb))
+        if x is None or y is None:
+            bad += 1
+            continue
+        if not (0 <= x <= 360 and (0 <= y <= 90)):
+            bad += 1
+            continue
+        out.append((i, x, y))
+    return out, bad
+
+
+def _st_plane_strike(fmt, x):
+    return (x - 90.0) % 360.0 if fmt == "Dip direction / dip" else x % 360.0
+
+
+def _st_left(bad):
+    return f" {bad} rows with a missing value or a value outside 0 to 360 (azimuth) or 0 to 90 (dip, plunge) are left out." if bad else ""
+
+
+def _st_planes(rows, p):
+    M = _plugin(_ST_FILE)
+    S = M.StructMath
+    fmt, proj = p["format"], p["projection"]
+    pr, bad = _st_pairs(rows, p, "azimuth", "dip", "plane")
+    if not pr:
+        raise ToolError("No row has an azimuth (0 to 360) and a dip (0 to 90).")
+    net = M.StructuralSuitePlugin.equal_area if proj.startswith("Equal area") else M.StructuralSuitePlugin.equal_angle
+    out = []
+    for i, x, d in pr:
+        st = _st_plane_strike(fmt, x)
+        pt, pp = S.pole_of_plane(st, d)
+        v = S.vec(pt, pp)
+        px, py = net(pp, pt)
+        out.append([str(i + 1), _fmt(st, 2), _fmt(S.dip_direction(st), 2), _fmt(d, 2), _fmt(pt, 2), _fmt(pp, 2),
+                    _fmt(float(v[0]), 4), _fmt(float(v[1]), 4), _fmt(float(v[2]), 4), _fmt(float(px), 4), _fmt(float(py), 4)])
+    note = ("Strike follows the right-hand rule: the plane dips to the right when you face along the strike, so the dip direction is strike + 90. The pole (normal) is the line that plunges 90 - dip toward the dip direction + 180. "
+            "Direction cosines are (north, east, down). The net position is for the lower hemisphere, north up, east right, on a circle of radius 1 (a horizontal line on the edge, a vertical line at the centre): "
+            "equal area r = sqrt(2) sin(c/2), equal angle r = tan(c/2), with c = 90 - plunge. Checked: pole = dip direction + 180; the ring areas of the equal-area net are in the ratio of the solid angles; the equal-angle net has the same scale along and across a ring."
+            + _st_left(bad))
+    return {"title": "Planes: dip direction, pole and net position", "blocks": [{"type": "note", "text": note},
+            _cap(["Row", "Strike", "Dip direction", "Dip", "Pole trend", "Pole plunge", "Pole N", "Pole E", "Pole down", "Net x (east)", "Net y (north)"], out)]}
+
+
+def _st_vectors(rows, p, kind):
+    """Unit vectors (north, east, down) from either lines or poles to planes."""
+    S = _plugin(_ST_FILE).StructMath
+    if kind.startswith("Lines"):
+        pr, bad = _st_pairs(rows, p, "azimuth", "angle", "line")
+        vs = [S.vec(x, y) for i, x, y in pr]
+    else:
+        pr, bad = _st_pairs(rows, p, "azimuth", "angle", "plane")
+        vs = [S.vec(*S.pole_of_plane(_st_plane_strike(p["format"], x), y)) for i, x, y in pr]
+    return vs, bad
+
+
+def _st_fisher(rows, p):
+    S = _plugin(_ST_FILE).StructMath
+    vs, bad = _st_vectors(rows, p, p["data"])
+    if len(vs) < 2:
+        raise ToolError("Needs at least 2 rows with both numbers.")
+    pe = float(p["conf"])
+    try:
+        f = S.fisher(vs, 1.0 - pe / 100.0)
+    except ValueError as e:
+        raise ToolError(str(e))
+    m = f["mean"]
+    mt, mp = S.to_line(m, lower=False)
+    k = f["k"]
+    out = [["Vectors used (N)", str(f["N"])], ["Resultant length R", _sg(f["R"], 6)], ["Mean R / N", _sg(f["R"] / f["N"], 5)],
+           ["Mean direction, trend", _fmt(mt, 2)], ["Mean direction, plunge (negative = pointing up)", _fmt(mp, 2)],
+           ["Precision k = (N-1)/(N-R)", "infinite (all vectors equal)" if k == float("inf") else _sg(k, 5)],
+           [f"{p['conf']} % confidence cone, alpha", _fmt(f["alpha"], 3)]]
+    if k != float("inf") and k > 25:
+        out.append(["Approximation 140/sqrt(kN) (reliable for k above about 25)", _fmt(140.0 / (k * f["N"]) ** 0.5, 3)])
+    if p["data"].startswith("Poles") and mp >= 0:
+        out.append(["Mean plane, strike / dip (right-hand rule)", f"{(mt + 90.0) % 360:.1f} / {90.0 - mp:.1f}"])
+    note = ("Fisher (1953) statistics for unit vectors as given in Tauxe, Essentials of Paleomagnetism, Eqs 11.14 to 11.17: R is the length of the vector sum, the mean direction is the sum divided by R, k is estimated as (N-1)/(N-R), "
+            "and the cone about the mean that holds the true mean with the chosen confidence is arccos[1 - ((N-R)/R)((1/p)^(1/(N-1)) - 1)]. Checked by hand on small sets and against the pole of a spread of vectors of known mean. "
+            "The statistics assume one cluster of directions with a sign (arrows), so a girdle, or axes that point either way (lines on both sides of the horizontal), give meaningless values: use the orientation tensor tool for those. "
+            "The lines are taken as they are (the sense of the vector is kept; a trend of 350 and a trend of 10 are neighbours)." + _st_left(bad))
+    return {"title": "Fisher statistics of a set of directions", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], out)]}
+
+
+def _st_tensor(rows, p):
+    S = _plugin(_ST_FILE).StructMath
+    vs, bad = _st_vectors(rows, p, p["data"])
+    if len(vs) < 3:
+        raise ToolError("Needs at least 3 rows with both numbers.")
+    w, V = S.orientation_tensor(vs)
+    K, C = S.woodcock(w)
+    lines = [S.to_line(V[:, j]) for j in range(3)]
+    if K is None:
+        shape = "undefined"
+    elif K == float("inf") or K > 1:
+        shape = "cluster (K above 1)"
+    elif K < 1:
+        shape = "girdle (K below 1)"
+    else:
+        shape = "K = 1"
+    out = [["Vectors used (N)", str(len(vs))], ["S1", _sg(float(w[0]), 6)], ["S2", _sg(float(w[1]), 6)], ["S3", _sg(float(w[2]), 6)],
+           ["V1 (trend / plunge)", f"{lines[0][0]:.1f} / {lines[0][1]:.1f}"], ["V2 (trend / plunge)", f"{lines[1][0]:.1f} / {lines[1][1]:.1f}"], ["V3 (trend / plunge)", f"{lines[2][0]:.1f} / {lines[2][1]:.1f}"],
+           ["Shape K = ln(S1/S2) / ln(S2/S3)", "" if K is None else ("infinite" if K == float("inf") else _sg(K, 5))],
+           ["Strength C = ln(S1/S3)", "" if C is None else _sg(C, 5)], ["Shape class", shape]]
+    note = ("The orientation tensor is the sum of v v^T over unit vectors divided by N; its eigenvalues S1 >= S2 >= S3 add to 1 and V1, V2, V3 are the axes (V1 the best-fit axis of a cluster, V3 the pole to a girdle, so for poles to folded layers V3 is the fold axis). "
+            "Woodcock's shape K = ln(S1/S2)/ln(S2/S3) and strength C = ln(S1/S3), with K above 1 for clusters and below 1 for girdles, as in the open-access paper named in the source note. "
+            "Checked on a tight cluster, a perfect girdle and an even spread of known vectors (S = 1/3 each, C = 0). The sign of the vectors does not matter here, so axes are fine. K and C are undefined when S3 is 0 (all vectors in one plane) and K is infinite when S2 = S3." + _st_left(bad))
+    return {"title": "Orientation tensor, Woodcock shape and strength", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], out)]}
+
+
+def _st_angle(rows, p):
+    S = _plugin(_ST_FILE).StructMath
+    kind = p["kind"]
+    names = ["a1", "a2", "b1", "b2"]
+    cols = _st_cols(rows, p, names)
+    out, bad = [], 0
+    for i, r in enumerate(rows[:MAX_ROWS]):
+        a1, a2, b1, b2 = [_num(r.get(c)) for c in cols]
+        if None in (a1, a2, b1, b2) or not (0 <= a1 <= 360 and 0 <= b1 <= 360 and 0 <= a2 <= 90 and 0 <= b2 <= 90):
+            bad += 1
+            continue
+        if kind.startswith("Lines"):
+            v1, v2 = S.vec(a1, a2), S.vec(b1, b2)
+            ang = S.angle_between(v1, v2)
+            out.append([str(i + 1), _fmt(ang, 3), _fmt(180.0 - ang, 3), "", ""])
+        else:
+            n1, n2 = S.vec(*S.pole_of_plane(a1, a2)), S.vec(*S.pole_of_plane(b1, b2))
+            ang = S.angle_between(n1, n2)
+            cr = _st_np.cross(n1, n2)
+            if _st_np.linalg.norm(cr) < 1e-9:
+                out.append([str(i + 1), _fmt(ang, 3), _fmt(180.0 - ang, 3), "parallel", ""])
+            else:
+                t, pl = S.to_line(cr)
+                out.append([str(i + 1), _fmt(ang, 3), _fmt(180.0 - ang, 3), _fmt(t, 2), _fmt(pl, 2)])
+    if not out:
+        raise ToolError("No row has all four numbers in range.")
+    if kind.startswith("Lines"):
+        note = "Angle between two lines from their direction cosines, arccos|v1 . v2|, the acute angle; the second column is the supplement (the angle if one line is reversed). Lines have trend 0 to 360 and plunge 0 to 90 (down)."
+        cols_out = ["Row", "Acute angle", "Supplement", "", ""]
+    else:
+        note = ("Angle between two planes as the angle between their poles (strike by the right-hand rule), the acute value and its supplement, and the line where the planes cross: the cross product of the two poles, shown as trend and plunge in the lower hemisphere. "
+                "Checked: two vertical planes striking 0 and 90 meet at 90 degrees along a vertical line; a plane against itself gives 0 and a parallel result.")
+        cols_out = ["Row", "Acute angle", "Supplement", "Intersection trend", "Intersection plunge"]
+    note += " Angles are in degrees." + _st_left(bad)
+    return {"title": "Angle between " + ("lines" if kind.startswith("Lines") else "planes"), "blocks": [{"type": "note", "text": note}, _cap(cols_out, out)]}
+
+
+def _st_apparent(rows, p):
+    S = _plugin(_ST_FILE).StructMath
+    pr, bad = _st_pairs(rows, p, "azimuth", "dip", "plane")
+    if not pr:
+        raise ToolError("No row has an azimuth (0 to 360) and a dip (0 to 90).")
+    d = float(p["direction"])
+    out = []
+    for i, x, dp in pr:
+        st = _st_plane_strike(p["format"], x)
+        a = S.apparent_dip(st, dp, d)
+        out.append([str(i + 1), _fmt(st, 2), _fmt(dp, 2), _fmt(abs(a), 3), "down toward " + _fmt(d, 0) if a > 1e-9 else ("up toward " + _fmt(d, 0) if a < -1e-9 else "level")])
+    note = ("Apparent dip of a plane along a vertical section running in the chosen direction (degrees clockwise from north): tan(apparent dip) = tan(true dip) x sin(angle between the section direction and the strike). "
+            "It equals the true dip when the section is at right angles to the strike and is 0 along the strike. The last column says whether the plane goes down or up along the chosen direction. "
+            "Checked against the direct calculation from the pole (n . v = 0) for every direction in steps of 10 degrees." + _st_left(bad))
+    return {"title": f"Apparent dip along {d:.0f} degrees", "blocks": [{"type": "note", "text": note}, _cap(["Row", "Strike", "True dip", "Apparent dip", "Along the section"], out)]}
+
+
+def _st_rose(rows, p):
+    S = _plugin(_ST_FILE).StructMath
+    (col,) = _st_cols(rows, p, ["azimuth"])
+    az = [v for v in (_num(r.get(col)) for r in rows[:MAX_ROWS]) if v is not None and 0 <= v <= 360]
+    if not az:
+        raise ToolError("No row has an azimuth between 0 and 360.")
+    b = int(p["bin"])
+    axial = p["data"].startswith("Axial")
+    cnt = S.rose_counts(az, float(b), axial)
+    tot = int(cnt.sum())
+    out = [[f"{i * b} to {(i + 1) * b}", str(int(c)), _fmt(100.0 * c / tot, 2)] for i, c in enumerate(cnt)]
+    left = len([r for r in rows[:MAX_ROWS] if str(r.get(col, "")).strip() != ""]) - len(az)
+    note = (f"{len(az)} azimuths in bins of {b} degrees, each bin counting from its lower limit up to but not including its upper limit; 360 counts as 0. "
+            + ("Axial data (strikes, lines with no sense) are entered twice, at the azimuth and at the azimuth + 180, so the diagram is symmetric and the counts add to twice the number of readings. " if axial else
+               "Directional data are counted once, at the azimuth given. ")
+            + "Checked: the counts add to the number of readings (twice that for axial data) and a set of known azimuths falls in the expected bins, including 360 and 359.9." + (f" {left} values outside 0 to 360 or not numbers are left out." if left else ""))
+    return {"title": "Rose diagram counts", "blocks": [{"type": "note", "text": note}, _cap(["Bin (degrees)", "Count", "Share, %"], out)]}
+
+
+_ST_AZ = {"name": "azimuth", "label": "Strike or trend column (degrees)", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "strike", "trend", "azimuth", "dipdir")}
+_ST_DIP = {"name": "dip", "label": "Dip column (degrees)", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "dip", "plunge", pos=1)}
+_ST_ANG = {"name": "angle", "label": "Dip or plunge column (degrees)", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "dip", "plunge", pos=1)}
+_ST_FMT = {"name": "format", "label": "Planes are given as", "choices": _ST_PLANE_FMT, "default": "Strike (right-hand rule) / dip"}
+TOOLS += [
+    dict(_ST_PLUG, id="st_planes", name="Planes: dip direction, pole and net position", about="Dip direction, pole to the plane (trend and plunge, direction cosines) and equal-area or equal-angle net position from strike and dip.",
+         applies=_st_applies(2, "Needs two columns of numbers: strike (or dip direction) and dip."),
+         params=[_ST_AZ, _ST_DIP, _ST_FMT, {"name": "projection", "label": "Net", "choices": ["Equal area (Schmidt)", "Equal angle (Wulff)"], "default": "Equal area (Schmidt)"}], run=_st_planes),
+    dict(_ST_PLUG, id="st_fisher", name="Mean direction and Fisher statistics", about="Resultant length, mean direction, precision k and confidence cone of a set of lines or poles to planes (Fisher 1953).",
+         applies=_st_applies(2, "Needs two columns of numbers (at least 2 rows): trend and plunge, or strike and dip."),
+         params=[_ST_AZ, _ST_ANG, {"name": "data", "label": "Rows are", "choices": ["Lines (trend, plunge)", "Poles to planes (strike, dip)"], "default": "Lines (trend, plunge)"}, _ST_FMT,
+                 {"name": "conf", "label": "Confidence, %", "choices": ["90", "95", "99"], "default": "95"}], run=_st_fisher),
+    dict(_ST_PLUG, id="st_tensor", name="Orientation tensor, Woodcock shape and strength", about="Eigenvalues and axes of the orientation tensor of lines or poles, with Woodcock's K (shape) and C (strength).",
+         applies=_st_applies(2, "Needs two columns of numbers (at least 3 rows): trend and plunge, or strike and dip."),
+         params=[_ST_AZ, _ST_ANG, {"name": "data", "label": "Rows are", "choices": ["Lines (trend, plunge)", "Poles to planes (strike, dip)"], "default": "Lines (trend, plunge)"}, _ST_FMT], run=_st_tensor),
+    dict(_ST_PLUG, id="st_angle", name="Angle between lines or planes", about="Angle between two lines, or between two planes with the line where they cross, from four columns.",
+         applies=_st_applies(4, "Needs four columns of numbers: first trend or strike, first plunge or dip, second trend or strike, second plunge or dip."),
+         params=[{"name": "kind", "label": "Each row holds two", "choices": ["Lines (trend, plunge)", "Planes (strike, dip)"], "default": "Lines (trend, plunge)"},
+                 {"name": "a1", "label": "First: trend or strike", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "trend1", "strike1", "t1", "s1", pos=0)},
+                 {"name": "a2", "label": "First: plunge or dip", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "plunge1", "dip1", "p1", "d1", pos=1)},
+                 {"name": "b1", "label": "Second: trend or strike", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "trend2", "strike2", "t2", "s2", pos=2)},
+                 {"name": "b2", "label": "Second: plunge or dip", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "plunge2", "dip2", "p2", "d2", pos=3)}], run=_st_angle),
+    dict(_ST_PLUG, id="st_apparent", name="Apparent dip", about="Apparent dip of each plane along a chosen section direction.",
+         applies=_st_applies(2, "Needs two columns of numbers: strike (or dip direction) and dip."),
+         params=[_ST_AZ, _ST_DIP, _ST_FMT, {"name": "direction", "label": "Section direction (degrees clockwise from north)", "choices": [str(x) for x in range(0, 360, 10)], "default": "0"}], run=_st_apparent),
+    dict(_ST_PLUG, id="st_rose", name="Rose diagram counts", about="Counts per direction bin of a column of azimuths, directional or axial (each reading also at +180).",
+         applies=_st_applies(1, "Needs a column of azimuths in degrees."),
+         params=[{"name": "azimuth", "label": "Azimuth column (degrees)", "choices": _ST_NUM, "default": lambda rows, ch: _st_pick(ch, "strike", "trend", "azimuth")},
+                 {"name": "bin", "label": "Bin size (degrees)", "choices": ["5", "10", "15", "20", "30", "45"], "default": "10"},
+                 {"name": "data", "label": "Data are", "choices": ["Directional (trends, wind-like)", "Axial (strikes, doubled)"], "default": "Directional (trends, wind-like)"}], run=_st_rose),
+]
+_BY_ID = {t["id"]: t for t in TOOLS}
+
+# ---- Isotope Mixing Models: binary, hyperbolic (two ratios), ternary and Rayleigh calculations
+# Everything here is mass balance or an analytic solution, tested against synthetic mixtures with known fractions
+# (agents/isomix/tests.py). The hyperbola coefficients and curvature are Sohn (2005), Geochem. Geophys. Geosyst. 6, Q11007
+# (free full text), and were also checked against the mass-balance curve. Not offered: Monte Carlo, Bayesian, Mahalanobis,
+# least-squares inversion and REE inversion (no exact known answer to test against, or no source read).
+_IM_FILE = "isotope_mixing_models"
+IMPLUGIN = "Isotope Mixing Models"
+IMFIELD = "Isotopes"
+_IM_NONE = "none"
+
+
+def _im_split(rows, p, n):
+    """End-members are the first or last n rows; the other rows are the samples."""
+    where = p.get("em")
+    if where not in ("first %d rows" % n, "last %d rows" % n):
+        raise ToolError("Choose where the %d end-member rows are." % n)
+    rs = rows[:MAX_ROWS]
+    if len(rs) < n + 1:
+        raise ToolError("Needs the %d end-member rows and at least one sample row." % n)
+    lab = _sample_labels(rs)
+    if where.startswith("first"):
+        return rs[:n], rs[n:], lab[n:]
+    return rs[-n:], rs[:-n], lab[:-n]
+
+
+def _im_vals(row, cols, pos=True):
+    v = [_num(row.get(c)) for c in cols]
+    if any(x is None for x in v):
+        return None
+    if pos and any(x <= 0 for x in v):
+        return None
+    return v
+
+
+def _im_cols(rows, p, names, optional=(), lo=2):
+    cols = _numeric_cols(rows, lo)
+    pick = []
+    for n in names:
+        v = p.get(n)
+        if v not in cols:
+            raise ToolError("Choose a number column for " + n + ".")
+        pick.append(v)
+    for n in optional:
+        v = p.get(n)
+        if v not in (None, "", _IM_NONE):
+            if v not in cols:
+                raise ToolError("Choose a number column for " + n + ".")
+            pick.append(v)
+        else:
+            pick.append(None)
+    used = [x for x in pick if x]
+    if len(set(used)) != len(used):
+        raise ToolError("Choose different columns for each item.")
+    return pick
+
+
+def _im_binary(rows, p):
+    im = _plugin(_IM_FILE)
+    rc, cc = _im_cols(rows, p, ["ratio"], ["conc"])
+    ems, smp, sl = _im_split(rows, p, 2)
+    e = [(_num(r.get(rc)), _num(r.get(cc)) if cc else 1.0) for r in ems]
+    if any(a is None or b is None or b <= 0 for a, b in e):
+        raise ToolError("Both end-member rows need a ratio and, if a concentration column is chosen, a positive concentration.")
+    (R1, C1), (R2, C2) = e
+    if R1 == R2:
+        raise ToolError("The two end-members have the same ratio: the fractions are not determined.")
+    out = []; n_out = 0
+    for r, name in zip(smp, sl):
+        R = _num(r.get(rc))
+        if R is None:
+            continue
+        den = C1 * (R - R1) + C2 * (R2 - R)
+        if den == 0:
+            continue
+        f1 = float(im.fraction_from_ratio(R, R1, C1, R2, C2))
+        flag = "" if -1e-9 <= f1 <= 1 + 1e-9 else "outside the end-members"
+        n_out += bool(flag)
+        row = [name, _sg(R, 6), _sg(100 * f1, 5), _sg(100 * (1 - f1), 5)]
+        if cc:
+            Cs = _num(r.get(cc))
+            if Cs is not None and C1 != C2:
+                fc = (Cs - C2) / (C1 - C2)
+                row += [_sg(100 * fc, 5), _sg(100 * (f1 - fc), 3)]
+            else:
+                row += ["", ""]
+        row.append(flag)
+        out.append(row)
+    if not out:
+        raise ToolError("No sample row has a usable ratio.")
+    cols = ["Sample", "Ratio", "End-member 1, % of mass", "End-member 2, % of mass"] + (["End-member 1 from concentration, %", "Difference, % points"] if cc else []) + ["Note"]
+    notes = ["Mass balance of the denominator element: R = (f C1 R1 + (1-f) C2 R2) / (f C1 + (1-f) C2), solved for f, with f the mass fraction of end-member 1. "
+             + ("Concentrations are those of the element in the denominator of the ratio. " if cc else "No concentration column: both end-members are taken to have the same denominator concentration, which gives the straight line f = (R2 - R)/(R2 - R1); it is also the form to use for delta values. ")
+             + ("The fraction from the concentration itself (f = (C - C2)/(C1 - C2)) is shown as a consistency check: a large difference means the samples are not a two-component mixture of these end-members. " if cc else "")
+             + "Fractions outside 0 to 100 % are not clipped; they mean the sample lies beyond the end-members.",
+             "Checked: synthetic mixtures with known fractions are recovered to rounding error, with and without concentrations. Applies to ratios whose denominator isotope is a fixed share of the element in both end-members (true for Sr, Nd, Pb, Hf to a close approximation)."]
+    if n_out:
+        notes.append("%d sample(s) fall outside the end-members." % n_out)
+    return {"title": "Binary mixing", "blocks": [{"type": "note", "text": " ".join(notes)}, _cap(cols, out)]}
+
+
+def _im_hyper(rows, p):
+    im = _plugin(_IM_FILE)
+    xc, yc, bc, ac = _im_cols(rows, p, ["x", "y"], ["xconc", "yconc"])
+    ems, smp, sl = _im_split(rows, p, 2)
+    vals = []
+    for r in ems:
+        v = _im_vals(r, [xc, yc], pos=False)
+        b = _num(r.get(bc)) if bc else 1.0
+        a = _num(r.get(ac)) if ac else 1.0
+        if v is None or b is None or a is None or a <= 0 or b <= 0:
+            raise ToolError("Both end-member rows need an x ratio, a y ratio and positive concentrations in any chosen concentration column.")
+        vals.append((v[0], v[1], a, b))
+    (X1, Y1, a1, b1), (X2, Y2, a2, b2) = vals
+    if X1 == X2 or Y1 == Y2:
+        raise ToolError("The two end-members have the same x or the same y ratio: the fractions are not determined.")
+    c_ = im.mixing_curvature(a1, b1, a2, b2)
+    out = []
+    for r, name in zip(smp, sl):
+        v = _im_vals(r, [xc, yc], pos=False)
+        if v is None:
+            continue
+        fx = float(im.fraction_from_ratio(v[0], X1, b1, X2, b2))
+        fy = float(im.fraction_from_ratio(v[1], Y1, a1, Y2, a2))
+        out.append([name, _sg(v[0], 6), _sg(v[1], 6), _sg(100 * fx, 5), _sg(100 * fy, 5), _sg(100 * (fx - fy), 3)])
+    if not out:
+        raise ToolError("No sample row has both ratios.")
+    shape = "straight line (c = 1)" if abs(c_ - 1) < 1e-9 else "hyperbola (curved)"
+    summ = [["Curvature c = (a1/b1) / (a2/b2)", _sg(c_, 6)], ["Mixing line shape", shape]]
+    notes = ["Two ratios of two end-members (end-member 1 and 2 in the chosen rows). The mixing line in the x-y plane is the hyperbola A x + B x y + C y + D = 0 with A = a2 b1 Y2 - a1 b2 Y1, B = a1 b2 - a2 b1, C = a2 b1 X1 - a1 b2 X2, D = a1 b2 X2 Y1 - a2 b1 X1 Y2, and its curvature is c = (a1/b1)/(a2/b2) (Sohn 2005; X, Y ratios, a the concentration of the y-ratio denominator, b of the x-ratio denominator). The line is straight only when c = 1. "
+             "Each sample gets a mass fraction of end-member 1 from the x ratio and from the y ratio separately (mass balance R = (f C1 R1 + (1-f) C2 R2)/(f C1 + (1-f) C2)); a sample on the mixing line gives the same fraction twice, so the difference is the misfit. Fractions are not clipped.",
+             "Checked: the Sohn coefficients vanish on synthetic mass-balance mixtures, the fractions from x and y agree to rounding error on them, and a known mixture is recovered. With no concentration column both end-members are taken to have the same denominator concentration (c = 1)."]
+    return {"title": "Mixing hyperbola in a ratio-ratio plot", "blocks": [{"type": "note", "text": " ".join(notes)}, _cap(["Quantity", "Value"], summ),
+                                                                      _cap(["Sample", "x ratio", "y ratio", "End-member 1 from x, %", "End-member 1 from y, %", "Difference, % points"], out)]}
+
+
+def _im_ternary(rows, p):
+    import numpy as np
+    im = _plugin(_IM_FILE)
+    cols = _numeric_cols(rows, 3)
+    picks = [p.get("a"), p.get("b"), p.get("c")]
+    iso = [x for x in picks if x and x != _IM_NONE]
+    if len(iso) < 2 or any(x not in cols for x in iso) or len(set(iso)) != len(iso):
+        raise ToolError("Choose two or three different number columns (ratios or deltas).")
+    cc = p.get("conc")
+    if cc in (None, "", _IM_NONE):
+        cc = None
+    elif cc not in cols or cc in iso:
+        raise ToolError("Choose a concentration column that is not one of the ratio columns.")
+    ems, smp, sl = _im_split(rows, p, 3)
+    E = []; C = []
+    for r in ems:
+        v = _im_vals(r, iso, pos=False)
+        cv = _num(r.get(cc)) if cc else 1.0
+        if v is None or cv is None or cv <= 0:
+            raise ToolError("All three end-member rows need every chosen ratio and, if chosen, a positive concentration.")
+        E.append(v); C.append(cv)
+    E = np.array(E); C = np.array(C)
+    out = []; n_out = 0
+    for r, name in zip(smp, sl):
+        v = _im_vals(r, iso, pos=False)
+        if v is None:
+            continue
+        try:
+            w, res = im.solve_fractions(E, v)
+        except ValueError as ex:
+            raise ToolError(str(ex))
+        f = (w / C) / np.sum(w / C) if cc else w
+        flag = "" if np.all(f >= -1e-9) and np.all(f <= 1 + 1e-9) else "outside the end-member triangle"
+        n_out += bool(flag)
+        out.append([name] + [_sg(100 * x, 5) for x in f] + [_sg(res, 3), flag])
+    if not out:
+        raise ToolError("No sample row has every chosen ratio.")
+    notes = ["Linear mixing of three end-members in the chosen isotope columns: sample = w1 EM1 + w2 EM2 + w3 EM3 with w1 + w2 + w3 = 1, solved exactly with two columns and by least squares with three (the columns are used in their own units, unscaled; the misfit is 0 when the sample lies on the plane of the end-members). "
+             + ("With a concentration column the weights are concentration-weighted, w_i = f_i C_i / sum(f_j C_j), and are converted to mass fractions f_i; use this only when every chosen column is a ratio of the same element (for example three Pb ratios) so that one concentration applies. " if cc else
+                "Without concentrations the end-members are taken to have the same denominator concentration (or the columns are deltas), so the weights are mass fractions. Mixing of ratios of different elements with different concentrations is curved and is not solved here. ")
+             + "Fractions outside 0 to 100 % are not clipped.",
+             "Checked: synthetic mixtures with known fractions are recovered to rounding error in two and in three columns, with and without concentrations. Three end-members on one line are refused."]
+    if n_out:
+        notes.append("%d sample(s) fall outside the triangle." % n_out)
+    return {"title": "Ternary mixing", "blocks": [{"type": "note", "text": " ".join(notes)},
+                                                  _cap(["Sample", "End-member 1, %", "End-member 2, %", "End-member 3, %", "Misfit", "Note"], out)]}
+
+
+def _im_rayleigh(rows, p):
+    import numpy as np
+    im = _plugin(_IM_FILE)
+    (fc,) = _im_cols(rows, p, ["fraction"], lo=1)
+    d0, alpha = float(p.get("delta0")), float(p.get("alpha"))
+    lab = _sample_labels(rows[:MAX_ROWS])
+    out = []
+    for r, name in zip(rows[:MAX_ROWS], lab):
+        f = _num(r.get(fc))
+        if f is None or not (0 < f <= 1):
+            continue
+        res = (d0 + 1000.0) * float(im.rayleigh_ratio(1.0, f, alpha)) - 1000.0
+        inst = alpha * (res + 1000.0) - 1000.0
+        acc = (d0 + 1000.0) * ((1 - f ** alpha) / (1 - f) if f < 1 else alpha) - 1000.0
+        out.append([name, _sg(f, 5), _sg(res, 6), _sg(inst, 6), _sg(acc, 6)])
+    if not out:
+        raise ToolError("No row has a remaining fraction above 0 and up to 1.")
+    notes = ["Rayleigh distillation of a closed reservoir from which product is removed at once: R = R0 f^(alpha - 1), where f is the fraction of the denominator (major) isotope still left, alpha = R(product)/R(residue) at each instant, and R is the ratio of the minor to the major isotope. In delta notation delta(residue) = (delta0 + 1000) f^(alpha - 1) - 1000. The instantaneous product is alpha (delta(residue) + 1000) - 1000. The accumulated product, all product removed so far, is delta0 + 1000 times (1 - f^alpha)/(1 - f), minus 1000 (alpha at f = 1). The minor isotope remaining is the fraction f^alpha of its starting amount.",
+             "Checked: against a numerical integration of the isotope balance dNh/dNl = alpha Nh/Nl, mass balance of the accumulated product, and the limits alpha = 1 (nothing changes) and f = 1. Values are exact for the ratio; using delta values for the ratio is exact because delta is a linear rescaling of it. alpha is held constant (no temperature or rate change)."]
+    return {"title": "Rayleigh fractionation", "blocks": [{"type": "note", "text": " ".join(notes)},
+                                                      _cap(["Sample", "Fraction remaining", "Residue, per mil", "Instantaneous product, per mil", "Accumulated product, per mil"], out)]}
+
+
+def _im_applies(rows, lo, why, nres=1):
+    if _plugin(_IM_FILE) is None:
+        return False, "Isotope Mixing Models is not part of this copy."
+    if len(_numeric_cols(rows, lo)) < nres:
+        return False, why
+    return True, ""
+
+
+_IM_NUM = lambda rows: _numeric_cols(rows, 3)
+_IM_OPT = lambda rows: [_IM_NONE] + _numeric_cols(rows, 2)   # a concentration is often given for the end-members only
+TOOLS += [
+    {"id": "im_binary", "plugin_file": _IM_FILE, "plugin": IMPLUGIN, "field": IMFIELD,
+     "name": "Binary mixing fractions", "about": "Mass fraction of two end-members in each sample from one isotope ratio, with or without concentrations.",
+     "applies": lambda rows: _im_applies(rows, 3, "Needs a column of isotope ratios or deltas with two end-member rows and at least one sample row."),
+     "params": [{"name": "ratio", "label": "Ratio or delta column", "choices": _IM_NUM, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "conc", "label": "Denominator concentration column (optional)", "choices": _IM_OPT, "default": _IM_NONE},
+                {"name": "em", "label": "End-member rows", "choices": ["first 2 rows", "last 2 rows"], "default": "first 2 rows"}], "run": _im_binary},
+    {"id": "im_hyper", "plugin_file": _IM_FILE, "plugin": IMPLUGIN, "field": IMFIELD,
+     "name": "Mixing hyperbola and curvature", "about": "Curvature of the two-end-member mixing line in a ratio-ratio plot, and the fraction from each ratio.",
+     "applies": lambda rows: _im_applies(rows, 3, "Needs two columns of isotope ratios with two end-member rows and at least one sample row.", 2),
+     "params": [{"name": "x", "label": "x ratio column", "choices": _IM_NUM, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "y", "label": "y ratio column", "choices": _IM_NUM, "default": lambda rows, ch: ch[1] if len(ch) > 1 else ""},
+                {"name": "xconc", "label": "Concentration of the x-ratio denominator (optional)", "choices": _IM_OPT, "default": _IM_NONE},
+                {"name": "yconc", "label": "Concentration of the y-ratio denominator (optional)", "choices": _IM_OPT, "default": _IM_NONE},
+                {"name": "em", "label": "End-member rows", "choices": ["first 2 rows", "last 2 rows"], "default": "first 2 rows"}], "run": _im_hyper},
+    {"id": "im_ternary", "plugin_file": _IM_FILE, "plugin": IMPLUGIN, "field": IMFIELD,
+     "name": "Ternary mixing fractions", "about": "Fractions of three end-members in each sample from two or three isotope columns.",
+     "applies": lambda rows: _im_applies(rows, 4, "Needs two or three columns of isotope ratios or deltas, three end-member rows and at least one sample row.", 2),
+     "params": [{"name": "a", "label": "First isotope column", "choices": lambda rows: _numeric_cols(rows, 3), "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "b", "label": "Second isotope column", "choices": lambda rows: _numeric_cols(rows, 3), "default": lambda rows, ch: ch[1] if len(ch) > 1 else ""},
+                {"name": "c", "label": "Third isotope column (optional)", "choices": lambda rows: [_IM_NONE] + _numeric_cols(rows, 3), "default": _IM_NONE},
+                {"name": "conc", "label": "Denominator concentration column, same element (optional)", "choices": lambda rows: [_IM_NONE] + _numeric_cols(rows, 3), "default": _IM_NONE},
+                {"name": "em", "label": "End-member rows", "choices": ["first 3 rows", "last 3 rows"], "default": "first 3 rows"}], "run": _im_ternary},
+    {"id": "im_rayleigh", "plugin_file": _IM_FILE, "plugin": IMPLUGIN, "field": IMFIELD,
+     "name": "Rayleigh fractionation", "about": "Isotope composition of a residue and of the product as a fraction of the reservoir is removed.",
+     "applies": lambda rows: _im_applies(rows, 1, "Needs a column of the fraction remaining (0 to 1)."),
+     "params": [{"name": "fraction", "label": "Fraction remaining column (0 to 1)", "choices": lambda rows: _numeric_cols(rows, 1), "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "delta0", "label": "Starting delta (per mil)", "choices": ["-30", "-20", "-10", "-5", "-2", "0", "2", "5", "10", "20", "30"], "default": "0"},
+                {"name": "alpha", "label": "Fractionation factor alpha", "choices": ["0.95", "0.97", "0.98", "0.99", "0.995", "0.999", "1.001", "1.005", "1.01", "1.02", "1.03", "1.05"], "default": "0.99"}], "run": _im_rayleigh},
+]
+
+# ---- Uncertainty Propagation Pro: GUM propagation, Type A and Type B, Welch-Satterthwaite, Monte Carlo, isotope mixing
+# Sources actually read (bipm.org): JCGM 100:2008 GUM (Eqs 3, 5, 7, 9b, 10, 16, G.2b, G.3, Table G.2, examples H.1 and H.2) and
+# JCGM 101:2008 (6.4.6.3 arc sine variance, 6.4.6.4 sampling, 7.6, 7.7.2, example 9.2). The functions are in the plugin file.
+# Checked: GUM H.1 (u_c 32 nm, veff 16.7, U99 93 nm) and H.2 (u_c(Z) 0.236 ohm with r(V,I) = -0.36), the JCGM 101 additive
+# example (Gaussian +-3.92, rectangular +-3.88), the divisors sqrt3, sqrt6, sqrt2, and t factors against Table G.2.
+# Not offered: second-order terms, adaptive Monte Carlo, shortest coverage interval, correlated non-normal inputs, models
+# beyond the fixed menu, anything about the isotope mixing model itself (the end-member and TDF values are the user's).
+import numpy as np_
+_UN_FILE = "uncertainty_propagation"
+_UN_PLUG = {"plugin_file": _UN_FILE, "plugin": "Uncertainty Propagation Pro", "field": "General"}
+_UN_NONE = "(none)"
+_UN_P = ["95", "95.45", "99", "99.73", "90", "68.27"]
+_UN_MODELS = ["Sum: y = c1 x1 + c2 x2 + ... (c from a column, otherwise 1)", "Product: y = x1 x2 x3 ...", "Ratio: y = x1 / x2 (first row over second row)", "Power: y = x1 ^ n (first row only)"]
+_UN_DISTS = ["normal", "rectangular", "triangular", "u-shaped"]
+_UN_R = ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "-0.1", "-0.2", "-0.3", "-0.4", "-0.5", "-0.6", "-0.7", "-0.8", "-0.9"]
+
+
+def _un_pick(ch, *keys, pos=0):
+    for k in keys:
+        for c in ch:
+            if k in str(c).lower().replace(" ", "").replace("_", ""):
+                return c
+    return ch[pos] if len(ch) > pos else ""
+
+
+def _un_applies(n):
+    return lambda rows: (True, "") if len(_numeric_cols(rows, 1)) >= n and _plugin(_UN_FILE) is not None else (False, "Needs %d column(s) of numbers." % n)
+
+
+def _un_cols(rows, p, names, optional=()):
+    cols = _numeric_cols(rows, 1)
+    pick = [p.get(n) for n in names]
+    if any(c not in cols for c in pick) or len(set(pick)) != len(pick):
+        raise ToolError("Choose a different number column for each of: " + ", ".join(names) + ".")
+    return pick
+
+
+def _un_p(p):
+    return float(p.get("coverage", "95")) / 100.0
+
+
+def _un_model(p):
+    m = str(p.get("model", "Sum")).split(":")[0].lower()
+    if m not in ("sum", "product", "ratio", "power"):
+        raise ToolError("Choose one of the listed models.")
+    return m
+
+
+def _un_inputs(rows, p, with_dof=False):
+    ec, uc_ = _un_cols(rows, p, ["estimate", "uncertainty"])
+    dc = p.get("dof") if with_dof else _UN_NONE
+    if dc != _UN_NONE and dc not in _numeric_cols(rows, 1):
+        raise ToolError("Choose a column of degrees of freedom or (none).")
+    cc = p.get("coef", _UN_NONE)
+    if cc != _UN_NONE and cc not in _numeric_cols(rows, 1):
+        raise ToolError("Choose a column of coefficients or (none).")
+    x, u, dof, coef, bad = [], [], [], [], 0
+    for r in rows[:MAX_ROWS]:
+        a, b = _num(r.get(ec)), _num(r.get(uc_))
+        if a is None or b is None:
+            bad += 1
+            continue
+        if b < 0:
+            raise ToolError("A standard uncertainty is negative.")
+        v = float("inf")
+        if dc != _UN_NONE:
+            w = _num(r.get(dc))
+            if w is not None:
+                if w < 1:
+                    raise ToolError("Degrees of freedom must be 1 or more (leave the cell empty for infinite).")
+                v = w
+        k = 1.0
+        if cc != _UN_NONE:
+            k = _num(r.get(cc))
+            if k is None:
+                raise ToolError("Every input needs a coefficient in the chosen column.")
+        x.append(a); u.append(b); dof.append(v); coef.append(k)
+    if len(x) < 1 or len(x) > 50:
+        raise ToolError("Needs between 1 and 50 input quantities (rows with an estimate and a standard uncertainty).")
+    return x, u, dof, coef, bad
+
+
+def _un_corr(n, p):
+    r = float(p.get("correlation", "0"))
+    if r == 0 or n < 2:
+        return None, 0.0
+    R = np_.full((n, n), r); np_.fill_diagonal(R, 1.0)
+    if np_.linalg.eigvalsh(R).min() < -1e-12:
+        raise ToolError("A common correlation of %s between %d inputs is not possible (the correlation matrix must be valid)." % (p.get("correlation"), n))
+    return R, r
+
+
+
+def _un_model_args(p, x, coef):
+    m = _un_model(p)
+    n = float(p.get("power", "2"))
+    if m == "ratio" and len(x) != 2:
+        raise ToolError("The ratio model needs exactly two input rows.")
+    if m == "power":
+        if len(x) != 1:
+            raise ToolError("The power model needs exactly one input row.")
+        if x[0] < 0 and n != int(n):
+            raise ToolError("A negative value cannot be raised to a fractional power.")
+        if x[0] == 0 and n < 1:
+            raise ToolError("Zero cannot be raised to that power.")
+    if m == "ratio" and x[1] == 0:
+        raise ToolError("The denominator is zero.")
+    return m, n, (coef if m == "sum" else None)
+
+
+def _un_fv(v, nd=4):
+    return "infinite" if v == float("inf") else _sg(v, nd)
+
+
+def _un_typea(rows, p):
+    U = _plugin(_UN_FILE)
+    col = p.get("column")
+    if col not in _numeric_cols(rows, 2):
+        raise ToolError("Choose a column of at least 2 numbers.")
+    v = [_num(r.get(col)) for r in rows[:MAX_ROWS]]
+    v = [a for a in v if a is not None]
+    if len(v) < 2:
+        raise ToolError("Needs at least 2 numbers.")
+    a = U.type_a(v)
+    pc = _un_p(p)
+    k = U.coverage_factor(pc, a["dof"])
+    out = [["Observations n", str(a["n"])], ["Mean", _sg(a["mean"], 6)], ["Experimental standard deviation s", _sg(a["s"], 5)],
+           ["Standard uncertainty of the mean s / sqrt(n)", _sg(a["u"], 5)], ["Degrees of freedom n - 1", str(a["dof"])],
+           ["Coverage factor k (t, %s %%)" % p.get("coverage", "95"), _sg(k, 4)], ["Expanded uncertainty U = k u", _sg(k * a["u"], 5)],
+           ["Interval", "%s to %s" % (_sg(a["mean"] - k * a["u"], 6), _sg(a["mean"] + k * a["u"], 6))]]
+    note = ("GUM 4.2: the mean of n independent observations is the estimate, s is the experimental standard deviation (divisor n - 1) and s / sqrt(n) the standard uncertainty of the mean, with n - 1 degrees of freedom. "
+            "The coverage factor is the Student t value for those degrees of freedom (agrees with GUM Table G.2); the interval is only approximate if the observations are not roughly normal. Checked against a hand calculation and the table.")
+    return {"title": "Type A standard uncertainty", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], out)]}
+
+
+def _un_typeb(rows, p):
+    U = _plugin(_UN_FILE)
+    (col,) = _un_cols(rows, {"a": p.get("column")}, ["a"])
+    kind = p.get("distribution")
+    if kind not in U.TYPE_B_DIVISORS:
+        raise ToolError("Choose one of the listed distributions.")
+    labels = _sample_labels(rows)
+    out = []
+    for lab, r in zip(labels, rows[:MAX_ROWS]):
+        a = _num(r.get(col))
+        if a is not None:
+            out.append([lab, _sg(a, 6), _sg(U.type_b(a, kind), 6)])
+    if not out:
+        raise ToolError("No numbers in that column.")
+    names = {"rectangular": "rectangular, divisor sqrt(3) (GUM Eq. 7)", "triangular": "triangular, divisor sqrt(6) (GUM Eq. 9b)",
+             "u-shaped": "U-shaped (arc sine), divisor sqrt(2) (JCGM 101 6.4.6.3: variance (b - a)^2 / 8)", "normal": "normal, the half-width is the 99.73 % limit, divisor 3 (GUM 4.3.9 Note 1)"}
+    note = ("Half-width a (the value is the distance from the middle to either limit, not the full width) to standard uncertainty u, assuming a %s. Checked: the divisors by simulation of each distribution, and GUM H.1.3.5 (1e-6 per C gives 0.58e-6)." % names[kind])
+    return {"title": "Type B standard uncertainty", "blocks": [{"type": "note", "text": note}, _cap(["Row", "Half-width a", "Standard uncertainty u"], out)]}
+
+
+def _un_budget(rows, p):
+    U = _plugin(_UN_FILE)
+    x, u, dof, coef, bad = _un_inputs(rows, p, with_dof=True)
+    m, n, cf = _un_model_args(p, x, coef)
+    R, r = _un_corr(len(x), p)
+    y, c = U.sensitivities(m, x, n, cf)
+    uc = U.gum_combine(c, u, R)
+    pc = _un_p(p)
+    finite = any(v != float("inf") for v in dof)
+    labels = _sample_labels(rows)
+    tot = sum((ci * ui) ** 2 for ci, ui in zip(c, u))
+    tab = []
+    for i in range(len(x)):
+        row = [str(i + 1), _sg(x[i], 6), _sg(u[i], 5), _sg(c[i], 5), _sg(abs(c[i]) * u[i], 5)]
+        if R is None:
+            row.append(_sg(100.0 * (c[i] * u[i]) ** 2 / tot, 3) if tot > 0 else "")
+        row.append(_un_fv(dof[i], 4))
+        tab.append(row)
+    cols = ["Input", "Estimate", "u(x)", "Sensitivity c", "|c| u(x)"] + (["Share of u_c^2, %"] if R is None else []) + ["Degrees of freedom"]
+    res = [["Output estimate y", _sg(y, 7)], ["Combined standard uncertainty u_c(y)", _sg(uc, 5)], ["Relative u_c / |y|", _sg(uc / abs(y), 4) if y else ""]]
+    if R is not None and finite:
+        res.append(["Effective degrees of freedom", "not given (Welch-Satterthwaite is for independent inputs)"])
+    else:
+        veff = U.welch_satterthwaite(c, u, dof) if uc > 0 else float("inf")
+        k = U.coverage_factor(pc, veff)
+        res += [["Effective degrees of freedom (Welch-Satterthwaite)", _un_fv(veff, 4)], ["Coverage factor k (%s %%)" % p.get("coverage", "95"), _sg(k, 4)],
+                ["Expanded uncertainty U = k u_c", _sg(k * uc, 5)], ["Interval y +- U", "%s to %s" % (_sg(y - k * uc, 7), _sg(y + k * uc, 7))]]
+    note = ("First-order law of propagation (GUM Eq. 10, Eq. 16 with a common correlation r = %s between all inputs); sensitivity coefficients are the exact partial derivatives of the chosen model at the estimates. "
+            "Effective degrees of freedom by GUM Eq. G.2b, truncated to the next lower integer before the t factor is taken (G.4.1 Note 1); an empty degrees-of-freedom cell means infinite. "
+            "Not included: second-order terms, so a strongly nonlinear model needs the Monte Carlo tool. Checked on GUM H.1 (u_c 32 nm, veff 16.7, U99 = 93 nm) and H.2 (u_c(Z) = 0.236 ohm with r(V, I) = -0.36)." % _sg(r, 3))
+    blocks = [{"type": "note", "text": note}]
+    if bad:
+        blocks.append({"type": "note", "text": "%d row(s) without both numbers were left out." % bad})
+    return {"title": "Uncertainty budget", "blocks": blocks + [_cap(["Quantity", "Value"], res), _cap(cols, tab)]}
+
+
+def _un_mc(rows, p):
+    U = _plugin(_UN_FILE)
+    x, u, dof, coef, bad = _un_inputs(rows, p)
+    m, n, cf = _un_model_args(p, x, coef)
+    R, r = _un_corr(len(x), p)
+    kind = p.get("distribution")
+    if kind not in _UN_DISTS:
+        raise ToolError("Choose one of the listed distributions.")
+    if R is not None and kind != "normal":
+        raise ToolError("A correlation is only offered for normal inputs.")
+    M = int(p.get("trials", "100000"))
+    if M * len(x) > 2 * 10 ** 7:
+        raise ToolError("That many trials for that many inputs is too large for the phone; choose fewer trials.")
+    pc = _un_p(p)
+    rng = np_.random.default_rng(12345)
+    X = U.mc_inputs(x, u, kind, M, rng, R)
+    y = U.mc_model(m, X, n, cf)
+    ok = np_.isfinite(y)
+    if ok.sum() < 0.99 * M:
+        raise ToolError("The model gave non-finite values in more than 1 % of the trials (a denominator reaching zero?).")
+    mean, sd, lo, hi = U.mc_summary(y[ok], pc)
+    y0, c = U.sensitivities(m, x, n, cf)
+    uc = U.gum_combine(c, u, R)
+    k = U.coverage_factor(pc, float("inf"))
+    out = [["Estimate", _sg(y0, 7), _sg(mean, 7)], ["Standard uncertainty", _sg(uc, 5), _sg(sd, 5)],
+           ["%s %% interval, lower" % p.get("coverage", "95"), _sg(y0 - k * uc, 7), _sg(lo, 7)], ["%s %% interval, upper" % p.get("coverage", "95"), _sg(y0 + k * uc, 7), _sg(hi, 7)]]
+    note = ("Monte Carlo propagation of distributions (JCGM 101): %d trials, %s inputs each with the given estimate and a standard deviation equal to the standard uncertainty (rectangular, triangular and U-shaped are scaled to that standard deviation), fixed random seed 12345. "
+            "Estimate and standard uncertainty are the mean and the standard deviation (divisor M - 1) of the model values (7.6); the interval is the probabilistically symmetric coverage interval (7.7.2). "
+            "The GUM column uses the normal coverage factor for the same probability, so it is not valid where the output is clearly not normal; the Monte Carlo mean differs from the model at the estimates for a nonlinear model. "
+            "Checked against the JCGM 101 additive example (Gaussian +-3.92, rectangular +-3.88). Not offered: the adaptive procedure and the shortest interval. Repeating with more trials shows the numerical noise." % (M, kind))
+    blocks = [{"type": "note", "text": note}]
+    if bad:
+        blocks.append({"type": "note", "text": "%d row(s) without both numbers were left out." % bad})
+    return {"title": "Monte Carlo propagation", "blocks": blocks + [_cap(["Quantity", "GUM first order", "Monte Carlo"], out)]}
+
+
+def _un_mixing(rows, p):
+    U = _plugin(_UN_FILE)
+    names = ["x", "y", "x_err", "y_err", "em1_x", "em1_y", "em2_x", "em2_y"]
+    cx, cy, ex, ey, a1, b1, a2, b2 = _un_cols(rows, p, names)
+    tdf = {"Δ13C_mean": float(p["tdf_x"]), "Δ13C_sd": float(p["tdf_x_sd"]), "Δ15N_mean": float(p["tdf_y"]), "Δ15N_sd": float(p["tdf_y_sd"])}
+    M = int(p.get("trials", "10000"))
+    pc = _un_p(p)
+    r = float(p.get("correlation", "0"))
+    rng = np_.random.default_rng(12345)
+    labels = _sample_labels(rows)
+    S = []
+    for lab, row in zip(labels, rows[:200]):
+        v = [_num(row.get(c)) for c in (cx, cy, ex, ey, a1, b1, a2, b2)]
+        if None in v or v[2] <= 0 or v[3] <= 0:
+            continue
+        S.append((lab, dict(x=v[0], y=v[1], x_err=v[2], y_err=v[3], em1_13C=v[4], em1_15N=v[5], em2_13C=v[6], em2_15N=v[7])))
+    if not S:
+        raise ToolError("No row has all eight numbers with positive measurement errors.")
+    mc = U.propagate_group([s for _, s in S], U.mix_binary, tdf, True, r, M, rng)
+    out = []
+    for (lab, s), pr in zip(S, mc["prop"]):
+        f0 = U.mix_binary(s["x"], s["y"], s["em1_13C"], s["em1_15N"], s["em2_13C"], s["em2_15N"], tdf["Δ13C_mean"], tdf["Δ15N_mean"])
+        mean, sd, lo, hi = U.mc_summary(pr[np_.isfinite(pr)], pc)
+        out.append([lab, _sg(f0, 4), _sg(mean, 4), _sg(sd, 3), _sg(lo, 4), _sg(hi, 4)])
+    g = mc["gprop"]
+    gm, gs, glo, ghi = U.mc_summary(g, pc)
+    grp = [["Mean proportion of end-member 2 over the samples", _sg(gm, 4)], ["Standard uncertainty of that mean", _sg(gs, 3)], ["%s %% interval" % p.get("coverage", "95"), "%s to %s" % (_sg(glo, 4), _sg(ghi, 4))]]
+    note = ("Binary mixing on two isotopes: for each isotope f = (consumer - TDF - end-member 1) / (end-member 2 - end-member 1), and the proportion is the mean of the two (the plugin's definition; values outside 0 to 1 are kept, not dropped). "
+            "Monte Carlo (%d trials, fixed seed): each sample's two measurements are drawn as normal with the given errors (error correlation %s); the TDF is drawn ONCE per trial and shared by all samples, as it is one uncertain quantity, so the group mean is not made artificially certain. "
+            "End-members are taken as exact. Checked on an exactly known mixture, on the shared-TDF spread of the group mean (analytic) and on the correlation sign. Whether averaging two isotopes is the right estimator, the end-member values and the TDF are not checked." % (M, _sg(r, 3)))
+    return {"title": "Mixing proportion uncertainty", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], grp), _cap(["Sample", "f from the values", "Monte Carlo mean", "Standard uncertainty", "Lower", "Upper"], out)]}
+
+
+_UN_NUM = lambda rows: _numeric_cols(rows, 1)
+_UN_OPT = lambda rows: _numeric_cols(rows, 1) + [_UN_NONE]
+_UN_COEF = {"name": "coef", "label": "Coefficient column (sum model)", "choices": _UN_OPT, "default": _UN_NONE}
+_UN_MODEL = {"name": "model", "label": "Model (rows are the input quantities)", "choices": _UN_MODELS, "default": _UN_MODELS[0]}
+_UN_POW = {"name": "power", "label": "Exponent n (power model)", "choices": ["2", "3", "4", "0.5", "-1", "-2"], "default": "2"}
+_UN_COV = {"name": "coverage", "label": "Coverage probability (%)", "choices": _UN_P, "default": "95"}
+_UN_CORR = {"name": "correlation", "label": "Correlation between every pair of inputs", "choices": _UN_R, "default": "0"}
+_UN_EST = {"name": "estimate", "label": "Estimate column", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "estimate", "value", "x")}
+_UN_UNC = {"name": "uncertainty", "label": "Standard uncertainty column", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "uncert", "u", "sd", pos=1)}
+TOOLS += [
+    dict(_UN_PLUG, id="un_typea", name="Type A uncertainty (repeated readings)", about="Mean, standard deviation, standard uncertainty of the mean and expanded uncertainty from a column of repeated readings (GUM 4.2).",
+         applies=_un_applies(1), params=[{"name": "column", "label": "Readings column", "choices": lambda rows: _numeric_cols(rows, 2), "default": lambda rows, ch: ch[0] if ch else ""}, _UN_COV], run=_un_typea),
+    dict(_UN_PLUG, id="un_typeb", name="Type B uncertainty from limits", about="Standard uncertainty from half-widths for rectangular, triangular, U-shaped or 99.73 % normal limits (GUM 4.3).",
+         applies=_un_applies(1), params=[{"name": "column", "label": "Half-width column", "choices": _UN_NUM, "default": lambda rows, ch: ch[0] if ch else ""},
+                                         {"name": "distribution", "label": "Distribution within the limits", "choices": ["rectangular", "triangular", "u-shaped", "normal"], "default": "rectangular"}], run=_un_typeb),
+    dict(_UN_PLUG, id="un_budget", name="Uncertainty budget (GUM)", about="Combined and expanded uncertainty with sensitivity coefficients, correlation and Welch-Satterthwaite degrees of freedom for a sum, product, ratio or power of the rows.",
+         applies=_un_applies(2), params=[_UN_EST, _UN_UNC, {"name": "dof", "label": "Degrees of freedom column (empty = infinite)", "choices": _UN_OPT, "default": _UN_NONE}, _UN_MODEL, _UN_COEF, _UN_POW, _UN_CORR, _UN_COV], run=_un_budget),
+    dict(_UN_PLUG, id="un_mc", name="Monte Carlo propagation (JCGM 101)", about="The same models by Monte Carlo with normal, rectangular, triangular or U-shaped inputs, compared with the first-order result.",
+         applies=_un_applies(2), params=[_UN_EST, _UN_UNC, _UN_MODEL, _UN_COEF, _UN_POW, {"name": "distribution", "label": "Distribution of every input", "choices": _UN_DISTS, "default": "normal"}, _UN_CORR,
+                                         {"name": "trials", "label": "Trials", "choices": ["10000", "100000", "1000000"], "default": "100000"}, _UN_COV], run=_un_mc),
+    dict(_UN_PLUG, id="un_mixing", name="Isotope mixing proportion with uncertainty", about="Two-isotope, two-source mixing proportion for each sample with Monte Carlo uncertainty, including a shared TDF uncertainty.",
+         applies=_un_applies(8), params=[
+             {"name": "x", "label": "Consumer value, isotope 1 (d13C)", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "13c", "x")},
+             {"name": "y", "label": "Consumer value, isotope 2 (d15N)", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "15n", "y", pos=1)},
+             {"name": "x_err", "label": "Measurement error (1 sd), isotope 1", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "13cerr", "xerr", "13c_sd", pos=2)},
+             {"name": "y_err", "label": "Measurement error (1 sd), isotope 2", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "15nerr", "yerr", "15n_sd", pos=3)},
+             {"name": "em1_x", "label": "End-member 1, isotope 1", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "em1_13", "em1x", pos=4)},
+             {"name": "em1_y", "label": "End-member 1, isotope 2", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "em1_15", "em1y", pos=5)},
+             {"name": "em2_x", "label": "End-member 2, isotope 1", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "em2_13", "em2x", pos=6)},
+             {"name": "em2_y", "label": "End-member 2, isotope 2", "choices": _UN_NUM, "default": lambda rows, ch: _un_pick(ch, "em2_15", "em2y", pos=7)},
+             {"name": "tdf_x", "label": "TDF, isotope 1 (mean)", "choices": ["0", "0.5", "1", "1.5", "2", "2.5", "3", "4", "5", "-0.5", "-1"], "default": "1"},
+             {"name": "tdf_x_sd", "label": "TDF, isotope 1 (sd)", "choices": ["0", "0.1", "0.2", "0.3", "0.5", "0.75", "1", "1.5"], "default": "0.5"},
+             {"name": "tdf_y", "label": "TDF, isotope 2 (mean)", "choices": ["0", "0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6"], "default": "3"},
+             {"name": "tdf_y_sd", "label": "TDF, isotope 2 (sd)", "choices": ["0", "0.1", "0.2", "0.3", "0.5", "0.75", "1", "1.5"], "default": "0.5"},
+             {"name": "correlation", "label": "Correlation of the two measurement errors", "choices": _UN_R, "default": "0"},
+             {"name": "trials", "label": "Trials", "choices": ["1000", "10000", "100000"], "default": "10000"}, _UN_COV], run=_un_mixing),
+]
+
+# ---- Geochronology Suite: York isochron, weighted mean with MSWD, parent/daughter age, U-Pb ages and Pb-Pb age, Ar-Ar age with J
+# Calculation functions are imported from plugins/software/geochronology_suite.py (york_fit, weighted_mean, mswd_limits,
+# isochron_age, upb_ages, pbpb_age, ar_ar_age, ar_ar_age_sigma), so the phone and the window cannot disagree. Checked in
+# agents/geochron/tests.py against exact analytic answers and against the Pearson-York data set (York et al. 2004,
+# Am. J. Phys. 72, 367: results as printed in the documentation of the R package bfsl, https://cran.r-project.org/web/packages/bfsl/readme/README.html).
+# Constants, each read from a source that was fetched:
+#   87Rb  1.3972e-11 /yr     IUPAC-IUGS recommendation, half-life 49.61 +- 0.16 Ga (Villa et al., Geochim. Cosmochim. Acta, 2015; author accepted manuscript at boa.unimib.it)
+#   238U  half-life 4.4683 +- 0.0024 Ga and 235U half-life 0.70381 +- 0.00048 Ga (Jaffey et al., Phys. Rev. C 4, 1889, 1971, abstract), lambda = ln 2 / half-life
+#   238U/235U = 137.818 +- 0.045 (Hiess et al. 2012, as recommended in Livermore et al., doi 10.1016/j.gca.2018.06.014)
+#   40K   total half-life 1.266 +- 0.004 Ga (Stukel et al., Phys. Rev. Lett. 131, 052503 (2023), doi:10.1103/PhysRevLett.131.052503; companion Hariasz et al., Phys. Rev. C 108, 014327 (2023))
+# Not offered because no source could be read: the Steiger-Jager (1977) 40K constants, Sm-147, Lu-176, Re-187 constants, the Tera-Wasserburg diagram orientation,
+# plateau and isochron-validity criteria for Ar-Ar, common-lead correction, error ellipses for concordia, detrital zircon statistics.
+_GC_FILE = "geochronology_suite"
+GCPLUGIN = "Geochronology Suite"
+GCFIELD = "Geochronology"
+
+_GC_LN2 = 0.6931471805599453
+_GC_L87RB = 1.3972e-11
+_GC_L238 = _GC_LN2 / 4.4683e9
+_GC_L235 = _GC_LN2 / 7.0381e8
+_GC_U = 137.818
+_GC_L40K = _GC_LN2 / 1.266e9
+_GC_ERR_KINDS = ["Absolute, 1 sigma", "Absolute, 2 sigma", "Percent, 1 sigma", "Percent, 2 sigma"]
+
+
+def _gc_cols(rows):
+    return _numeric_cols(rows, 3)
+
+
+def _gc_opt_cols(rows):
+    return ["(none)"] + _numeric_cols(rows, 3)
+
+
+def _gc_applies(rows, ncols, what):
+    if _plugin(_GC_FILE) is None:
+        return False, "Geochronology Suite is not part of this copy."
+    if len(_numeric_cols(rows, 3)) < ncols:
+        return False, what
+    return True, ""
+
+
+def _gc_col(rows, name, p, optional=False):
+    """Values of the chosen column as floats (None where blank or not a number)."""
+    cols = _numeric_cols(rows, 3)
+    pick = p.get(name)
+    if optional and pick == "(none)":
+        return None
+    if pick not in cols:
+        raise ToolError("Choose a number column for " + name.replace("_", " ") + ".")
+    return [_num(r.get(pick)) for r in rows[:MAX_ROWS]]
+
+
+def _gc_sigma(err, val, kind):
+    """1-sigma absolute error from an error value in the chosen form."""
+    if err is None or val is None:
+        return None
+    k = 2.0 if "2 sigma" in kind else 1.0
+    if kind.startswith("Percent"):
+        return abs(val) * err / 100.0 / k
+    return err / k
+
+
+def _gc_kind(p):
+    kind = p.get("err_kind", _GC_ERR_KINDS[0])
+    if kind not in _GC_ERR_KINDS:
+        raise ToolError("Choose how the errors are given.")
+    return kind
+
+
+def _gc_isochron(rows, p):
+    import numpy as np
+    G = _plugin(_GC_FILE)
+    kind = _gc_kind(p)
+    xv, yv = _gc_col(rows, "x", p), _gc_col(rows, "y", p)
+    ex, ey = _gc_col(rows, "x_error", p, True), _gc_col(rows, "y_error", p, True)
+    rv = _gc_col(rows, "rho", p, True)
+    if ex is None and ey is None:
+        raise ToolError("Choose an error column for x, for y, or for both.")
+    if len({p.get("x"), p.get("y")}) < 2:
+        raise ToolError("Choose different columns for x and y.")
+    pts, skipped = [], 0
+    for i in range(min(len(rows), len(xv))):
+        x, y = xv[i], yv[i]
+        sx = _gc_sigma(ex[i], x, kind) if ex is not None else 0.0
+        sy = _gc_sigma(ey[i], y, kind) if ey is not None else 0.0
+        r = rv[i] if rv is not None else 0.0
+        if None in (x, y, sx, sy, r) or (ex is not None and sx <= 0) or (ey is not None and sy <= 0) or abs(r) >= 1:
+            skipped += 1
+            continue
+        pts.append((x, y, sx, sy, r))
+    if len(pts) < 3:
+        raise ToolError("Needs at least 3 complete rows (x, y and the errors chosen).")
+    a = np.array(pts, float)
+    span = max(np.ptp(a[:, 0]), np.ptp(a[:, 1]), 1e-300)
+    # An error column left at (none) means that variable has no error: a tiny error stands in for zero (York with sx -> 0 is weighted least squares).
+    sx = a[:, 2] if ex is not None else np.full(len(a), 1e-9 * span)
+    sy = a[:, 3] if ey is not None else np.full(len(a), 1e-9 * span)
+    f = G.york_fit(a[:, 0], a[:, 1], sx, sy, a[:, 4] if rv is not None else None)
+    if f is None:
+        raise ToolError("The regression could not be computed (check that the errors are positive).")
+    lo, hi = G.mswd_limits(f["dof"])
+    out = [["Points used", str(len(a))], ["Slope", _sg(f["slope"], 8)], ["Slope error (1 sigma)", _sg(f["sigma_slope"], 5)],
+           ["Intercept", _sg(f["intercept"], 8)], ["Intercept error (1 sigma)", _sg(f["sigma_intercept"], 5)],
+           ["Sum of weighted squared residuals S", _sg(f["S"], 6)], ["MSWD (S / (n - 2))", _sg(f["mswd"], 4)],
+           ["MSWD expected for a consistent line (95 %)", _sg(lo, 3) + " to " + _sg(hi, 3)],
+           ["Slope error scaled by sqrt(MSWD) (1 sigma)", _sg(f["sigma_slope"] * np.sqrt(max(f["mswd"], 0.0)), 4)]]
+    notes = ["York regression of York et al. (2004), which allows an error in both variables and a correlation of the errors: it is the unconstrained straight line that minimises the sum of "
+             "(y - a - b x)^2 / (sy^2 + b^2 sx^2 - 2 b r sx sy). Errors are converted to 1 sigma as chosen. The intercept errors and slope errors are not multiplied by sqrt(MSWD) unless shown on the last line. "
+             "An MSWD outside the 95 % range means the scatter is not explained by the errors given (the line is then not a proper isochron); the interval is the chi-square one for n - 2 degrees of freedom."]
+    if skipped:
+        notes.append(f"{skipped} rows were left out (a blank, a value that is not a number, or an error that is not above 0).")
+    out_blocks = [{"type": "note", "text": " ".join(notes)}, _cap(["Quantity", "Value"], out)]
+    sysname = p.get("system", "Slope only")
+    if sysname == "Rb-Sr (x = 87Rb/86Sr, y = 87Sr/86Sr)":
+        if f["slope"] <= -1:
+            raise ToolError("The slope is not above -1, so no age follows.")
+        t = G.isochron_age(f["slope"], _GC_L87RB)
+        st = f["sigma_slope"] / ((1.0 + f["slope"]) * _GC_L87RB)
+        out_blocks.append(_cap(["Age", "Value"], [["Age (Ma), lambda(87Rb) = 1.3972e-11 per year", _sg(t / 1e6, 6)],
+                                                   ["Age error (Ma, 1 sigma, slope error only, decay constant error not included)", _sg(st / 1e6, 3)]]))
+    return {"title": "York isochron", "blocks": out_blocks}
+
+
+def _gc_wmean(rows, p):
+    import numpy as np
+    G = _plugin(_GC_FILE)
+    kind = _gc_kind(p)
+    vv, ee = _gc_col(rows, "value", p), _gc_col(rows, "error", p)
+    if p.get("value") == p.get("error"):
+        raise ToolError("Choose different columns for the value and its error.")
+    pairs = [(v, _gc_sigma(e, v, kind)) for v, e in zip(vv, ee)]
+    good = [(v, s) for v, s in pairs if v is not None and s is not None and s > 0]
+    if len(good) < 2:
+        raise ToolError("Needs at least 2 rows with a value and an error above 0.")
+    v, s = np.array(good).T
+    wm = G.weighted_mean(v, s)
+    lo, hi = G.mswd_limits(wm["dof"])
+    scaled = wm["sigma"] * np.sqrt(max(wm["mswd"], 1.0))
+    out = [["Values used", str(len(v))], ["Weighted mean", _sg(wm["mean"], 8)], ["Error of the mean (1 sigma)", _sg(wm["sigma"], 4)],
+           ["Error of the mean (95 %: 1.96 x 1 sigma)", _sg(1.96 * wm["sigma"], 4)], ["MSWD (chi-square / (n - 1))", _sg(wm["mswd"], 4)],
+           ["MSWD expected for consistent values (95 %)", _sg(lo, 3) + " to " + _sg(hi, 3)],
+           ["Error of the mean widened by sqrt(MSWD) when MSWD > 1 (1 sigma)", _sg(scaled, 4)]]
+    note = ("Inverse-variance weighted mean of the values, error 1/sqrt(sum of weights). The MSWD is the sum of ((value - mean)/error)^2 divided by n - 1; the interval is the chi-square one. "
+            "An MSWD above the range means the values scatter more than their errors allow, so the one-sigma error of the mean is too small.")
+    if len(good) < len(pairs):
+        note += f" {len(pairs) - len(good)} rows were left out."
+    return {"title": "Weighted mean", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], out)]}
+
+
+_GC_SYS = {"87Sr*/87Rb (lambda 1.3972e-11 per year, IUPAC-IUGS)": _GC_L87RB, "206Pb*/238U (Jaffey 1971)": _GC_L238, "207Pb*/235U (Jaffey 1971)": _GC_L235}
+
+
+def _gc_age(rows, p):
+    import numpy as np
+    G = _plugin(_GC_FILE)
+    sysn = p.get("system")
+    if sysn not in _GC_SYS:
+        raise ToolError("Choose the decay system.")
+    lam = _GC_SYS[sysn]
+    kind = _gc_kind(p)
+    rv = _gc_col(rows, "ratio", p)
+    ev = _gc_col(rows, "error", p, True)
+    tab, skipped = [], 0
+    lab = _sample_labels(rows)
+    for i, r in enumerate(rv):
+        if r is None or r <= -1:
+            skipped += 1
+            continue
+        t = G.isochron_age(r, lam) / 1e6
+        s = ""
+        if ev is not None and ev[i] is not None:
+            sg = _gc_sigma(ev[i], r, kind)
+            if sg is not None and sg > 0:
+                s = _sg(sg / ((1.0 + r) * lam) / 1e6, 3)
+        tab.append([lab[i], _sg(r, 8), _sg(t, 8), s])
+    if not tab:
+        raise ToolError("No usable ratios (they must be above -1).")
+    note = ("Age t = ln(1 + D/P) / lambda, where D/P is the radiogenic daughter per remaining parent. The age error is first order, sigma(D/P) / ((1 + D/P) lambda), "
+            "from the error of the ratio only (the decay constant's own error and any common-lead or initial-ratio correction are not included). Constants: 87Rb from the IUPAC-IUGS recommendation (Villa et al. 2015), "
+            "U from the Jaffey et al. (1971) half-lives (4.4683 Ga for 238U, 0.70381 Ga for 235U).")
+    if skipped:
+        note += f" {skipped} rows were left out."
+    return {"title": "Parent-daughter age", "blocks": [{"type": "note", "text": note}, _cap(["Sample", "D/P ratio", "Age (Ma)", "Age error, 1 sigma (Ma)"], tab)]}
+
+
+def _gc_upb(rows, p):
+    G = _plugin(_GC_FILE)
+    r68, r75 = _gc_col(rows, "r68", p), _gc_col(rows, "r75", p)
+    r76 = _gc_col(rows, "r76", p, True)
+    if len({p.get("r68"), p.get("r75")}) < 2:
+        raise ToolError("Choose different columns for 206Pb/238U and 207Pb/235U.")
+    lab = _sample_labels(rows)
+    tab, skipped = [], 0
+    for i in range(len(r68)):
+        a, b = r68[i], r75[i]
+        if a is None or b is None or a <= 0 or b <= 0:
+            skipped += 1
+            continue
+        t68, t75 = G.upb_ages(a, b, _GC_L238, _GC_L235)
+        row = [lab[i], _sg(t68 / 1e6, 8), _sg(t75 / 1e6, 8), _sg(100.0 * t68 / t75, 6)]
+        pb = ""
+        if r76 is not None and r76[i] is not None and r76[i] > 0:
+            tt = G.pbpb_age(r76[i], _GC_L238, _GC_L235, _GC_U)
+            pb = _sg(tt / 1e6, 8) if tt is not None else "no solution"
+        row.append(pb)
+        tab.append(row)
+    if not tab:
+        raise ToolError("No usable rows: both ratios must be above 0.")
+    note = ("206Pb/238U age = ln(1 + 206Pb*/238U) / lambda238 and 207Pb/235U age = ln(1 + 207Pb*/235U) / lambda235, with lambda = ln 2 / half-life from Jaffey et al. (1971): 4.4683 Ga for 238U and 0.70381 Ga for 235U. "
+            "The Pb-Pb age solves 207Pb*/206Pb* = (1/137.818)(exp(lambda235 t) - 1)/(exp(lambda238 t) - 1) (238U/235U = 137.818, Hiess et al. 2012), where the ratios must be radiogenic: no common-lead correction is made. "
+            "The 238/206 age as a percentage of the 207/235 age is 100 for a point on the concordia curve; it is not a formal discordance test, which needs the errors and their correlation.")
+    if skipped:
+        note += f" {skipped} rows were left out."
+    return {"title": "U-Pb and Pb-Pb ages", "blocks": [{"type": "note", "text": note},
+                                                       _cap(["Sample", "206Pb/238U age (Ma)", "207Pb/235U age (Ma)", "238 age / 235 age, %", "207Pb/206Pb age (Ma)"], tab)]}
+
+
+def _gc_arar(rows, p):
+    import numpy as np
+    G = _plugin(_GC_FILE)
+    kind = _gc_kind(p)
+    R = _gc_col(rows, "ratio", p)
+    J = _gc_col(rows, "j", p)
+    sR = _gc_col(rows, "ratio_error", p, True)
+    sJ = _gc_col(rows, "j_error", p, True)
+    if len({p.get("ratio"), p.get("j")}) < 2:
+        raise ToolError("Choose different columns for the ratio and J.")
+    lab = _sample_labels(rows)
+    tab, ages, sig, skipped = [], [], [], 0
+    for i in range(len(R)):
+        r, j = R[i], J[i]
+        if r is None or j is None or r < 0 or j <= 0:
+            skipped += 1
+            continue
+        t = G.ar_ar_age(r, j, _GC_L40K) / 1e6
+        s = ""
+        if sR is not None and sR[i] is not None:
+            a = _gc_sigma(sR[i], r, kind)
+            b = _gc_sigma(sJ[i], j, kind) if sJ is not None and sJ[i] is not None else 0.0
+            if a is not None and b is not None and a >= 0 and b >= 0:
+                sg = G.ar_ar_age_sigma(r, a, j, b, _GC_L40K) / 1e6
+                s = _sg(sg, 3)
+                if sg > 0:
+                    ages.append(t); sig.append(sg)
+        tab.append([lab[i], _sg(r, 8), _sg(j, 6), _sg(t, 8), s])
+    if not tab:
+        raise ToolError("No usable rows: the ratio must be 0 or above and J above 0.")
+    note = ("Age t = ln(1 + J R) / lambda, R = 40Ar*/39ArK (radiogenic 40Ar over 39Ar from potassium, already corrected for blank, atmosphere and interferences) and J the irradiation parameter, "
+            "with lambda the total 40K decay constant from a half-life of 1.266 Ga (KDK collaboration, Stukel et al., Phys. Rev. Lett. 131, 052503 (2023)). Ages calculated with other conventions (for example the Steiger-Jager 1977 constants, "
+            "which are not offered here) will differ, and J must have been determined with the same constant. The age error is first order from the errors of R and J, taken as independent; "
+            "it does not include the decay constant, the monitor age or correlated corrections.")
+    if skipped:
+        note += f" {skipped} rows were left out."
+    blocks = [{"type": "note", "text": note}, _cap(["Sample", "40Ar*/39ArK", "J", "Age (Ma)", "Age error, 1 sigma (Ma)"], tab)]
+    if len(ages) >= 2:
+        wm = G.weighted_mean(ages, sig)
+        blocks.append(_cap(["Weighted mean of the ages with errors", "Value"], [["n", str(len(ages))], ["Mean age (Ma)", _sg(wm["mean"], 8)], ["1 sigma (Ma)", _sg(wm["sigma"], 4)], ["MSWD", _sg(wm["mswd"], 4)]]))
+    return {"title": "40Ar/39Ar ages", "blocks": blocks}
+
+
+_GC_XY = lambda rows: _gc_cols(rows)
+TOOLS += [
+    {"id": "gc_isochron", "plugin_file": _GC_FILE, "plugin": GCPLUGIN, "field": GCFIELD,
+     "name": "York isochron", "about": "Best straight line with errors in x and y (York et al. 2004): slope, intercept, errors, MSWD, and the Rb-Sr age.",
+     "applies": lambda rows: _gc_applies(rows, 3, "Needs three number columns (at least 3 rows): x, y and an error column for x or y."),
+     "params": [{"name": "x", "label": "x column (parent/stable ratio)", "choices": _GC_XY, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "y", "label": "y column (daughter/stable ratio)", "choices": _GC_XY, "default": lambda rows, ch: ch[2] if len(ch) > 2 else (ch[1] if len(ch) > 1 else "")},
+                {"name": "x_error", "label": "x error column", "choices": _gc_opt_cols, "default": lambda rows, ch: ch[2] if len(ch) > 2 else "(none)"},
+                {"name": "y_error", "label": "y error column", "choices": _gc_opt_cols, "default": lambda rows, ch: ch[4] if len(ch) > 4 else "(none)"},
+                {"name": "rho", "label": "Error correlation column", "choices": _gc_opt_cols, "default": "(none)"},
+                {"name": "err_kind", "label": "Errors are", "choices": _GC_ERR_KINDS, "default": "Absolute, 1 sigma"},
+                {"name": "system", "label": "Age from the slope", "choices": ["Slope only", "Rb-Sr (x = 87Rb/86Sr, y = 87Sr/86Sr)"], "default": "Slope only"}], "run": _gc_isochron},
+    {"id": "gc_wmean", "plugin_file": _GC_FILE, "plugin": GCPLUGIN, "field": GCFIELD,
+     "name": "Weighted mean and MSWD", "about": "Inverse-variance weighted mean of ages or ratios with its error and the MSWD.",
+     "applies": lambda rows: _gc_applies(rows, 2, "Needs two number columns (at least 3 rows): values and their errors."),
+     "params": [{"name": "value", "label": "Value column", "choices": _GC_XY, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "error", "label": "Error column", "choices": _GC_XY, "default": lambda rows, ch: ch[1] if len(ch) > 1 else (ch[0] if ch else "")},
+                {"name": "err_kind", "label": "Errors are", "choices": _GC_ERR_KINDS, "default": "Absolute, 1 sigma"}], "run": _gc_wmean},
+    {"id": "gc_age", "plugin_file": _GC_FILE, "plugin": GCPLUGIN, "field": GCFIELD,
+     "name": "Parent-daughter age", "about": "Age from a radiogenic daughter / parent ratio: t = ln(1 + D/P) / lambda, for 87Rb, 238U and 235U.",
+     "applies": lambda rows: _gc_applies(rows, 1, "Needs a number column (at least 3 rows) of radiogenic daughter / parent ratios."),
+     "params": [{"name": "system", "label": "Decay system", "choices": list(_GC_SYS), "default": "206Pb*/238U (Jaffey 1971)"},
+                {"name": "ratio", "label": "Ratio column (D/P)", "choices": _GC_XY, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "error", "label": "Ratio error column", "choices": _gc_opt_cols, "default": "(none)"},
+                {"name": "err_kind", "label": "Errors are", "choices": _GC_ERR_KINDS, "default": "Absolute, 1 sigma"}], "run": _gc_age},
+    {"id": "gc_upb", "plugin_file": _GC_FILE, "plugin": GCPLUGIN, "field": GCFIELD,
+     "name": "U-Pb and Pb-Pb ages", "about": "206Pb/238U and 207Pb/235U ages of each analysis, and the Pb-Pb age from 207Pb*/206Pb*.",
+     "applies": lambda rows: _gc_applies(rows, 2, "Needs two number columns (at least 3 rows): 206Pb*/238U and 207Pb*/235U."),
+     "params": [{"name": "r68", "label": "206Pb*/238U column", "choices": _GC_XY, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "r75", "label": "207Pb*/235U column", "choices": _GC_XY, "default": lambda rows, ch: ch[1] if len(ch) > 1 else (ch[0] if ch else "")},
+                {"name": "r76", "label": "207Pb*/206Pb* column (for Pb-Pb age)", "choices": _gc_opt_cols, "default": "(none)"}], "run": _gc_upb},
+    {"id": "gc_arar", "plugin_file": _GC_FILE, "plugin": GCPLUGIN, "field": GCFIELD,
+     "name": "40Ar/39Ar age from J", "about": "Age = ln(1 + J R) / lambda from 40Ar*/39ArK and J, with a first-order error and the weighted mean.",
+     "applies": lambda rows: _gc_applies(rows, 2, "Needs two number columns (at least 3 rows): 40Ar*/39ArK and J."),
+     "params": [{"name": "ratio", "label": "40Ar*/39ArK column", "choices": _GC_XY, "default": lambda rows, ch: ch[0] if ch else ""},
+                {"name": "j", "label": "J column", "choices": _GC_XY, "default": lambda rows, ch: ch[1] if len(ch) > 1 else (ch[0] if ch else "")},
+                {"name": "ratio_error", "label": "Ratio error column", "choices": _gc_opt_cols, "default": "(none)"},
+                {"name": "j_error", "label": "J error column", "choices": _gc_opt_cols, "default": "(none)"},
+                {"name": "err_kind", "label": "Errors are", "choices": _GC_ERR_KINDS, "default": "Absolute, 1 sigma"}], "run": _gc_arar},
+]
+
 _BY_ID = {t["id"]: t for t in TOOLS}

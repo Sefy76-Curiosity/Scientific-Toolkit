@@ -50,6 +50,221 @@ except ImportError:
     HAS_MATPLOTLIB = False
 
 
+# ============ PURE CALCULATION CORE (no GUI; also used by the phone/web tools) ============
+
+def mix_binary(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N, tdf_13C, tdf_15N):
+    """Proportion of end-member 2 from two isotopes. Works on numbers or numpy arrays.
+    f_k = (d_k - tdf_k - em1_k) / (em2_k - em1_k) for each isotope; the result is the mean of the finite ones.
+    Values outside 0..1 are kept: dropping them depending on the noise draw would bias the distribution."""
+    d13 = np.asarray(target_13C, dtype=float) - tdf_13C
+    d15 = np.asarray(target_15N, dtype=float) - tdf_15N
+    with np.errstate(divide='ignore', invalid='ignore'):
+        f13 = (d13 - em1_13C) / (em2_13C - em1_13C) if em2_13C != em1_13C else np.full(np.shape(d13), np.nan)
+        f15 = (d15 - em1_15N) / (em2_15N - em1_15N) if em2_15N != em1_15N else np.full(np.shape(d15), np.nan)
+    both = np.stack(np.broadcast_arrays(f13, f15))
+    with np.errstate(invalid='ignore'):
+        ok = ~np.isnan(both)
+        n = ok.sum(axis=0)
+        tot = np.where(ok, both, 0.0).sum(axis=0)
+        f = np.where(n > 0, tot / np.maximum(n, 1), np.nan)
+    return float(f) if f.ndim == 0 else f
+
+
+def mix_three_source(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N, tdf_13C, tdf_15N,
+                     em3_13C=None, em3_15N=None):
+    """Three end-members, two isotopes, proportions summing to 1 (exactly determined). Returns an array (3, n) of
+    proportions, or None when the end-members are collinear or the third one is missing."""
+    if em3_13C is None or em3_15N is None:
+        return None
+    d13 = np.asarray(target_13C, dtype=float) - tdf_13C
+    d15 = np.asarray(target_15N, dtype=float) - tdf_15N
+    A = np.array([[em1_13C, em2_13C, em3_13C], [em1_15N, em2_15N, em3_15N], [1.0, 1.0, 1.0]], dtype=float)
+    if abs(np.linalg.det(A)) < 1e-9:
+        return None
+    d13, d15 = np.broadcast_arrays(d13, d15)
+    rhs = np.stack([d13, d15, np.ones_like(d13)]).reshape(3, -1)
+    return np.linalg.solve(A, rhs).reshape((3,) + d13.shape)
+
+
+def draw_pair(x, y, sx, sy, r, n, rng):
+    """n draws of a bivariate normal with means x, y, standard deviations sx, sy and correlation r (any sign,
+    |r| < 1; values beyond are clamped)."""
+    z1 = rng.standard_normal(n)
+    z2 = rng.standard_normal(n)
+    r = max(-0.999999, min(0.999999, float(r or 0.0)))
+    return x + sx * z1, y + sy * (r * z1 + np.sqrt(1.0 - r * r) * z2)
+
+
+def propagate_group(sample_data, mixing_func, tdf_info, include_tdf, r, n_iter, rng=None, three_source=False):
+    """Monte Carlo for one group (JCGM 101 style). sample_data: dicts with x, y, x_err, y_err and, for mixing,
+    em1_13C, em1_15N, em2_13C, em2_15N (+ em3_*). The TDF is one shared quantity: ONE draw per iteration for all
+    samples (independent draws per sample would make the group mean look sqrt(n) times more certain).
+    Returns dict with arrays: x (S,n), y (S,n), prop (list of (n,) arrays or None), gx (n,), gy (n,), gprop (n,) or None."""
+    rng = rng if rng is not None else np.random.default_rng()
+    n = int(n_iter)
+    S = len(sample_data)
+    if tdf_info and include_tdf:
+        tdf13 = rng.normal(tdf_info['Δ13C_mean'], tdf_info['Δ13C_sd'], n)
+        tdf15 = rng.normal(tdf_info['Δ15N_mean'], tdf_info['Δ15N_sd'], n)
+    elif tdf_info:
+        tdf13, tdf15 = tdf_info['Δ13C_mean'], tdf_info['Δ15N_mean']
+    else:
+        tdf13 = tdf15 = 0.0
+    X = np.empty((S, n)); Y = np.empty((S, n)); props = []
+    for i, s in enumerate(sample_data):
+        X[i], Y[i] = draw_pair(s['x'], s['y'], s['x_err'], s['y_err'], r, n, rng)
+        prop = None
+        if mixing_func is not None and s.get('em1_13C') is not None and s.get('em2_13C') is not None:
+            kw = {}
+            if three_source and s.get('em3_13C') is not None and s.get('em3_15N') is not None:
+                kw = {'em3_13C': s['em3_13C'], 'em3_15N': s['em3_15N']}
+            prop = mixing_func(X[i], Y[i], s['em1_13C'], s['em1_15N'], s['em2_13C'], s['em2_15N'], tdf13, tdf15, **kw)
+            if prop is not None:
+                prop = np.asarray(prop, dtype=float)
+                if prop.ndim == 0:
+                    prop = np.full(n, float(prop))
+        props.append(prop)
+    gprop = None
+    have = [p for p in props if p is not None]
+    if have:
+        M = np.vstack(have)
+        with np.errstate(invalid='ignore'):
+            ok = ~np.isnan(M)
+            cnt = ok.sum(axis=0)
+            gprop = np.where(cnt > 0, np.where(ok, M, 0.0).sum(axis=0) / np.maximum(cnt, 1), np.nan)
+            gprop = gprop[~np.isnan(gprop)]
+    return {'x': X, 'y': Y, 'prop': props, 'gx': X.mean(axis=0), 'gy': Y.mean(axis=0), 'gprop': gprop}
+
+
+def ellipse_from_means(gx, gy, confidence):
+    """Confidence ellipse (chi-square, 2 d.o.f.) of the MC distribution of the group mean.
+    Returns centre, covariance, full axis lengths (width, height) and the angle of the major axis in degrees."""
+    points = np.column_stack([gx, gy])
+    center = points.mean(axis=0)
+    cov = np.cov(points, rowvar=False)
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    order = eigenvalues.argsort()[::-1]
+    eigenvalues = np.clip(eigenvalues[order], 0.0, None)      # only rounding noise is removed; scale is untouched
+    eigenvectors = eigenvectors[:, order]
+    k = chi2.ppf(confidence, df=2)
+    return center, cov, 2 * np.sqrt(k * eigenvalues[0]), 2 * np.sqrt(k * eigenvalues[1]), \
+        float(np.degrees(np.arctan2(eigenvectors[1, 0], eigenvectors[0, 0])))
+
+
+# ---- GUM / JCGM 101 helpers (JCGM 100:2008 and JCGM 101:2008, bipm.org). Pure functions, checked against the worked examples.
+import math as _math
+
+# Standard-uncertainty divisors for a half-width a: rectangular a/sqrt(3) (GUM Eq. 7), triangular a/sqrt(6) (Eq. 9b),
+# arc sine (U-shaped) a/sqrt(2) (JCGM 101 6.4.6.3: variance (b-a)^2/8), normal with a = 99.73 % limits a/3 (GUM 4.3.9 Note 1).
+TYPE_B_DIVISORS = {"rectangular": _math.sqrt(3.0), "triangular": _math.sqrt(6.0), "u-shaped": _math.sqrt(2.0), "normal": 3.0}
+
+
+def type_a(values):
+    """GUM 4.2: mean, experimental standard deviation s (n-1), standard uncertainty of the mean s/sqrt(n), n-1 d.o.f."""
+    v = np.asarray(values, dtype=float)
+    n = len(v)
+    if n < 2:
+        raise ValueError("Type A needs at least 2 observations")
+    s = float(np.std(v, ddof=1))
+    return {"n": n, "mean": float(v.mean()), "s": s, "u": s / _math.sqrt(n), "dof": n - 1}
+
+
+def type_b(half_width, kind):
+    return abs(float(half_width)) / TYPE_B_DIVISORS[kind]
+
+
+def sensitivities(model, x, n=None, coef=None):
+    """Value and analytic sensitivity coefficients c_i = df/dx_i of a fixed menu of models.
+    sum: y = sum(coef_i x_i) (coef default 1); product: y = prod(x_i); ratio: y = x1/x2; power: y = x1**n."""
+    x = [float(v) for v in x]
+    if model == "sum":
+        c = [1.0] * len(x) if coef is None else [float(v) for v in coef]
+        return sum(ci * xi for ci, xi in zip(c, x)), c
+    if model == "product":
+        c = [float(np.prod([x[j] for j in range(len(x)) if j != i])) for i in range(len(x))]
+        return float(np.prod(x)), c
+    if model == "ratio":
+        if len(x) != 2 or x[1] == 0:
+            raise ValueError("ratio needs exactly two inputs with a non-zero denominator")
+        return x[0] / x[1], [1.0 / x[1], -x[0] / x[1] ** 2]
+    if model == "power":
+        if len(x) != 1:
+            raise ValueError("power needs exactly one input")
+        return x[0] ** n, [n * x[0] ** (n - 1)]
+    raise ValueError("unknown model")
+
+
+def gum_combine(c, u, corr=None):
+    """GUM Eq. 10 (independent) and Eq. 16 (correlated): u_c^2 = sum_i sum_j c_i c_j u_i u_j r_ij."""
+    w = np.asarray(c, dtype=float) * np.asarray(u, dtype=float)
+    R = np.eye(len(w)) if corr is None else np.asarray(corr, dtype=float)
+    return float(_math.sqrt(max(float(w @ R @ w), 0.0)))
+
+
+def welch_satterthwaite(c, u, dof):
+    """GUM Eq. G.2b for INDEPENDENT inputs: veff = uc^4 / sum(u_i(y)^4 / v_i); dof None or inf = no contribution."""
+    ui = np.abs(np.asarray(c, dtype=float) * np.asarray(u, dtype=float))
+    uc4 = float(np.sum(ui ** 2)) ** 2
+    den = sum(a ** 4 / v for a, v in zip(ui, dof) if v is not None and v != float("inf"))
+    return float("inf") if den == 0 else uc4 / den
+
+
+def coverage_factor(p, veff):
+    """k_p = t_p(veff) with veff truncated to the next lower integer (GUM G.4.1 Note 1); normal quantile if veff is infinite."""
+    from scipy.stats import t as _t, norm as _norm
+    if veff == float("inf"):
+        return float(_norm.ppf((1 + p) / 2))
+    return float(_t.ppf((1 + p) / 2, max(int(_math.floor(veff + 1e-9)), 1)))
+
+
+def mc_inputs(x, u, kind, n, rng, corr=None):
+    """JCGM 101 Monte Carlo draws, shape (N, n), each input with mean x_i and standard deviation u_i.
+    normal: Gaussian (correlated through the Cholesky factor of the correlation matrix); rectangular: x +- a, a = u*sqrt(3);
+    triangular a = u*sqrt(6); u-shaped (arc sine) x + a sin(2 pi r), a = u*sqrt(2) (JCGM 101 6.4.6.4)."""
+    x = np.asarray(x, dtype=float)[:, None]
+    u = np.asarray(u, dtype=float)[:, None]
+    N = x.shape[0]
+    if kind == "normal":
+        z = rng.standard_normal((N, n))
+        if corr is not None:
+            z = np.linalg.cholesky(np.asarray(corr, dtype=float)) @ z
+        return x + u * z
+    if corr is not None:
+        raise ValueError("correlated inputs are only offered for normal distributions")
+    a = u * TYPE_B_DIVISORS[kind]
+    if kind == "rectangular":
+        return x + a * (2 * rng.random((N, n)) - 1)
+    if kind == "triangular":
+        return x + a * (rng.random((N, n)) + rng.random((N, n)) - 1)
+    if kind == "u-shaped":
+        return x + a * np.sin(2 * _math.pi * rng.random((N, n)))
+    raise ValueError("unknown distribution")
+
+
+def mc_model(model, X, n_pow=None, coef=None):
+    """Evaluate a menu model on draws X of shape (N, n)."""
+    if model == "sum":
+        c = np.ones(X.shape[0]) if coef is None else np.asarray(coef, dtype=float)
+        return c @ X
+    if model == "product":
+        return np.prod(X, axis=0)
+    if model == "ratio":
+        return X[0] / X[1]
+    if model == "power":
+        return X[0] ** n_pow
+    raise ValueError("unknown model")
+
+
+def mc_summary(y, p):
+    """JCGM 101 7.6 (mean, standard deviation with 1/(M-1)) and 7.7.2 (probabilistically symmetric coverage interval)."""
+    y = np.sort(np.asarray(y, dtype=float))
+    M = len(y)
+    q = int(p * M) if abs(p * M - round(p * M)) < 1e-9 else int(p * M + 0.5)
+    r = (M - q) // 2 if (M - q) % 2 == 0 else (M - q + 1) // 2
+    r = max(r, 1)
+    return float(y.mean()), float(y.std(ddof=1)), float(y[r - 1]), float(y[r - 1 + q])
+
+
 class IsotopeUncertaintyPro:
     """
     ============================================================================
@@ -280,27 +495,8 @@ class IsotopeUncertaintyPro:
         if model_type == 'binary':
             # Standard binary mixing: f = (δ_target - δ_EM1) / (δ_EM2 - δ_EM1)
             def binary_mixing(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N, tdf_13C, tdf_15N):
-                """
-                Calculate proportion of EM2 in mixture
-                With TDF correction: consumer = diet + TDF
-                So for consumer values, we subtract TDF to get dietary equivalent
-                """
-                # Correct consumer values to dietary equivalents
-                diet_13C = target_13C - tdf_13C
-                diet_15N = target_15N - tdf_15N
-
-                # Solve for f using both isotopes (weighted average if both available)
-                f_13C = (diet_13C - em1_13C) / (em2_13C - em1_13C) if em2_13C != em1_13C else np.nan
-                f_15N = (diet_15N - em1_15N) / (em2_15N - em1_15N) if em2_15N != em1_15N else np.nan
-
-                # Average if both valid, otherwise use the valid one
-                valid_fs = [f for f in [f_13C, f_15N] if not np.isnan(f) and 0 <= f <= 1]
-                if valid_fs:
-                    return np.mean(valid_fs)
-                else:
-                    # If outside bounds, still return but flag
-                    f = np.nanmean([f_13C, f_15N])
-                    return f
+                """Proportion of EM2 in the mixture (consumer values are corrected by the TDF first)."""
+                return mix_binary(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N, tdf_13C, tdf_15N)
 
             self.mixing_model_func = binary_mixing
             return True
@@ -314,18 +510,12 @@ class IsotopeUncertaintyPro:
             # to stay comparable to the binary model; all three are stored in self.last_three_source.
             def three_source_mixing(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N,
                                     tdf_13C, tdf_15N, em3_13C=None, em3_15N=None):
-                if em3_13C is None or em3_15N is None:
-                    return np.nan            # third end-member missing: no result rather than a made-up one
-                d13 = target_13C - tdf_13C
-                d15 = target_15N - tdf_15N
-                A = np.array([[em1_13C, em2_13C, em3_13C],
-                              [em1_15N, em2_15N, em3_15N],
-                              [1.0, 1.0, 1.0]], dtype=float)
-                if abs(np.linalg.det(A)) < 1e-9:
-                    return np.nan            # end-members collinear in isotope space
-                f = np.linalg.solve(A, np.array([d13, d15, 1.0]))
-                self.last_three_source = tuple(float(v) for v in f)
-                return float(f[1])
+                f = mix_three_source(target_13C, target_15N, em1_13C, em1_15N, em2_13C, em2_15N,
+                                     tdf_13C, tdf_15N, em3_13C, em3_15N)
+                if f is None:
+                    return np.nan            # third end-member missing or collinear: no result rather than a made-up one
+                self.last_three_source = tuple(float(v) for v in f.reshape(3, -1)[:, -1])
+                return float(f[1]) if f.ndim == 1 else f[1]
             self.mixing_model_func = three_source_mixing
             return True
 
@@ -904,7 +1094,7 @@ class IsotopeUncertaintyPro:
 
         # Check if we have mixing model
         has_mixing = self.mixing_model_func is not None
-        include_tdf = has_mixing and self.include_tdf_uncertainty.get() and hasattr(self, 'tdf_info')
+        include_tdf = bool(has_mixing and self.include_tdf_uncertainty.get() and getattr(self, 'tdf_info', None))
 
         # ============ GROUP DATA ============
         group_col = self.group_var.get()
@@ -1017,112 +1207,21 @@ class IsotopeUncertaintyPro:
                     continue
 
                 # ============ MONTE CARLO FOR THIS GROUP ============
-                group_x_means = []
-                group_y_means = []
-                group_proportions = []  # Store mixing proportions
-
-                # Per-sample storage
-                per_sample_x = [[] for _ in range(len(sample_data))]
-                per_sample_y = [[] for _ in range(len(sample_data))]
-                per_sample_prop = [[] for _ in range(len(sample_data))]
-
-                for it in range(n_iter):
-                    # Perturb all samples in group
-                    x_perturbed = []
-                    y_perturbed = []
-
-                    for i, s in enumerate(sample_data):
-                        # Handle correlated errors if requested
-                        if self.use_correlated_errors.get() and self.correlation_value.get() > 0:
-                            # Multivariate normal with correlation
-                            r = self.correlation_value.get()
-                            cov = np.array([
-                                [s['x_err']**2, r * s['x_err'] * s['y_err']],
-                                [r * s['x_err'] * s['y_err'], s['y_err']**2]
-                            ])
-                            try:
-                                xy_pert = np.random.multivariate_normal([s['x'], s['y']], cov)
-                                x_pert = xy_pert[0]
-                                y_pert = xy_pert[1]
-                            except:
-                                # Fallback to independent
-                                x_pert = np.random.normal(s['x'], s['x_err'])
-                                y_pert = np.random.normal(s['y'], s['y_err'])
-                        else:
-                            # Independent normal
-                            x_pert = np.random.normal(s['x'], s['x_err'])
-                            y_pert = np.random.normal(s['y'], s['y_err'])
-
-                        x_perturbed.append(x_pert)
-                        y_perturbed.append(y_pert)
-                        per_sample_x[i].append(x_pert)
-                        per_sample_y[i].append(y_pert)
-
-                        # Calculate mixing proportion if we have all data
-                        if has_mixing and s['em1_13C'] is not None and s['em2_13C'] is not None:
-                            # Perturb TDFs if included
-                            if include_tdf:
-                                tdf_13C = np.random.normal(self.tdf_info['Δ13C_mean'],
-                                                          self.tdf_info['Δ13C_sd'])
-                                tdf_15N = np.random.normal(self.tdf_info['Δ15N_mean'],
-                                                          self.tdf_info['Δ15N_sd'])
-                            else:
-                                tdf_13C = self.tdf_info['Δ13C_mean'] if self.tdf_info else 0
-                                tdf_15N = self.tdf_info['Δ15N_mean'] if self.tdf_info else 0
-
-                            # Calculate proportion
-                            extra = {}
-                            if s.get('em3_13C') is not None and s.get('em3_15N') is not None:
-                                extra = {'em3_13C': s['em3_13C'], 'em3_15N': s['em3_15N']}
-                            prop = self.mixing_model_func(
-                                target_13C=x_pert,
-                                target_15N=y_pert,
-                                em1_13C=s['em1_13C'],
-                                em1_15N=s['em1_15N'],
-                                em2_13C=s['em2_13C'],
-                                em2_15N=s['em2_15N'],
-                                tdf_13C=tdf_13C,
-                                tdf_15N=tdf_15N,
-                                **(extra if self.external_context and
-                                   str(self.external_context.get('model', '')).lower() == 'three_source' else {})
-                            )
-
-                            per_sample_prop[i].append(prop)
-
-                    # Group means (for ellipse)
-                    group_x_means.append(np.mean(x_perturbed))
-                    group_y_means.append(np.mean(y_perturbed))
-
-                    # Group mean proportion (if mixing)
-                    if has_mixing and any(len(p) > 0 for p in per_sample_prop):
-                        valid_props = [p[-1] for p in per_sample_prop if p and not np.isnan(p[-1])]
-                        if valid_props:
-                            group_proportions.append(np.mean(valid_props))
-
-                    # Update progress every 100 iterations
-                    if (it + 1) % 100 == 0:
-                        overall_iter = g_idx * n_iter + it + 1
-                        total_iters = len(valid_groups) * n_iter
-                        self._update_progress(overall_iter, total_iters)
+                r_corr = self.correlation_value.get() if self.use_correlated_errors.get() else 0.0
+                tdf_now = getattr(self, 'tdf_info', None)
+                include_tdf_g = bool(include_tdf and tdf_now)
+                is_three = bool(self.external_context and
+                                str(self.external_context.get('model', '')).lower() == 'three_source')
+                mc = propagate_group(sample_data, self.mixing_model_func if has_mixing else None,
+                                     tdf_now, include_tdf_g, r_corr, n_iter, three_source=is_three)
+                per_sample_x = mc['x']
+                per_sample_y = mc['y']
+                per_sample_prop = [([] if p is None else p) for p in mc['prop']]
+                group_proportions = mc['gprop'] if mc['gprop'] is not None else []
+                self._update_progress((g_idx + 1) * n_iter, len(valid_groups) * n_iter)
 
                 # ============ COMPUTE ELLIPSE PARAMETERS ============
-                points = np.column_stack([group_x_means, group_y_means])
-                center = np.mean(points, axis=0)
-                cov = np.cov(points, rowvar=False)
-
-                # Handle singular covariance
-                if np.linalg.det(cov) < 1e-10:
-                    cov = cov + np.eye(2) * 1e-6
-
-                chi2_val = chi2.ppf(confidence, df=2)
-                eigenvalues, eigenvectors = np.linalg.eigh(cov)
-                order = eigenvalues.argsort()[::-1]
-                eigenvalues = eigenvalues[order]
-                eigenvectors = eigenvectors[:, order]
-
-                width = 2 * np.sqrt(chi2_val * eigenvalues[0])
-                height = 2 * np.sqrt(chi2_val * eigenvalues[1])
-                angle = np.degrees(np.arctan2(eigenvectors[1, 0], eigenvectors[0, 0]))
+                center, cov, width, height, angle = ellipse_from_means(mc['gx'], mc['gy'], confidence)
 
                 # Store group results
                 self.group_results[group_name] = {
@@ -1137,8 +1236,8 @@ class IsotopeUncertaintyPro:
                     'x_std': np.sqrt(cov[0,0]),
                     'y_std': np.sqrt(cov[1,1]),
                     'correlation': cov[0,1] / (np.sqrt(cov[0,0]*cov[1,1])) if cov[0,0]*cov[1,1] > 0 else 0,
-                    'prop_mean': np.mean(group_proportions) if group_proportions else None,
-                    'prop_std': np.std(group_proportions) if group_proportions else None
+                    'prop_mean': np.mean(group_proportions) if len(group_proportions) else None,
+                    'prop_std': np.std(group_proportions, ddof=1) if len(group_proportions) > 1 else None
                 }
 
                 # Store per-sample results
@@ -1161,12 +1260,12 @@ class IsotopeUncertaintyPro:
                     }
 
                     # Store proportion results if available
-                    if per_sample_prop[i]:
+                    if len(per_sample_prop[i]):
                         props = [p for p in per_sample_prop[i] if not np.isnan(p)]
                         if props:
                             self.proportion_results[sample_id] = {
                                 'mean': np.mean(props),
-                                'std': np.std(props),
+                                'std': np.std(props, ddof=1) if len(props) > 1 else 0.0,
                                 'ci_lower': np.percentile(props, alpha*100/2),
                                 'ci_upper': np.percentile(props, 100 - alpha*100/2),
                                 'median': np.median(props),
