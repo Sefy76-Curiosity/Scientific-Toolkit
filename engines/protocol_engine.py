@@ -1,5 +1,5 @@
 """
-Protocol Engine for Scientific Toolkit v2.5
+Protocol Engine for Scientific Toolkit v3.0
 Dynamically loads and runs multi-stage protocols from JSON files.
 FIXED: Removed python_stage to prevent RCE
 """

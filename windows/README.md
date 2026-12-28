@@ -26,6 +26,8 @@ inside it, so copy them out first if they matter.
 
 ## Tested / not tested
 
+The author has run an earlier build on real Windows. The 3.0 build has not been run there yet.
+
 Under Wine 9 (not real Windows): download, checksum, unpacking, library install, unpacking the interface and
 the app's own dependency check all worked. The window could not be shown, because this Wine lacks a maths
-function NumPy needs. Not tested on real Windows. Downloading plugins from the store is not tested either.
+function NumPy needs. Downloading plugins from the store was not tested under Wine.

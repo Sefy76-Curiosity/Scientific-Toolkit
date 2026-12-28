@@ -632,6 +632,28 @@ class ClassificationEngine:
                 return sid
         return None
 
+    @staticmethod
+    def _has_fallback(classifications) -> bool:
+        return any(c.get('logic') == 'DEFAULT' and not c.get('rules') for c in classifications)
+
+    def _sees_any_field(self, classifications, sample_norm, cleaned_errors, derived) -> bool:
+        """True when at least one field named by a rule has a usable value for this sample."""
+        for cl in classifications:
+            for rule in cl.get('rules', []):
+                val, found = self._rule_field_value(rule, sample_norm, cleaned_errors, derived)
+                if found and val is not None:
+                    return True
+        return False
+
+    @staticmethod
+    def is_classified_label(label) -> bool:
+        """False for status texts (INSUFFICIENT ..., NO DATA, UNCLASSIFIED, ...), true for a real class."""
+        t = str(label or '').strip().upper().replace('_', ' ')
+        if t in ('', 'UNCLASSIFIED', 'INVALID SAMPLE', 'SCHEME NOT FOUND'):
+            return False
+        return not t.startswith(('INSUFFICIENT', 'NO ', 'NOT ', 'UNKNOWN', 'INVALID', 'ERROR',
+                                 'N/A', 'NA ', 'NONE', 'MISSING', 'DATA INCOMPLETE'))
+
     def classify_sample(self, sample: Dict, scheme_id: str) -> Tuple[str, float, str, Dict]:
         """
         Classify a single sample.
@@ -657,6 +679,13 @@ class ClassificationEngine:
 
         classifications = scheme.get("classifications") or scheme.get("rules") or []
         self._log(f">>> Found {len(classifications)} classifications in scheme")
+
+        # A scheme with a fallback (DEFAULT) class would label every row with that fallback,
+        # even a row that holds none of the fields the scheme reads. Say so instead.
+        if self._has_fallback(classifications) and not self._sees_any_field(
+                classifications, sample_norm, cleaned_errors, derived):
+            self._log(">>> No field of this scheme has a value: INSUFFICIENT DATA")
+            return ("INSUFFICIENT DATA", 0.0, "#A9A9A9", derived)
 
         for i, classification in enumerate(classifications):
             name = classification.get("name", "UNNAMED")
@@ -895,7 +924,7 @@ class ClassificationEngine:
 
             results.append(result)
 
-            if classification not in ['INSUFFICIENT_DATA', 'UNCLASSIFIED', 'INVALID_SAMPLE']:
+            if self.is_classified_label(classification):
                 classified_count += 1
 
         print(f"✅ Classified {classified_count}/{len(samples)} samples using '{scheme['scheme_name']}'")

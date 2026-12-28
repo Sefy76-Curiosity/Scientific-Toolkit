@@ -1,7 +1,10 @@
 Quick Start Guide
 
-Get Scientific Toolkit v2.5 running in 5 minutes.
+Get Scientific Toolkit v3.0 running in 5 minutes.
 87 classification schemes · 13 protocols · 51 software plugins · 27 add-ons · 16 hardware suites
+
+No Python? On Windows run ScientificToolkit.exe, on Android install the APK, both from
+https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases  The steps below run from source.
 
 Before You Start
 

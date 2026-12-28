@@ -476,6 +476,12 @@ class qPCRAnalyzer:
         else:
             fluor_smooth = fluorescence
 
+        # a well that never rises clearly above its own scatter has no Cq
+        raw = np.asarray(fluorescence, float)
+        noise = 1.4826 * np.median(np.abs(np.diff(raw))) / np.sqrt(2)
+        if not np.ptp(fluor_smooth) > 10 * noise:
+            return None, None
+
         # First derivative
         d1 = np.gradient(fluor_smooth, cycles)
 
@@ -541,7 +547,7 @@ class qPCRAnalyzer:
 
         # Load all fluorescence columns
         fluorescence = {}
-        for col in fluor_cols[:10]:  # Limit to first 10 wells
+        for col in fluor_cols:
             fluorescence[col] = df[col].values
 
         return {
@@ -870,6 +876,8 @@ class qPCRAnalysisTab(AnalysisTab):
 
                     if lin_result:
                         cq, _ = self.engine.determine_cq_sdm(self.cycles, fluor_corr)
+                        if cq is None:
+                            continue
                         results[well] = {
                             "cq": cq,
                             "efficiency": lin_result['efficiency'] * 100
@@ -1280,9 +1288,10 @@ class DeltaDeltaCtTab(AnalysisTab):
                         dct = ct_target - ct_ref
 
                         # ΔΔCt relative to calibrator
-                        if calibrator in ct_by_sample_target and ref_gene in ct_by_sample_target[calibrator]:
+                        if (ref_gene in ct_by_sample_target.get(calibrator, {})
+                                and target in ct_by_sample_target[calibrator]):
                             ct_ref_cal = ct_by_sample_target[calibrator][ref_gene]
-                            ct_target_cal = ct_by_sample_target[calibrator].get(target, ct_target)
+                            ct_target_cal = ct_by_sample_target[calibrator][target]
 
                             dct_cal = ct_target_cal - ct_ref_cal
                             ddct = dct - dct_cal
@@ -1428,6 +1437,12 @@ class ELISAAnalyzer:
         """5-parameter logistic function with asymmetry"""
         return A + (B - A) / (1 + (x / C) ** D) ** E
 
+    @staticmethod
+    def weight_sigma(response):
+        """sigma for 1/y² weighting; floored at 1 % of the top response so a near-zero blank cannot take over the fit."""
+        a = np.abs(np.asarray(response, float))
+        return np.maximum(a, 0.01 * a.max() + 1e-12)
+
     @classmethod
     def fit_4pl(cls, concentration, response, p0=None):
         """
@@ -1450,8 +1465,8 @@ class ELISAAnalyzer:
             p0 = [A0, B0, C0, D0]
 
         try:
-            # 1/y² weighting (inverse variance) – prevents low responses from dominating
-            sigma = 1.0 / (np.abs(response) + 1e-6)
+            # 1/y² weighting (inverse variance): curve_fit weights by 1/sigma², so sigma is |y|
+            sigma = cls.weight_sigma(response)
 
             popt, pcov = curve_fit(cls.four_pl, concentration, response,
                                 p0=p0, sigma=sigma, absolute_sigma=False, maxfev=5000)
@@ -1498,8 +1513,8 @@ class ELISAAnalyzer:
             p0 = [A0, B0, C0, D0, E0]
 
         try:
-            # 1/y² weighting (inverse variance)
-            sigma = 1.0 / (np.abs(response) + 1e-6)
+            # 1/y² weighting (inverse variance): curve_fit weights by 1/sigma², so sigma is |y|
+            sigma = cls.weight_sigma(response)
 
             popt, pcov = curve_fit(cls.five_pl, concentration, response,
                                 p0=p0, sigma=sigma, absolute_sigma=False, maxfev=5000)
@@ -1535,15 +1550,16 @@ class ELISAAnalyzer:
 
     @classmethod
     def inverse_5pl(cls, y, A, B, C, D, E):
-        """Numerical inverse for 5PL using root-finding (brentq)"""
-        from scipy.optimize import root_scalar
-        def f(x):
-            return cls.five_pl(x, A, B, C, D, E) - y
-        try:
-            sol = root_scalar(f, bracket=[0, 1e6], method='brentq')
-            return sol.root if sol.converged else None
-        except (ValueError, RuntimeError):
+        """Concentration at response y (closed form of five_pl); None outside the asymptotes."""
+        if y == A or D == 0 or E == 0:
             return None
+        ratio = (B - A) / (y - A)
+        if not ratio > 0:
+            return None
+        t = ratio ** (1 / E) - 1
+        if not t > 0:
+            return None
+        return C * t ** (1 / D)
 
     @classmethod
     def calculate_concentration(cls, response, params):
@@ -1724,7 +1740,7 @@ class ELISAAnalysisTab(AnalysisTab):
         result_labels = [
             ("A (asymptote):", "A"),
             ("B (asymptote):", "B"),
-            ("C (EC50):", "C"),
+            ("C (4PL: EC50):", "C"),
             ("D (slope):", "D"),
             ("E (asym):", "E"),
             ("R²:", "r2")
@@ -1869,9 +1885,12 @@ class ELISAAnalysisTab(AnalysisTab):
                         self.elisa_ax_curve.plot(x_smooth, y_smooth, 'r-', lw=2,
                                                 label=f"{fit['method']} fit (R²={fit['r2']:.4f})")
 
-                        # Mark EC50
-                        self.elisa_ax_curve.axvline(fit['C'], color=C_ACCENT2, ls='--', lw=1,
-                                                    label=f"EC50={fit['C']:.2f}")
+                        # Mark EC50 (for 5PL it is not C: it also depends on E and D)
+                        ec50 = fit['C']
+                        if 'E' in fit:
+                            ec50 = fit['C'] * (2 ** (1 / fit['E']) - 1) ** (1 / fit['D'])
+                        self.elisa_ax_curve.axvline(ec50, color=C_ACCENT2, ls='--', lw=1,
+                                                    label=f"EC50={ec50:.2f}")
                         self.elisa_ax_curve.axhline((fit['A'] + fit['B'])/2, color=C_ACCENT2,
                                                     ls='--', lw=1)
 
@@ -2428,7 +2447,7 @@ class ddPCRAnalyzer:
 
         p = positive_droplets / total_droplets
         if p >= 1:
-            p = 0.999999  # Avoid log(0)
+            return float("nan")  # every droplet positive: above the range, no concentration can be given
 
         lam = -np.log(1 - p)
         return lam
@@ -2449,15 +2468,19 @@ class ddPCRAnalyzer:
         return conc
 
     @classmethod
-    def confidence_interval(cls, positive_droplets, total_droplets, alpha=0.05):
+    def confidence_interval(cls, positive_droplets, total_droplets, alpha=0.05, volume_ul=None):
         """
         Calculate 95% confidence interval using Poisson statistics
 
         Uses exact method based on chi-square distribution
         """
+        if volume_ul is None:
+            volume_ul = cls.DROPLET_VOLUME_UL
+        if total_droplets and positive_droplets >= total_droplets:
+            return float("nan"), float("nan")
         if positive_droplets == 0:
             lower = 0
-            upper = -np.log(alpha) / total_droplets
+            upper = -np.log(alpha) / total_droplets / volume_ul
         else:
             # Wilson score interval approximation
             p = positive_droplets / total_droplets
@@ -2473,13 +2496,13 @@ class ddPCRAnalyzer:
             lower_p = max(0, lower_p)
             upper_p = min(1, upper_p)
 
-            lower = -np.log(1 - lower_p) / cls.DROPLET_VOLUME_UL
-            upper = -np.log(1 - upper_p) / cls.DROPLET_VOLUME_UL
+            lower = -np.log(1 - lower_p) / volume_ul
+            upper = -np.log(1 - upper_p) / volume_ul
 
         return lower, upper
 
     @classmethod
-    def merge_replicates(cls, replicates):
+    def merge_replicates(cls, replicates, volume_ul=None):
         """
         Merge multiple replicate measurements
 
@@ -2488,8 +2511,8 @@ class ddPCRAnalyzer:
         total_positive = sum(r['positive'] for r in replicates)
         total_droplets = sum(r['total'] for r in replicates)
 
-        conc = cls.concentration(total_positive, total_droplets)
-        lower, upper = cls.confidence_interval(total_positive, total_droplets)
+        conc = cls.concentration(total_positive, total_droplets, volume_ul)
+        lower, upper = cls.confidence_interval(total_positive, total_droplets, volume_ul=volume_ul)
 
         return {
             "positive": total_positive,
@@ -2706,13 +2729,13 @@ class ddPCRAnalysisTab(AnalysisTab):
 
                 lam = self.engine.poisson_lambda(pos, total)
                 conc = lam / float(self.dd_volume.get())
-                lower, upper = self.engine.confidence_interval(pos, total)
+                lower, upper = self.engine.confidence_interval(pos, total, volume_ul=float(self.dd_volume.get()))
 
                 def update_ui():
                     self.dd_results["pos"].set(str(pos))
                     self.dd_results["total"].set(str(total))
                     self.dd_results["lambda"].set(f"{lam:.4f}")
-                    self.dd_results["conc"].set(f"{conc:.1f}")
+                    self.dd_results["conc"].set("above range" if np.isnan(conc) else f"{conc:.1f}")
                     self.dd_results["ci_low"].set(f"{lower:.1f}")
                     self.dd_results["ci_up"].set(f"{upper:.1f}")
 
@@ -2761,7 +2784,8 @@ class ddPCRAnalysisTab(AnalysisTab):
             wells.append(f"{data['well']}")
             lam = self.engine.poisson_lambda(data['positive'], data['total'])
             conc = lam / float(self.dd_volume.get())
-            lower, upper = self.engine.confidence_interval(data['positive'], data['total'])
+            lower, upper = self.engine.confidence_interval(data['positive'], data['total'],
+                                                           volume_ul=float(self.dd_volume.get()))
             concs.append(conc)
             errors.append([conc - lower, upper - conc])
 
@@ -2788,7 +2812,7 @@ class ddPCRAnalysisTab(AnalysisTab):
         # Merge each target
         merged = []
         for target, reps in targets.items():
-            result = self.engine.merge_replicates(reps)
+            result = self.engine.merge_replicates(reps, float(self.dd_volume.get()))
             merged.append({
                 "target": target,
                 "concentration": result['concentration'],
@@ -2949,7 +2973,7 @@ class MeltingCurveAnalyzer:
 
         # Load all fluorescence columns
         fluorescence = {}
-        for col in fluor_cols[:16]:  # Limit to first 16 samples
+        for col in fluor_cols:
             fluorescence[col] = df[col].values
 
         return {
@@ -4645,8 +4669,9 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
         resid_5pl = resp - self.engine.five_pl(conc, fit_5pl['A'], fit_5pl['B'],
                                                fit_5pl['C'], fit_5pl['D'], fit_5pl['E'])
 
-        rss_4pl = np.sum(resid_4pl**2)
-        rss_5pl = np.sum(resid_5pl**2)
+        # the same 1/y² weighting as the fits, otherwise the two AIC values do not compare the fitted objective
+        rss_4pl = np.sum((resid_4pl / self.engine.weight_sigma(resp))**2)
+        rss_5pl = np.sum((resid_5pl / self.engine.weight_sigma(resp))**2)
 
         # AIC = n * ln(RSS/n) + 2k
         aic_4pl = n * np.log(rss_4pl/n) + 2*4
@@ -4669,6 +4694,11 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
                            f"5PL AIC: {aic_5pl:.1f}\n\n"
                            f"Better model: {better}")
 
+    def _unknown_concentration(self, u):
+        """Read off the fitted curve; empty when there is no fit or the response is outside it."""
+        c = self.engine.calculate_concentration(u['response'], self.fit_params) if self.fit_params else None
+        return "" if c is None else c
+
     def prepare_uncertainty_data(self):
         """Prepare ELISA data for uncertainty propagation"""
         data = []
@@ -4677,7 +4707,7 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
             for u in self.unknowns:
                 data.append({
                     'Sample_ID': u.get('id', 'Unknown'),
-                    'Concentration': u.get('concentration', 0),
+                    'Concentration': self._unknown_concentration(u),
                     'Response': u.get('response', 0),
                     'Group': 'Unknown'
                 })
@@ -4696,7 +4726,8 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
 4PL Model: y = A + (B-A)/(1 + (x/C)^D)
 • A: Bottom asymptote (background)
 • B: Top asymptote (maximum signal)
-• C: EC50 (inflection point)
+• C: inflection parameter; in 4PL it is the EC50
+  (5PL: EC50 = C·(2^(1/E) − 1)^(1/D))
 • D: Slope factor
 
 5PL Model: Adds E (asymmetry factor)
@@ -4931,7 +4962,8 @@ class EnhancedddPCRAnalysisTab(ddPCRAnalysisTab, EnhancedAnalysisTab):
                 'Sample_ID': well_data.get('well', 'Unknown'),
                 'Positive': well_data['positive'],
                 'Total': well_data['total'],
-                'Concentration': well_data.get('concentration', 0),
+                'Concentration': self.engine.concentration(well_data['positive'], well_data['total'],
+                                                           float(self.dd_volume.get())),
                 'Target': well_data.get('target', 'Unknown')
             })
 
@@ -5025,7 +5057,7 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
 
             X = np.array(tms).reshape(-1, 1)
             from scipy.cluster.hierarchy import linkage, fcluster
-            linkage_matrix = linkage(X, method='ward')
+            linkage_matrix = linkage(X, method='single')   # a new group only where the gap exceeds max_d
             max_d = 0.5  # clusters separated by at least 0.5°C
             labels = fcluster(linkage_matrix, t=max_d, criterion='distance')
             n_clusters = len(set(labels))

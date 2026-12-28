@@ -81,7 +81,7 @@ class HeadlessApp:
     # ------------------------------------------------------------ the table survives the app being closed at any time
     def project(self):
         """The desktop's project layout (features/project_manager.py), so File > Open Project reads it there."""
-        return {"metadata": {"version": "2.0", "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "app_version": "2.5", "made_on": "Android app"},
+        return {"metadata": {"version": "2.0", "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "app_version": "3.0", "made_on": "Android app"},
                 "data": {"samples": list(self.data_hub.get_all()), "column_order": self.data_hub.user_column_order() or []}}
 
     @staticmethod

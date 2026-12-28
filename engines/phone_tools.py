@@ -2584,6 +2584,16 @@ def _mv_lda_fit(X, y_idx, K, prior):
     return mu, coef, const, Sw
 
 
+def _mv_lda_warning(Sw):
+    """A warning when variables are (nearly) copies of each other: the discriminant axes are then rounding noise."""
+    import numpy as np
+    c = np.linalg.cond(Sw)
+    if np.isfinite(c) and c <= 1e8:
+        return ""
+    return ("WARNING: some variables are nearly copies or combinations of each other, so the discriminant axes and scores are not reliable. "
+            "Leave out one of the related variables. ")
+
+
 def _mv_lda_predict(X, coef, const):
     import numpy as np
     return np.argmax(X @ coef.T + const, axis=1)
@@ -2673,6 +2683,7 @@ def _mv_lda(rows, p):
             "The Fisher axes are the eigenvectors of W^-1 B (W within-group, B between-group scatter); the eigenvalue is the between/within variance ratio of that axis. "
             "The confusion matrix is cross-validated (rows = true group, columns = predicted; deterministic stratified folds, the training part re-standardised each time). "
             "Checked against an independent Fisher derivation and on separable and overlapping synthetic groups. The first %d number columns are used; rows with a gap are left out." % _MV_MAXCOL)
+    note = _mv_lda_warning(Sw) + note
     return {"title": "Linear discriminant analysis", "blocks": [{"type": "note", "text": note}, _cap(["Quantity", "Value"], summ),
             _cap(["True \\ predicted"] + names + ["Rows"], cmr), _cap(["Fisher axis", "Between/within ratio"], axr)]}
 
@@ -2951,6 +2962,9 @@ def _kr_grid(rows, p):
         note += " The variogram fit did not converge; the estimates use its starting guess."
     if (~good).any():
         note += f" {int((~good).sum())} cells could not be solved and are left blank."
+    warning = K.reliability_warning(model, nug, sl, est, z)
+    if warning:
+        note = warning + " " + note
     rowsout = [[_sg(a), _sg(b), _sg(c) if np.isfinite(c) else "", _sg(d) if np.isfinite(d) else ""] for a, b, c, d in zip(qx, qy, est, var)]
     summ = [["Cells", str(len(qx))], ["Estimate: minimum", _sg(np.nanmin(est))], ["Estimate: mean", _sg(np.nanmean(est))], ["Estimate: maximum", _sg(np.nanmax(est))],
             ["Sample values: minimum and maximum", f"{_sg(z.min())} and {_sg(z.max())}"], ["Kriging variance: mean", _sg(np.nanmean(var))]]
@@ -2979,6 +2993,9 @@ def _kr_loo(rows, p):
     e = est[good] - z[good]
     note = (_kr_note(dropped) + f"Each sample is left out in turn and predicted by ordinary kriging from its {kk} nearest other samples; error = prediction minus measured value. "
             f"The {model} variogram is fitted once to all the data (nugget {_sg(nug)}, partial sill {_sg(sl)}, practical range {_sg(rg)}), so it has seen each left-out value; this makes the errors somewhat optimistic.")
+    warning = K.reliability_warning(model, nug, sl, est, z)
+    if warning:
+        note = warning + " " + note
     summ = [["Samples predicted", str(int(good.sum()))], ["Mean error", _sg(e.mean())], ["Mean absolute error", _sg(np.abs(e).mean())],
             ["Root mean squared error", _sg(float(np.sqrt((e ** 2).mean())))], ["Standard deviation of the measured values", _sg(z.std(ddof=1))]]
     worst = np.argsort(-np.abs(np.where(good, est - z, 0)))[:min(20, int(good.sum()))]

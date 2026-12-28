@@ -118,10 +118,20 @@ def install_packages(parent, packages, on_done):
     win = tk.Toplevel(parent)
     win.title("Installing packages")
     win.resizable(False, False)
-    ttk.Label(win, padding=20, justify="left",
+    # A plain Toplevel keeps Tk's light grey even when the rest of the window is themed dark: paint it
+    # with the active theme's frame colour and put the contents on a themed frame.
+    try:
+        _bg = ttk.Style(win).lookup("TFrame", "background")
+        if _bg:
+            win.configure(bg=_bg)
+    except Exception:
+        pass
+    body = ttk.Frame(win)
+    body.pack(fill="both", expand=True)
+    ttk.Label(body, padding=20, justify="left",
               text="Installing:\n   " + ", ".join(packages) +
                    "\n\nThis can take a minute...").pack()
-    bar = ttk.Progressbar(win, mode="indeterminate", length=300)
+    bar = ttk.Progressbar(body, mode="indeterminate", length=300)
     bar.pack(padx=20, pady=(0, 20))
     bar.start(15)
     win.update_idletasks()

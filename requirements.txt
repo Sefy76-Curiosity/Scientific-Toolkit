@@ -1,5 +1,5 @@
 # ============================================================
-# Scientific Toolkit v2.5 — Requirements
+# Scientific Toolkit v3.0 — Requirements
 # ============================================================
 # Install options:
 #

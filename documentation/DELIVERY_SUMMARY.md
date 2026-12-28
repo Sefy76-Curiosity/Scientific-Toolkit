@@ -1,14 +1,14 @@
 > **Historical document.** The counts below describe the documentation package of an earlier release and are not updated. For current counts run `python3 scripts/repo_stats.py` (at the time of the last update: 87 classification schemes, 13 protocols, 51 software plugins, 27 add-ons, 16 hardware suites).
 
-Scientific Toolkit v2.5 - Complete Package
+Scientific Toolkit v3.0 - Complete Package
 All Features Successfully Integrated
 
 Last updated: December 2026
-Current Version: v2.5 (ttkbootstrap Edition)
+Current Version: v3.0 (ttkbootstrap Edition)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-What's in v2.5 — Feature Summary
+What's in v3.0 — Feature Summary
 
 Feature                 Description
 Toolkit AI v2.5         Built-in AI assistant — scans all plugins/schemes, recommends
@@ -86,7 +86,7 @@ Plugin Manager      1       plugins/plugin_manager.py
 
 Notable Add-ons
 File                                    Size    Description
-plugins/add-ons/toolkit_ai.py           ~120 KB Built-in AI assistant v2.5
+plugins/add-ons/toolkit_ai.py           ~120 KB Built-in AI assistant v3.0
                                                 Plugin recommendation, scheme lookup,
                                                 offline, no API key
 plugins/add-ons/statistical_console.py  ~34 KB  Stats console for non-programmers
@@ -145,7 +145,7 @@ recovery.stproj         Auto-saved project recovery file (created automatically)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Summary Stats — Scientific Toolkit v2.5
+Summary Stats — Scientific Toolkit v3.0
 
 Metric                  Count
 Classification Engines  70
@@ -171,5 +171,5 @@ Author:     Sefy Levy
 Email:      sefy76@gmail.com
 GitLab:     https://gitlab.com/sefy76/scientific-toolkit
 DOI:        https://doi.org/10.5281/zenodo.18727755 (all versions)
-Citation:   Levy, S. (2026). Scientific Toolkit v2.5.0 [Computer software].
-            https://doi.org/10.5281/zenodo.24932845
+Citation:   Levy, S. (2026). Scientific Toolkit v3.0.0 [Computer software].
+            https://doi.org/10.5281/zenodo.18727755

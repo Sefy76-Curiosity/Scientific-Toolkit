@@ -1,4 +1,4 @@
-# Scientific Toolkit v2.5
+# Scientific Toolkit v3.0
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
@@ -14,6 +14,16 @@ and institutions with limited software budgets.
 
 Based on Basalt Provenance Triage Toolkit v10.2, expanded to cover multiple scientific
 disciplines.
+
+---
+
+## Download
+
+| You use | Get | Notes |
+|---|---|---|
+| Windows 10/11 (64-bit) | `ScientificToolkit.exe` from [Releases](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases) | No Python needed. Core interface; add plugins from the Plugin Manager. Not code-signed. ([details](windows/README.md)) |
+| Android 7.0+ (64-bit) | `ScientificToolkit-3.0.0.apk` from [Releases](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases) | Runs on the phone without a desktop or a connection. Tested on an Android emulator, not yet measured on a real phone. ([details](android/README.md)) |
+| Linux, macOS, or Windows with Python | The source ([Installation](#installation)) | Everything, including all plugins |
 
 ---
 
@@ -65,7 +75,7 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 - Not a replacement for specialized commercial tools in single domains
 - Not optimized for massive datasets (10,000+ samples)
-- Not a web application (desktop only)
+- Not a hosted web service: it runs on your own computer or phone
 - Not a programming language (GUI-based)
 
 ---
@@ -76,7 +86,7 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 
 | Metric | Count |
 |---|---|
-| Lines of Python | ~255,000 (279 `.py` files; run `python3 scripts/repo_stats.py` for exact counts) |
+| Lines of Python | ~270,000 (340+ `.py` files; run `python3 scripts/repo_stats.py` for exact counts) |
 | Classification schemes | 87 |
 | Scientific protocols | 13 |
 | Diagram definitions | 45 |
@@ -87,7 +97,7 @@ Scientific Toolkit is a Python/ttkbootstrap desktop application that integrates 
 | Macro action types | 15 recorded / 38 replayable |
 | AI assistants | 9 (1 built-in offline + 8 external) |
 | Built-in citations | 200+ |
-| Sample data files | 24 |
+| Sample data files | 25 |
 | UI framework | ttkbootstrap |
 
 ---
@@ -487,6 +497,8 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 
 ## Field Work on Phones and Tablets
 
+There are two ways. The **Android app** runs the Toolkit on the phone itself: records, photos, GPS, file import, the table, all classification schemes and 81 analysis tools work with no desktop and no connection; exchanging data with a desktop is optional. Hardware and Bluetooth are not in the app yet ([details](android/README.md), [phone against desktop results](android/RESULTS.md)). **Server Mode** (below) needs no installation on the phone.
+
 Server Mode turns the Toolkit's Data Table into a web page you can open from a phone. In the field it works as a data collector: records, GPS positions, photos and attached files are saved **on the phone** (also with no signal) and sent to the Toolkit when it is reachable. The same page edits the table (with conflict detection) and runs classification schemes.
 
 <p align="center">
@@ -708,7 +720,15 @@ See [documentation/CITATIONS.md](documentation/CITATIONS.md) for the complete li
 
 ## Installation
 
-### Requirements
+### Windows without Python
+
+Download `ScientificToolkit.exe` and double-click it. The first start needs the internet: it downloads its own private Python and the core libraries into `%LOCALAPPDATA%\ScientificToolkit`. If Windows shows "Windows protected your PC", choose **More info > Run anyway**. See [windows/README.md](windows/README.md).
+
+### Android
+
+Download the APK on the phone, open it, and allow installation from that source when Android asks. See [android/README.md](android/README.md).
+
+### From source: requirements
 
 - Python 3.8 or higher (3.10+ recommended)
 - Operating System: Windows 10/11, macOS 10.14+, or Linux
@@ -764,6 +784,8 @@ See [INSTALLATION.md](documentation/INSTALLATION.md) for platform-specific instr
 | [INSTALLATION.md](documentation/INSTALLATION.md) | Platform-specific setup |
 | [ENHANCED_FEATURES_README.md](documentation/ENHANCED_FEATURES_README.md) | All 10 productivity & intelligence features |
 | [FAQ.md](documentation/FAQ.md) | Common questions answered |
+| [android/README.md](android/README.md) | The Android app |
+| [windows/README.md](windows/README.md) | The Windows starter |
 | [STRUCTURE_GUIDE.md](documentation/STRUCTURE_GUIDE.md) | Complete project structure |
 | [CITATIONS.md](documentation/CITATIONS.md) | All 200+ published methods and references |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Bundled third-party code and its licences |
@@ -805,7 +827,7 @@ See CONTRIBUTING.md for guidelines.
 
 ## Current Status & Roadmap
 
-**Current Version: 2.5.0 (December 2026)**
+**Current Version: 3.0.0 (December 2026)**
 
 ### Stable Features
 
@@ -830,6 +852,8 @@ See CONTRIBUTING.md for guidelines.
 - Manual in-table cell edits not yet replayed in macros (reserved for future release)
 - DataPrep Pro actions are recorded by the macro recorder but cannot be replayed yet
 - Electrochemistry drivers (PalmSens, BioLogic, Zahner, Arbin, Ivium) have not been run on real instruments; file import of `.mpr`, `.nda` and real Gamry `.dta` files is likewise untested against vendor-produced samples
+- Android app: measured on an emulator only; no real arm64 phone yet; no hardware or Bluetooth; a phone running 16 KB memory pages may not start it
+- Windows starter: not code-signed; the first start needs the internet
 - Server Mode's phone page and its Hardware section were tested only in a simulated browser: **no real phone and no real field device has been tried yet**
 
 ### Future Plans
@@ -939,7 +963,7 @@ Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 
 | Category | Count |
 |---|---|
-| Lines of Python | ~254,000 |
+| Lines of Python | ~270,000 |
 | Classification Schemes | 87 |
 | Scientific Protocols | 13 |
 | Software Plugins | 51 |
@@ -949,7 +973,7 @@ Based on Basalt Provenance Triage Toolkit v10.2, expanded for multi-domain use.
 | Macro Action Types | 15 recorded / 38 replayable |
 | AI Assistants | 9 (1 built-in offline + 8 external) |
 | Built-in Citations | 200+ |
-| Sample Data Files | 24 |
+| Sample Data Files | 25 |
 | Journal Templates | 8 categories |
 | UI Framework | ttkbootstrap |
 

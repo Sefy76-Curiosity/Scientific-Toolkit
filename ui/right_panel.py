@@ -874,6 +874,13 @@ class RightPanel:
             self._run_all_classifications()
             return
 
+        if not self._ensure_strat_columns([scheme_id]):
+            messagebox.showinfo(
+                "Stratigraphic sequence",
+                "This scheme needs a table with a 'locus' column and at least one of loci_above, loci_below, "
+                "cut_by or cuts_into (for example from the locus-card PDF import).", parent=self.app.root)
+            return
+
         if self.run_target.get() == "all":
             samples = self.app.data_hub.get_all()
             indices = list(range(len(samples)))
@@ -898,7 +905,7 @@ class RightPanel:
                 if i < len(results) and idx < len(self.classification_results):
                     self.classification_results[idx] = results[i]
 
-            classified_count = sum(1 for r in results if r.get('classification') not in ['UNCLASSIFIED', 'INVALID_SAMPLE'])
+            classified_count = sum(1 for r in results if self.app.classification_engine.is_classified_label(r.get('classification')))
 
             classification_counts = Counter(
                 r['classification'] for r in results
@@ -922,6 +929,34 @@ class RightPanel:
             self.app.center.show_error('classification', str(e)[:50])
             messagebox.showerror("Classification Error", f"Failed to classify: {e}", parent=self.app.root)
 
+    def _ensure_strat_columns(self, scheme_ids):
+        """Schemes that read the strat_* columns (Stratigraphic Position, Recording Check) work out the sequence
+        themselves when the table has a locus column and loci_above / loci_below / cut_by / cuts_into: one undo step,
+        no menu to find. Returns False when such a scheme was asked for but the table has no such columns."""
+        eng = getattr(self.app, 'classification_engine', None)
+        needs = False
+        for sid in scheme_ids:
+            req = (getattr(eng, 'schemes', {}).get(sid) or {}).get('requires_fields') or []
+            if any(str(f).startswith('strat_') for f in req):
+                needs = True
+                break
+        if not needs:
+            return True
+        try:
+            from engines import stratigraphy
+        except Exception:
+            return True
+        hub = self.app.data_hub
+        if not hub.samples or not stratigraphy.applies(hub.get_column_names()):
+            return False
+        updates, summary = stratigraphy.updates_for(hub.samples)
+        hub.merge_rows(updates, [], "Stratigraphic sequence (Harris matrix)")
+        try:
+            self.app.center.set_status(stratigraphy.status_text(summary), "info")
+        except Exception:
+            pass
+        return True
+
     def _run_all_classifications(self):
         """Run all available classification schemes."""
         if not hasattr(self.app, 'classification_engine') or self.app.classification_engine is None:
@@ -935,6 +970,8 @@ class RightPanel:
         if not schemes:
             messagebox.showinfo("No Schemes", "No classification schemes available", parent=self.app.root)
             return
+
+        self._ensure_strat_columns([s['id'] for s in schemes])    # a table without locus columns simply skips them
 
         if self.run_target.get() == "all":
             samples = self.app.data_hub.get_all()

@@ -520,7 +520,7 @@ class ProjectManager:
             'metadata': {
                 'version': '2.0',
                 'saved_at': datetime.now().isoformat(),
-                'app_version': '2.5'
+                'app_version': '3.0'
             },
             'data': {
                 'samples': self.app.data_hub.get_all(),

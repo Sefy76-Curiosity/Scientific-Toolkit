@@ -1,3 +1,5 @@
+> **Historical document.** These steps upgraded a much older release. To install now, see [INSTALLATION.md](INSTALLATION.md).
+
 # 🚀 Quick Installation Guide
 
 ## Files Included

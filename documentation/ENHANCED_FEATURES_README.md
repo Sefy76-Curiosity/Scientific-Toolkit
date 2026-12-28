@@ -1,8 +1,8 @@
-Scientific Toolkit v2.5
+Scientific Toolkit v3.0
 10 Core Productivity & Intelligence Features
 
 This document covers all 10 productivity and intelligence features included in
-Scientific Toolkit v2.5.
+Scientific Toolkit v3.0.
 
 Feature Overview
 Feature                    What It Does                                   Key Benefit
@@ -144,7 +144,7 @@ Projects are saved as .stproj (Scientific Toolkit Project) — JSON format:
     "metadata": {
       "version": "2.0",
       "saved_at": "2026-03-01T15:30:00",
-      "app_version": "2.5",
+      "app_version": "3.0",
       "project_name": "Hazor Excavation 2026"
     },
     "data": {
@@ -477,7 +477,7 @@ Configuration
 Installation & Setup
 ────────────────────────────────────────────────────────────────────────────────
 
-File Structure (v2.5)
+File Structure (v3.0)
 
 scientific-toolkit/
 ├── Scientific-Toolkit.py              — Main application
@@ -515,7 +515,7 @@ scientific-toolkit/
 │
 ├── plugins/
 │   ├── add-ons/
-│   │   ├── toolkit_ai.py              — Built-in AI assistant v2.5 (offline, no key)
+│   │   ├── toolkit_ai.py              — Built-in AI assistant v3.0 (offline, no key)
 │   │   ├── statistical_console.py     — Stats console for non-programmers
 │   │   └── [25 other add-ons]
 │   ├── hardware/
@@ -581,8 +581,8 @@ GitLab:     https://gitlab.com/sefy76/scientific-toolkit
 DOI:        https://doi.org/10.5281/zenodo.18727755 (all versions)
 
 Citation
-  Levy, S. (2026). Scientific Toolkit v2.5.0 [Computer software].
-  https://doi.org/10.5281/zenodo.24932845
+  Levy, S. (2026). Scientific Toolkit v3.0.0 [Computer software].
+  https://doi.org/10.5281/zenodo.18727755
 
 Support & Feedback
   Email:         sefy76@gmail.com

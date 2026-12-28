@@ -13,6 +13,8 @@ The main README is in the repository root: [../README.md](../README.md). This fo
 | [ZOOARCH_WORKFLOW.md](ZOOARCH_WORKFLOW.md) | Zooarchaeology workflow |
 | [ENHANCED_FEATURES_README.md](ENHANCED_FEATURES_README.md) | Productivity and intelligence features |
 | [FAQ.md](FAQ.md) | Common questions |
+| [../android/README.md](../android/README.md) | The Android app |
+| [../windows/README.md](../windows/README.md) | The Windows starter |
 | [STRUCTURE_GUIDE.md](STRUCTURE_GUIDE.md) | Project structure (the file tree there predates several newer modules; `scripts/repo_stats.py` gives current counts) |
 | [CITATIONS.md](CITATIONS.md) | Published methods and references |
 | [CHANGELOG.md](CHANGELOG.md) | What changed |

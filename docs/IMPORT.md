@@ -90,7 +90,7 @@ only a few hundred MB of RAM; the memory warning is not shown for PDFs.
 A table with `locus` and at least one of `loci_above`, `loci_below`, `cut_by`, `cuts_into` gets the columns
 `strat_group`, `strat_level` (1 = latest), `strat_levels_in_group`, `strat_position` (LATEST / INTERMEDIATE /
 EARLIEST / NONE), `strat_relations`, `strat_check` and `strat_note` while it is imported. For rows already loaded
-use **Tools > Stratigraphic sequence (Harris matrix)** (one undo step). A cut is later than what it cuts; `adjoins`
+run the **Stratigraphic Position** (or **Stratigraphic Recording Check**) classification scheme: it works the sequence out itself (one undo step). A cut is later than what it cuts; `adjoins`
 gives no order (conservative: it never invents an order, but a deposit laid against a wall is, strictly, later than the wall). `strat_level` is a rank in the partial order, not a date: equal rank does not mean contemporary, levels are comparable only along a recorded chain inside one `strat_group`, and loci in a loop get no level (UNDETERMINED). The rank, the group depth, the position labels and the unresolved / one-sided checks are the toolkit's own conventions; the direction rules follow Harris 1989 (Principles of Archaeological Stratigraphy, 2nd ed., pp. 30-36, 61, 64). The check flags loops (CYCLE), a locus naming
 itself, loci that are not in the table, and relations only one card lists. Sources read in full for this: Harris (1989) to p. 91; Dye and Buck (2015), https://doi.org/10.1016/j.jas.2015.08.008. Not read: Harris 1977 and 1979, Gasche and Tunca 1983.
 

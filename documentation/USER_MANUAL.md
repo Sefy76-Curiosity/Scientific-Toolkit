@@ -1,6 +1,6 @@
 # Scientific Toolkit - User Manual
 
-Version 2.5.0 (December 2026). Free, open-source, for students, teachers and researchers. This manual walks through the application from first start to field work on a phone. Pictures were taken from the running application with the Toolkit's own **sample data** (`samples/`), not real finds.
+Version 3.0.0 (December 2026). Free, open-source, for students, teachers and researchers. This manual walks through the application from first start to field work on a phone. Pictures were taken from the running application with the Toolkit's own **sample data** (`samples/`), not real finds.
 
 **Contents**
 1. [Install and start](#1-install-and-start)

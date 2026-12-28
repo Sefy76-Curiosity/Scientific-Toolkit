@@ -1,0 +1,196 @@
+{
+  "scheme_name": "Basket Material (recorded)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups the 'basket_type' written for each find basket: pottery, glass, stone, coin, metal, bone, flint, architectural, plaster, shell, organic, sediment. Descriptive only: it reports what the excavators recorded. 'Architectu' is how the card prints it (the PDF column cuts the word), so it is matched as printed. Empty cells stay unclassified.",
+  "category": "archaeology",
+  "icon": "🧺",
+  "reference": "Material names are the excavation's own recording vocabulary (no external standard is applied).",
+  "requires_fields": [
+    "basket_type"
+  ],
+  "output_column_name": "Basket_Material_Class",
+  "field": "Archaeology & Archaeometry",
+  "classifications": [
+    {
+      "name": "POTTERY",
+      "color": "#c1693c",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "pottery"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "GLASS",
+      "color": "#4cc9f0",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "glass"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "STONE",
+      "color": "#8d99ae",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "stone"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "COIN",
+      "color": "#e9c46a",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "coin"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "METAL",
+      "color": "#6c757d",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "metal"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BONE",
+      "color": "#f1faee",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "bone"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "FLINT",
+      "color": "#495057",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "flint"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "ARCHITECTURAL (printed 'Architectu')",
+      "color": "#7f5539",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_contains",
+          "values": [
+            "architectu"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "PLASTER",
+      "color": "#dee2e6",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "plaster"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SHELL",
+      "color": "#ffb4a2",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "shell"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "ORGANIC",
+      "color": "#588157",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "organic"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "SEDIMENT",
+      "color": "#bc9c7a",
+      "rules": [
+        {
+          "field": "basket_type",
+          "operator": "text_in",
+          "values": [
+            "sediment"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ]
+}

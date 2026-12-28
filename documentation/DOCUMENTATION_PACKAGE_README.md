@@ -1,6 +1,6 @@
 > **Historical document.** The counts below describe the documentation package of an earlier release and are not updated. For current counts run `python3 scripts/repo_stats.py` (at the time of the last update: 87 classification schemes, 13 protocols, 51 software plugins, 27 add-ons, 16 hardware suites).
 
-Documentation Package for Scientific Toolkit v2.5
+Documentation Package for Scientific Toolkit v3.0
 
 Created: February 21, 2026
 For GitLab repository: https://gitlab.com/sefy76/scientific-toolkit

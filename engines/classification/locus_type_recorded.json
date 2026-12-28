@@ -1,0 +1,108 @@
+{
+  "scheme_name": "Locus Type (recorded)",
+  "version": "1.0",
+  "author": "Sefy Levy",
+  "description": "Groups the 'locus_type' written on the locus card: soil feature, wall, floor, installation, burial/grave, miscellaneous. Descriptive only: it reports the type the excavators recorded and interprets nothing. Empty cells stay unclassified.",
+  "category": "archaeology",
+  "icon": "📍",
+  "reference": "Types are the excavation's own recording vocabulary (no external standard is applied).",
+  "requires_fields": [
+    "locus_type"
+  ],
+  "output_column_name": "Locus_Type_Class",
+  "field": "Archaeology & Archaeometry",
+  "classifications": [
+    {
+      "name": "SOIL FEATURE",
+      "color": "#a68a64",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "soil feature"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "WALL",
+      "color": "#6d6875",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "wall"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "FLOOR",
+      "color": "#e9c46a",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "floor"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "INSTALLATION",
+      "color": "#2a9d8f",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "installation"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "BURIAL / GRAVE",
+      "color": "#9d4edd",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "burial/grave",
+            "burial",
+            "grave"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    },
+    {
+      "name": "MISCELLANEOUS",
+      "color": "#adb5bd",
+      "rules": [
+        {
+          "field": "locus_type",
+          "operator": "text_in",
+          "values": [
+            "miscellaneous"
+          ]
+        }
+      ],
+      "logic": "AND",
+      "confidence_score": 1.0
+    }
+  ]
+}

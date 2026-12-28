@@ -1,6 +1,6 @@
 Frequently Asked Questions
 
-Honest answers to common questions about Scientific Toolkit v2.5.
+Honest answers to common questions about Scientific Toolkit v3.0.
 Updated December 2026 — 87 classification schemes, 13 protocols, 94 plugins,
 16 hardware suites, 16 field panels, Toolkit AI, Statistical Console,
 Macro Recorder (15 action types), thread-safe Auto-Save.
@@ -590,7 +590,11 @@ All 10 features         ENHANCED_FEATURES_README.md
 Citations               CITATIONS.md
 Structure guide         STRUCTURE_GUIDE.md
 
-This FAQ is updated based on real user questions. Last updated: December 2026 (v2.5)
+This FAQ is updated based on real user questions. Last updated: December 2026 (v3.0)
+
+## Is there a version I can use without installing Python?
+
+Yes, two. On Windows, `ScientificToolkit.exe` (core interface; plugins are added from the Plugin Manager; the first start needs the internet). On Android, the APK runs on the phone without a desktop: table, import, classification and 81 analysis tools, but no hardware, Bluetooth, PDF tables or matplotlib drawings. Both are on the [Releases page](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases). The Android app has been tested on an emulator, not yet measured on a real phone.
 
 ## Removed hardware support
 

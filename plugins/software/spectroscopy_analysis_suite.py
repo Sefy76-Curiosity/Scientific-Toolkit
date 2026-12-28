@@ -587,6 +587,15 @@ class LibrarySearchEngine:
         return np.sqrt(np.sum((ref - target) ** 2))
 
     @classmethod
+    def euclidean_similarity(cls, ref, target):
+        """0-100 from the distance between max-normalised spectra, scaled by the largest distance
+        those two could have: identical = 100, no overlap = 0."""
+        a = cls.normalize_spectrum(ref, 'max')
+        b = cls.normalize_spectrum(target, 'max')
+        worst = np.sqrt(np.sum(a ** 2) + np.sum(b ** 2))
+        return max(0.0, 100.0 * (1 - np.linalg.norm(a - b) / worst)) if worst > 0 else 0.0
+
+    @classmethod
     def mahalanobis(cls, ref, target, cov_matrix):
         """Mahalanobis distance accounting for spectral covariance"""
         diff = ref - target
@@ -618,7 +627,7 @@ class LibrarySearchEngine:
         """Search spectral library for best matches"""
         results = []
 
-        for entry in library:
+        for index, entry in enumerate(library):
             lib_int_aligned = cls.align_wavelengths(
                 query_wl, entry['int'], entry['wl']
             )
@@ -627,8 +636,7 @@ class LibrarySearchEngine:
                 score = cls.dot_product(query_int, lib_int_aligned)
                 similarity = max(0, score) * 100
             elif metric == 'euclidean':
-                dist = cls.euclidean_distance(query_int, lib_int_aligned)
-                similarity = max(0, 100 - dist * 10)
+                similarity = cls.euclidean_similarity(query_int, lib_int_aligned)
             elif metric == 'mahalanobis':
                 cov = entry.get('covariance', np.eye(len(query_int)))
                 dist = cls.mahalanobis(query_int, lib_int_aligned, cov)
@@ -643,6 +651,7 @@ class LibrarySearchEngine:
                 similarity = cls.dot_product(query_int, lib_int_aligned) * 100
 
             results.append({
+                'index': index,
                 'name': entry.get('name', 'Unknown'),
                 'similarity': similarity,
                 'metadata': entry.get('metadata', {})
@@ -727,11 +736,18 @@ def parse_jcamp_dx(jdx_text):
         n_expected = int(npts) if npts else n
         if n != n_expected:
             return None, None            # incomplete read (e.g. compressed data): do not guess
-        x = np.linspace(firstx * xf, lastx * xf, n) if n > 1 else np.array([firstx * xf])
+        # FIRSTX/LASTX are actual values already (JCAMP-DX 4.24 §6.2.3): XFACTOR applies to the table only
+        x = np.linspace(firstx, lastx, n) if n > 1 else np.array([firstx])
         y = np.array(flat_y, dtype=float)
     else:
         x = np.array(xs, dtype=float)
         y = np.array([r[0] for r in ys], dtype=float)
+    # one convention for matching: wavenumber instead of micrometres, absorbance instead of transmittance
+    if hdr.get("XUNITS", "").upper().startswith("MICROMET"):
+        x = 10000.0 / x
+    if hdr.get("YUNITS", "").upper().startswith("TRANSMIT"):
+        t = y / 100.0 if y.max() > 1.5 else y
+        y = -np.log10(np.clip(t, 1e-4, None))
     order = np.argsort(x)
     return x[order], y[order]
 
@@ -1006,8 +1022,8 @@ class NISTWebbookEngine:
             return {
                 'name': compound.name,
                 'formula': compound.formula,
-                'wavelength': np.array(spectrum.x),
-                'intensity': np.array(spectrum.y),
+                'wavelength': wl,
+                'intensity': intensity,
                 'source': 'NIST Webbook'
             }
 
@@ -1149,7 +1165,8 @@ class NISTWebbookEngine:
                         progress_callback(i+1, len(cls.CANDIDATE_COMPOUNDS), compound, "skipped")
                     continue
 
-                search_results = cls.search_compound(compound, library_type, use_cache=True)
+                # not cached: the cache keeps plain dicts, and only the live objects can download
+                search_results = cls.search_compound(compound, library_type, use_cache=False)
 
                 if isinstance(search_results, list) and search_results:
                     compound_data = search_results[0]
@@ -1710,7 +1727,8 @@ class LibrarySearchTab(AnalysisTab):
 
                     if HAS_MPL and results:
                         best = results[0]
-                        lib_entry = next((e for e in self.library if e['name'] == best['name']), None)
+                        lib_entry = (self.library[best['index']] if 'index' in best else
+                                     next((e for e in self.library if e['name'] == best['name']), None))
                         if lib_entry:
                             self.search_ax_match.clear()
                             self.search_ax_match.plot(self.query_wl, self.query_int,
@@ -1993,7 +2011,8 @@ class LibrarySearchTab(AnalysisTab):
             match_meta = self.results[rank - 1]
             match_name = match_meta['name']
 
-            lib_entry = next((e for e in self.library if e['name'] == match_name), None)
+            lib_entry = (self.library[match_meta['index']] if 'index' in match_meta else
+                         next((e for e in self.library if e['name'] == match_name), None))
             if not lib_entry:
                 return
 
@@ -2135,11 +2154,11 @@ class CalibrationEngine:
         pls.fit(X_scaled, y_scaled)
 
         # Cross-validation predictions
-        y_cv = cross_val_predict(pls, X_scaled, y_scaled, cv=min(cv, len(X)))
+        # on the raw data: PLSRegression centres and scales inside each training fold
+        y_pred_cv = np.ravel(cross_val_predict(PLSRegression(n_components=n_components), X, y, cv=min(cv, len(X))))
 
         # Transform back to original scale
         y_pred_cal = scaler_y.inverse_transform(pls.predict(X_scaled).reshape(-1, 1)).ravel()
-        y_pred_cv = scaler_y.inverse_transform(y_cv.reshape(-1, 1)).ravel()
 
         # Calculate metrics
         rmsec = np.sqrt(np.mean((y - y_pred_cal) ** 2))
@@ -2191,9 +2210,13 @@ class CalibrationEngine:
         kf = KFold(n_splits=min(cv, len(X)), shuffle=True, random_state=42)
         y_pred_cv = np.zeros_like(y)
 
-        for train_idx, val_idx in kf.split(X):
-            lr.fit(scores[train_idx], y[train_idx])
-            y_pred_cv[val_idx] = lr.predict(scores[val_idx])
+        # scaling and PCA are refitted on each training fold, so the left-out samples play no part
+        from sklearn.pipeline import make_pipeline
+        X_arr = np.asarray(X, float)
+        for train_idx, val_idx in kf.split(X_arr):
+            model = make_pipeline(StandardScaler(), PCA(n_components=min(n_components, len(train_idx), X_arr.shape[1])),
+                                  LinearRegression())
+            y_pred_cv[val_idx] = model.fit(X_arr[train_idx], y[train_idx]).predict(X_arr[val_idx])
 
         # Fit on all data
         lr.fit(scores, y)
@@ -2231,6 +2254,11 @@ class CalibrationEngine:
         from sklearn.linear_model import LinearRegression
         from sklearn.model_selection import cross_val_predict
 
+        n_vars = np.shape(X)[1]
+        if len(X) <= n_vars + 1:
+            return {"error": f"MLR needs more samples than variables + 1 ({len(X)} samples, {n_vars} variables). "
+                             "Use PLS or PCR."}
+
         # Add constant term
         X_with_const = np.column_stack([np.ones(len(X)), X])
 
@@ -2249,7 +2277,10 @@ class CalibrationEngine:
         ss_tot = np.sum((y - np.mean(y)) ** 2)
         r2_cal = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
 
+        r2_cv = 1 - (np.sum((y - y_pred_cv) ** 2) / ss_tot) if ss_tot > 0 else 0
+
         return {
+            'r2_cv': r2_cv,
             'model': lr,
             'coefficients': lr.coef_,
             'intercept': lr.coef_[0],
@@ -2449,6 +2480,8 @@ class CalibrationTab(AnalysisTab):
                 else:  # MLR
                     result = self.engine.mlr(self.X, self.y)
 
+                if 'error' in result:
+                    raise ValueError(result['error'])
                 self.calibration_result = result
 
                 def update_ui():
@@ -2970,6 +3003,10 @@ class PeakFittingEngine:
         if n_peaks == 0:
             return None
 
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        order = np.argsort(x, kind='stable')      # the bounds need ascending x; y_fit is returned in input order
+        x, y = x[order], y[order]
+
         # Define the composite model function
         def multi_peak(x, *params):
             result = np.zeros_like(x)
@@ -2983,6 +3020,9 @@ class PeakFittingEngine:
                 elif model == 'pseudovoigt':
                     A, mu, sigma, eta = params[i*4:(i+1)*4]
                     result += cls.pseudo_voigt(x, A, mu, sigma, eta)
+                elif model == 'voigt':
+                    A, mu, sigma, gamma = params[i*4:(i+1)*4]
+                    result += cls.voigt(x, A, mu, sigma, gamma)
             return result
 
         # Initial guesses
@@ -3007,6 +3047,11 @@ class PeakFittingEngine:
                 p0.extend([A0, pos, (x[-1]-x[0])/50, 0.5])
                 bounds_low.extend([0, x[0], _MIN_W * (x[-1]-x[0]), 0])
                 bounds_high.extend([np.inf, x[-1], np.inf, 1])
+            elif model == 'voigt':
+                w = (x[-1]-x[0])/50
+                p0.extend([A0, pos, w, w])
+                bounds_low.extend([0, x[0], _MIN_W * (x[-1]-x[0]), _MIN_W * (x[-1]-x[0])])
+                bounds_high.extend([np.inf, x[-1], np.inf, np.inf])
 
         try:
             popt, pcov = curve_fit(multi_peak, x, y, p0=p0,
@@ -3043,6 +3088,21 @@ class PeakFittingEngine:
                         'fwhm': 2 * gamma,
                         'area': A * np.pi * gamma
                     })
+                elif model == 'voigt':
+                    from scipy.optimize import brentq
+                    from scipy.special import voigt_profile
+                    A, mu, sigma, gamma = popt[i*4:(i+1)*4]
+                    half = brentq(lambda d: cls.voigt(d, 1.0, 0.0, sigma, gamma) - 0.5, 0,
+                                  3 * (2.3548 * sigma + 2 * gamma))
+                    peaks.append({
+                        'type': 'voigt',
+                        'amplitude': A,
+                        'position': mu,
+                        'sigma': sigma,
+                        'gamma': gamma,
+                        'fwhm': 2 * half,
+                        'area': A / voigt_profile(0.0, sigma, gamma)
+                    })
                 elif model == 'pseudovoigt':
                     A, mu, sigma, eta = popt[i*4:(i+1)*4]
                     peaks.append({
@@ -3054,6 +3114,9 @@ class PeakFittingEngine:
                         'fwhm': _FWHM_PER_SIGMA * sigma,  # both components share this FWHM
                         'area': A * sigma * (eta * np.pi * _FWHM_PER_SIGMA / 2.0 + (1-eta) * np.sqrt(2*np.pi))
                     })
+
+            back = np.argsort(order)
+            y_fit, residuals = y_fit[back], residuals[back]
 
             return {
                 'peaks': peaks,
@@ -3285,7 +3348,7 @@ class PeakFittingTab(AnalysisTab):
                     "Gaussian": "gaussian",
                     "Lorentzian": "lorentzian",
                     "Pseudo-Voigt": "pseudovoigt",
-                    "Voigt": "pseudovoigt"  # approximated
+                    "Voigt": "voigt"
                 }
                 model = model_map.get(self.peak_model.get(), "gaussian")
 
@@ -4029,7 +4092,7 @@ class PreprocessingTab(AnalysisTab):
                 if self.preproc_vars['msc'].get():
                     # MSC needs a reference spectrum (normally the mean of a set). With one
                     # spectrum the mean spectrum is the spectrum itself, so MSC changes nothing.
-                    data = self.engine.msc(data, self.intensity)
+                    pass
 
                 if self.preproc_vars['savgol'].get():
                     window = int(self.preproc_window.get())
@@ -4037,10 +4100,10 @@ class PreprocessingTab(AnalysisTab):
                     data = self.engine.savgol(data, window, order)   # smoothing only (deriv = 0)
 
                 if self.preproc_vars['deriv1'].get():
-                    data = self.engine.first_derivative(data, self.wavelength[1]-self.wavelength[0])
+                    data = self.engine.first_derivative(data, self.wavelength)
 
                 if self.preproc_vars['deriv2'].get():
-                    data = self.engine.second_derivative(data, self.wavelength[1]-self.wavelength[0])
+                    data = self.engine.second_derivative(data, self.wavelength)
 
                 if self.preproc_vars['norm_max'].get():
                     data = self.engine.normalize_max(data)
@@ -4253,8 +4316,7 @@ class QCPassFailTab(AnalysisTab):
         if metric == "dot_product":
             sim = self.engine.dot_product(self.sample_int, ref_aligned) * 100
         elif metric == "euclidean":
-            dist = self.engine.euclidean_distance(self.sample_int, ref_aligned)
-            sim = max(0, 100 - dist * 10)
+            sim = self.engine.euclidean_similarity(self.sample_int, ref_aligned)
         elif metric == "pearson":
             corr = self.engine.pearson_correlation(self.sample_int, ref_aligned)
             sim = (corr + 1) * 50
@@ -4429,9 +4491,9 @@ class SystemValidationTab(AnalysisTab):
             return
         # Find peaks in reference
         from scipy.signal import find_peaks
-        peaks, _ = find_peaks(self.ref_int, prominence=0.05 * np.ptp(self.ref_int))
-        peak_positions = self.ref_wl[peaks]
-        # Take the most prominent ones (simplified)
+        peaks, props = find_peaks(self.ref_int, prominence=0.05 * np.ptp(self.ref_int))
+        # the ten most prominent, listed in order of position
+        peak_positions = self.ref_wl[np.sort(peaks[np.argsort(props['prominences'])[::-1][:10]])]
         self.expected_peaks = peak_positions[:10].tolist()
         self.peak_listbox.delete(0, tk.END)
         for p in self.expected_peaks:
@@ -4481,13 +4543,10 @@ class SystemValidationTab(AnalysisTab):
 
         matches = []
         for exp in self.expected_peaks:
-            found = False
-            for samp in self.sample_peak_positions:
-                if abs(samp - exp) <= tolerance:
-                    matches.append((exp, samp, abs(samp - exp)))
-                    found = True
-                    break
-            if not found:
+            near = min(self.sample_peak_positions, key=lambda p: abs(p - exp), default=None)
+            if near is not None and abs(near - exp) <= tolerance:
+                matches.append((exp, near, abs(near - exp)))
+            else:
                 matches.append((exp, None, None))
 
         # Build summary
@@ -4716,7 +4775,8 @@ class ContaminantIDTab(AnalysisTab):
                     break
                 best = results[0]
                 # Find the library spectrum that matches
-                lib_entry = next((e for e in self.library if e['name'] == best['name']), None)
+                lib_entry = (self.library[best['index']] if 'index' in best else
+                                     next((e for e in self.library if e['name'] == best['name']), None))
                 if lib_entry is None:
                     break
                 # Align
@@ -4848,7 +4908,7 @@ class SpectraComparisonTab(MultiSelectAnalysisTab):
                 # Align to reference wavelengths (interpolate)
                 from scipy.interpolate import interp1d
                 f = interp1d(data['wavelength'], data['intensity'], kind='linear',
-                             bounds_error=False, fill_value=0)
+                             bounds_error=False, fill_value=np.nan)
                 int_aligned = f(ref['wavelength'])
                 diff = int_aligned - ref['intensity']
                 self.comp_ax.plot(ref['wavelength'], diff, color=colors[i],

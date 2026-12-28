@@ -1,7 +1,7 @@
 Installation Guide
 
 Complete installation instructions for Windows, macOS, and Linux.
-Scientific Toolkit v2.5
+Scientific Toolkit v3.0
 
 Disclaimer
 
@@ -10,6 +10,15 @@ You are responsible for validating all results and verifying methods are
 appropriate for your data.
 
 Found a problem? → https://gitlab.com/sefy76/scientific-toolkit/-/issues
+
+Without installing Python
+    Windows 10/11 (64-bit): download ScientificToolkit.exe from the Releases page and
+    double-click it. First start needs the internet. See ../windows/README.md
+    Android 7.0+ (64-bit): download the APK from the Releases page and open it.
+    See ../android/README.md
+    Releases: https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases
+
+The rest of this guide installs from source.
 
 Requirements
     Python: 3.8 or higher (3.10+ recommended)
@@ -137,7 +146,7 @@ After installation, test that everything works:
     python Scientific-Toolkit.py
 
 You should see:
-    Splash screen with "Scientific Toolkit v2.5"
+    Splash screen with "Scientific Toolkit v3.0"
     Main window loads with three-panel ttkbootstrap layout
     Menu bar shows: File, Classify, Protocols, Visualize, Hardware, Advanced, Help
 

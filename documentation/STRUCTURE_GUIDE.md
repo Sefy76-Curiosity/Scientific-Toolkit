@@ -1,7 +1,9 @@
-Scientific Toolkit v2.5 - Complete Project Structure
+Scientific Toolkit v3.0 - Complete Project Structure
 Visual Guide to All Components
 
-This document shows the full structure of Scientific Toolkit v2.5, including all
+Also at the top level: `android/` (the Android app) and `windows/` (the Windows starter); each has its own README.
+
+This document shows the full structure of Scientific Toolkit v3.0, including all
 classification engines, protocols, plugins, field panels, and productivity features.
 
 scientific-toolkit/
@@ -112,7 +114,7 @@ scientific-toolkit/
 │   │
 │   ├── add-ons/                                ← 25 ADD-ON PLUGINS
 │   │   ├── __init__.py
-│   │   ├── toolkit_ai.py                       ← Built-in AI assistant v2.5
+│   │   ├── toolkit_ai.py                       ← Built-in AI assistant v3.0
 │   │   │                                          Plugin scanning, scheme lookup,
 │   │   │                                          recommendation engine, 100% offline
 │   │   ├── statistical_console.py              ← Stats for non-programmers
@@ -275,7 +277,7 @@ scientific-toolkit/
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Data Flow (v2.5)
+Data Flow (v3.0)
 
 Hardware / File Import
         ↓
@@ -297,7 +299,7 @@ Hardware / File Import
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Key Numbers — Scientific Toolkit v2.5
+Key Numbers — Scientific Toolkit v3.0
 Category                Count
 Classification Schemes  87
 Scientific Protocols    10

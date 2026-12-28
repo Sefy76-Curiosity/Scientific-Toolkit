@@ -101,6 +101,22 @@ def fit_variogram(h, gamma, model):
     except Exception:
         return np.array(p0), False
 
+def reliability_warning(model, nugget, sill, estimates, samples):
+    """A warning when kriging results cannot be trusted, else "". Nothing is changed or removed."""
+    z = np.asarray(samples, float); e = np.asarray(estimates, float)
+    e = e[np.isfinite(e)]
+    out = []
+    if model == "Gaussian" and nugget <= 1e-6 * (nugget + sill):
+        out.append("A Gaussian variogram with a nugget of practically 0 makes the kriging equations nearly singular.")
+    if e.size and z.size:
+        lo, hi = float(z.min()), float(z.max())
+        if e.min() < lo - (hi - lo) or e.max() > hi + (hi - lo):
+            out.append(f"Estimates run from {e.min():.4g} to {e.max():.4g} although the samples only run from {lo:.4g} to {hi:.4g}.")
+    if not out:
+        return ""
+    return "WARNING: these results may be meaningless. " + " ".join(out) + " Try the spherical or exponential model."
+
+
 def idw_point(d_near, z_near, power):
     """Inverse distance weighting: sum(z / d^p) / sum(1 / d^p); a sample at distance 0 is returned as it is."""
     d_near = np.asarray(d_near, float); z_near = np.asarray(z_near, float)
@@ -1158,7 +1174,12 @@ class SpatialKrigingPlugin:
 
         self._update_progress(95, "Finalizing...")
 
+        warning = reliability_warning(model_name, nugget_fit, sill_fit, ZI, z)
+        if warning:
+            messagebox.showwarning("Kriging", warning, parent=self.window)
+
         return {
+            'warning': warning,
             'X': XI, 'Y': YI, 'Z': ZI,
             'x_samples': x, 'y_samples': y, 'z_samples': z,
             'x_label': x_label, 'y_label': y_label, 'z_label': z_label,

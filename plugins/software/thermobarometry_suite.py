@@ -456,12 +456,13 @@ def kd_plag_liq(plag, melt, T_C):
     return kd, abs(kd - mid) <= tol
 
 
-def _flag_kd(result, kd_test):
+def _flag_kd(result, kd_test, unverified=False):
     """Put the Kd verdict in front of the method name (the table cuts the end)."""
     kd, ok = kd_test
     if kd is not None:
         result['Kd'] = kd
-        result['method'] = f"[Kd {kd:.2f} {'ok' if ok else 'OUT'}] {result['method']}"
+        limit = ", limit unverified" if unverified else ""
+        result['method'] = f"[Kd {kd:.2f} {'ok' if ok else 'OUT'}{limit}] {result['method']}"
 
 
 def therm_bkn_two_px(cpx, opx, P_kbar=10.0):
@@ -1244,7 +1245,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
-                            _flag_kd(r, kd_cpx_opx(cpx, opx))
+                            _flag_kd(r, kd_cpx_opx(cpx, opx), unverified=True)
                             results.append(r)
 
             elif therm == "two_px_p2003":
@@ -1254,7 +1255,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
-                            _flag_kd(r, kd_cpx_opx(cpx, opx))
+                            _flag_kd(r, kd_cpx_opx(cpx, opx), unverified=True)
                             results.append(r)
 
             elif therm == "cpx_liq":
@@ -1301,7 +1302,7 @@ class ThermobarometrySuitePlugin:
                                 H, He, hl = hygro_waters_lange_2015(plag, melt, T)
                                 if H is not None:
                                     r['H2O_wt'] = H; r['H2O_err'] = He
-                            _flag_kd(r, kd_plag_liq(plag, melt, T))
+                            _flag_kd(r, kd_plag_liq(plag, melt, T), unverified=T >= 1050)
                             results.append(r)
 
         elif therm == "two_fsp":

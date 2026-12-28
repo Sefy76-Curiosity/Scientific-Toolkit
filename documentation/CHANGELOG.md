@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.0 (December 2026)
+
+First release with the Android app (`android/`) and the Windows starter (`windows/ScientificToolkit.exe`). Also new since the entries below:
+
+- **Results that change. Re-check anything you reported:**
+  - ELISA 4PL/5PL: the 1/y² weighting was inverted (high responses were weighted most); the 5PL EC50 is now computed from C, D and E; the 4PL/5PL AIC uses the same weighting as the fits.
+  - ΔΔCt is left empty when the calibrator has no value for that target (the sample's own Ct was used).
+  - ddPCR: the zero-positive upper limit is now per µL; your droplet volume is used in the confidence limits and merged replicates; a fully positive well reports "above range".
+  - qPCR: a well with no clear rise gets no Cq. Melting-curve groups are split only where Tm differs by more than 0.5 °C. All wells in a file are loaded (was 10 qPCR, 16 melting).
+  - JCAMP-DX import: XFACTOR is no longer applied to FIRSTX/LASTX (JCAMP-DX 4.24 §6.2.3); micrometres become cm⁻¹ and transmittance becomes absorbance.
+  - Spectroscopy: PLS and PCR cross-validation now scales inside each fold; MLR reports cross-validated R² and refuses too few samples; the Euclidean match score runs from 0 (no overlap) to 100; derivatives use the real x spacing; "Voigt" fits a true Voigt profile.
+  - Spectral peak checks take the nearest peak and the ten most prominent reference peaks.
+- **Warnings:** kriging with a Gaussian model and no nugget, or estimates far outside the data; LDA on nearly collinear variables.
+- **Marked unverified:** three TDF tissue rows and two thermobarometry equilibrium limits. Two TDF citations corrected.
+- Classification no longer labels a row that has none of the fields a scheme reads; stratigraphic columns are worked out when a scheme needs them.
+
 Version numbers: the application is **2.5.0** (December 2026). Individual files carry their own plugin versions (for example Server Mode 2.1.0). This log covers the large batch of changes made since the documentation was last published. Items are described from the code's own documentation; for exact details see the commit history.
 
 ## Second review pass

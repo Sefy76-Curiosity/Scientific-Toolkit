@@ -490,16 +490,16 @@ class SettingsDialog:
         from engines import user_data
         tab = ttk.Frame(notebook, padding=10)
         notebook.add(tab, text="📂 Storage")
-        ttk.Label(tab, text="Where the toolkit keeps what it extracts",
+        ttk.Label(tab, text="Where the toolkit keeps your files",
                   font=("TkDefaultFont", 11, "bold")).pack(anchor=W, pady=(0, 10))
-        box = ttk.LabelFrame(tab, text="Toolkit data folder")
+        box = ttk.LabelFrame(tab, text="Toolkit files folder")
         box.pack(fill=X, pady=5)
         inner = ttk.Frame(box, padding=10)
         inner.pack(fill=BOTH, expand=True)
         ttk.Label(inner, wraplength=560, justify=LEFT,
-                  text="Pictures cut out of imported PDFs are saved here, in one sub-folder for each imported file "
-                       "(imports/<file name>-<code>/images). Pick a folder you can find and back up; leave it empty to use "
-                       "the standard place for your system.").pack(anchor=W, pady=(0, 8))
+                  text="The toolkit keeps the files it creates for you here: for now the pictures cut out of imported PDFs, "
+                       "in one sub-folder for each imported file (imports/<file name>-<code>/images). The default is a "
+                       "'Scientific Toolkit' folder inside your Documents folder. Pick another folder if you prefer.").pack(anchor=W, pady=(0, 8))
         self.storage_var = tk.StringVar(value=self.settings.get('storage', 'data_folder') or "")
         row = ttk.Frame(inner)
         row.pack(fill=X)
@@ -514,6 +514,14 @@ class SettingsDialog:
         ttk.Button(row, text="Browse...", command=browse, bootstyle="secondary").pack(side=LEFT, padx=(6, 0))
         ttk.Button(row, text="Use default", command=lambda: (self.storage_var.set(""), shown()),
                    bootstyle="secondary").pack(side=LEFT, padx=(6, 0))
+
+        def open_it():
+            v = self.storage_var.get().strip()
+            folder = os.path.abspath(os.path.expanduser(v)) if v else user_data.data_root()
+            why = user_data.open_folder(folder)
+            if why:
+                messagebox.showinfo("Storage", f"Could not open the folder:\n{why}", parent=self.window)
+        ttk.Button(row, text="📁 Open folder", command=open_it, bootstyle="info").pack(side=LEFT, padx=(6, 0))
         self.storage_shown = ttk.Label(inner, wraplength=560, justify=LEFT, bootstyle="secondary")
         self.storage_shown.pack(anchor=W, pady=(8, 0))
 

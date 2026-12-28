@@ -7,7 +7,7 @@
     "total_entries": 1569,
     "sources": [
       {
-        "citation": "Stephens, R.B., Shipley, O.N., & Moll, R.J. (2023). Meta-analysis of trophic discrimination factors for vertebrate groups. Functional Ecology, 37(9), 2297-2548.",
+        "citation": "Stephens, R.B., Shipley, O.N., & Moll, R.J. (2023). Meta-analysis and critical review of trophic discrimination factors (Δ13C and Δ15N): Importance of tissue, trophic level and diet source. Functional Ecology, 37(9), 2535-2548. doi:10.1111/1365-2435.14403",
         "n_studies": 279,
         "taxa": [
           "birds",
@@ -24,7 +24,7 @@
         ]
       },
       {
-        "citation": "McCutchan, J.H., Lewis, W.M., Kendall, C., & McGrath, C.C. (2003). Variation in trophic shift for stable isotope ratios of carbon, nitrogen, and sulfur. Ecology, 84, 2255-2260.",
+        "citation": "McCutchan, J.H., Lewis, W.M., Kendall, C., & McGrath, C.C. (2003). Variation in trophic shift for stable isotope ratios of carbon, nitrogen, and sulfur. Oikos, 102, 378-390. doi:10.1034/j.1600-0706.2003.12098.x",
         "n_studies": null,
         "taxa": [
           "all"
@@ -365,7 +365,7 @@
       "\u039415N_se": 0.94,
       "n": null,
       "nutritional_info": {},
-      "notes": "Fur/hair tissue values (Rioux et al. 2020 via Caut2009)"
+      "notes": "Fur/hair tissue values (Rioux et al. 2020 via Caut2009) [UNVERIFIED: this tissue is not among those analysed in Caut et al. (2009); Rioux et al. 2020 cannot be cited by a 2009 paper]"
     },
     {
       "id": 15,
@@ -382,7 +382,7 @@
       "\u039415N_se": 0.01,
       "n": null,
       "nutritional_info": {},
-      "notes": "Heart tissue values"
+      "notes": "Heart tissue values [UNVERIFIED: this tissue is not among those analysed in Caut et al. (2009)]"
     },
     {
       "id": 16,
@@ -399,7 +399,7 @@
       "\u039415N_se": null,
       "n": null,
       "nutritional_info": {},
-      "notes": "Feces (Sponheimer et al. 2006; Steele & Daniel 1978)"
+      "notes": "Feces (Sponheimer et al. 2006; Steele & Daniel 1978) [UNVERIFIED: this tissue is not among those analysed in Caut et al. (2009)]"
     },
     {
       "id": 17,

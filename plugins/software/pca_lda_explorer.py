@@ -2676,6 +2676,13 @@ p-value: {p_value:.4f}
 
         X_lda = self.lda_model.transform(X)
 
+        within = np.vstack([X[y == g] - X[y == g].mean(axis=0) for g in self.unique_groups])
+        sd = X.std(axis=0)
+        within = within / np.where(sd > 0, sd, 1.0)
+        if np.linalg.cond(within.T @ within) > 1e8:
+            ttk.Label(self.lda_frame, text="WARNING: some components are nearly constant or copies within the groups, so the "
+                      "LDA axes are not reliable. Use fewer components.", foreground="red", wraplength=700).pack(anchor=tk.W, padx=5, pady=3)
+
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8, 4))
 
         colors = plt.cm.tab10(np.linspace(0, 1, self.n_groups))

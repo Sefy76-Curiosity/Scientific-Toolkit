@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Scientific Toolkit v2.5 - ttkbootstrap Edition
+Scientific Toolkit v3.0 - ttkbootstrap Edition
 Fully converted to use ttkbootstrap for consistent theming
 """
 APP_INFO = {
     "id": "scientific_toolkit",
     "name": "Scientific Toolkit",
-    "version": "2.5.0",
+    "version": "3.0.0",
     "author": "Sefy Levy",
     "description": "Scientific data analysis platform",
     "min_plugins_version": "2.0",
@@ -2559,7 +2559,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
         header_frame = ttk.Frame(frm)
         header_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(header_frame, text="Scientific Toolkit v2.5",
+        ttk.Label(header_frame, text="Scientific Toolkit v3.0",
                 font=("Segoe UI", 16, "bold")).pack()
         ttk.Label(header_frame, text="(Based on Basalt Provenance Triage Toolkit v10.2)",
                 font=("Segoe UI", 9, "italic")).pack()
@@ -2605,9 +2605,9 @@ Right-Click     Context Menu (Edit, Copy, Delete)
         citation_frame = ttk.Frame(footer_frame)
         citation_frame.pack(fill=tk.X)
         ttk.Label(citation_frame,
-                text="Levy, S. (2026). Scientific Toolkit v2.5.0.\n"
+                text="Levy, S. (2026). Scientific Toolkit v3.0.0.\n"
                     "Based on Basalt Provenance Triage Toolkit v10.2.\n"
-                    "https://doi.org/10.5281/zenodo.24932845",
+                    "https://doi.org/10.5281/zenodo.18727755",
                 justify="center", wraplength=500).pack()
 
         button_frame = ttk.Frame(frm)
@@ -2629,7 +2629,7 @@ Right-Click     Context Menu (Edit, Copy, Delete)
 
         ttk.Label(frm, text="Support the Project",
                 font=("Segoe UI", 16, "bold")).pack(pady=(0, 6))
-        ttk.Label(frm, text="Scientific Toolkit v2.5").pack()
+        ttk.Label(frm, text="Scientific Toolkit v3.0").pack()
         ttk.Label(frm, text="Based on Basalt Provenance Triage Toolkit v10.2",
                 font=("Segoe UI", 9, "italic")).pack(pady=2)
         ttk.Label(frm, text="Created by Sefy Levy • 2026").pack(pady=4)
@@ -2705,7 +2705,7 @@ def main():
              font=("Segoe UI", 10, "bold"),
              bg='#2c3e50', fg='#3498db').pack()
 
-    tk.Label(main_frame, text="v2.5",
+    tk.Label(main_frame, text="v3.0",
              font=("Segoe UI", 8),
              bg='#2c3e50', fg='#7f8c8d').pack(side=tk.BOTTOM, pady=(20, 0))
 

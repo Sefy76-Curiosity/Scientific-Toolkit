@@ -836,7 +836,11 @@ def _read_pdf_open(path, notes, pypdf, fh):
         images_dir = None
         if _save_images:
             p = Path(path)
-            images_dir = str(p.with_name(p.stem + "_images"))
+            try:
+                from engines import user_data
+                images_dir = user_data.images_folder(path)        # toolkit folder, one per imported file
+            except Exception:
+                images_dir = str(p.with_name(p.stem + "_images"))  # fall back: beside the PDF
         try:
             loci, baskets, cnotes = locus_cards.read_cards(str(path), progress=_progress_cb, images_dir=images_dir,
                                                            cancel=_cancel_cb)

@@ -178,7 +178,7 @@ def _safe(name):
 
 def save_images(page, out_dir, locus_id, rel_dir):
     """Save the plan drawing and the photograph of a card as JPEG files. The logo (top of the page) is skipped.
-    Returns {'plan_image': relative path or '', 'photo_image': ...}. The page's pictures are Flate-compressed RGB
+    Returns {'plan_image': full path or '', 'photo_image': ...} (full, so the row-detail window finds the file wherever the program runs from). The page's pictures are Flate-compressed RGB
     bitmaps; they are decoded and saved as JPEG (about a tenth of the size)."""
     from PIL import Image
     found = {"plan_image": "", "photo_image": ""}
@@ -202,7 +202,7 @@ def save_images(page, out_dir, locus_id, rel_dir):
         os.makedirs(out_dir, exist_ok=True)
         fname = f"{_safe(locus_id)}_{'plan' if key == 'plan_image' else 'photo'}.jpg"
         img.save(os.path.join(out_dir, fname), "JPEG", quality=85)
-        found[key] = f"{rel_dir}/{fname}"
+        found[key] = os.path.join(rel_dir, fname)
     return found
 
 
@@ -232,7 +232,7 @@ def read_cards(path, progress=None, max_pages=None, images_dir=None, cancel=None
             else:
                 if res is not None and images_dir:
                     try:
-                        res["images"] = save_images(page, images_dir, res["title"].split()[0], os.path.basename(images_dir))
+                        res["images"] = save_images(page, images_dir, res["title"].split()[0], os.path.abspath(images_dir))
                     except Exception as e:
                         res["images"] = {}
                         img_fail.append((i + 1, type(e).__name__))
