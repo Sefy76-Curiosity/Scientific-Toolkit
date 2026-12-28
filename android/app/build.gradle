@@ -1,0 +1,73 @@
+plugins {
+    id "com.android.application"
+    id "com.chaquo.python"
+}
+
+def repo = rootDir.parentFile                              // the desktop project: read, never changed
+
+// The signing key lives outside the repository (tools/make_key.sh). TOOLKIT_KEYSTORE_PROPERTIES can point elsewhere.
+def keyFile = file(System.getenv("TOOLKIT_KEYSTORE_PROPERTIES") ?: "${System.getProperty('user.home')}/.android-keys/scientific-toolkit/keystore.properties")
+def key = new Properties()
+if (keyFile.isFile()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace "io.github.sefy76.scientifictoolkit"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.sefy76.scientifictoolkit"
+        minSdk 24                                          // the pandas build for Android needs Android 7.0
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+        // phones are arm64; -Pabi=x86_64 makes a build for the emulator
+        ndk { abiFilters((project.findProperty("abi") ?: "arm64-v8a").split(",")) }
+    }
+    signingConfigs {
+        release {
+            if (key) {
+                storeFile file(key["storeFile"]); storePassword key["storePassword"]
+                keyAlias key["keyAlias"]; keyPassword key["keyPassword"]
+            }
+        }
+    }
+    buildTypes {
+        release { signingConfig key ? signingConfigs.release : null }
+        debug { applicationIdSuffix ".debug" }             // can be installed next to the real app
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    buildFeatures { buildConfig true }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir("toolkitAssets")
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.10"                                     // the newest Python with a SciPy build for Android
+        def py = project.findProperty("buildPython") ?: System.getenv("TOOLKIT_BUILD_PYTHON")
+        if (py) buildPython py
+        pip {
+            // every version is fixed: these are the versions tests/compare_tools.py was run with
+            install "-r", "requirements.txt"
+        }
+        extractPackages "phone"                            // page.py reads its .js and .css files from the folder
+    }
+}
+
+dependencies { implementation "androidx.core:core:1.13.1" }
+
+// The Toolkit's own files, unchanged, as one zip inside the APK
+def toolkitZip = tasks.register("toolkitZip", Zip) {
+    from(repo) { file("${rootDir}/toolkit-files.txt").readLines().findAll { it && !it.startsWith("#") }.each { include it } }
+    archiveFileName = "toolkit.zip"
+    destinationDirectory = layout.buildDirectory.dir("toolkitAssets")
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    inputs.file "${rootDir}/toolkit-files.txt"
+    doLast {
+        def sum = java.security.MessageDigest.getInstance("SHA-256").digest(archiveFile.get().asFile.bytes).encodeHex()
+        new File(destinationDirectory.get().asFile, "toolkit.stamp").text = sum
+    }
+}
+tasks.named("preBuild") { dependsOn toolkitZip }
+tasks.configureEach { if (name.startsWith("package") && name.endsWith("Release")) doFirst {
+    if (!key) throw new GradleException("No signing key found at ${keyFile}. Run tools/make_key.sh once.") } }

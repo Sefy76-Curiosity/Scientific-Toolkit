@@ -1,0 +1,5 @@
+/* parts of the page that make no sense when the Toolkit is on this phone */
+#acct,#net,#install,#inmsg,#offl,#st-user,#offsave,.sec[data-sec=hardware]{display:none!important}
+.sec[data-sec=import] .body>p.small{display:none}
+.sec[data-sec=queue],#qn,#st-q{display:none}
+html.waiting .sec[data-sec=queue]{display:block}html.waiting #qn,html.waiting #st-q{display:inline}

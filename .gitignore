@@ -35,6 +35,5 @@ windows/launcher/wheels/
 windows/launcher/requirements-core.txt
 
 # keep out of the repository
-android/
 .directory
 .megaignore
