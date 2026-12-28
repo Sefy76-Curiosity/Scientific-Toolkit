@@ -190,6 +190,15 @@ def add_phone_routes(api, plugin, app, sm):
                 old.unlink()
         return out_dir / sm.safe_filename(name)
 
+    async def removing(fn):
+        """Run a job on the table and remember which Sample_IDs lost a row, for the desktop link."""
+        def job():
+            before = desktop.ids_of(hub.get_all())
+            out = fn()
+            desktop.note_removed(app.base_dir, before, desktop.ids_of(hub.get_all()))
+            return out
+        return await on_table(job)
+
     def state():
         return {"rows": hub.row_count(), "can_undo": bool(hub.can_undo()), "undo": hub.undo_label() if hub.can_undo() else "",
                 "desktop": desktop.saved_address(app.base_dir), "load_error": app.load_error}
@@ -226,7 +235,7 @@ def add_phone_routes(api, plugin, app, sm):
                 return {"rows": app.set_project(json.loads(body.decode("utf-8-sig")))}
             except (ValueError, UnicodeDecodeError) as e:
                 return {"error": f"Could not open it: {e}"}
-        r = await on_table(job)
+        r = await removing(job)
         if "error" in r:
             raise HTTPException(422, r["error"])
         return r
@@ -234,13 +243,13 @@ def add_phone_routes(api, plugin, app, sm):
     @api.post("/phone/clear")
     async def phone_clear(authorization: str = Header(None)):
         authed(authorization)
-        await on_table(hub.clear_all)
+        await removing(hub.clear_all)
         return state()
 
     @api.post("/phone/undo")
     async def phone_undo(authorization: str = Header(None)):
         authed(authorization)
-        await on_table(hub.undo)
+        await removing(hub.undo)
         return state()
 
     @api.post("/phone/delete")
@@ -256,7 +265,7 @@ def add_phone_routes(api, plugin, app, sm):
                 return {"error": "The table changed meanwhile. Tick the rows again."}
             hub.delete_rows(idx)
             return {"deleted": len(idx)}
-        r = await on_table(job)
+        r = await removing(job)
         if "error" in r:
             raise HTTPException(409, r["error"])
         return r

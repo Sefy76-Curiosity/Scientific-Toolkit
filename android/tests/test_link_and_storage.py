@@ -139,6 +139,50 @@ try:
     check("then only the changed cells and the new row are sent", counts(r) == (1, 2, 1, 0) and
           [(x["Sample_ID"], x.get("Notes"), x.get("Zr_ppm")) for x in desk.rows()] ==
           [("D1", "checked in the field", None), ("S1", "first \u05e9\u05dc\u05d5\u05dd", "15"), ("S2", "second, corrected", None), ("S3", None, None)], [r, desk.rows()])
+
+    # ---- the same Sample_ID does not mean the same record
+    def pair(name, port):
+        for old in procs:                   # the app has only a few local ports
+            old.kill()
+            old.wait()
+        (work / (name + "p")).mkdir()
+        (work / (name + "d")).mkdir()
+        p = Side(sys.executable, "serve_phone.py", work / (name + "p"))
+        d = Side(desk_py, "serve_desktop.py", work / (name + "d"), str(port))
+        return p, d, lambda what="send": p(f"phone/desktop/{what}", {"address": d.d["url"], "password": "reference"})
+
+    notes = lambda side: sorted((x.get("Sample_ID"), x.get("Notes")) for x in side.rows())
+    for name, port, sid in (("typed", 17731, {"Sample_ID": "S1"}), ("automatic", 17732, {})):
+        p, d, go = pair(name, port)
+        p.add("record-0001", {**sid, "Notes": "phone find"})
+        d.add("desk-row-01", {**sid, "Notes": "desktop find"})
+        r = [go("get"), go(), go()]
+        got = notes(d)
+        check(f"{name} IDs: get and send keep both records, each once", sorted(x[1] for x in got) == ["desktop find", "phone find"]
+              and (sid.get("Sample_ID", "SAMPLE_0001"), "desktop find") in got, [r, got])
+
+    p, d, go = pair("twins", 17733)
+    d.add("desk-row-01", {"Sample_ID": "S1", "Notes": "bone"})
+    d.add("desk-row-02", {"Sample_ID": "S1", "Notes": "tooth"})
+    go("get")
+    r = go()
+    check("two desktop rows with one ID come back unchanged and unreported", counts(r) == (0, 0, 2, 0) and notes(d) == [("S1", "bone"), ("S1", "tooth")], r)
+
+    p, d, go = pair("deleted", 17734)
+    p.add("record-0001", {"Sample_ID": "S1", "Notes": "first"})
+    p.add("record-0002", {"Sample_ID": "S1", "Notes": "second"})
+    go()
+    p("phone/delete", {"rows": [[0, "S1"]]})
+    r = go()
+    check("after deleting one of two same-ID rows nothing is overwritten", counts(r)[1] == 0 and notes(d) == [("S1", "first"), ("S1", "second")], r)
+
+    p, d, go = pair("reused", 17735)
+    p.add("record-0001", {"Sample_ID": "S7", "Notes": "old find"})
+    go()
+    p("phone/delete", {"rows": [[0, "S7"]]})
+    p.add("record-0009", {"Sample_ID": "S7", "Notes": "another find"})
+    r = go()
+    check("an ID removed and used again does not overwrite, and is reported", counts(r) == (0, 0, 0, 1) and notes(d) == [("S7", "old find")], r)
 finally:
     for p in procs:
         p.kill()

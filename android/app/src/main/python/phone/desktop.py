@@ -4,6 +4,9 @@ Send: every row goes with an id made from this phone and its Sample_ID. The desk
 is harmless; a row changed here since the last send is sent as an edit, and the desktop refuses it when the same cell was also
 changed there. Get: the desktop's table comes as CSV through the normal importer, with its usual questions; rows that came from the
 desktop are remembered, so a later Send returns only what was changed in them.
+
+A Sample_ID alone does not say that two rows are the same record. After Get, a row counts as the desktop's only when it holds what
+the desktop's row holds. An edit is never sent when the ID is used by more than one row on either side, or was removed here since.
 """
 import csv
 import hashlib
@@ -13,6 +16,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections import Counter
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +43,9 @@ def _load_state(base):
     st.setdefault("sent", {})           # row id -> the values the desktop is known to have
     st.setdefault("got", [])            # row ids that came from the desktop: it has them without knowing these ids
     st.setdefault("address", "")
+    st.setdefault("renamed", {})        # row id -> the desktop's Sample_ID, when the import gave the row another one
+    st.setdefault("held", [])           # row ids that differ from the desktop's record with the same Sample_ID
+    st.setdefault("removed", [])        # Sample_IDs taken off this phone: the same ID may now mean another record
     return st
 
 
@@ -58,6 +65,30 @@ def _same(a, b):
         return float(a) == float(b)
     except ValueError:
         return False
+
+
+def ids_of(rows):
+    return Counter(str(r.get("Sample_ID", "")) for r in rows)
+
+
+def note_removed(base, before, after):
+    """Remember the IDs that lost a row (delete, empty, undo, open a project). before and after are ids_of() results."""
+    gone = set(before - after)
+    if gone:
+        st = _load_state(base)
+        st["removed"] = sorted(set(st["removed"]) | gone)
+        _save_state(base, st)
+
+
+def _has_values(row, wanted):
+    """True when every value of `wanted` is in `row`, whatever the column is called (the importer renames columns)."""
+    left = list(row.values())
+    for v in wanted:
+        i = next((i for i, x in enumerate(left) if _same(x, v)), None)
+        if i is None:
+            return False
+        del left[i]
+    return True
 
 
 def saved_address(base):
@@ -138,7 +169,10 @@ class Link:
 
     def send(self):
         st = self._sign_in()
+        theirs = ids_of(self._desktop_rows(self._call("/api/export.csv", timeout=120).decode("utf-8")))
         records = self._records(st)
+        mine = Counter(r[1] for r in records)
+        held, removed = set(st["held"]), set(st["removed"])
         n = {"added": 0, "edited": 0, "same": 0}
         problems = []
         got = set(st["got"])
@@ -147,7 +181,7 @@ class Link:
             part = records[k:k + 100]
             rows = []
             for cid, sid, values, photos, files in part:
-                if cid in got:
+                if cid in got or cid in held:
                     continue
                 if cid not in st["sent"]:                       # pictures first: the desktop refuses a record without them
                     for name in photos:
@@ -161,6 +195,9 @@ class Link:
             answers = {r["cid"]: r for r in self._call("/api/append", {"rows": rows})["results"]} if rows else {}
             edits = []
             for cid, sid, values, photos, files in part:
+                if cid in held:
+                    problems.append(f"{sid}: differs from the desktop's record with this ID; not sent")
+                    continue
                 a = {"status": "duplicate"} if cid in got else answers.get(cid, {"status": "error", "error": "no answer"})
                 if a["status"] == "added":
                     n["added"] += 1
@@ -173,9 +210,15 @@ class Link:
                         old = st["sent"][cid] = values
                     ch = {c: values.get(c, "") for c in {**old, **values}
                           if not _same(values.get(c, ""), old.get(c, "")) and c != "Sample_ID" and c not in locked}
-                    if ch:
+                    their_sid = st["renamed"].get(cid, sid)
+                    if ch and (mine[sid] > 1 or theirs[their_sid] > 1):
+                        problems.append(f"{sid}: more than one record has this ID, so the change was not sent; "
+                                        "give each record its own ID, or make the change on the desktop")
+                    elif ch and sid in removed:
+                        problems.append(f"{sid}: a row with this ID was removed here, so this may be another record; not sent")
+                    elif ch:
                         eid = hashlib.sha1(json.dumps([cid, old, values], sort_keys=True).encode("utf-8")).hexdigest()
-                        edits.append((cid, values, {"cid": eid, "sid": sid, "index": None, "base": {c: old.get(c, "") for c in ch}, "values": ch}))
+                        edits.append((cid, values, {"cid": eid, "sid": their_sid, "index": None, "base": {c: old.get(c, "") for c in ch}, "values": ch}))
                     else:
                         n["same"] += 1
                 else:
@@ -198,12 +241,14 @@ class Link:
         st = self._sign_in()
         folder = Path(tempfile.mkdtemp(prefix="tk_get_"))
         f = folder / "desktop_table.csv"
+        before = []
         try:
             raw = self._call("/api/export.csv", timeout=120)
             f.write_bytes(raw)
             app = self.plugin.app
 
             def job():
+                before.extend(dict(r) for r in app.data_hub.get_all())
                 app.left._last_import_result = None
                 app.left.import_csv(str(f), silent=True)
                 res = app.left._last_import_result
@@ -213,20 +258,72 @@ class Link:
             shutil.rmtree(folder, ignore_errors=True)
         if r["error"]:
             raise DesktopError(r["error"])
-        self._remember(st, raw.decode("utf-8"))
+        self._remember(st, raw.decode("utf-8"), before)
         return {"label": r["label"], "photos": self._get_photos()}
 
-    def _remember(self, st, text):
-        """Note what the desktop has for each of its rows that is now in this table (matched by Sample_ID)."""
-        theirs = {}
-        for row in csv.DictReader(io.StringIO(text)):
-            theirs.setdefault(row.get("Sample_ID", ""), self.plugin._clean_values(row))
-        for cid, sid, values, _, _ in self._records(st):
-            if sid in theirs:
-                # a column the importer renamed or added is not the desktop's: only later changes in it count
-                st["sent"][cid] = {c: theirs[sid].get(c, v) for c, v in values.items()}
-                if cid not in st["got"]:
-                    st["got"].append(cid)
+    def _desktop_rows(self, text):
+        return [self.plugin._clean_values(row) for row in csv.DictReader(io.StringIO(text))]
+
+    def _remember(self, st, text, before):
+        """Note which rows of this table are the desktop's rows. A shared Sample_ID is not enough: the values must be there."""
+        records = self._records(st)
+        old = [self.plugin._clean_values(r) for r in before]
+        untouched = []                                  # rows the import left as they were
+        for cid, sid, values, _, _ in records:
+            row = {k: v for k, v in values.items() if k not in ("Photo", "Files")}
+            same = next((o for o in old if {k: v for k, v in o.items() if k not in ("Photo", "Files")} == row), None)
+            untouched.append(same is not None)
+            if same is not None:
+                old.remove(same)
+        free, waiting = set(range(len(records))), []
+
+        def link(i, their):
+            cid, sid, values = records[i][0], records[i][1], records[i][2]
+            free.discard(i)
+            # a column the importer renamed or added is not the desktop's: only later changes in it count
+            st["sent"][cid] = {c: their.get(c, v) for c, v in values.items()}
+            if cid not in st["got"]:
+                st["got"].append(cid)
+            if cid in st["held"]:
+                st["held"].remove(cid)
+            st["renamed"].pop(cid, None)
+            if their.get("Sample_ID", sid) != sid:
+                st["renamed"][cid] = their["Sample_ID"]
+
+        def find(their, by_id):
+            wanted = [v for c, v in their.items() if c not in ("Sample_ID", "Photo", "Files")]
+            hits = []
+            for i in free:
+                _, sid, values, _, _ = records[i]
+                if by_id and sid != their.get("Sample_ID", ""):
+                    continue
+                if not by_id and (untouched[i] or not wanted):
+                    continue
+                mine = {c: v for c, v in values.items() if c not in ("Sample_ID", "Photo", "Files")}
+                # a row the import did not touch is the desktop's only when it holds nothing more either
+                if _has_values(mine, wanted) and (not untouched[i] or len(mine) == len(wanted)):
+                    hits.append(i)
+            return min(hits, key=lambda i: (untouched[i], i)) if hits else None
+
+        for their in self._desktop_rows(text):
+            i = find(their, True)
+            if i is None:
+                waiting.append(their)
+            else:
+                link(i, their)
+        for their in list(waiting):                     # the importer gives its own numbers to automatic IDs
+            i = find(their, False) if re.match(r"^(SAMPLE|IMP)_\d+$", their.get("Sample_ID", "")) else None
+            if i is not None:
+                link(i, their)
+                waiting.remove(their)
+        for their in waiting:
+            hits = [i for i in free if records[i][1] == their.get("Sample_ID", "")]
+            if len(hits) == 1:
+                cid = records[hits[0]][0]
+                if cid not in st["sent"] and cid not in st["held"]:     # a known row keeps what it knew: a clash is then reported
+                    st["held"].append(cid)
+        present = {r[1] for r in records}
+        st["removed"] = [s for s in st["removed"] if s not in present]
         _save_state(self.base, st)
 
     def _get_photos(self):
