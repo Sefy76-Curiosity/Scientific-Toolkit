@@ -17,7 +17,7 @@ PLUGIN_INFO = {
     "field": "Geophysics",
     "icon": "🌍",
     "version": "3.0.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "5-tab workflow: Import · Process · Grid · Model · Visualize",
     "requires": [
         "numpy",
@@ -25,6 +25,8 @@ PLUGIN_INFO = {
         "scipy",
         "matplotlib",
         "pygimli",
+        "simpeg",
+        "discretize",
         "harmonica",
         "pyproj",
         "folium",
@@ -34,7 +36,8 @@ PLUGIN_INFO = {
         "rasterio",
         "geopandas",
         "xgboost",
-        "scikit-image"
+        "scikit-image",
+        "ppigrf"
     ],
     "window_size": "1200x800"
 }
@@ -42,6 +45,7 @@ PLUGIN_INFO = {
 # ============================================================================
 # FIX SCIPY IMPORT - MUST COME FIRST
 # ============================================================================
+import importlib.util
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -64,12 +68,14 @@ from typing import List, Optional, Dict, Any, Tuple
 import queue
 import time
 import os
+import re
+import struct
 from pathlib import Path
 import sys
 import platform
 from dataclasses import dataclass, field
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
@@ -382,9 +388,17 @@ class MagneticData:
     latitude: float = 0.0
     longitude: float = 0.0
     altitude_m: float = 0.0
+    file_source: str = ""
+    gradient_nt: Optional[float] = None     # vertical gradient as written by a gradiometer
+    sensor2_nt: Optional[float] = None      # second sensor of a two-sensor magnetometer
+    grid_x_m: Optional[float] = None
+    grid_y_m: Optional[float] = None
 
     def to_dict(self) -> Dict:
+        extra = {k: v for k, v in (('Gradient_nT', self.gradient_nt), ('Sensor2_nT', self.sensor2_nt),
+                                   ('Grid_X_m', self.grid_x_m), ('Grid_Y_m', self.grid_y_m)) if v is not None}
         return {
+            **extra,
             'Sample_ID': f"{self.station}_{self.timestamp.strftime('%H%M%S')}",
             'Instrument': self.instrument,
             'Method': 'Magnetics',
@@ -412,6 +426,7 @@ class GravityData:
     elevation_m: float = 0.0
     raw_reading: Optional[float] = None
     standard_deviation: Optional[float] = None
+    file_source: str = ""
 
     def to_dict(self) -> Dict:
         return {
@@ -718,92 +733,104 @@ class FileBrowser(tk.Frame):
 # PARSER CLASSES - copied from hardware plugin
 # ============================================================================
 
+def sea_level_pressure(p_hpa, elevation_m, temp_c):
+    """Hypsometric reduction p * exp(g z / (Rd T)), as in MetPy altimeter_to_sea_level_pressure,
+    https://github.com/Unidata/MetPy/blob/main/src/metpy/calc/basic.py"""
+    return p_hpa * np.exp(9.80665 * elevation_m / (287.047 * (temp_c + 273.15)))
+
+
 class SacParser:
-    """SAC file parser for reading seismic data from files"""
+    """Binary SAC reader: 632-byte header (70 floats, 40 ints, 192 chars), float32 data
+    (https://ds.iris.edu/files/sac-manual/manual/file_format.html; byte order from
+    NVHDR as in ObsPy). SCALE is not applied to the samples (ObsPy keeps it as calib)."""
 
     @staticmethod
     def parse(filepath: str) -> List[SeismicTrace]:
         try:
             import struct
             import numpy as np
-            from datetime import datetime
+            from datetime import datetime, timedelta
 
             with open(filepath, 'rb') as f:
-                # Read header (70 floats = 280 bytes)
-                header_data = f.read(280)
-                header = struct.unpack('<70f', header_data)
+                raw = f.read()
+            if len(raw) < 632:
+                raise ValueError("file shorter than the 632-byte SAC header")
+            for bo in '<>':
+                if 1 <= struct.unpack(bo + 'i', raw[304:308])[0] <= 20:
+                    break
+            else:
+                raise ValueError("not a binary SAC file (bad NVHDR)")
+            fl = struct.unpack(bo + '70f', raw[:280])
+            it = struct.unpack(bo + '40i', raw[280:440])
+            delta, npts, iftype, leven = fl[0], it[9], it[15], it[35]
+            if not delta > 0 or iftype not in (1, -12345) or leven == 0:
+                raise ValueError("only evenly sampled time series are supported")
+            if npts < 0 or len(raw) < 632 + 4 * npts:
+                raise ValueError("file is truncated: fewer samples than NPTS")
+            data = np.frombuffer(raw, dtype=bo + 'f4', count=npts, offset=632).astype(float)
 
-                # Essential header values
-                delta = header[0]      # sampling interval
-                scale = header[3]       # scaling factor
+            def text(a):
+                v = raw[a:a + 8].decode('ascii', 'replace').strip(' \x00')
+                return '' if v == '-12345' else v
 
-                # Get station and channel info from filename
-                filename = Path(filepath).name
-                parts = filename.split('.')
-                if len(parts) >= 4:
-                    network = parts[0]
-                    station = parts[1]
-                    channel = parts[3]
-                else:
-                    network = "XX"
-                    station = Path(filepath).stem
-                    channel = "BHZ"
+            start = datetime.fromtimestamp(os.path.getmtime(filepath))
+            year, jday, hour, minute, sec, msec = it[:6]
+            if -12345 not in (year, jday, hour, minute, sec, msec):
+                b = fl[5] if fl[5] != -12345.0 else 0.0
+                start = datetime(year, 1, 1) + timedelta(days=jday - 1, hours=hour, minutes=minute,
+                                                         seconds=sec + msec / 1000 + b)
 
-                # Read data as integers
-                data = np.frombuffer(f.read(), dtype='<i4')
-
-                # Apply scaling if present
-                if scale != 1.0 and scale > 0:
-                    data = data.astype(np.float32) / scale
-
-                trace = SeismicTrace(
-                    timestamp=datetime.now(),
-                    station=station,
-                    channel=channel,
-                    network=network,
-                    data=data,
-                    sampling_rate=1.0/delta if delta > 0 else 1.0,
-                    start_time=datetime.now(),
-                    npts=len(data),
-                    instrument="SAC File",
-                    latitude=0.0,
-                    longitude=0.0,
-                    file_source=filepath
-                )
-                return [trace]
+            return [SeismicTrace(
+                timestamp=start,
+                station=text(440) or Path(filepath).stem,
+                channel=text(600),
+                network=text(608),
+                data=data,
+                sampling_rate=1.0 / delta,
+                start_time=start,
+                npts=npts,
+                instrument="SAC File",
+                latitude=None if fl[31] == -12345.0 else fl[31],
+                longitude=None if fl[32] == -12345.0 else fl[32],
+                file_source=filepath
+            )]
 
         except Exception as e:
             print(f"SAC parse error: {e}")
             return []
 
 class MiniSEEDParser:
-    """MiniSEED parser using cymseed3 (Python 3.13 compatible)"""
+    """MiniSEED parser using cymseed3 (https://pypi.org/project/cymseed3/)"""
 
     @staticmethod
     def parse(filepath: str) -> List[SeismicTrace]:
-        if not HAS_CYMSEED3:
-            return []
-
         try:
             import cymseed3
-            traces = []
-            records = cymseed3.read(filepath)
+            reader = cymseed3.MiniSeed()
+            reader.read(filepath)
 
-            for record in records:
-                trace = SeismicTrace(
-                    timestamp=datetime.now(),
-                    station=record.station,
-                    channel=record.channel,
-                    network=record.network,
-                    data=record.data,
-                    sampling_rate=record.sampling_rate,
-                    start_time=record.starttime.datetime if hasattr(record.starttime, 'datetime') else datetime.now(),
-                    npts=len(record.data),
+            traces = []
+            for seg in reader.segments():
+                net, sta, _loc, cha = seg.codes
+                start = datetime(1970, 1, 1) + timedelta(microseconds=seg.start_ns // 1000)
+                traces.append(SeismicTrace(
+                    timestamp=start,
+                    station=sta,
+                    channel=cha,
+                    network=net,
+                    data=np.asarray(seg.data, dtype=float),
+                    sampling_rate=seg.rate,
+                    start_time=start,
+                    npts=len(seg.data),
                     instrument="MiniSEED File",
+                    latitude=None,
+                    longitude=None,
                     file_source=filepath
-                )
-                traces.append(trace)
+                ))
             return traces
+        except ImportError:
+            print("MiniSEED files need the cymseed3 package (pip install cymseed3)")
+            return []
         except Exception as e:
             print(f"cymseed3 parse error: {e}")
             return []
@@ -817,30 +844,38 @@ class GSSIDZTParser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[GPRData]:
+        """Header offsets and data layout as in readgssi,
+        https://github.com/iannesbitt/readgssi/blob/master/readgssi/dzt.py
+        Returns the first channel as (samples, traces), centred on zero."""
         try:
             with open(filepath, 'rb') as f:
-                header = f.read(1024)
+                raw = f.read()
+            data_block, nsamp, bits = struct.unpack('<3h', raw[2:8])
+            time_window_ns = struct.unpack('<f', raw[26:30])[0]
+            nchan = struct.unpack('<h', raw[52:54])[0]
+            dtype = {8: '<u1', 16: '<u2', 32: '<i4'}[bits]
+            if nsamp <= 0 or nchan <= 0 or data_block <= 0:
+                raise ValueError("invalid DZT header")
+            offset = 1024 * (data_block if data_block < 1024 else nchan)
 
-                samples_per_trace = struct.unpack('<H', header[16:18])[0]
-                traces = struct.unpack('<H', header[20:22])[0]
-                time_window_ns = struct.unpack('<f', header[24:28])[0]
-                bits_per_sample = struct.unpack('<H', header[30:32])[0]
+            data = np.frombuffer(raw, dtype=dtype, offset=offset,
+                                 count=(len(raw) - offset) // (bits // 8)).astype(float)
+            scan = nsamp * nchan
+            data = data[:len(data) // scan * scan].reshape(-1, scan)[:, :nsamp].T.copy()
+            if bits < 32:
+                data -= 2 ** (bits - 1)
 
-                data = np.frombuffer(f.read(), dtype='<i2' if bits_per_sample == 16 else '<i4')
-                data = data.reshape(traces, samples_per_trace)
-
-                gpr = GPRData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=Path(filepath).stem,
-                    instrument="GSSI SIR",
-                    antenna_frequency_mhz=400,
-                    time_window_ns=time_window_ns,
-                    samples_per_trace=samples_per_trace,
-                    traces=traces,
-                    data=data,
-                    file_source=filepath
-                )
-                return gpr
+            return GPRData(
+                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
+                station=Path(filepath).stem,
+                instrument="GSSI SIR",
+                antenna_frequency_mhz=None,   # not stored as a number in the header
+                time_window_ns=time_window_ns,
+                samples_per_trace=nsamp,
+                traces=data.shape[1],
+                data=data,
+                file_source=filepath
+            )
         except Exception as e:
             print(f"GSSI DZT parse error: {e}")
             return None
@@ -854,178 +889,185 @@ class SensorsSoftwareDT1Parser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[GPRData]:
+        """Each trace is a 128-byte header followed by int16 samples; header keys as in RGPR,
+        https://github.com/emanuelhuber/RGPR/blob/master/R/readDT1.R
+        Returns data as (samples, traces)."""
         try:
-            hd_path = filepath.replace('.dt1', '.hd').replace('.DT1', '.HD')
-
-            if not os.path.exists(hd_path):
+            base = os.path.splitext(filepath)[0]
+            hd_path = next((p for p in (base + '.hd', base + '.HD') if os.path.exists(p)), None)
+            if hd_path is None:
                 return None
 
-            with open(hd_path, 'r') as f:
-                hd_lines = f.readlines()
-
             params = {}
-            for line in hd_lines:
-                if '=' in line:
-                    key, val = line.split('=', 1)
-                    params[key.strip()] = val.strip()
+            with open(hd_path, 'r', errors='replace') as f:
+                for line in f:
+                    if '=' in line:
+                        key, val = line.split('=', 1)
+                        params[key.strip().upper()] = val.strip()
 
-            samples = int(params.get('NSAMP', 512))
-            traces = int(params.get('NUMTRAC', 0))
-            time_window = float(params.get('TIMEWINDOW', 100))
-            freq = float(params.get('FREQUENCY', 100))
+            samples = int(float(params['NUMBER OF PTS/TRC']))
+            time_window = float(params['TOTAL TIME WINDOW'])
+            freq = float(params['NOMINAL FREQUENCY']) if 'NOMINAL FREQUENCY' in params else None
 
-            data = np.fromfile(filepath, dtype='<i2')
-            data = data.reshape(-1, samples)
+            record = np.dtype([('header', 'V128'), ('trace', '<i2', (samples,))])
+            if os.path.getsize(filepath) % record.itemsize:
+                raise ValueError("DT1 size does not match NUMBER OF PTS/TRC")
+            data = np.fromfile(filepath, dtype=record)['trace'].astype(float).T
 
-            gpr = GPRData(
+            return GPRData(
                 timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
                 station=Path(filepath).stem,
                 instrument="Sensors & Software",
                 antenna_frequency_mhz=freq,
                 time_window_ns=time_window,
                 samples_per_trace=samples,
-                traces=len(data),
+                traces=data.shape[1],
                 data=data,
                 file_source=filepath
             )
-            return gpr
         except Exception as e:
             print(f"DT1 parse error: {e}")
             return None
 
 class BartingtonGrad601Parser:
-    """Bartington Grad601 fluxgate gradiometer parser"""
+    """XYZ export of Bartington's Grad601 download software, header and data in one file
+    (operation manual OM1800 section 19.4.3, https://www.bartingtondownloads.com/wp-content/uploads/OM1800.pdf):
+    "Key = value" header lines, then X (m), Y (m), Z (gradient, nT) split by commas or tabs.
+    The spreadsheet, Z-string and two-file exports are refused: the manual does not give their
+    layout precisely enough to read them."""
+
+    HEADER_KEYS = ('grid number', 'number of sensors', 'method of collection')
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return 'Bartington' in first or 'Grad601' in first
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                first = f.read(600).lower()
+            return all(k in first for k in BartingtonGrad601Parser.HEADER_KEYS)
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[MagneticData]:
-        measurements = []
+        if not BartingtonGrad601Parser.can_parse(filepath):
+            raise ValueError("Grad601: not a single-file XYZ export (no Grid Number / Number of Sensors / "
+                             "Method of collection header). In the Grad601 download software save as XYZ, one file.")
+        header, rows = {}, []
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                if '=' in line:
+                    key, val = line.split('=', 1)
+                    header[key.strip().lower()] = val.strip(' ,\t')
+                    continue
+                parts = [v for v in re.split(r'[,\t ]+', line) if v]
+                try:
+                    x, y, z = (float(v) for v in parts)
+                except ValueError:
+                    raise ValueError(f"Grad601: line is not three numbers X Y Z: {line[:40]!r}")
+                rows.append((x, y, z))
         try:
-            df = pd.read_csv(filepath)
+            when = datetime.strptime(f"{header['date']} {header['time']}", "%d/%m/%Y %H:%M:%S")
+        except (KeyError, ValueError):
+            when = datetime.fromtimestamp(os.path.getmtime(filepath))
+        grid = header.get('grid number', '?')
+        return [MagneticData(timestamp=when, station=f"G{grid}_X{x:g}_Y{y:g}", instrument="Bartington Grad601",
+                             latitude=None, longitude=None, altitude_m=None, gradient_nt=z,
+                             grid_x_m=x, grid_y_m=y, file_source=filepath) for x, y, z in rows]
 
-            grad_col = None
-            for col in df.columns:
-                if 'grad' in col.lower():
-                    grad_col = col
-                    break
-
-            for idx, row in df.iterrows():
-                mag = MagneticData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=f"Line_{idx}",
-                    instrument="Bartington Grad601",
-                    total_field_nt=float(row[grad_col]) if grad_col and not pd.isna(row[grad_col]) else None,
-                    file_source=filepath
-                )
-                measurements.append(mag)
-        except Exception as e:
-            print(f"Bartington parse error: {e}")
-
-        return measurements
 
 class GeometricsG858Parser:
-    """Geometrics G-858 cesium magnetometer parser"""
+    """G-858 ASCII .stn file (Geometrics MagMapper manual, "ASCII File" appendix,
+    https://geometrics.com/wp-content/uploads/2018/10/858Manual_D2.pdf). Each line starts with an event
+    TYPE; only TYPE 0 is a reading: type, sensor 1, sensor 2 (nT), hh:mm:ss.ss, mm/dd/yy, status.
+    Position/mark events (types 3 and 6) are not interpolated onto the readings, so they carry no
+    position. MagMap's exported .dat/.xyz tables are not read: their columns are user-selected."""
+
+    READING = re.compile(r'^0\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d\d:\d\d:\d\d\.\d+)\s+(\d\d/\d\d/\s?\d?\d)\s+\d+$')
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return 'Geometrics' in first or 'G-858' in first
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                return any(GeometricsG858Parser.READING.match(line.strip()) for _, line in zip(range(200), f))
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[MagneticData]:
         measurements = []
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-
-            for line in lines:
-                line = line.strip()
-                if line and not line.startswith('#') and not line.startswith('*'):
-                    parts = line.split()
-
-                    if len(parts) >= 2:
-                        try:
-                            timestamp = float(parts[0])
-                            field_nt = float(parts[1])
-
-                            mag = MagneticData(
-                                timestamp=datetime.now(),
-                                station=f"Point_{timestamp}",
-                                instrument="Geometrics G-858",
-                                total_field_nt=field_nt,
-                                file_source=filepath
-                            )
-                            measurements.append(mag)
-                        except Exception as e:
-                            pass
-        except Exception as e:
-            print(f"Geometrics parse error: {e}")
-
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                hit = GeometricsG858Parser.READING.match(line.strip())
+                if not hit:
+                    continue
+                s1, s2, clock, date = hit.groups()
+                when = datetime.strptime(f"{date.replace(' ', '')} {clock}", "%m/%d/%y %H:%M:%S.%f")
+                measurements.append(MagneticData(
+                    timestamp=when, station=f"R{len(measurements) + 1}", instrument="Geometrics G-858",
+                    latitude=None, longitude=None, altitude_m=None, total_field_nt=float(s1),
+                    sensor2_nt=float(s2) if float(s2) else None, file_source=filepath))
+        if not measurements:
+            raise ValueError("G-858: no TYPE 0 reading lines; this is not a MagMap .stn file")
+        measurements.sort(key=lambda r: r.timestamp)     # the file lists events last-first
+        for i, r in enumerate(measurements, 1):
+            r.station = f"R{i}"
         return measurements
 
+
 class ScintrexCGParser:
-    """Scintrex CG-5/CG-6 Autograv parser"""
+    """Scintrex CG-5 text and CG-6 .dat exports, column layout as read by USGS GSadjust (CC0),
+    https://code.usgs.gov/sgp/gsadjust/-/blob/master/gsadjust/file/read.py and its test_data.
+    CG-5: LINE STATION ALT GRAV SD TILTX TILTY TEMP TIDE DUR REJ TIME DEC.TIME TERRAIN DATE.
+    CG-6: tab-separated, columns found by the names in the "/Station ... CorrGrav ..." line.
+    raw_reading is the meter's GRAV / CorrGrav value in mGal (its own corrections included)."""
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return any(x in first for x in ['Scintrex', 'CG-5', 'CG-6', 'Autograv'])
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                first = f.read(600)
+            return any(x in first for x in ('CG-5 SURVEY', 'CG-6 Survey', 'CG-6 Gravity Survey', '/Station\t'))
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[GravityData]:
-        measurements = []
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-
-            in_data = False
-            for line in lines:
-                line = line.strip()
-
-                if 'Line' in line and 'Station' in line:
-                    in_data = True
-                    continue
-
-                if in_data and line and len(line) > 10:
-                    parts = line.split()
-
-                    if len(parts) >= 6:
-                        try:
-                            station = parts[0]
-                            reading = float(parts[1])
-                            std_dev = float(parts[2])
-
-                            grav = GravityData(
-                                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                                station=station,
-                                instrument="Scintrex CG",
-                                raw_reading=reading,
-                                standard_deviation=std_dev,
-                                file_source=filepath
-                            )
-                            measurements.append(grav)
-                        except Exception as e:
-                            pass
-        except Exception as e:
-            print(f"Scintrex parse error: {e}")
-
-        return measurements
+        with open(filepath, 'r', errors='replace') as f:
+            lines = [line.strip() for line in f]
+        head = "\n".join(lines[:60])
+        columns = next((l.lstrip('/').split('\t') for l in lines if l.startswith('/Station\t')), None)
+        is_cg5 = 'CG-5 SURVEY' in head
+        if not is_cg5 and columns is None:
+            raise ValueError("Scintrex: not a CG-5 text export or a CG-6 .dat file with a /Station column line "
+                             "(CG-3 and CG-6 TSoft files are not read)")
+        out = []
+        for number, line in enumerate(lines, 1):
+            if not line or line.startswith('/') or line.startswith('Line'):
+                continue
+            try:
+                if columns is None:
+                    v = line.split()
+                    if len(v) != 15:
+                        raise ValueError(f"expected 15 columns, found {len(v)}")
+                    station = v[1][:-8] if v[1].endswith('.0000000') else v[1]
+                    elev, grav, sd, lat, lon = float(v[2]), float(v[3]), float(v[4]), None, None
+                    when = datetime.strptime(f"{v[14]} {v[11]}", "%Y/%m/%d %H:%M:%S")
+                else:
+                    v = dict(zip(columns, line.split('\t')))
+                    station, grav, sd = v['Station'], float(v['CorrGrav']), float(v['StdDev'])
+                    elev, lat, lon = (float(v[k]) if v.get(k) not in (None, '', '--') else None
+                                      for k in ('ElevUser', 'LatUser', 'LonUser'))
+                    when = datetime.strptime(f"{v['Date']} {v['Time']}", "%Y-%m-%d %H:%M:%S")
+            except (ValueError, KeyError, IndexError) as e:
+                raise ValueError(f"Scintrex: line {number} could not be read ({e})")
+            out.append(GravityData(timestamp=when, station=station,
+                                   instrument="Scintrex CG-5" if columns is None else "Scintrex CG-6",
+                                   latitude=lat, longitude=lon, elevation_m=elev, raw_reading=grav,
+                                   standard_deviation=sd, file_source=filepath))
+        return out
 
 class EDIParser:
     """EDI (Electromagnetic Data Interchange) format parser"""
@@ -1036,52 +1078,60 @@ class EDIParser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[MTData]:
+        """SEG MT/EMAP EDI (https://www.mtnet.info/docs/seg_mt_emap_1987.pdf).
+        impedance is (nfreq, 2, 2) in EDI field units (mV/km/nT), for which
+        rho_a = 0.2|Z|^2/f, as in MTpy. Absent or EMPTY values are NaN."""
         try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
+            with open(filepath, 'r', errors='replace') as f:
+                text = f.read()
 
-            freq = []
-            zxxr = []
-
-            in_data = False
-            section = ""
-
-            for line in lines:
+            empty, station, blocks, name = 1.0e32, Path(filepath).stem, {}, None
+            for line in text.splitlines():
                 line = line.strip()
-
                 if line.startswith('>'):
-                    section = line[1:].strip()
-                    in_data = True
+                    words = line[1:].split('//')[0].split()
+                    name = words[0].upper() if words else ''
                     continue
+                if name == 'HEAD' and '=' in line:
+                    key, val = (x.strip().strip('"') for x in line.split('=', 1))
+                    if key.upper() == 'EMPTY':
+                        empty = float(val)
+                    elif key.upper() == 'DATAID' and val:
+                        station = val
+                elif name == 'FREQ' or re.fullmatch(r'Z[XY][XY][RI]|ZROT', name or ''):
+                    for p in line.split():
+                        try:
+                            blocks.setdefault(name, []).append(float(p))
+                        except ValueError:
+                            pass
 
-                if in_data and line and not line.startswith('>'):
-                    if section == 'FREQ':
-                        parts = line.split()
-                        for p in parts:
-                            try:
-                                freq.append(float(p))
-                            except Exception as e:
-                                pass
+            freq = np.array(blocks.get('FREQ', []))
+            if not len(freq):
+                return None
 
-                    elif section == 'ZXXR':
-                        parts = line.split()
-                        for p in parts:
-                            try:
-                                zxxr.append(float(p))
-                            except Exception as e:
-                                pass
+            def values(key):
+                v = np.array(blocks.get(key, [np.nan] * len(freq)), dtype=float)
+                if len(v) != len(freq):
+                    raise ValueError(f"{key}: {len(v)} values for {len(freq)} frequencies")
+                v[np.isclose(v, empty, rtol=1e-6, atol=0)] = np.nan
+                return v
 
-            if freq:
-                data = MTData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=Path(filepath).stem,
-                    instrument="MT Instrument",
-                    frequencies=np.array(freq),
-                    impedance=np.array(zxxr) if zxxr else None,
-                    n_frequencies=len(freq),
-                    file_source=filepath
-                )
-                return data
+            Z = np.empty((len(freq), 2, 2), dtype=complex)
+            for i, a in enumerate('XY'):
+                for k, b in enumerate('XY'):
+                    Z[:, i, k] = values(f'Z{a}{b}R') + 1j * values(f'Z{a}{b}I')
+
+            return MTData(
+                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
+                station=station,
+                instrument="MT Instrument",
+                frequencies=freq,
+                impedance=Z,
+                resistivity=0.2 * np.abs(Z) ** 2 / freq[:, None, None],
+                phase=np.degrees(np.angle(Z)),
+                n_frequencies=len(freq),
+                file_source=filepath
+            )
         except Exception as e:
             print(f"EDI parse error: {e}")
             return None
@@ -1123,34 +1173,41 @@ class SeismicProcessor:
 
     @staticmethod
     def sta_lta(data, dt, sta_len, lta_len):
-        """STA/LTA picker"""
-        sta_samples = int(sta_len / dt)
-        lta_samples = int(lta_len / dt)
-        energy = data ** 2
-        sta = np.convolve(energy, np.ones(sta_samples)/sta_samples, mode='same')
-        lta = np.convolve(energy, np.ones(lta_samples)/lta_samples, mode='same')
-        lta = np.maximum(lta, 1e-10)
+        """STA/LTA picker: trailing (causal) windows as in ObsPy classic_sta_lta,
+        https://github.com/obspy/obspy/blob/master/obspy/signal/trigger.py"""
+        nsta = max(1, int(sta_len / dt))
+        nlta = max(nsta + 1, int(lta_len / dt))
+        energy = np.asarray(data, dtype=float) ** 2
+        if len(energy) < nlta:
+            return np.zeros(len(energy))
+        sta = np.cumsum(energy)
+        lta = sta.copy()
+        sta[nsta:] = sta[nsta:] - sta[:-nsta]
+        sta /= nsta
+        lta[nlta:] = lta[nlta:] - lta[:-nlta]
+        lta /= nlta
+        sta[:nlta - 1] = 0
+        lta = np.maximum(lta, np.finfo(float).tiny)
         return sta / lta
 
     @staticmethod
-    def deconvolution(data, dt, wlen, prewhiten=0.01):
-        """Predictive deconvolution"""
-        nsamp = int(wlen / dt)
+    def deconvolution(data, dt, wlen, prewhiten=0.01, gap=None):
+        """Wiener predictive deconvolution: solve R a = (r_alpha .. r_alpha+n-1) and apply the
+        prediction error filter (1, 0.., -a), https://wiki.seg.org/wiki/Predictive_deconvolution
+        wlen = prediction filter length (s); gap = prediction lag (s), default one sample (spiking)."""
+        data = np.asarray(data, dtype=float)
         nt = len(data)
-        acf = np.correlate(data, data, mode='full')
-        acf = acf[nt-1:nt-1+nsamp] / nt
-        R = np.zeros((nsamp, nsamp))
-        for i in range(nsamp):
-            for j in range(nsamp):
-                if abs(i-j) < nsamp:
-                    R[i, j] = acf[abs(i-j)]
-        R += prewhiten * R[0,0] * np.eye(nsamp)
-        r = acf.copy()
-        r[0] = 1.0
-        try:
-            pef = np.linalg.solve(R, r)
-        except Exception as e:
-            pef = np.linalg.lstsq(R, r, rcond=None)[0]
+        n = max(1, int(round(wlen / dt)))
+        alpha = 1 if gap is None else max(1, int(round(gap / dt)))
+        if n + alpha > nt:
+            raise ValueError("deconvolution: operator plus gap is longer than the trace")
+        acf = np.correlate(data, data, mode='full')[nt - 1:]
+        if acf[0] == 0:
+            return data.copy()
+        lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+        R = acf[lag] + prewhiten * acf[0] * np.eye(n)
+        a = np.linalg.lstsq(R, acf[alpha:alpha + n], rcond=None)[0]
+        pef = np.concatenate(([1.0], np.zeros(alpha - 1), -a))
         return signal.lfilter(pef, [1.0], data)
 
     @staticmethod
@@ -1158,7 +1215,7 @@ class SeismicProcessor:
         """Automatic Gain Control"""
         half = window_len // 2
         nt = len(data)
-        data_agc = np.zeros_like(data)
+        data_agc = np.zeros(nt)
         for i in range(nt):
             i1 = max(0, i - half)
             i2 = min(nt, i + half + 1)
@@ -1168,25 +1225,23 @@ class SeismicProcessor:
         return data_agc
 
     @staticmethod
-    def velocity_analysis(cdp, dt, dx, vmin=1500, vmax=4000, nv=50):
-        """Velocity analysis using semblance"""
+    def velocity_analysis(cdp, dt, dx, vmin=1500, vmax=4000, nv=50, half_window=5, x0=0.0):
+        """Semblance velocity spectrum (Taner & Koehler 1969; Neidell & Taner 1971) summed over a window
+        of +/- half_window samples, https://ahay.org/RSF/book/tccs/vscan/paper_html/node3.html
+        Trace i of the CMP gather is at offset x0 + i*dx."""
         nt, noff = cdp.shape
-        offsets = np.arange(noff) * dx
         t = np.arange(nt) * dt
+        offsets = x0 + np.arange(noff) * dx
         velocities = np.linspace(vmin, vmax, nv)
         semblance = np.zeros((nt, nv))
+        box = np.ones(2 * half_window + 1)
+        window_sum = lambda v: np.convolve(v, box)[half_window:half_window + nt]
         for iv, v in enumerate(velocities):
-            for it in range(nt):
-                t0 = t[it]
-                traces_nmo = np.zeros(noff)
-                for ioff, offset in enumerate(offsets):
-                    tnmo = np.sqrt(t0**2 + (offset/v)**2)
-                    idx = int(round(tnmo / dt))
-                    if 0 <= idx < nt:
-                        traces_nmo[ioff] = cdp[idx, ioff]
-                numerator = np.sum(traces_nmo)**2
-                denominator = noff * np.sum(traces_nmo**2)
-                semblance[it, iv] = numerator / denominator if denominator > 0 else 0
+            idx = np.rint(np.sqrt(t[:, None]**2 + (offsets / v)**2) / dt).astype(int)
+            gather = np.where(idx < nt, cdp[np.minimum(idx, nt - 1), np.arange(noff)], 0.0)
+            num = window_sum(gather.sum(axis=1)**2)
+            den = noff * window_sum((gather**2).sum(axis=1))
+            semblance[:, iv] = np.divide(num, den, out=np.zeros(nt), where=den > 1e-12)
         return t, velocities, semblance
 
     @staticmethod
@@ -1247,8 +1302,8 @@ class ERTProcessor:
         Schlumberger array geometry factor
 
         Parameters:
-        - a: potential electrode half-spacing (meters)
-        - n: ratio of current electrode spacing to potential spacing
+        - a: potential electrode spacing MN (meters)
+        - n: C1-P1 distance divided by a
 
         Returns:
         - k-factor for Schlumberger
@@ -1297,193 +1352,172 @@ class ERTProcessor:
         return 2 * np.pi * n * (n + 1) * a
 
     @staticmethod
-    def load_abem_data(filepath):
-        """
-        Load ERTLab format .data files from EGS Collab project
-        Returns: (a, b, m, n, rhoa, err) arrays
-        """
-        a, b, m, n = [], [], [], []
-        rhoa, err = [], []
+    def load_ertlab(filepath):
+        """ERTLab (DACQ) .data file -> (a, b, m, n, rhoa, err %).
 
-        # First, read electrode mapping to convert cable+electrode to absolute electrode numbers
-        electrode_map = {}  # Maps "cable,electrode" string to absolute electrode number
-        absolute_electrode = 1
-
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-
-        # First pass: read electrode positions and build mapping
-        in_electrode_section = False
-        for line in lines:
-            line = line.strip()
-
-            # Check for electrode section start
-            if line == '#elec_start':
-                in_electrode_section = True
-                continue
-            if line == '#elec_end':
-                in_electrode_section = False
-                continue
-
-            # Parse electrode lines
-            if in_electrode_section and line and not line.startswith('#'):
-                # Format: "001,01 +1227.7 -864.57 +341.94 -1.0000 001"
-                parts = line.split()
-                if len(parts) >= 6:
-                    cable_electrode = parts[0]  # e.g., "001,01"
-                    electrode_map[cable_electrode] = absolute_electrode
-                    absolute_electrode += 1
-
-        # Second pass: read measurement data
-        in_data_section = False
-        all_rhoa = []  # Store all values before filtering
-
-        for line in lines:
-            line = line.strip()
-
-            # Check for data section start
-            if line == '#data_start':
-                in_data_section = True
-                continue
-            if line == '#data_end':
-                in_data_section = False
-                continue
-
-            # Skip header lines and empty lines
-            if not in_data_section or line.startswith('!') or line.startswith('#') or not line:
-                continue
-
-            # Parse data line
-            parts = line.split()
-
-            # Need at least 10 columns for basic data
-            if len(parts) >= 10:
-                try:
-                    # Column indices based on the header:
-                    # 0: ID num
-                    # 1: A cable,elec (e.g., "001,01")
-                    # 2: B cable,elec
-                    # 3: M cable,elec
-                    # 4: N cable,elec
-                    # 5: V/I (Ohms) - this is resistance
-                    # 6: Std. (Ohms)
-                    # ... other columns ...
-
-                    a_key = parts[1]  # A electrode (cable,elec)
-                    b_key = parts[2]  # B electrode
-                    m_key = parts[3]  # M electrode
-                    n_key = parts[4]  # N electrode
-
-                    # Convert to absolute electrode numbers using our map
-                    if a_key in electrode_map and b_key in electrode_map and m_key in electrode_map and n_key in electrode_map:
-                        a_abs = electrode_map[a_key]
-                        b_abs = electrode_map[b_key]
-                        m_abs = electrode_map[m_key]
-                        n_abs = electrode_map[n_key]
-
-                        # Resistance in ohms (V/I)
-                        resistance = float(parts[5])
-
-                        # Standard deviation (error)
-                        std_dev = float(parts[6])
-
-                        # Calculate geometry factor for apparent resistivity
-                        # For now, we'll store raw resistance and let pyGIMLi handle geometry
-                        # But we need to compute apparent resistivity for the ERTData object
-
-                        # Simple dipole-dipole geometry factor approximation
-                        # You might want to adjust this based on your array type
-                        spacing = 5.0  # Default electrode spacing in meters
-
-                        # Calculate distance between current electrodes
-                        current_distance = abs(a_abs - b_abs) * spacing
-                        potential_distance = abs(m_abs - n_abs) * spacing
-
-                        # Simplified geometry factor (adjust as needed)
-                        if current_distance > 0 and potential_distance > 0:
-                            k = 2 * np.pi * (current_distance * potential_distance) / (current_distance - potential_distance + 0.001)
-                        else:
-                            k = 2 * np.pi * spacing
-
-                        # Apparent resistivity = resistance * k
-                        rho_apparent = resistance * k
-
-                        a.append(a_abs)
-                        b.append(b_abs)
-                        m.append(m_abs)
-                        n.append(n_abs)
-                        all_rhoa.append(rho_apparent)
-                        err.append(std_dev * 100 / resistance if resistance > 0 else 2.0)  # Convert to percentage
-
-                except (ValueError, KeyError) as e:
-                    print(f"Skipping line due to error: {e}")
+        Columns are those the file declares ("#data_a_cable_col= 2", ..., "#data_res_col= 11" = V/I in
+        ohm, "#data_std_res_col= 12" in ohm), counted over fields split by spaces and commas. Layout
+        checked against the DAS-1 example files of ResIPy, https://gitlab.com/hkex/resipy
+        (src/examples/parser). Apparent resistivity = R * K, K = 2*pi / (1/AM - 1/BM - 1/AN + 1/BN)
+        from the #elec_start positions. A file without positions or column declarations is refused."""
+        header, electrodes, rows, section = {}, {}, [], None
+        number = 0
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if line in ('#elec_start', '#data_start'):
+                    section = line[1:5]
                     continue
+                if line in ('#elec_end', '#data_end'):
+                    section = None
+                    continue
+                if line.startswith('#data_') and '=' in line:
+                    key, val = line[1:].split('=', 1)
+                    try:
+                        header[key.strip()] = int(val.split()[0])
+                    except (ValueError, IndexError):
+                        pass
+                    continue
+                if not line or line[0] in '!#':
+                    continue
+                parts = [v for v in re.split(r'[\s,]+', line) if v]
+                if section == 'elec' and len(parts) >= 7:
+                    number += 1
+                    try:
+                        electrodes[(int(parts[0]), int(parts[1]))] = (number, np.array(parts[2:5], float))
+                    except ValueError:
+                        pass
+                elif section == 'data' and 'out of range' not in line:
+                    rows.append(parts)
 
-        # Convert to numpy arrays
-        a = np.array(a, dtype=int)
-        b = np.array(b, dtype=int)
-        m = np.array(m, dtype=int)
-        n = np.array(n, dtype=int)
-        all_rhoa = np.array(all_rhoa, dtype=float)
-        err = np.array(err, dtype=float)
+        if len({tuple(p) for _, p in electrodes.values()}) < 2:
+            raise ValueError("ERT: no electrode positions in this file, so the electrode spacing is "
+                             "unknown - apparent resistivity was not computed")
+        needed = [f"data_{e}_{w}_col" for e in 'abmn' for w in ('cable', 'elec')] + ['data_res_col']
+        missing = [k for k in needed if header.get(k, -1) < 1]
+        if missing:
+            raise ValueError("ERT: the file does not declare its data columns (" + ", ".join(missing) + ")")
 
-        # Filter out invalid measurements
-        valid_mask = (all_rhoa > 0) & (np.isfinite(all_rhoa)) & (all_rhoa < 1e8)
-        a = a[valid_mask]
-        b = b[valid_mask]
-        m = m[valid_mask]
-        n = n[valid_mask]
-        rhoa = all_rhoa[valid_mask]
-        err = err[valid_mask]
-
-        print(f"Successfully parsed {len(all_rhoa)} measurements")
-        print(f"Filtered to {len(rhoa)} valid measurements (removed {len(all_rhoa) - len(rhoa)} invalid)")
-        print(f"Electrode range: {a.min()} to {max(a.max(), b.max(), m.max(), n.max())}")
-        print(f"Resistivity range: {rhoa.min():.1f} to {rhoa.max():.1f} Ω·m")
-
-        return a, b, m, n, rhoa, err
+        out = []
+        std_col = header.get('data_std_res_col', -1)
+        for parts in rows:
+            try:
+                quad = [electrodes[(int(parts[header[f'data_{e}_cable_col'] - 1]),
+                                    int(parts[header[f'data_{e}_elec_col'] - 1]))] for e in 'abmn']
+                resistance = float(parts[header['data_res_col'] - 1])
+                std = float(parts[std_col - 1]) if std_col >= 1 else np.nan
+            except (ValueError, KeyError, IndexError):
+                continue
+            k = ERTProcessor._geometric_factor(*[p for _, p in quad])
+            if k is None:
+                continue
+            rhoa = resistance * k
+            if 0 < rhoa < 1e8:
+                out.append([num for num, _ in quad] + [rhoa, std * 100 / abs(resistance)])
+        if not out:
+            raise ValueError("ERT: no measurement gave a positive apparent resistivity with the electrode "
+                             "positions in this file")
+        a, b, m, n = (np.array([r[i] for r in out], dtype=int) for i in range(4))
+        return a, b, m, n, np.array([r[4] for r in out], float), np.array([r[5] for r in out], float)
 
     @staticmethod
-    def load_syscal_bin(filepath):
-        """
-        Load IRIS Syscal .bin format
+    def _geometric_factor(a, b, m, n):
+        am, bm = np.linalg.norm(a - m), np.linalg.norm(b - m)
+        an, bn = np.linalg.norm(a - n), np.linalg.norm(b - n)
+        if min(am, bm, an, bn) <= 0:
+            return None
+        g = 1.0 / am - 1.0 / bm - 1.0 / an + 1.0 / bn
+        return None if abs(g) < 1e-12 else 2 * np.pi / g
 
-        Parameters:
-        - filepath: path to .bin file
+    @staticmethod
+    def load_syscal_text(filepath):
+        """IRIS Syscal measurements exported from Prosys as CSV/TXT ->
+        (a, b, m, n, rhoa, err %, {electrode: (x, y, z)}).
 
-        Returns:
-        - tuple: (a, b, m, n, rhoa, err) arrays
-        """
-        import struct
+        Column names as handled by ResIPy (https://gitlab.com/hkex/resipy, parsers.syscalParser) and
+        pyGIMLi (physics/ert/importData.py): Spa.1-4 or xA..xN (optional yA.., zA..) in metres,
+        Rho (Ohm.m) or VMN/Vp (mV) and IAB/In (mA), Dev. (%). Electrodes at +-99999 m or beyond
+        (remote poles) are not supported and those rows are skipped."""
+        with open(filepath, 'r', errors='replace') as f:
+            first = f.readline()
+        sep = max(('\t', ';', ','), key=first.count)
+        df = pd.read_csv(filepath, sep=sep, skipinitialspace=True, index_col=False, encoding_errors='replace')
+        cols = {re.sub(r'\s+', '', str(c)): c for c in df.columns}
 
-        a, b, m, n = [], [], [], []
-        rhoa, err = [], []
+        def pick(*names):
+            return next((pd.to_numeric(df[cols[n]], errors='coerce').to_numpy(float)
+                         for n in names if n in cols), None)
 
-        with open(filepath, 'rb') as f:
-            # Skip header (first 12 bytes typically)
-            f.read(12)
+        xs = [pick(f"Spa.{i}", f"x{e}(m)") for i, e in enumerate('ABMN', 1)]
+        if any(x is None for x in xs):
+            raise ValueError("Syscal: no Spa.1-Spa.4 or xA(m)-xN(m) electrode columns; export the file "
+                             "as CSV/TXT from Prosys")
+        ys, zs = ([pick(f"{axis}{e}(m)") for e in 'ABMN'] for axis in 'yz')
+        zero = np.zeros(len(df))
+        xyz = [np.c_[x, zero if y is None else y, zero if z is None else z] for x, y, z in zip(xs, ys, zs)]
+        rho, v, i = pick('Rho(Ohm.m)', 'Rho'), pick('VMN(mV)', 'Vp'), pick('IAB(mA)', 'In')
+        dev = pick('Dev.Rho(%)', 'Dev.', 'Dev')
+        if rho is None and (v is None or i is None):
+            raise ValueError("Syscal: needs a Rho (Ohm.m) column, or VMN/Vp and IAB/In")
 
-            # Read measurements
-            while True:
-                try:
-                    # Each record is 16 bytes typically
-                    data = f.read(16)
-                    if len(data) < 16:
-                        break
+        numbers, quads, values, errors = {}, [], [], []
+        keep = []
+        for row in range(len(df)):
+            points = [p[row] for p in xyz]
+            if not all(np.isfinite(p).all() and abs(p[0]) < 99999 for p in points):
+                continue
+            if rho is not None:
+                value = rho[row]
+            else:
+                k = ERTProcessor._geometric_factor(*points)
+                value = None if k is None or not i[row] else k * v[row] / i[row]
+            if value is None or not 0 < value < 1e8:
+                continue
+            keep.append([tuple(p) for p in points])
+            values.append(value)
+            errors.append(np.nan if dev is None else dev[row])
+        if not keep:
+            raise ValueError("Syscal: no usable measurement rows")
+        for num, p in enumerate(sorted({p for q in keep for p in q}), 1):
+            numbers[p] = num
+        a, b, m, n = (np.array([numbers[q[j]] for q in keep], dtype=int) for j in range(4))
+        positions = {num: p for p, num in numbers.items()}
+        return a, b, m, n, np.array(values, float), np.array(errors, float), positions
 
-                    # Decode (format may vary by Syscal version)
-                    values = struct.unpack('<hhhhff', data)
+    @staticmethod
+    def load(filepath):
+        """Any supported ERT file -> (a, b, m, n, rhoa, err %, positions, instrument)."""
+        if filepath.lower().endswith(('.bin', '.binx')):
+            raise ValueError("Syscal binary files are not read here: export the data as CSV or TXT "
+                             "from IRIS Prosys and import that")
+        with open(filepath, 'r', errors='replace') as f:
+            text = f.read()
+        if '#elec_start' in text:
+            return (*ERTProcessor.load_ertlab(filepath), ERTProcessor.electrode_positions(filepath), "ERTLab")
+        first = text.split('\n', 1)[0].replace(' ', '')
+        if 'Spa.1' in first or 'xA(m)' in first:
+            return (*ERTProcessor.load_syscal_text(filepath), "IRIS Syscal")
+        raise ValueError("ERT: not an ERTLab .data file or an IRIS Prosys CSV/TXT export "
+                         "(other formats are not read)")
 
-                    a.append(values[0])
-                    b.append(values[1])
-                    m.append(values[2])
-                    n.append(values[3])
-                    rhoa.append(values[4])
-                    err.append(values[5] if values[5] > 0 else 2.0)
-                except Exception as e:
-                    break
-
-        return np.array(a), np.array(b), np.array(m), np.array(n), np.array(rhoa), np.array(err)
+    @staticmethod
+    def electrode_positions(filepath):
+        """{electrode number: (x, y, z)} from the #elec_start block, numbered as in load_ertlab"""
+        positions, inside, number = {}, False, 0
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if line in ('#elec_start', '#elec_end'):
+                    inside = line == '#elec_start'
+                    continue
+                parts = [v for v in re.split(r'[\s,]+', line) if v]
+                if inside and len(parts) >= 7 and line[0] not in '!#':
+                    number += 1
+                    try:
+                        positions[number] = tuple(float(v) for v in parts[2:5])
+                    except ValueError:
+                        pass
+        return positions
 
     @staticmethod
     def create_pygimli_data(a, b, m, n, rhoa, spacing=1.0):
@@ -1543,7 +1577,7 @@ class ERTProcessor:
             inv_params.update(kwargs)
 
             # Run inversion
-            mgr = ert.ERTManager(data_container)
+            mgr = ert_manager(data_container)
             model = mgr.invert(**inv_params)
 
             # Store manager for later access
@@ -1568,12 +1602,10 @@ class GravityProcessor:
 
     @staticmethod
     def igf_1980(latitude):
-        """International Gravity Formula 1980"""
-        phi_rad = np.radians(latitude)
-        sin_phi = np.sin(phi_rad)
-        sin2_phi = np.sin(2 * phi_rad)
-        gamma = 978032.7 * (1 + 0.0053024 * sin_phi**2 - 0.0000058 * sin2_phi**2)
-        return gamma
+        """1980 International Gravity Formula, Somigliana closed form, mGal
+        (USGS OFR 02-463, https://pubs.usgs.gov/of/2002/0463/pdf/of02-463.pdf)"""
+        s2 = np.sin(np.radians(latitude)) ** 2
+        return 978032.67715 * (1 + 0.001931851353 * s2) / np.sqrt(1 - 0.0066943802290 * s2)
 
     @staticmethod
     def free_air(elevation_m):
@@ -1616,15 +1648,37 @@ class GravityProcessor:
         return lunar + solar
 
 
+def ert_manager(data):
+    """ERTManager whose sensitivities are computed on any CPU count. pyGIMLi's C++ core starts with
+    min(8, CPUs - 2) threads, which is 0 on a 2-core machine: the Jacobian then stays all zero until the
+    forward operator is given a thread count."""
+    import pygimli as pg
+    from pygimli.physics import ert
+    mgr = ert.ERTManager(data)
+    core = getattr(mgr.fop, '_core', None)
+    if core is not None:
+        core.setThreadCount(max(1, min(pg.core.threadCount(), os.cpu_count() or 1)))
+    return mgr
+
+
+def igrf_field(lat, lon, alt_km, date):
+    """(declination, inclination, total field nT) from IGRF, via ppigrf (https://github.com/IAGA-VMOD/ppigrf).
+    Raises outside the years the installed coefficients cover, instead of returning a wrong field."""
+    import ppigrf
+    if not 1900 <= date.year < 2030:
+        raise ValueError(f"IGRF-14 does not cover {date.year}")
+    e, n, u = (float(np.ravel(x)[0]) for x in ppigrf.igrf(lon, lat, alt_km, date))
+    h = float(np.hypot(e, n))
+    return float(np.degrees(np.arctan2(e, n))), float(np.degrees(np.arctan2(-u, h))), float(np.hypot(h, u))
+
+
 class MagneticsProcessor:
     """Magnetic data processing"""
 
     @staticmethod
     def igrf_remove(data, latitude, longitude, altitude, date):
-        """Remove IGRF (simplified - using constant for demo)"""
-        # In production, use pyIGRF or similar
-        regional = 50000  # Approximate field strength in nT
-        return data - regional
+        """Remove the IGRF total field (altitude in metres)."""
+        return data - igrf_field(latitude, longitude, altitude / 1000, date)[2]
 
     @staticmethod
     def reduction_to_pole(data_fft, kx, ky, inclination, declination):
@@ -1634,6 +1688,49 @@ class MagneticsProcessor:
         dec_rad = np.radians(declination)
         filter_rtp = 1.0 / ((np.sin(inc_rad) + 1j * np.cos(inc_rad) * np.cos(theta - dec_rad))**2)
         return data_fft * filter_rtp
+
+    @staticmethod
+    def rtp_grid(grid, dx, dy, inclination, declination):
+        """Reduction to the pole (induced magnetisation); x = east, y = north.
+        harmonica _get_rtp_filter, https://github.com/fatiando/harmonica"""
+        ny, nx = grid.shape
+        ke, kn = np.meshgrid(2 * np.pi * np.fft.fftfreq(nx, dx),
+                             2 * np.pi * np.fft.fftfreq(ny, dy))
+        inc, dec = np.radians(inclination), np.radians(declination)
+        k = np.hypot(ke, kn)
+        theta = np.sin(inc) * k + 1j * np.cos(inc) * (np.sin(dec) * ke + np.cos(dec) * kn)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            kernel = k ** 2 / theta ** 2
+        kernel[~np.isfinite(kernel)] = 0
+        return np.real(np.fft.ifft2(np.fft.fft2(grid) * kernel))
+
+    @staticmethod
+    def euler_windows(Z, dx, dy, x0grid, y0grid, structural_index, size, max_depth):
+        """Windowed Euler deconvolution of a gridded field observed on a level
+        surface; least squares for (x0, y0, z0 up, base) as in harmonica
+        EulerDeconvolution, https://github.com/fatiando/harmonica"""
+        gy, gx = np.gradient(Z, dy, dx)
+        ny, nx = Z.shape
+        ke, kn = np.meshgrid(2 * np.pi * np.fft.fftfreq(nx, dx),
+                             2 * np.pi * np.fft.fftfreq(ny, dy))
+        gup = np.real(np.fft.ifft2(np.fft.fft2(Z - Z.mean()) * -np.hypot(ke, kn)))
+        X, Y = np.meshgrid(x0grid + dx * np.arange(nx), y0grid + dy * np.arange(ny))
+        step = max(1, size // 2)
+        out = []
+        for i in range(0, ny - size + 1, step):
+            for j in range(0, nx - size + 1, step):
+                w = (slice(i, i + size), slice(j, j + size))
+                xm, ym = X[w].mean(), Y[w].mean()
+                e, n = X[w].ravel() - xm, Y[w].ravel() - ym
+                de, dn, du = gx[w].ravel(), gy[w].ravel(), gup[w].ravel()
+                A = np.column_stack([de, dn, du, np.full(e.size, float(structural_index))])
+                b = e * de + n * dn + structural_index * Z[w].ravel()
+                sol = np.linalg.lstsq(A, b, rcond=None)[0]
+                depth = -sol[2]
+                if 0 < depth < max_depth:
+                    out.append({'x': xm, 'y': ym, 'x0': sol[0] + xm, 'y0': sol[1] + ym,
+                                'z0': depth, 'base': sol[3]})
+        return out
 
     @staticmethod
     def analytic_signal(dx, dy, dz):
@@ -1684,20 +1781,30 @@ class MTProcessor:
         try:
             X_inv = np.linalg.inv(X)
             phi = X_inv @ Y
-        except Exception as e:
-            phi = np.eye(2)
+        except np.linalg.LinAlgError:
+            phi = np.full((2, 2), np.nan)   # undefined, not an identity tensor
         return phi
 
     @staticmethod
     def strike_angle(phi):
-        """Estimate strike from phase tensor"""
-        phi11, phi12 = phi[0,0], phi[0,1]
-        phi21, phi22 = phi[1,0], phi[1,1]
-        numerator = phi12 + phi21
-        denominator = phi11 - phi22
-        strike = 0.5 * np.arctan2(numerator, denominator) * 180 / np.pi
-        return strike
+        """Strike = alpha - beta (Caldwell et al. 2004), as in MTpy pt.azimuth:
+        https://github.com/MTgeophysics/mtpy/blob/master/mtpy/analysis/pt.py
+        (90-degree ambiguity applies)."""
+        alpha = 0.5 * np.arctan2(phi[0, 1] + phi[1, 0], phi[0, 0] - phi[1, 1])
+        return np.degrees(alpha - MTProcessor.skew_angle(phi))
 
+    @staticmethod
+    def skew_angle(phi):
+        """beta in radians (MTpy pt.beta)"""
+        return 0.5 * np.arctan2(phi[0, 1] - phi[1, 0], phi[0, 0] + phi[1, 1])
+
+    @staticmethod
+    def ellipticity(phi):
+        """(phimax - phimin) / (phimax + phimin), MTpy pt.ellipticity"""
+        pi1 = 0.5 * np.hypot(phi[0, 0] - phi[1, 1], phi[0, 1] + phi[1, 0])
+        pi2 = 0.5 * np.hypot(phi[0, 0] + phi[1, 1], phi[0, 1] - phi[1, 0])
+        hi, lo = np.arctan(pi2 + pi1), np.arctan(pi2 - pi1)
+        return (hi - lo) / (hi + lo)
 
 class GPRProcessor:
     """GPR data processing"""
@@ -1733,52 +1840,39 @@ class GPRProcessor:
     def kirchhoff_migration(data, dt_ns, dx_m, velocity_m_ns):
         """Kirchhoff time migration"""
         nt, nx = data.shape
-        migrated = np.zeros_like(data)
+        migrated = np.zeros_like(data, dtype=float)
         t = np.arange(nt) * dt_ns
         x = np.arange(nx) * dx_m
+        cols = np.arange(nx)
         for xi in range(nx):
-            for ti in range(nt):
-                t0 = t[ti]
-                sum_val = 0.0
-                count = 0
-                for xj in range(nx):
-                    dx = x[xi] - x[xj]
-                    t_hyp = np.sqrt(t0**2 + (dx / velocity_m_ns)**2)
-                    idx_t = int(round(t_hyp / dt_ns))
-                    if 0 <= idx_t < nt:
-                        sum_val += data[idx_t, xj]
-                        count += 1
-                if count > 0:
-                    migrated[ti, xi] = sum_val / count
+            # zero-offset two-way time: path to the point and back
+            # (https://www.mdpi.com/2076-3417/14/13/5808 eqs 4-7, S=0)
+            idx = np.rint(np.sqrt(t[:, None]**2 + (2 * (x[xi] - x) / velocity_m_ns)**2) / dt_ns).astype(int)
+            inside = idx < nt
+            total = np.where(inside, data[np.minimum(idx, nt - 1), cols], 0.0).sum(axis=1)
+            count = inside.sum(axis=1)
+            migrated[:, xi] = np.divide(total, count, out=np.zeros(nt), where=count > 0)
         return migrated
 
     @staticmethod
     def stolt_migration(data, dt_ns, dx_m, velocity_m_ns):
-        """Stolt F-K migration"""
+        """Constant-velocity Stolt f-k migration of a zero-offset section (samples, traces).
+        Exploding reflector (half velocity): output at w_tau is the input spectrum at
+        w = sign(w_tau) sqrt(w_tau^2 + (v/2)^2 kx^2), times the Jacobian |w_tau / w|
+        (https://sepwww.stanford.edu/data/media/public/oldsep/sergey/sepsergey/stoltst/paper_html/node2.html)"""
         nt, nx = data.shape
-        n_pad = max(nt, nx)
-        data_pad = np.pad(data, ((0, n_pad-nt), (0, n_pad-nx)), mode='constant')
-        spec = np.fft.fft2(data_pad)
-        spec = np.fft.fftshift(spec)
-        f = np.fft.fftshift(np.fft.fftfreq(n_pad, dt_ns * 1e-9))
-        k = np.fft.fftshift(np.fft.fftfreq(n_pad, dx_m))
-        F, K = np.meshgrid(f, k, indexing='ij')
-        omega = 2 * np.pi * f
-        v = velocity_m_ns * 1e9
-        omega_new = np.sqrt(omega**2 + (v * K)**2)
-        from scipy.interpolate import griddata
-        points = np.array([omega.ravel(), k.ravel()]).T
-        values = spec.ravel()
-        f_new = np.linspace(f.min(), f.max(), n_pad)
-        k_new = np.linspace(k.min(), k.max(), n_pad)
-        F_new, K_new = np.meshgrid(f_new, k_new, indexing='ij')
-        omega_new_grid = 2 * np.pi * F_new
-        spec_mig = griddata(points, values, (omega_new_grid.ravel(), K_new.ravel()), method='linear', fill_value=0)
-        spec_mig = spec_mig.reshape(F_new.shape)
-        spec_mig = np.fft.ifftshift(spec_mig)
-        migrated_pad = np.real(np.fft.ifft2(spec_mig))
-        return migrated_pad[:nt, :nx]
-
+        nft, nfx = 4 * nt, 2 * nx
+        spec = np.fft.fftshift(np.fft.fft(np.fft.fft(data, nft, axis=0), nfx, axis=1), axes=0)
+        w = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(nft, dt_ns))
+        kx = 2 * np.pi * np.fft.fftfreq(nfx, dx_m)
+        out = np.zeros_like(spec)
+        for i, k in enumerate(kx):
+            w_in = np.sign(w) * np.hypot(w, velocity_m_ns / 2 * k)
+            jac = np.divide(np.abs(w), np.abs(w_in), out=np.ones(nft), where=w_in != 0)
+            out[:, i] = jac * (np.interp(w_in, w, spec[:, i].real, left=0, right=0)
+                               + 1j * np.interp(w_in, w, spec[:, i].imag, left=0, right=0))
+        out = np.fft.ifftshift(out, axes=0)
+        return np.real(np.fft.ifft2(out))[:nt, :nx]
 
 class GriddingEngine:
     """Gridding and enhancement algorithms"""
@@ -1811,8 +1905,7 @@ class GriddingEngine:
     @staticmethod
     def fft_filter(grid, dx, dy, filter_type='low', cutoff=0.1):
         """Apply FFT filter to grid"""
-        F = fft2(grid)
-        F = np.fft.fftshift(F)
+        F = fft2(grid)          # unshifted, same order as fftfreq
         ny, nx = grid.shape
         kx = fftfreq(nx, dx)
         ky = fftfreq(ny, dy)
@@ -1825,13 +1918,12 @@ class GriddingEngine:
         else:
             mask = (K >= cutoff[0]) & (K <= cutoff[1])
         F_filtered = F * mask
-        F_filtered = np.fft.ifftshift(F_filtered)
         return np.real(ifft2(F_filtered))
 
     @staticmethod
     def horizontal_gradient(grid, dx, dy):
         """Calculate horizontal gradient magnitude"""
-        gy, gx = np.gradient(grid, dx, dy)
+        gy, gx = np.gradient(grid, dy, dx)   # axis 0 is y
         return np.sqrt(gx**2 + gy**2)
 
     @staticmethod
@@ -1839,10 +1931,14 @@ class GriddingEngine:
         """Calculate tilt derivative"""
         gy, gx = np.gradient(grid, dy, dx)
         hg = np.sqrt(gx**2 + gy**2)
-        # Vertical derivative approximated via second-order Laplacian
-        d2x = np.gradient(np.gradient(grid, dx, axis=1), dx, axis=1)
-        d2y = np.gradient(np.gradient(grid, dy, axis=0), dy, axis=0)
-        vd = d2x + d2y
+        # vertical derivative (positive downward, so tilt > 0 over a positive
+        # source) from the FFT: |k| multiplier (harmonica derivative_upward_kernel
+        # with the sign reversed, https://github.com/fatiando/harmonica)
+        ny, nx = grid.shape
+        kx = 2 * np.pi * np.fft.fftfreq(nx, dx)
+        ky = 2 * np.pi * np.fft.fftfreq(ny, dy)
+        KX, KY = np.meshgrid(kx, ky)
+        vd = np.real(np.fft.ifft2(np.fft.fft2(grid) * np.hypot(KX, KY)))
         with np.errstate(divide='ignore', invalid='ignore'):
             tilt = np.arctan2(vd, hg)
         return np.nan_to_num(tilt)
@@ -1871,24 +1967,6 @@ class ModelingEngine:
             except Exception as e:
                 pass
         return solutions
-
-    @staticmethod
-    def joint_inversion_ert_gravity(ert_data, gravity_data, coupling=0.1):
-        """Joint inversion of ERT and gravity data using pyGIMLi"""
-        if not HAS_PYGIMLI:
-            return None
-        try:
-            joint = pg.core.JointModelling()
-            # Add ERT part
-            fop_ert = ert.createERTModelling(ert_data)
-            joint.add(fop_ert, ert_data, weight=1.0)
-            # Add gravity part
-            fop_grav = grav.createGravityModelling(gravity_data)
-            joint.add(fop_grav, gravity_data, weight=coupling)
-            model = joint.invert(verbose=False)
-            return model
-        except Exception as e:
-            return None
 
     @staticmethod
     def lineament_detection(grid, threshold=0.5):
@@ -2204,6 +2282,24 @@ class GeophysicsAnalysisSuite:
         self.seis_status = tk.Text(sf3, height=8, width=35, font=("Courier", 8))
         self.seis_status.pack(fill=tk.X, pady=5)
 
+        def entries(parent, fields):
+            for i, (label, name, value) in enumerate(fields):
+                tk.Label(parent, text=label).grid(row=i // 2, column=2 * (i % 2), padx=2, sticky='e')
+                setattr(self, name, tk.StringVar(value=value))
+                tk.Entry(parent, textvariable=getattr(self, name), width=6).grid(row=i // 2, column=2 * (i % 2) + 1)
+
+        sf4 = tk.LabelFrame(seismic_left, text="Deconvolution (predictive)", bg="#f0f0f0")
+        sf4.pack(fill=tk.X, padx=5, pady=2)
+        entries(sf4, [("Op (s):", "decon_len", "0.08"), ("Gap (s):", "decon_gap", ""),
+                      ("White %:", "decon_white", "1")])
+        ttk.Button(sf4, text="Deconvolve", command=self._seismic_decon).grid(row=1, column=2, columnspan=2)
+
+        sf5 = tk.LabelFrame(seismic_left, text="Velocity Analysis (one CMP gather)", bg="#f0f0f0")
+        sf5.pack(fill=tk.X, padx=5, pady=2)
+        entries(sf5, [("Offset 1 (m):", "va_x0", ""), ("Spacing (m):", "va_dx", ""),
+                      ("Vmin (m/s):", "va_vmin", "1500"), ("Vmax (m/s):", "va_vmax", "4000")])
+        ttk.Button(sf5, text="Semblance", command=self._seismic_velocity).grid(row=2, column=0, columnspan=4, pady=2)
+
         # Seismic plot
         self.seis_fig = Figure(figsize=(6, 4), dpi=90)
         self.seis_ax = self.seis_fig.add_subplot(111)
@@ -2423,8 +2519,18 @@ class GeophysicsAnalysisSuite:
                   command=self._gpr_background).pack(fill=tk.X, pady=2)
         ttk.Button(gprf1, text="AGC Gain",
                   command=self._gpr_agc).pack(fill=tk.X, pady=2)
+        mig = tk.Frame(gprf1)
+        mig.pack(fill=tk.X)
+        tk.Label(mig, text="v (m/ns):").pack(side=tk.LEFT)
+        self.gpr_velocity = tk.StringVar(value="0.1")
+        tk.Entry(mig, textvariable=self.gpr_velocity, width=6).pack(side=tk.LEFT)
+        tk.Label(mig, text="Trace dx (m):").pack(side=tk.LEFT)
+        self.gpr_dx = tk.StringVar(value="")
+        tk.Entry(mig, textvariable=self.gpr_dx, width=6).pack(side=tk.LEFT)
         ttk.Button(gprf1, text="Kirchhoff Migration",
                   command=self._gpr_kirchhoff).pack(fill=tk.X, pady=2)
+        ttk.Button(gprf1, text="Stolt F-K Migration",
+                  command=self._gpr_stolt).pack(fill=tk.X, pady=2)
 
         # GPR STATUS AREA (no popups)
         self.gpr_status = tk.Text(gprf1, height=8, width=35, font=("Courier", 8))
@@ -2516,13 +2622,15 @@ class GeophysicsAnalysisSuite:
 
                 # Apply filter to this trace
                 filtered = SeismicProcessor.bandpass(trace_data, dt, fmin, fmax)
+                if not processed_traces:
+                    first_dt = dt
                 processed_traces.append(filtered)
                 trace_count += 1
 
             # Plot the first processed trace as preview
             if processed_traces:
                 self.seis_ax.clear()
-                time = np.arange(len(processed_traces[0])) * dt
+                time = np.arange(len(processed_traces[0])) * first_dt
                 self.seis_ax.plot(time, processed_traces[0], 'b-', linewidth=0.8)
                 self.seis_ax.set_xlabel("Time (s)")
                 self.seis_ax.set_ylabel("Amplitude")
@@ -2628,8 +2736,9 @@ class GeophysicsAnalysisSuite:
                 self.seis_ax.plot(time, all_cf[0] / np.max(all_cf[0]),
                                 'r-', linewidth=1.5, label='STA/LTA')
 
-                if all_picks:
-                    pick_time = all_picks[0] * dt
+                first_picks = np.where(all_cf[0] > 4.0)[0]
+                if len(first_picks):
+                    pick_time = first_picks[0] * dt
                     self.seis_ax.axvline(pick_time, color='g',
                                     linestyle='--', label=f'Pick at {pick_time:.2f}s')
 
@@ -2769,18 +2878,94 @@ class GeophysicsAnalysisSuite:
             import traceback
             traceback.print_exc()
 
+    def _say(self, widget, text):
+        widget.delete(1.0, tk.END)
+        widget.insert(1.0, text)
+
+    def _seismic_traces(self):
+        """(traces, dt) of every SAC / MiniSEED file of the loaded rows, in row order."""
+        df = self.workflow_state.raw_data
+        if df is None or 'File_Source' not in df.columns:
+            raise ValueError("load seismic rows with their source files first")
+        traces, rates = [], set()
+        for path in dict.fromkeys(df['File_Source'].dropna()):
+            low = str(path).lower()
+            parser = SacParser if '.sac' in low else MiniSEEDParser if low.endswith(('.mseed', '.miniseed')) else None
+            if parser is None or not os.path.exists(path):
+                continue
+            for trace in parser.parse(path):
+                traces.append(np.asarray(trace.data, float))
+                rates.add(round(float(trace.sampling_rate), 6))
+        if not traces:
+            raise ValueError("no readable SAC or MiniSEED file among the loaded rows")
+        if len(rates) != 1 or not min(rates) > 0:
+            raise ValueError("the traces do not share one sampling rate")
+        return traces, 1.0 / rates.pop()
+
+    def _seismic_decon(self):
+        try:
+            traces, dt = self._seismic_traces()
+            length = float(self.decon_len.get())
+            gap = float(self.decon_gap.get()) if self.decon_gap.get().strip() else None
+            white = float(self.decon_white.get()) / 100
+            if not (length > 0 and white >= 0 and (gap is None or gap > 0)):
+                raise ValueError("operator length and gap must be positive, prewhitening not negative")
+            out = [SeismicProcessor.deconvolution(x, dt, length, prewhiten=white, gap=gap) for x in traces]
+            self.workflow_state.processed['seismic_decon'] = out
+            self.seis_ax.clear()
+            t = np.arange(len(traces[0])) * dt
+            self.seis_ax.plot(t, traces[0], 'b-', alpha=0.5, label='Original')
+            self.seis_ax.plot(t, out[0], 'r-', linewidth=1, label='Deconvolved')
+            self.seis_ax.set_xlabel("Time (s)")
+            self.seis_ax.set_ylabel("Amplitude")
+            self.seis_ax.set_title("Predictive deconvolution - first trace")
+            self.seis_ax.legend()
+            self.seis_canvas.draw()
+            kind = "spiking (gap = 1 sample)" if gap is None else f"gap {gap} s"
+            self._say(self.seis_status, f"✓ Deconvolved {len(out)} traces\n• Operator {length} s, {kind}\n"
+                                        f"• Prewhitening {white * 100:g} %")
+        except Exception as e:
+            self._say(self.seis_status, f"❌ {e}")
+
+    def _seismic_velocity(self):
+        try:
+            if not (self.va_x0.get().strip() and self.va_dx.get().strip()):
+                raise ValueError("enter the offset of the first trace and the offset spacing (m); "
+                                 "the traces must be one CMP gather in offset order")
+            x0, dx = float(self.va_x0.get()), float(self.va_dx.get())
+            vmin, vmax = float(self.va_vmin.get()), float(self.va_vmax.get())
+            if not (0 < vmin < vmax and dx != 0):
+                raise ValueError("need 0 < Vmin < Vmax and a non-zero spacing")
+            traces, dt = self._seismic_traces()
+            if len(traces) < 3:
+                raise ValueError("semblance needs a gather of at least 3 traces")
+            nt = min(len(x) for x in traces)
+            cdp = np.column_stack([x[:nt] for x in traces])
+            t, vel, sem = SeismicProcessor.velocity_analysis(cdp, dt, dx, vmin, vmax, 100, x0=x0)
+            self.workflow_state.processed['semblance'] = {'t': t, 'velocity': vel, 'semblance': sem}
+            self.seis_ax.clear()
+            self.seis_ax.imshow(sem, aspect='auto', cmap='viridis', vmin=0, vmax=1,
+                                extent=[vel[0], vel[-1], t[-1], t[0]])
+            self.seis_ax.set_xlabel("Stacking velocity (m/s)")
+            self.seis_ax.set_ylabel("Zero-offset time (s)")
+            self.seis_ax.set_title("Semblance (0 = dark, 1 = bright)")
+            self.seis_canvas.draw()
+            it, iv = np.unravel_index(np.argmax(sem), sem.shape)
+            self._say(self.seis_status, f"✓ Semblance of {len(traces)} traces\n• Maximum {sem[it, iv]:.2f} at "
+                                        f"t0 = {t[it]:.3f} s, v = {vel[iv]:.0f} m/s")
+        except Exception as e:
+            self._say(self.seis_status, f"❌ {e}")
+
     # ============================================================================
     # ERT METHODS - REAL IMPLEMENTATIONS
     # ============================================================================
     def _import_ert_file(self):
-        """Import and parse a real ABEM .data file"""
+        """Import an ERTLab .data file or an IRIS Prosys CSV/TXT export"""
         path = filedialog.askopenfilename(
             title="Import ERT Survey File",
             filetypes=[
-                ("ABEM data", "*.dat *.data *.Data"),
-                ("Syscal binary", "*.bin"),
-                ("BERT/ohm", "*.ohm"),
-                ("Res2DInv", "*.dat"),
+                ("ERTLab data", "*.data *.Data"),
+                ("IRIS Prosys export", "*.csv *.txt"),
                 ("All files", "*.*")
             ]
         )
@@ -2788,23 +2973,22 @@ class GeophysicsAnalysisSuite:
             return
 
         try:
-            # Parse the ABEM file using your existing parser
-            a, b, m, n, rhoa, err = ERTProcessor.load_abem_data(path)
+            a, b, m, n, rhoa, err, positions, instrument = ERTProcessor.load(path)
 
             # Check if we actually got data
             if rhoa is None or len(rhoa) == 0:
                 self.ert_status.delete(1.0, tk.END)
-                self.ert_status.insert(1.0, f"❌ No data parsed from file. The file format may not match ABEM expectations.")
+                self.ert_status.insert(1.0, f"❌ No data parsed from file.")
                 return
 
             # Create a proper ERTData object with real data
             ert_data = ERTData(
                 timestamp=datetime.now(),
                 station=Path(path).stem,
-                instrument="ABEM Terrameter SAS4000",
+                instrument=instrument,
                 resistances=None,
                 apparent_rho=rhoa,
-                electrode_spacing=self._estimate_spacing(a, b, m, n),
+                electrode_spacing=self._estimate_spacing(positions),
                 n_measurements=len(rhoa),
                 file_source=path
             )
@@ -2814,7 +2998,7 @@ class GeophysicsAnalysisSuite:
             self.workflow_state.ert_file = path
             self.workflow_state.add_data('ert_raw', {
                 'a': a, 'b': b, 'm': m, 'n': n,
-                'rhoa': rhoa, 'err': err
+                'rhoa': rhoa, 'err': err, 'positions': positions
             })
 
             # Update UI
@@ -2845,20 +3029,16 @@ class GeophysicsAnalysisSuite:
                 a    = np.array(data_item.get('a', []))
                 n    = np.array(data_item.get('n', []))
 
-                if len(rhoa) > 0 and len(a) == len(rhoa) and len(n) == len(rhoa):
-                    # Standard ERT pseudosection: x = mid-point of AB, depth ~ n-level
-                    spacing = self._estimate_spacing(a,
-                                                     data_item.get('b', a),
-                                                     data_item.get('m', a),
-                                                     n)
-                    x_mid   = (a + n) / 2.0 * spacing
-                    depth   = n * spacing * 0.5        # conventional pseudo-depth
-                    sc = self.ert_ax.scatter(x_mid, -depth,
+                pos = data_item.get('positions') or {}
+                quads = list(zip(*(data_item.get(k, []) for k in 'abmn')))
+                if len(rhoa) > 0 and len(quads) == len(rhoa) and all(e in pos for q in quads for e in q):
+                    xs = np.array([[pos[e][0] for e in q] for q in quads])
+                    sc = self.ert_ax.scatter(xs.mean(axis=1), -np.ptp(xs, axis=1),
                                              c=np.log10(np.abs(rhoa) + 1e-9),
                                              cmap='jet', s=20, alpha=0.8)
                     plt.colorbar(sc, ax=self.ert_ax, label='log₁₀(ρₐ) [Ω·m]')
-                    self.ert_ax.set_xlabel('Distance (m)')
-                    self.ert_ax.set_ylabel('Pseudo-depth (m)')
+                    self.ert_ax.set_xlabel('Array midpoint (m)')
+                    self.ert_ax.set_ylabel('-Array length (m), not a depth')
                     self.ert_ax.set_title(
                         f'ERT Pseudosection — {len(rhoa)} measurements')
                 else:
@@ -2879,68 +3059,104 @@ class GeophysicsAnalysisSuite:
         except Exception as e:
             print(f"on_file_selected preview error: {e}")
 
-    def _estimate_spacing(self, a, b, m, n):
-        """Estimate electrode spacing from indices"""
-        if len(a) > 1:
-            spacings = []
-            for i in range(min(10, len(a) - 1)):
-                if a[i] != a[i + 1]:
-                    spacings.append(abs(a[i + 1] - a[i]))
-            if spacings:
-                return float(np.mean(spacings))
-        return 5.0  # default
+    def _estimate_spacing(self, positions):
+        """Median distance (m) between consecutive electrodes of the file"""
+        if len(positions) < 2:
+            return None
+        xyz = np.array([positions[k] for k in sorted(positions)])
+        return float(np.median(np.linalg.norm(np.diff(xyz, axis=0), axis=1)))
+
+    def _ert_electrodes(self, ert_data):
+        """Sensor positions for inversion and a note saying where they came from."""
+        a, b, m, n = (np.asarray(ert_data[k]) for k in 'abmn')
+        count = int(max(a.max(), b.max(), m.max(), n.max()))
+        pos = ert_data.get('positions') or {}
+        if all(i in pos for i in range(1, count + 1)):
+            flat = len({pos[i][1] for i in range(1, count + 1)}) == 1
+            sensors = [[pos[i][0], pos[i][2]] if flat else list(pos[i]) for i in range(1, count + 1)]
+            return sensors, "Electrode positions from the file (Array/Spacing not used)"
+        spacing = float(self.ert_spacing.get())
+        if not spacing > 0:
+            raise ValueError("electrode spacing must be positive")
+        return ([[i * spacing, 0.0] for i in range(count)],
+                f"No positions: flat line at the entered {spacing} m spacing (Array type not used, ABMN given)")
 
     def _ert_invert(self):
-        """Run ERT inversion"""
-        import threading
+        """Run ERT inversion. Only the main thread touches Tk: widgets are read here, pyGIMLi runs in a
+        worker, and the result is drawn through ui_queue."""
+        try:
+            ert_data = self.workflow_state.processed['ert_raw']
+            a, b, m, n, rhoa = (np.asarray(ert_data[k]) for k in ('a', 'b', 'm', 'n', 'rhoa'))
+            sensors, geometry_note = self._ert_electrodes(ert_data)
+            err = np.asarray(ert_data.get('err', np.full(len(rhoa), np.nan)), dtype=float) / 100
+        except KeyError:
+            self._say(self.ert_status, "❌ Import an ERT file first")
+            return
+        except Exception as e:
+            self._say(self.ert_status, f"❌ {e}")
+            return
+        missing = ~(np.isfinite(err) & (err > 0))
+        err = np.where(missing, 0.03, err)
+        self._say(self.ert_status, "⏳ Inverting...")
+
         def _worker():
             try:
                 import pygimli as pg
                 from pygimli.physics import ert
-
-                ert_data = self.workflow_state.processed['ert_raw']
-                a, b, m, n, rhoa = ert_data['a'], ert_data['b'], ert_data['m'], ert_data['n'], ert_data['rhoa']
-
-                # Create container
                 data = pg.DataContainerERT()
-                n_elec = int(max(a.max(), b.max(), m.max(), n.max()))
-
-                for i in range(n_elec):
-                    data.createSensor([float(i) * 5.0, 0.0])
-
+                for sensor in sensors:
+                    data.createSensor(sensor)
                 for i in range(len(rhoa)):
                     data.createFourPointData(i, int(a[i])-1, int(b[i])-1, int(m[i])-1, int(n[i])-1)
-
-                # Set data
                 data['rhoa'] = pg.Vector(rhoa.tolist())
                 data['k'] = ert.geometricFactors(data)  # This is required
                 data['r'] = data['rhoa'] / data['k']
-                data['err'] = pg.Vector([0.03] * len(rhoa))
-
-                # Invert
-                mgr = ert.ERTManager(data)
+                data['err'] = pg.Vector(err.tolist())
+                mgr = ert_manager(data)
                 mgr.invert(verbose=False)
-
-                # Plot
-                self.ert_ax.clear()
-                mgr.showResult(ax=self.ert_ax)
-                self.ert_canvas.draw()
-                self.ert_status.insert(1.0, "✅ Success")
-
+                model = np.asarray(mgr.model, float)
+                if np.ptp(model) <= 1e-9 * np.abs(model).max() and mgr.inv.chi2() > 2:
+                    raise RuntimeError(
+                        f"pyGIMLi returned its uniform starting model unchanged (chi² = {mgr.inv.chi2():.0f}): "
+                        "no sensitivities were computed, so there is no inversion result")
+                self.ui_queue.schedule(lambda: self._ert_show(mgr, geometry_note, int(missing.sum()), len(err)))
             except Exception as e:
-                self.ert_status.insert(1.0, f"❌ {str(e)}")
+                message = f"❌ {e}"
+                self.ui_queue.schedule(lambda: self._say(self.ert_status, message))
 
-        # ============================================================================
-        # GRAVITY METHODS - REAL IMPLEMENTATIONS
-        # ============================================================================
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _ert_show(self, mgr, note, assumed, total):
+        """Draw the model cells with matplotlib (pyGIMLi's own viewer calls plt.show(), which blocks the
+        Tk application)."""
+        try:
+            from matplotlib.collections import PolyCollection
+            cells = [[(v.pos().x(), v.pos().y()) for v in c.nodes()] for c in mgr.paraDomain.cells()]
+            patches = PolyCollection(cells, array=np.asarray(mgr.model, float),
+                                     norm=matplotlib.colors.LogNorm(), cmap='Spectral_r')
+            self.ert_fig.clear()
+            self.ert_ax = self.ert_fig.add_subplot(111)
+            self.ert_ax.add_collection(patches)
+            self.ert_ax.autoscale_view()
+            self.ert_ax.set_aspect('equal')
+            self.ert_ax.set_xlabel('x (m)')
+            self.ert_ax.set_ylabel('z (m)')
+            self.ert_fig.colorbar(patches, ax=self.ert_ax, label='Resistivity (Ω·m)', orientation='horizontal')
+            self.ert_canvas.draw()
+            self._say(self.ert_status, f"✅ Success\n{note}\nError: file values; 3% assumed for {assumed} of {total}"
+                                       "\nAll cells drawn: poorly covered ones are not faded")
+        except Exception as e:
+            self._say(self.ert_status, f"❌ {e}")
+
+    # ============================================================================
+    # GRAVITY METHODS - REAL IMPLEMENTATIONS
+    # ============================================================================
     def _gravity_compute(self):
         """Compute Bouguer anomaly for ALL stations with proper terrain correction"""
         if self.workflow_state.raw_data is None:
             self.grav_status.delete(1.0, tk.END)
             self.grav_status.insert(1.0, "⚠️ Import data first")
             return
-        import threading
         def _worker():
             try:
                 density = float(self.grav_density.get())
@@ -2953,29 +3169,6 @@ class GeophysicsAnalysisSuite:
                 grav_col = self._find_coord_column(df, ['gravity', 'mgal', 'grav'])
                 elev_col = self._find_coord_column(df, ['elev', 'elevation', 'z'])
 
-                # Check for DEM data for terrain correction
-                dem_data = None
-                if self.grav_terrain.get():
-                    # Look for DEM column or file
-                    dem_col = self._find_coord_column(df, ['dem', 'terrain', 'topography'])
-                    if dem_col:
-                        dem_data = df[dem_col].values
-                    else:
-                        # Try to load from external DEM file
-                        dem_file = filedialog.askopenfilename(
-                            title="Select DEM file for terrain correction",
-                            filetypes=[("GeoTIFF", "*.tif"), ("ASCII grid", "*.asc"), ("All files", "*.*")]
-                        )
-                        if dem_file:
-                            try:
-                                import rasterio
-                                with rasterio.open(dem_file) as src:
-                                    dem_data = src.read(1)
-                                    # Note: would need to interpolate to station locations
-                                    # This is simplified - real implementation would need proper interpolation
-                            except Exception as e:
-                                self.grav_status.insert(1.0, f"\n⚠️ Could not load DEM: {str(e)[:50]}")
-
                 if grav_col is None:
                     self.grav_status.delete(1.0, tk.END)
                     self.grav_status.insert(1.0, "❌ No gravity column found")
@@ -2985,6 +3178,7 @@ class GeophysicsAnalysisSuite:
                 anomalies = []
                 grav_values = []
                 stations_processed = 0
+                skipped = 0
                 correction_details = {
                     'latitude': 0,
                     'free_air': 0,
@@ -2997,24 +3191,21 @@ class GeophysicsAnalysisSuite:
                     if pd.isna(grav):
                         continue
 
-                    # Get elevation
-                    if elev_col:
-                        elev = row[elev_col] if not pd.isna(row[elev_col]) else 0
-                    else:
-                        elev = 0
-
-                    # Get latitude
-                    if lat_col:
-                        lat = row[lat_col] if not pd.isna(row[lat_col]) else 0
-                    else:
-                        lat = 0
+                    # a station without the value a correction needs is skipped,
+                    # never computed with elevation 0 or latitude 0
+                    need_elev = self.grav_fa.get() or self.grav_bouguer.get()
+                    elev = row[elev_col] if elev_col else np.nan
+                    lat = row[lat_col] if lat_col else np.nan
+                    if (need_elev and pd.isna(elev)) or (self.grav_lat.get() and pd.isna(lat)):
+                        skipped += 1
+                        continue
 
                     # Start with observed gravity
                     anomaly = float(grav)
                     grav_values.append(float(grav))
 
                     # Latitude correction (IGF80)
-                    if self.grav_lat.get() and lat_col:
+                    if self.grav_lat.get():
                         gamma = GravityProcessor.igf_1980(lat)
                         anomaly -= gamma
                         correction_details['latitude'] += gamma
@@ -3030,16 +3221,6 @@ class GeophysicsAnalysisSuite:
                         bouguer = GravityProcessor.bouguer(elev, density)
                         anomaly += bouguer
                         correction_details['bouguer'] += bouguer
-
-                    # Terrain correction
-                    if self.grav_terrain.get() and dem_data is not None:
-                        # Simplified terrain correction using DEM
-                        # In reality, this would use Hammer charts or digital terrain models
-                        if len(dem_data) > 10:
-                            # Roughness-based estimation
-                            terrain = 0.0419 * density * (np.std(dem_data) / np.mean(dem_data)) * (elev / 1000)
-                            anomaly += terrain
-                            correction_details['terrain'] += terrain
 
                     anomalies.append(anomaly)
                     stations_processed += 1
@@ -3079,8 +3260,11 @@ class GeophysicsAnalysisSuite:
                         status_text += f"• Free-air: {avg_corrections['free_air']:.2f} mGal\n"
                     if self.grav_bouguer.get():
                         status_text += f"• Bouguer slab: {avg_corrections['bouguer']:.2f} mGal\n"
-                    if self.grav_terrain.get() and correction_details['terrain'] > 0:
-                        status_text += f"• Terrain: {avg_corrections['terrain']:.3f} mGal\n"
+                    if self.grav_terrain.get():
+                        status_text += ("• Terrain: NOT applied (needs a DEM-based prism/Hammer "
+                                        "computation this tool does not have)\n")
+                if skipped:
+                    status_text += f"⚠️ {skipped} stations skipped: missing elevation/latitude\n"
 
                 self.grav_status.delete(1.0, tk.END)
                 self.grav_status.insert(1.0, status_text)
@@ -3098,18 +3282,53 @@ class GeophysicsAnalysisSuite:
                 self.grav_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
                 import traceback
                 traceback.print_exc()
+        _worker()
 
-        # ============================================================================
-        # MAGNETICS METHODS - REAL IMPLEMENTATIONS
-        # ============================================================================
-        threading.Thread(target=_worker, daemon=True).start()
+    # ============================================================================
+    # MAGNETICS METHODS - REAL IMPLEMENTATIONS
+    # ============================================================================
+    def _install_ppigrf_then(self, retry):
+        """Offer to install ppigrf (IGRF coefficients) from inside the Toolkit, then run `retry`."""
+        self._install_then("ppigrf", "The IGRF field model (ppigrf)", self.mag_status, retry)
+
+    def _install_then(self, package, what, status, retry):
+        """Ask, pip-install `package` in the background, then run `retry` on the Tk thread."""
+        if not messagebox.askyesno("Missing component", f"{what} is not installed.\nInstall it now?"):
+            return
+        self._say(status, f"Installing {package}...")
+        result = []
+
+        def work():
+            import subprocess
+            try:
+                result.append(subprocess.run([sys.executable, "-m", "pip", "install", package],
+                                             capture_output=True, text=True, timeout=600))
+            except Exception as e:
+                result.append(e)
+
+        def wait():
+            if not result:
+                status.after(200, wait)
+                return
+            r = result[0]
+            importlib.invalidate_caches()
+            if getattr(r, "returncode", 1) == 0 and importlib.util.find_spec(package):
+                retry()
+            else:
+                self._say(status, "Install failed:\n" + str(getattr(r, "stderr", r))[-400:])
+
+        threading.Thread(target=work, daemon=True).start()
+        status.after(200, wait)
+
     def _magnetics_igrf(self):
         """Remove IGRF from magnetic data for ALL stations using real IGRF model"""
         if self.workflow_state.raw_data is None:
             self.mag_status.delete(1.0, tk.END)
             self.mag_status.insert(1.0, "⚠️ Import data first")
             return
-        import threading
+        if importlib.util.find_spec("ppigrf") is None:
+            self._install_ppigrf_then(self._magnetics_igrf)
+            return
         def _worker():
             try:
                 df = self.workflow_state.raw_data
@@ -3129,30 +3348,22 @@ class GeophysicsAnalysisSuite:
                     self.mag_status.insert(1.0, "❌ Need latitude and longitude for IGRF calculation")
                     return
 
-                # Try to import pyigrf
-                try:
-                    from pyigrf import igrf
-                    HAS_IGRF = True
-                except ImportError:
-                    HAS_IGRF = False
-                    self.mag_status.delete(1.0, tk.END)
-                    self.mag_status.insert(1.0, "⚠️ pyigrf not installed. Install with: pip install pyigrf")
-                    return
-
                 # Process ALL stations
                 mag_values = []
                 latitudes = []
                 longitudes = []
                 elevations = []
                 dates = []
+                undated = 0
 
                 for idx, row in df.iterrows():
                     mag = row[mag_col]
                     if pd.isna(mag):
                         continue
 
-                    lat = row[lat_col] if not pd.isna(row[lat_col]) else 0
-                    lon = row[lon_col] if not pd.isna(row[lon_col]) else 0
+                    if pd.isna(row[lat_col]) or pd.isna(row[lon_col]):
+                        continue
+                    lat, lon = row[lat_col], row[lon_col]
 
                     # Get elevation (default to 0 if not available)
                     elev = 0
@@ -3161,9 +3372,11 @@ class GeophysicsAnalysisSuite:
 
                     # Get date (use current date if not available)
                     date = datetime.now()
+                    undated += 1
                     if date_col and not pd.isna(row[date_col]):
                         try:
                             date = pd.to_datetime(row[date_col])
+                            undated -= 1
                         except Exception as e:
                             pass
 
@@ -3182,23 +3395,11 @@ class GeophysicsAnalysisSuite:
                 igrf_values = []
                 for i in range(len(mag_values)):
                     try:
-                        # Convert date to decimal year
-                        decimal_year = dates[i].year + dates[i].timetuple().tm_yday / 365.25
-
-                        # Calculate IGRF components
-                        result = igrf(
-                            decimal_year,
-                            latitudes[i],
-                            longitudes[i],
-                            elevations[i] / 1000  # Convert to km
-                        )
-                        # Total field intensity
-                        igrf_total = np.sqrt(result[3]**2 + result[4]**2 + result[5]**2)
-                        igrf_values.append(igrf_total)
+                        igrf_values.append(igrf_field(latitudes[i], longitudes[i],
+                                                      elevations[i] / 1000, dates[i])[2])
                     except Exception as e:
                         print(f"IGRF calculation error for station {i}: {e}")
-                        # Fallback to approximate value
-                        igrf_values.append(50000)
+                        igrf_values.append(np.nan)   # no made-up field value
 
                 # Calculate residuals
                 residuals = np.array(mag_values) - np.array(igrf_values)
@@ -3219,11 +3420,16 @@ class GeophysicsAnalysisSuite:
                 self.mag_canvas.draw()
 
                 # Update status
-                status_text = (f"✓ IGRF removed from {len(mag_values)} stations using pyIGRF\n"
+                status_text = (f"✓ IGRF removed from {len(mag_values)} stations using ppigrf\n"
                             f"• Original: {np.mean(mag_values):.0f} ± {np.std(mag_values):.0f} nT\n"
-                            f"• IGRF: {np.mean(igrf_values):.0f} ± {np.std(igrf_values):.0f} nT\n"
-                            f"• Residual: {np.mean(residuals):.0f} ± {np.std(residuals):.0f} nT")
+                            f"• IGRF: {np.nanmean(igrf_values):.0f} ± {np.nanstd(igrf_values):.0f} nT\n"
+                            f"• Residual: {np.nanmean(residuals):.0f} ± {np.nanstd(residuals):.0f} nT")
 
+                failed = int(np.isnan(igrf_values).sum())
+                if failed:
+                    status_text += f"\n⚠️ IGRF failed for {failed} stations (left blank)"
+                if undated:
+                    status_text += f"\n⚠️ {undated} stations have no date: today's date assumed"
                 self.mag_status.delete(1.0, tk.END)
                 self.mag_status.insert(1.0, status_text)
 
@@ -3236,7 +3442,7 @@ class GeophysicsAnalysisSuite:
                 self.mag_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
                 import traceback
                 traceback.print_exc()
-        threading.Thread(target=_worker, daemon=True).start()
+        _worker()
     def _magnetics_rtp(self):
         """Reduction to pole - process REAL magnetic grid data"""
         if self.workflow_state.raw_data is None:
@@ -3248,8 +3454,8 @@ class GeophysicsAnalysisSuite:
             # Get magnetic data
             df = self.workflow_state.raw_data
             mag_col = self._find_coord_column(df, ['mag', 'field', 'nT', 'total_field'])
-            x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-            y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+            x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+            y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
             # Check if we have all required data
             if not mag_col:
@@ -3289,38 +3495,26 @@ class GeophysicsAnalysisSuite:
 
             # Fill small gaps with nearest neighbor
             if np.isnan(Z).any():
-                Z = griddata(points, values, (X, Y), method='nearest')
+                gaps = np.isnan(Z)
+                Z[gaps] = griddata(points, values, (X[gaps], Y[gaps]), method='nearest')
 
+            ny, nx = Z.shape
             dx = x[1] - x[0]
             dy = y[1] - y[0]
 
-            # Get inclination and declination from user input
-            # You could add entry fields for these, using defaults for now
-            inclination = 60.0  # degrees
-            declination = 0.0    # degrees
+            # field direction: IGRF at the survey centre if possible, else assumed
+            inclination, declination = 60.0, 0.0
+            angle_source = "ASSUMED (no lat/lon or ppigrf) - check before using"
+            lat_c = self._find_coord_column(df, ['lat', 'latitude'])
+            lon_c = self._find_coord_column(df, ['lon', 'longitude'])
+            if lat_c and lon_c:
+                try:
+                    declination, inclination = igrf_field(df[lat_c].mean(), df[lon_c].mean(), 0.0, datetime.now())[:2]
+                    angle_source = "IGRF at survey centre, today's date"
+                except Exception:
+                    pass
 
-            # FFT and RTP
-            from scipy.fft import fft2, ifft2, fftfreq, fftshift, ifftshift
-
-            F = fft2(Z)
-            F = fftshift(F)
-
-            ny, nx = Z.shape
-            kx = fftfreq(nx, dx)
-            ky = fftfreq(ny, dy)
-            KX, KY = np.meshgrid(kx, ky)
-
-            # RTP filter
-            theta = np.arctan2(KY, KX)
-            inc_rad = np.radians(inclination)
-            dec_rad = np.radians(declination)
-
-            filter_rtp = 1.0 / ((np.sin(inc_rad) + 1j * np.cos(inc_rad) * np.cos(theta - dec_rad))**2)
-            filter_rtp = np.nan_to_num(filter_rtp, nan=0.0, posinf=0.0, neginf=0.0)
-
-            F_rtp = F * filter_rtp
-            F_rtp = ifftshift(F_rtp)
-            Z_rtp = np.real(ifft2(F_rtp))
+            Z_rtp = MagneticsProcessor.rtp_grid(Z, dx, dy, inclination, declination)
 
             # Calculate statistics
             original_stats = f"Original: {np.nanmin(Z):.1f} to {np.nanmax(Z):.1f} nT"
@@ -3354,7 +3548,10 @@ class GeophysicsAnalysisSuite:
                         f"• Points used: {len(points)}\n"
                         f"• {original_stats}\n"
                         f"• {rtp_stats}\n"
-                        f"• Inclination: {inclination}°, Declination: {declination}°")
+                        f"• Inclination: {inclination:.1f}°, Declination: {declination:.1f}° "
+                        f"({angle_source})\n• X = east, Y = north assumed"
+                        + ("\n⚠️ Coordinates are degrees: directions are distorted, project to metres"
+                           if 'lat' in str(y_col).lower() else ""))
 
             self.mag_status.delete(1.0, tk.END)
             self.mag_status.insert(1.0, status_text)
@@ -3379,8 +3576,8 @@ class GeophysicsAnalysisSuite:
             # Get magnetic data
             df = self.workflow_state.raw_data
             mag_col = self._find_coord_column(df, ['mag', 'field', 'nT', 'total_field'])
-            x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-            y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+            x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+            y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
             # Check if we have all required data
             if not mag_col:
@@ -3400,6 +3597,11 @@ class GeophysicsAnalysisSuite:
                 self.mag_status.insert(1.0, f"❌ Need ≥20 points for Euler (have {len(data)})")
                 return
 
+            if any(k in str(c).lower() for c in (x_col, y_col) for k in ('lat', 'lon')):
+                self.mag_status.delete(1.0, tk.END)
+                self.mag_status.insert(1.0, "❌ Euler needs X/Y in metres (projected), not latitude/longitude")
+                return
+
             x = data[x_col].values
             y = data[y_col].values
             field = data[mag_col].values
@@ -3416,70 +3618,17 @@ class GeophysicsAnalysisSuite:
             # Handle any NaN values
             if np.isnan(Zi).any():
                 # Fill NaN with nearest neighbor
-                Zi = griddata((x, y), field, (Xi, Yi), method='nearest')
+                gaps = np.isnan(Zi)   # fill only the gaps, keep the cubic values
+                Zi[gaps] = griddata((x, y), field, (Xi[gaps], Yi[gaps]), method='nearest')
 
-            # Calculate gradients
             dx = xi[1] - xi[0]
             dy = yi[1] - yi[0]
-            gx, gy = np.gradient(Zi, dx, dy)
 
-            # Total gradient (analytic signal)
-            gz = np.sqrt(gx**2 + gy**2)
-
-            # Interpolate gradients back to original points
-            points = np.column_stack([Xi.flatten(), Yi.flatten()])
-            values_gx = gx.flatten()
-            values_gy = gy.flatten()
-            values_gz = gz.flatten()
-
-            gx_flat = griddata(points, values_gx, (x, y), method='linear')
-            gy_flat = griddata(points, values_gy, (x, y), method='linear')
-            gz_flat = griddata(points, values_gz, (x, y), method='linear')
-
-            # Handle any remaining NaN in gradients
-            if np.isnan(gx_flat).any():
-                # Fill NaN with nearest neighbor
-                gx_flat = griddata(points, values_gx, (x, y), method='nearest')
-                gy_flat = griddata(points, values_gy, (x, y), method='nearest')
-                gz_flat = griddata(points, values_gz, (x, y), method='nearest')
-
-            # Run Euler deconvolution with moving window
             structural_index = self.si_var.get()
-            window = self.euler_window.get()
-            solutions = []
-
-            n_points = len(x)
-            for i in range(0, n_points - window, window // 2):
-                idx = slice(i, i + window)
-                x_win = x[idx]
-                y_win = y[idx]
-                f_win = field[idx]
-                gx_win = gx_flat[idx]
-                gy_win = gy_flat[idx]
-                gz_win = gz_flat[idx]
-
-                # Build equation system: x·∂T/∂x + y·∂T/∂y + z·∂T/∂z = N·(B - T)
-                A = np.column_stack([gx_win, gy_win, gz_win, np.ones_like(gx_win)])
-                b = x_win*gx_win + y_win*gy_win + f_win*gz_win + structural_index * f_win
-
-                try:
-                    sol, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
-                    x0, y0, z0, base = sol
-
-                    # Only accept positive depths within reasonable range
-                    # Relative to survey size
-                    max_depth = (x.max() - x.min()) * 0.5
-                    if 0 < z0 < max_depth:
-                        solutions.append({
-                            'x': np.mean(x_win),
-                            'y': np.mean(y_win),
-                            'x0': x0,
-                            'y0': y0,
-                            'z0': z0,
-                            'base': base
-                        })
-                except Exception as e:
-                    continue
+            window = int(np.clip(self.euler_window.get(), 5, 50))   # grid cells per side
+            solutions = MagneticsProcessor.euler_windows(
+                Zi, dx, dy, xi[0], yi[0], structural_index, window,
+                max_depth=(x.max() - x.min()) * 0.5)
 
             # Clear previous plot
             self.mag_ax.clear()
@@ -3587,7 +3736,8 @@ class GeophysicsAnalysisSuite:
             # Update status
             status_text = (f"✓ Apparent resistivity calculated\n"
                         f"• Frequencies: {len(freq)}\n"
-                        f"• Rho range: {np.min(rho):.1f} - {np.max(rho):.1f} Ω·m")
+                        f"• Rho range: {np.min(rho):.1f} - {np.max(rho):.1f} Ω·m\n"
+                        "• Assumes Z = E/H in ohms. EDI field units (mV/km/nT) need 0.2·|Z|²/f instead")
             self.mt_status.delete(1.0, tk.END)
             self.mt_status.insert(1.0, status_text)
 
@@ -3631,7 +3781,8 @@ class GeophysicsAnalysisSuite:
             self.mt_ax.set_ylabel("Phase (degrees)")
             self.mt_ax.set_title(f"MT Phase ({len(freq)} frequencies)")
             self.mt_ax.grid(True, alpha=0.3)
-            self.mt_ax.set_ylim(0, 90)
+            if np.nanmin(phase) >= 0 and np.nanmax(phase) <= 90:
+                self.mt_ax.set_ylim(0, 90)
             self.mt_canvas.draw()
 
             # Store results
@@ -3707,10 +3858,9 @@ class GeophysicsAnalysisSuite:
                 phi21, phi22 = phi[1,0], phi[1,1]
 
                 beta = 0.5 * np.arctan2(phi12 - phi21, phi11 + phi22)
-                ellipticities.append(np.tan(beta))
+                ellipticities.append(MTProcessor.ellipticity(phi))
 
-                skew = 0.5 * np.arctan2(phi12 - phi21, phi12 + phi21)
-                skew_angles.append(np.degrees(skew))
+                skew_angles.append(np.degrees(beta))
 
             # Create plot with dual axes
             self.mt_ax.clear()
@@ -3772,318 +3922,99 @@ class GeophysicsAnalysisSuite:
     # ============================================================================
     def _gpr_dewow(self):
         """Apply dewow filter to GPR data"""
-        if self.workflow_state.raw_data is None:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, "⚠️ Import data first")
-            return
-
-        try:
-            df = self.workflow_state.raw_data
-
-            # Find GPR data column (contains 2D numpy arrays)
-            data_col = None
-            for col in df.columns:
-                if col == 'data' or 'gpr' in col.lower() or 'radar' in col.lower():
-                    first_valid = df[col].dropna().iloc[0] if not df[col].dropna().empty else None
-                    if first_valid is not None and isinstance(first_valid, np.ndarray) and len(first_valid.shape) == 2:
-                        data_col = col
-                        break
-
-            if data_col is None:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No GPR data found (need 2D array)")
-                return
-
-            # Process each GPR trace/line
-            processed_data = []
-            trace_count = 0
-
-            for idx, row in df.iterrows():
-                gpr_data = row[data_col]
-                if gpr_data is None or not isinstance(gpr_data, np.ndarray) or len(gpr_data.shape) != 2:
-                    continue
-
-                # Apply dewow to each trace in the 2D array
-                nt, nx = gpr_data.shape
-                dewowed = np.zeros_like(gpr_data)
-
-                for i in range(nx):
-                    trace = gpr_data[:, i]
-                    dewowed[:, i] = GPRProcessor.dewow(trace, window=50)
-
-                processed_data.append(dewowed)
-                trace_count += 1
-
-            # Plot first processed GPR section
-            if processed_data:
-                self.gpr_ax.clear()
-                first_section = processed_data[0]
-
-                extent = [0, first_section.shape[1], first_section.shape[0], 0]
-                vmin, vmax = np.percentile(first_section, [5, 95])
-
-                self.gpr_ax.imshow(first_section.T, aspect='auto', cmap='gray',
-                                extent=extent, vmin=vmin, vmax=vmax)
-                self.gpr_ax.set_xlabel("Trace")
-                self.gpr_ax.set_ylabel("Time (ns)")
-                self.gpr_ax.set_title(f"GPR Dewow - First section ({first_section.shape[1]} traces)")
-                self.gpr_canvas.draw()
-
-                # Store processed data
-                self.workflow_state.processed['gpr_dewow'] = processed_data
-
-                status_text = (f"✓ Dewow applied to {trace_count} GPR sections\n"
-                            f"• First section: {first_section.shape[0]} samples × {first_section.shape[1]} traces")
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, status_text)
-            else:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No valid GPR data found")
-
-        except Exception as e:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
+        def dewow(section):
+            window = min(50, section.shape[0])
+            return np.column_stack([GPRProcessor.dewow(section[:, i], window=window)
+                                    for i in range(section.shape[1])])
+        self._gpr_filter(dewow, 'gpr_dewow', "Dewow", "✓ Dewow applied to {n} GPR sections")
 
     def _gpr_background(self):
         """Remove background (average trace) from GPR data"""
-        if self.workflow_state.raw_data is None:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, "⚠️ Import data first")
-            return
-
-        try:
-            df = self.workflow_state.raw_data
-
-            # Find GPR data column (contains 2D numpy arrays)
-            data_col = None
-            for col in df.columns:
-                if col == 'data' or 'gpr' in col.lower() or 'radar' in col.lower():
-                    first_valid = df[col].dropna().iloc[0] if not df[col].dropna().empty else None
-                    if first_valid is not None and isinstance(first_valid, np.ndarray) and len(first_valid.shape) == 2:
-                        data_col = col
-                        break
-
-            if data_col is None:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No GPR data found (need 2D array)")
-                return
-
-            # Process each GPR section
-            processed_data = []
-            trace_count = 0
-
-            for idx, row in df.iterrows():
-                gpr_data = row[data_col]
-                if gpr_data is None or not isinstance(gpr_data, np.ndarray) or len(gpr_data.shape) != 2:
-                    continue
-
-                # Calculate average trace and subtract
-                avg_trace = np.mean(gpr_data, axis=1, keepdims=True)
-                background_removed = gpr_data - avg_trace
-
-                processed_data.append(background_removed)
-                trace_count += 1
-
-            # Plot first processed section
-            if processed_data:
-                self.gpr_ax.clear()
-                first_section = processed_data[0]
-
-                extent = [0, first_section.shape[1], first_section.shape[0], 0]
-                vmin, vmax = np.percentile(first_section, [5, 95])
-
-                self.gpr_ax.imshow(first_section.T, aspect='auto', cmap='gray',
-                                extent=extent, vmin=vmin, vmax=vmax)
-                self.gpr_ax.set_xlabel("Trace")
-                self.gpr_ax.set_ylabel("Time (ns)")
-                self.gpr_ax.set_title(f"GPR Background Removed - First section")
-                self.gpr_canvas.draw()
-
-                # Store processed data
-                self.workflow_state.processed['gpr_background'] = processed_data
-
-                status_text = (f"✓ Background removed from {trace_count} GPR sections")
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, status_text)
-            else:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No valid GPR data found")
-
-        except Exception as e:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
+        self._gpr_filter(GPRProcessor.background_remove, 'gpr_background', "Background Removed",
+                         "✓ Background removed from {n} GPR sections")
 
     def _gpr_agc(self):
         """Apply Automatic Gain Control to GPR data"""
-        if self.workflow_state.raw_data is None:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, "⚠️ Import data first")
-            return
+        window = 100  # samples
+        self._gpr_filter(lambda d: GPRProcessor.agc_gain(d, window), 'gpr_agc', "AGC Gain",
+                         "✓ AGC applied to {n} GPR sections\n• Window: %d samples" % window)
 
+    def _gpr_filter(self, method, key, title, message):
+        """Run a section filter on every loaded GPR section and plot the first."""
         try:
-            df = self.workflow_state.raw_data
-
-            # Find GPR data column (contains 2D numpy arrays)
-            data_col = None
-            for col in df.columns:
-                if col == 'data' or 'gpr' in col.lower() or 'radar' in col.lower():
-                    first_valid = df[col].dropna().iloc[0] if not df[col].dropna().empty else None
-                    if first_valid is not None and isinstance(first_valid, np.ndarray) and len(first_valid.shape) == 2:
-                        data_col = col
-                        break
-
-            if data_col is None:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No GPR data found (need 2D array)")
-                return
-
-            # AGC window size (in samples)
-            window = 100
-
-            # Process each GPR section
-            processed_data = []
-            trace_count = 0
-
-            for idx, row in df.iterrows():
-                gpr_data = row[data_col]
-                if gpr_data is None or not isinstance(gpr_data, np.ndarray) or len(gpr_data.shape) != 2:
-                    continue
-
-                # Apply AGC to each trace
-                nt, nx = gpr_data.shape
-                agc_data = np.zeros_like(gpr_data)
-
-                for i in range(nx):
-                    trace = gpr_data[:, i]
-                    half = window // 2
-                    for j in range(nt):
-                        i1 = max(0, j - half)
-                        i2 = min(nt, j + half + 1)
-                        rms = np.sqrt(np.mean(trace[i1:i2]**2) + 1e-6)
-                        agc_data[j, i] = trace[j] / rms
-
-                processed_data.append(agc_data)
-                trace_count += 1
-
-            # Plot first processed section
-            if processed_data:
-                self.gpr_ax.clear()
-                first_section = processed_data[0]
-
-                extent = [0, first_section.shape[1], first_section.shape[0], 0]
-                vmin, vmax = np.percentile(first_section, [5, 95])
-
-                self.gpr_ax.imshow(first_section.T, aspect='auto', cmap='gray',
-                                extent=extent, vmin=vmin, vmax=vmax)
-                self.gpr_ax.set_xlabel("Trace")
-                self.gpr_ax.set_ylabel("Time (ns)")
-                self.gpr_ax.set_title(f"GPR AGC Gain - First section")
-                self.gpr_canvas.draw()
-
-                # Store processed data
-                self.workflow_state.processed['gpr_agc'] = processed_data
-
-                status_text = (f"✓ AGC applied to {trace_count} GPR sections\n"
-                            f"• Window: {window} samples")
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, status_text)
-            else:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No valid GPR data found")
-
+            done = [method(np.asarray(d, float)) for d, _ in self._gpr_sections()]
+            first = done[0]
+            self.gpr_ax.clear()
+            vmin, vmax = np.percentile(first, [5, 95])
+            self.gpr_ax.imshow(first, aspect='auto', cmap='gray', vmin=vmin, vmax=vmax,
+                               extent=[0, first.shape[1], first.shape[0], 0])
+            self.gpr_ax.set_xlabel("Trace")
+            self.gpr_ax.set_ylabel("Sample")
+            self.gpr_ax.set_title(f"GPR {title} - First section ({first.shape[1]} traces)")
+            self.gpr_canvas.draw()
+            self.workflow_state.processed[key] = done
+            self._say(self.gpr_status, message.format(n=len(done))
+                      + f"\n• First section: {first.shape[0]} samples × {first.shape[1]} traces")
         except Exception as e:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
+            self._say(self.gpr_status, f"❌ {e}")
+
+    def _gpr_sections(self):
+        """[(section (samples, traces), dt in ns or None)] of the loaded rows: arrays held in a 'data'
+        column, else the DZT / DT1 files named in File_Source."""
+        df = self.workflow_state.raw_data
+        if df is None:
+            raise ValueError("import data first")
+        if 'data' in df.columns:
+            found = [(row['data'], row.get('dt_ns')) for _, row in df.iterrows()
+                     if isinstance(row['data'], np.ndarray) and row['data'].ndim == 2]
+            if found:
+                return found
+        found = []
+        for path in dict.fromkeys(df['File_Source'].dropna() if 'File_Source' in df.columns else []):
+            ext = os.path.splitext(str(path))[1].lower()
+            parser = {'.dzt': GSSIDZTParser, '.dt1': SensorsSoftwareDT1Parser}.get(ext)
+            gpr = parser.parse(path) if parser and os.path.exists(path) else None
+            if gpr is not None:
+                found.append((gpr.data, gpr.time_window_ns / gpr.samples_per_trace
+                              if gpr.time_window_ns else None))
+        if not found:
+            raise ValueError("no GPR section: need rows whose File_Source is a readable .dzt or .dt1 file")
+        return found
 
     def _gpr_kirchhoff(self):
         """Apply Kirchhoff migration to GPR data"""
-        if self.workflow_state.raw_data is None:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, "⚠️ Import data first")
-            return
+        self._gpr_migrate(GPRProcessor.kirchhoff_migration, "Kirchhoff")
 
+    def _gpr_stolt(self):
+        """Apply constant-velocity Stolt (1978) f-k migration to GPR data"""
+        self._gpr_migrate(GPRProcessor.stolt_migration, "Stolt F-K")
+
+    def _gpr_migrate(self, method, name):
         try:
-            df = self.workflow_state.raw_data
-
-            # Find GPR data column (contains 2D numpy arrays)
-            data_col = None
-            for col in df.columns:
-                if col == 'data' or 'gpr' in col.lower() or 'radar' in col.lower():
-                    first_valid = df[col].dropna().iloc[0] if not df[col].dropna().empty else None
-                    if first_valid is not None and isinstance(first_valid, np.ndarray) and len(first_valid.shape) == 2:
-                        data_col = col
-                        break
-
-            if data_col is None:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No GPR data found (need 2D array)")
-                return
-
-            # Get velocity from user input (could add an entry field)
-            # For now, use default velocity or try to read from metadata
-            velocity = 0.1  # m/ns default
-
-            # Try to find velocity in data
-            if 'velocity' in df.columns:
-                velocity = df['velocity'].iloc[0]
-            elif 'velocity_m_ns' in df.columns:
-                velocity = df['velocity_m_ns'].iloc[0]
-
-            # Get trace spacing and time sampling
-            dt_ns = 0.5  # default
-            dx_m = 0.1   # default
-
-            if 'dt_ns' in df.columns:
-                dt_ns = df['dt_ns'].iloc[0]
-            if 'dx_m' in df.columns:
-                dx_m = df['dx_m'].iloc[0]
-
-            # Process each GPR section
-            processed_data = []
-            trace_count = 0
-
-            for idx, row in df.iterrows():
-                gpr_data = row[data_col]
-                if gpr_data is None or not isinstance(gpr_data, np.ndarray) or len(gpr_data.shape) != 2:
-                    continue
-
-                # Apply Kirchhoff migration
-                migrated = GPRProcessor.kirchhoff_migration(gpr_data, dt_ns, dx_m, velocity)
-                processed_data.append(migrated)
-                trace_count += 1
-
-            # Plot first migrated section
-            if processed_data:
-                self.gpr_ax.clear()
-                first_section = processed_data[0]
-
-                extent = [0, first_section.shape[1] * dx_m, first_section.shape[0] * dt_ns, 0]
-                vmin, vmax = np.percentile(first_section, [5, 95])
-
-                self.gpr_ax.imshow(first_section.T, aspect='auto', cmap='gray',
-                                extent=extent, vmin=vmin, vmax=vmax)
-                self.gpr_ax.set_xlabel("Distance (m)")
-                self.gpr_ax.set_ylabel("Time (ns)")
-                self.gpr_ax.set_title(f"GPR Kirchhoff Migration - First section")
-                self.gpr_canvas.draw()
-
-                # Store processed data
-                self.workflow_state.processed['gpr_migrated'] = processed_data
-
-                status_text = (f"✓ Migration applied to {trace_count} GPR sections\n"
-                            f"• Velocity: {velocity} m/ns\n"
-                            f"• dt: {dt_ns} ns, dx: {dx_m} m")
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, status_text)
-            else:
-                self.gpr_status.delete(1.0, tk.END)
-                self.gpr_status.insert(1.0, "❌ No valid GPR data found")
-
+            sections = self._gpr_sections()
+            if not self.gpr_dx.get().strip():
+                raise ValueError("enter the trace spacing dx (m)")
+            velocity, dx_m = float(self.gpr_velocity.get()), float(self.gpr_dx.get())
+            if not (0 < velocity <= 0.2998 and dx_m > 0):
+                raise ValueError("velocity must be between 0 and 0.2998 m/ns and dx positive")
+            if any(dt is None or not dt > 0 for _, dt in sections):
+                raise ValueError("a section has no sample interval (time window missing)")
+            done = [method(np.asarray(d, float), float(dt), dx_m, velocity) for d, dt in sections]
+            first, dt_ns = done[0], float(sections[0][1])
+            self.gpr_ax.clear()
+            limit = np.percentile(np.abs(first), 98) or 1.0
+            self.gpr_ax.imshow(first, aspect='auto', cmap='gray', vmin=-limit, vmax=limit,
+                               extent=[0, first.shape[1] * dx_m, first.shape[0] * dt_ns, 0])
+            self.gpr_ax.set_xlabel("Distance (m)")
+            self.gpr_ax.set_ylabel("Two-way time (ns)")
+            self.gpr_ax.set_title(f"GPR {name} migration - first section")
+            self.gpr_canvas.draw()
+            self.workflow_state.processed['gpr_migrated'] = done
+            self._say(self.gpr_status, f"✓ {name} migration of {len(done)} section(s)\n"
+                                       f"• Velocity {velocity} m/ns, dx {dx_m} m (as entered)\n"
+                                       f"• dt {dt_ns:.4g} ns (from the file)")
         except Exception as e:
-            self.gpr_status.delete(1.0, tk.END)
-            self.gpr_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
-            import traceback
-            traceback.print_exc()
+            self._say(self.gpr_status, f"❌ {e}")
 
     # ============================================================================
     # ENVIRONMENTAL METHODS - REAL IMPLEMENTATIONS
@@ -4102,17 +4033,17 @@ class GeophysicsAnalysisSuite:
 
             if temp_col:
                 temp = df[temp_col].values
-                # Simple correction to standard temperature
+                # Offset from a 20 °C reference (not a correction of any measured property)
                 corrected = temp - 20
 
                 # Plot
                 self.env_ax.clear()
                 x = np.arange(len(temp))
                 self.env_ax.plot(x, temp, 'b-', alpha=0.5, label='Original')
-                self.env_ax.plot(x, corrected, 'r-', linewidth=1.5, label='Corrected (to 20°C)')
+                self.env_ax.plot(x, corrected, 'r-', linewidth=1.5, label='Offset from 20 °C')
                 self.env_ax.set_xlabel("Sample Index")
                 self.env_ax.set_ylabel("Temperature (°C)")
-                self.env_ax.set_title(f"Temperature Correction ({len(temp)} samples)")
+                self.env_ax.set_title(f"Temperature and offset from 20 °C ({len(temp)} samples)")
                 self.env_ax.legend()
                 self.env_ax.grid(True, alpha=0.3)
             else:
@@ -4139,24 +4070,28 @@ class GeophysicsAnalysisSuite:
             df = self.workflow_state.raw_data
             press_col = self._find_coord_column(df, ['press', 'pressure'])
 
-            if press_col:
-                press = df[press_col].values
-                # Simple correction to sea level
-                corrected = press * (1013.25 / np.mean(press))
+            elev_col = self._find_coord_column(df, ['elev', 'elevation', 'altitude', 'elevation_m'])
+            temp_col = self._find_coord_column(df, ['temp', 'temperature', 'temperature_c'])
+
+            if press_col and elev_col and temp_col:
+                press = df[press_col].values.astype(float)
+                corrected = sea_level_pressure(press, df[elev_col].values.astype(float),
+                                               df[temp_col].values.astype(float))
 
                 # Plot
                 self.env_ax.clear()
                 x = np.arange(len(press))
-                self.env_ax.plot(x, press, 'b-', alpha=0.5, label='Original')
-                self.env_ax.plot(x, corrected, 'r-', linewidth=1.5, label='Corrected (to sea level)')
+                self.env_ax.plot(x, press, 'b-', alpha=0.5, label='Station')
+                self.env_ax.plot(x, corrected, 'r-', linewidth=1.5, label='Reduced to sea level')
                 self.env_ax.set_xlabel("Sample Index")
                 self.env_ax.set_ylabel("Pressure (hPa)")
-                self.env_ax.set_title(f"Pressure Correction ({len(press)} samples)")
+                self.env_ax.set_title(f"Sea-level Pressure ({len(press)} samples)")
                 self.env_ax.legend()
                 self.env_ax.grid(True, alpha=0.3)
             else:
                 self.env_ax.clear()
-                self.env_ax.text(0.5, 0.5, "No pressure data found", ha='center', va='center')
+                self.env_ax.text(0.5, 0.5, "Sea-level reduction needs pressure (hPa),\nelevation (m) and temperature (°C) columns",
+                                 ha='center', va='center')
 
             self.env_canvas.draw()
             self.workflow_state.processed['pressure_corrected'] = corrected if 'corrected' in locals() else None
@@ -4715,24 +4650,19 @@ class GeophysicsAnalysisSuite:
         joint_frame.pack(fill=tk.X, pady=2)
 
         tk.Label(joint_frame, text="Coupling factor:").pack()
-        self.coupling_var = tk.DoubleVar(value=0.1)
+        self.coupling_var = tk.DoubleVar(value=1.0)
         coupling_scale = tk.Scale(joint_frame, from_=0.01, to=1.0, variable=self.coupling_var,
                                  orient=tk.HORIZONTAL, resolution=0.01,
                                  tickinterval=0.2, length=200)
         coupling_scale.pack(fill=tk.X)
 
         tk.Label(joint_frame, text="Max iterations:").pack()
-        self.joint_iter = tk.IntVar(value=10)
+        self.joint_iter = tk.IntVar(value=15)
         tk.Spinbox(joint_frame, from_=5, to=50, textvariable=self.joint_iter,
                   width=8).pack()
 
         ttk.Button(joint_frame, text="🔄 Run Joint Inversion",
-                  command=self._run_joint_inversion,
-                  state='normal' if HAS_PYGIMLI else 'disabled').pack(fill=tk.X, pady=3)
-
-        if not HAS_PYGIMLI:
-            tk.Label(joint_frame, text="⚠️ pyGIMLi required", fg="red",
-                    font=("Arial", 7)).pack()
+                  command=self._run_joint_inversion).pack(fill=tk.X, pady=3)
 
         self.joint_status = tk.Text(joint_frame, height=8, width=35, font=("Courier", 8))
         self.joint_status.pack(fill=tk.X, pady=2)
@@ -4788,7 +4718,7 @@ class GeophysicsAnalysisSuite:
 
         tk.Label(line_frame, text="Threshold:").pack()
         self.line_thresh = tk.DoubleVar(value=0.5)
-        tk.Scale(line_frame, from_=0.1, to=1.0, variable=self.line_thresh,
+        tk.Scale(line_frame, from_=0.1, to=1.0, resolution=0.05, variable=self.line_thresh,
                 orient=tk.HORIZONTAL).pack(fill=tk.X)
 
         ttk.Button(line_frame, text="🔍 Detect Lineaments",
@@ -4999,6 +4929,10 @@ class GeophysicsAnalysisSuite:
                             'rhoa': rhoa, 'err': err,
                             'file': first_row.get('File_Source', '')
                         }
+                        source = first_row.get('File_Source', '')
+                        if source and os.path.exists(source):
+                            self.workflow_state.processed['ert_raw']['positions'] = \
+                                ERTProcessor.electrode_positions(source)
                         self.workflow_state.ert_file = first_row.get('File_Source', '')
                         print(f"✅ Loaded ERT data from table: {len(rhoa)} measurements")
 
@@ -5063,7 +4997,7 @@ class GeophysicsAnalysisSuite:
         file_path = ert_rows.iloc[0].get('File_Source')
         if file_path and os.path.exists(file_path):
             try:
-                a, b, m, n, rhoa, err = ERTProcessor.load_abem_data(file_path)
+                a, b, m, n, rhoa, err, positions, _ = ERTProcessor.load(file_path)
 
                 # Filter out invalid measurements
                 valid_mask = (rhoa > 0) & (np.isfinite(rhoa)) & (rhoa < 1e8)
@@ -5077,6 +5011,7 @@ class GeophysicsAnalysisSuite:
                 self.workflow_state.processed['ert_raw'] = {
                     'a': a, 'b': b, 'm': m, 'n': n,
                     'rhoa': rhoa, 'err': err,
+                    'positions': positions,
                     'file': file_path
                 }
                 self.workflow_state.ert_file = file_path
@@ -5147,8 +5082,8 @@ class GeophysicsAnalysisSuite:
         total = len(df)
 
         # Find coordinate columns
-        x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-        y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+        x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+        y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
         valid_coords = 0
         x_data = y_data = None
@@ -5426,8 +5361,8 @@ class GeophysicsAnalysisSuite:
             return
 
         df = self.workflow_state.raw_data
-        x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-        y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+        x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+        y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
         if not x_col or not y_col:
             self.coverage_ax.clear()
@@ -5612,8 +5547,8 @@ class GeophysicsAnalysisSuite:
                 to_epsg = int(to_entry.get())
 
                 df = self.workflow_state.raw_data
-                x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-                y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+                x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+                y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
                 if not x_col or not y_col:
                     self.qc_status.delete(1.0, tk.END)
@@ -5721,8 +5656,8 @@ class GeophysicsAnalysisSuite:
             # Get field data (magnetic or gravity)
             df = self.workflow_state.raw_data
             field_col = self._find_coord_column(df, ['mag', 'field', 'nT', 'total_field', 'gravity', 'mgal'])
-            x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-            y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+            x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+            y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
             if not field_col:
                 self.euler_status.delete(1.0, tk.END)
@@ -5745,85 +5680,26 @@ class GeophysicsAnalysisSuite:
             y = data[y_col].values
             field = data[field_col].values
 
-            # Create grid for gradient calculation
+            if any(k in str(c).lower() for c in (x_col, y_col) for k in ('lat', 'lon')):
+                self.euler_status.delete(1.0, tk.END)
+                self.euler_status.insert(1.0, "❌ Euler needs X/Y in metres (projected), not latitude/longitude")
+                return
+
             from scipy.interpolate import griddata
-
-            # Define grid extent with 10% padding
-            x_min, x_max = x.min(), x.max()
-            y_min, y_max = y.min(), y.max()
-            x_pad = (x_max - x_min) * 0.1
-            y_pad = (y_max - y_min) * 0.1
-
-            xi = np.linspace(x_min - x_pad, x_max + x_pad, 50)
-            yi = np.linspace(y_min - y_pad, y_max + y_pad, 50)
+            xi = np.linspace(x.min(), x.max(), 50)
+            yi = np.linspace(y.min(), y.max(), 50)
             Xi, Yi = np.meshgrid(xi, yi)
-
-            # Grid the data
             Zi = griddata((x, y), field, (Xi, Yi), method='cubic')
+            gaps = np.isnan(Zi)
+            if gaps.any():
+                Zi[gaps] = griddata((x, y), field, (Xi[gaps], Yi[gaps]), method='nearest')
 
-            # Handle any NaN values (fill with nearest neighbor)
-            nan_mask = np.isnan(Zi)
-            if nan_mask.any():
-                Zi_nearest = griddata((x, y), field, (Xi, Yi), method='nearest')
-                Zi[nan_mask] = Zi_nearest[nan_mask]
-
-            # Calculate gradients
-            dx = xi[1] - xi[0]
-            dy = yi[1] - yi[0]
-            gx, gy = np.gradient(Zi, dx, dy)
-
-            # Interpolate gradients back to original points
-            points = np.column_stack([Xi.flatten(), Yi.flatten()])
-            gx_flat = griddata(points, gx.flatten(), (x, y), method='linear')
-            gy_flat = griddata(points, gy.flatten(), (x, y), method='linear')
-
-            # Handle any NaN in gradients
-            nan_gx = np.isnan(gx_flat)
-            if nan_gx.any():
-                gx_flat[nan_gx] = griddata(points, gx.flatten(), (x[nan_gx], y[nan_gx]), method='nearest')
-                gy_flat[nan_gx] = griddata(points, gy.flatten(), (x[nan_gx], y[nan_gx]), method='nearest')
-
-            # Run Euler deconvolution with moving window
             structural_index = self.si_var.get()
-            window = self.euler_window.get()
-            solutions = []
-
-            for i in range(0, len(x) - window, window // 2):
-                idx = slice(i, i + window)
-                x_win = x[idx]
-                y_win = y[idx]
-                f_win = field[idx]
-                gx_win = gx_flat[idx]
-                gy_win = gy_flat[idx]
-
-                # 2D Euler equation: (x-x0)*∂T/∂x + (y-y0)*∂T/∂y = N*(B - T)
-                # Rearranged: x0*∂T/∂x + y0*∂T/∂y + N*B = x*∂T/∂x + y*∂T/∂y + N*T
-                A = np.column_stack([gx_win, gy_win, np.ones_like(gx_win)])
-                b = x_win*gx_win + y_win*gy_win + structural_index * f_win
-
-                try:
-                    sol, residuals, rank, s = np.linalg.lstsq(A, b, rcond=None)
-                    x0, y0, base = sol
-
-                    # Estimate depth from gradient ratio
-                    # z0 = |T| / |∇T| (simplified)
-                    grad_mag = np.sqrt(np.mean(gx_win**2 + gy_win**2))
-                    if grad_mag > 1e-10:
-                        z0 = np.abs(np.mean(f_win)) / grad_mag
-                    else:
-                        z0 = 0
-
-                    # Quality control
-                    if 0 < z0 < 100:  # Reasonable depth range
-                        solutions.append({
-                            'x': x0,
-                            'y': y0,
-                            'z': z0,
-                            'residual': np.mean(residuals) if len(residuals) > 0 else 0,
-                            'n_points': window
-                        })
-                except Exception as e:
-                    continue
+            window = int(np.clip(self.euler_window.get(), 5, 50))   # grid cells per side
+            solutions = [{'x': s['x0'], 'y': s['y0'], 'z': s['z0']}
+                         for s in MagneticsProcessor.euler_windows(
+                             Zi, xi[1] - xi[0], yi[1] - yi[0], xi[0], yi[0], structural_index,
+                             window, max_depth=(x.max() - x.min()) * 0.5)]
 
             # Clear previous plot
             self.model_ax.clear()
@@ -5833,8 +5709,6 @@ class GeophysicsAnalysisSuite:
                 xs = [s['x'] for s in solutions]
                 ys = [s['y'] for s in solutions]
                 zs = [s['z'] for s in solutions]
-                residuals = [s['residual'] for s in solutions]
-
                 # Scatter plot colored by depth
                 scatter = self.model_ax.scatter(xs, ys, c=zs, cmap='viridis',
                                             s=50, alpha=0.7, edgecolors='black',
@@ -5889,138 +5763,145 @@ class GeophysicsAnalysisSuite:
             import traceback
             traceback.print_exc()
 
+    def _joint_gravity_table(self):
+        """(station x, Bouguer anomaly mGal, error mGal or None) from the loaded table if it has them,
+        else from a CSV file the user picks."""
+        def columns(df):
+            names = {str(c).strip().lower(): c for c in df.columns}
+            x = next((names[k] for k in ('x_m', 'distance_m', 'distance', 'profile_x', 'x') if k in names), None)
+            g = next((names[k] for k in ('bouguer_mgal', 'bouguer', 'bouguer_anomaly_mgal', 'anomaly_mgal',
+                                         'gravity_anomaly', 'anomaly') if k in names), None)
+            e = next((names[k] for k in ('error_mgal', 'std_mgal') if k in names), None)
+            return x, g, e
+
+        df = self.workflow_state.raw_data
+        if df is None or None in columns(df)[:2]:
+            path = filedialog.askopenfilename(
+                title="Gravity profile: CSV with x_m (along the ERT line) and bouguer_mgal",
+                filetypes=[("CSV", "*.csv *.txt"), ("All files", "*.*")])
+            if not path:
+                return None
+            df = pd.read_csv(path, sep=None, engine='python')
+        x, g, e = columns(df)
+        if x is None or g is None:
+            raise ValueError("gravity table needs a position column (x_m) and an anomaly column "
+                             "(bouguer_mgal); absolute or raw readings cannot be used")
+        out = pd.DataFrame({'x': pd.to_numeric(df[x], errors='coerce'), 'g': pd.to_numeric(df[g], errors='coerce'),
+                            'e': pd.to_numeric(df[e], errors='coerce') if e is not None else np.nan})
+        out = out.dropna(subset=['x', 'g'])
+        error = out['e'].to_numpy()
+        return (out['x'].to_numpy(), out['g'].to_numpy(),
+                float(np.median(error)) if len(error) and np.all(error > 0) else None)
+
     def _run_joint_inversion(self):
-        """Run joint inversion of ERT and Gravity data using pyGIMLi"""
-        if not HAS_PYGIMLI:
-            self.joint_status.delete(1.0, tk.END)
-            self.joint_status.insert(1.0, "❌ pyGIMLi required")
+        """Cross-gradient joint inversion of the loaded ERT line and a gravity profile (SimPEG, run as a
+        separate process: engines/joint_ert_gravity.py)."""
+        if importlib.util.find_spec("simpeg") is None:
+            self._install_then("simpeg", "The inversion library SimPEG", self.joint_status,
+                               self._run_joint_inversion)
             return
-        import threading
+        try:
+            ert_data = self.workflow_state.processed.get('ert_raw')
+            if ert_data is None:
+                raise ValueError("import the ERT file first (Processing tab, ERT)")
+            sensors, note = self._ert_electrodes(ert_data)
+            sensors = np.asarray(sensors, float)
+            if sensors.shape[1] != 2 or np.ptp(sensors[:, 1]) > 1e-6:
+                raise ValueError("this joint inversion handles a straight line on flat ground only "
+                                 "(the electrode file has topography or is 3D)")
+            table = self._joint_gravity_table()
+            if table is None:
+                return
+            x, g, g_err = table
+            inside = (x >= sensors[:, 0].min()) & (x <= sensors[:, 0].max())
+            if inside.sum() < 5:
+                raise ValueError("fewer than 5 gravity stations lie on the ERT line "
+                                 "(x must use the same origin as the electrodes)")
+            rhoa = np.asarray(ert_data['rhoa'], float)
+            err = np.asarray(ert_data.get('err', np.full(len(rhoa), np.nan)), float) / 100
+            missing = ~(np.isfinite(err) & (err > 0))
+            job = {
+                'electrodes': sensors[:, 0].tolist(),
+                'abmn': (np.column_stack([ert_data[k] for k in 'abmn']).astype(int) - 1).tolist(),
+                'rhoa': rhoa.tolist(), 'err': np.where(missing, 0.03, err).tolist(),
+                'station_x': x[inside].tolist(), 'gravity': g[inside].tolist(),
+                'gravity_err': g_err if g_err else 0.05,
+                'coupling': float(self.coupling_var.get()), 'iterations': int(self.joint_iter.get()),
+            }
+        except Exception as e:
+            self._say(self.joint_status, f"❌ {e}")
+            return
+
+        notes = [note]
+        if missing.any():
+            notes.append(f"3% ERT error assumed for {int(missing.sum())} data")
+        if not g_err:
+            notes.append("0.05 mGal gravity error assumed (no error_mgal column)")
+        if (~inside).any():
+            notes.append(f"{int((~inside).sum())} stations off the line ignored")
+        self._say(self.joint_status, "⏳ Joint inversion running...")
+
         def _worker():
-            # Check if we have both ERT and gravity data
-            if not hasattr(self.workflow_state, 'ert_file') or not self.workflow_state.ert_file:
-                self.joint_status.delete(1.0, tk.END)
-                self.joint_status.insert(1.0, "⚠️ Please import an ERT data file first")
-                return
-
-            # Check for gravity data in workflow
-            if 'gravity_bouguer' not in self.workflow_state.processed:
-                self.joint_status.delete(1.0, tk.END)
-                self.joint_status.insert(1.0, "⚠️ Please compute Bouguer anomaly first (Gravity tab)")
-                return
-
-            self.joint_status.delete(1.0, tk.END)
-            self.joint_status.insert(1.0, "🔄 Running joint inversion...")
-            self.window.update()
-
+            import subprocess
+            import tempfile
+            script = Path(__file__).resolve().parents[2] / "engines" / "joint_ert_gravity.py"
             try:
-                import pygimli as pg
-                from pygimli.physics import ert
-                from pygimli.physics.gravimetry import GravityModelling
-
-                # --------------------------------------------------
-                # Load ERT data
-                # --------------------------------------------------
-                filepath = self.workflow_state.ert_file
-                ert_data = ert.load(filepath)
-
-                # --------------------------------------------------
-                # Get gravity data
-                # --------------------------------------------------
-                gravity_anomalies = self.workflow_state.processed['gravity_bouguer']
-
-                # Need station coordinates for gravity
-                df = self.workflow_state.raw_data
-                x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-                y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
-
-                if not x_col or not y_col:
-                    self.joint_status.delete(1.0, tk.END)
-                    self.joint_status.insert(1.0, "❌ Need coordinates for gravity stations")
-                    return
-
-                # Create gravity data container
-                gravity_data = pg.core.DataContainer()
-
-                # Add measurement positions
-                for i, (idx, row) in enumerate(df.iterrows()):
-                    if i >= len(gravity_anomalies):
-                        break
-                    gravity_data.createSensor([row[x_col], row[y_col], 0])
-
-                # Add gravity measurements
-                gravity_data.add('g', gravity_anomalies[:gravity_data.sensorCount()])
-
-                # --------------------------------------------------
-                # Set up joint inversion
-                # --------------------------------------------------
-                coupling = self.coupling_var.get()
-
-                # Create joint modelling object
-                joint = pg.core.JointModelling()
-
-                # Add ERT part
-                fop_ert = ert.ERTModelling()
-                fop_ert.setData(ert_data)
-                joint.add(fop_ert, ert_data, weight=1.0)
-
-                # Add gravity part
-                fop_grav = GravityModelling(gravity_data)
-                joint.add(fop_grav, gravity_data, weight=coupling)
-
-                # Run inversion
-                inv = joint.invert(
-                    maxIter=self.joint_iter.get(),
-                    verbose=False
-                )
-
-                # --------------------------------------------------
-                # Plot results
-                # --------------------------------------------------
-                self.model_ax.clear()
-
-                # Plot ERT result
-                ert_result = inv[0]  # First part is ERT model
-                depth = pg.utils.grafic.createDepthAxis(ert_result)
-
-                # Simple 1D plot for demonstration
-                # In production, would create proper 2D/3D visualization
-                self.model_ax.plot(ert_result, depth, 'b-', linewidth=2, label='ERT Model')
-                self.model_ax.set_xlabel("Resistivity (Ω·m)")
-                self.model_ax.set_ylabel("Depth (m)")
-                self.model_ax.set_title(f"Joint Inversion (α={coupling})")
-                self.model_ax.invert_yaxis()
-                self.model_ax.grid(True, alpha=0.3)
-
-                self.model_canvas.draw()
-                self.model_notebook.select(1)
-
-                # Store results
-                self.workflow_state.add_model('joint', inv)
-                self.workflow_state.log_step('joint_inversion', {
-                    'coupling': coupling,
-                    'iterations': self.joint_iter.get()
-                })
-
-                # Get RMS
-                try:
-                    rms = inv.relrms()
-                    rms_text = f"{rms:.2f}%"
-                except Exception as e:
-                    rms_text = "N/A"
-
-                self.joint_status.delete(1.0, tk.END)
-                self.joint_status.insert(1.0,
-                    f"✓ Joint inversion complete\n"
-                    f"Coupling: {coupling}\n"
-                    f"RMS: {rms_text}")
-
+                with tempfile.TemporaryDirectory() as folder:
+                    source, target = os.path.join(folder, "job.json"), os.path.join(folder, "result.json")
+                    with open(source, "w") as f:
+                        json.dump(job, f)
+                    run = subprocess.run([sys.executable, str(script), source, target],
+                                         capture_output=True, text=True, timeout=3600)
+                    if run.returncode or not os.path.exists(target):
+                        lines = run.stderr.strip().splitlines()
+                        raise RuntimeError(lines[-1] if lines else "the inversion process failed")
+                    with open(target) as f:
+                        result = json.load(f)
+                self.ui_queue.schedule(lambda: self._joint_show(result, job, notes))
             except Exception as e:
-                self.joint_status.delete(1.0, tk.END)
-                self.joint_status.insert(1.0, f"❌ Error: {str(e)[:200]}")
-                import traceback
-                traceback.print_exc()
+                message = f"❌ {e}"
+                self.ui_queue.schedule(lambda: self._say(self.joint_status, message))
+
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _joint_show(self, result, job, notes):
+        try:
+            self.workflow_state.add_model('joint_ert_gravity', result)
+            window = tk.Toplevel(self.window)
+            window.title("Joint ERT + gravity inversion (cross-gradient)")
+            window.geometry("800x700")
+            figure = Figure(figsize=(8, 7), dpi=90)
+            top, middle, bottom = figure.subplots(3, 1)
+            cells = pd.DataFrame({k: result[k] for k in ('x', 'z', 'resistivity', 'density_g_cm3')})
+            for ax, column, label, cmap, scale in (
+                    (top, 'resistivity', 'Resistivity (Ω·m)', 'Spectral_r', 'log'),
+                    (middle, 'density_g_cm3', 'Density contrast (g/cm³)', 'RdBu_r', 'linear')):
+                grid = cells.pivot_table(index='z', columns='x', values=column)
+                extra = {'norm': matplotlib.colors.LogNorm()} if scale == 'log' else {}
+                if scale == 'linear':
+                    limit = float(np.abs(grid.values).max()) or 1.0
+                    extra = {'vmin': -limit, 'vmax': limit}
+                mesh = ax.pcolormesh(grid.columns, grid.index, grid.values, cmap=cmap, shading='nearest', **extra)
+                figure.colorbar(mesh, ax=ax, label=label)
+                ax.set_ylabel('z (m)')
+            bottom.plot(job['station_x'], result['gravity_observed'], 'ko', label='observed (mean removed)')
+            bottom.plot(job['station_x'], result['gravity_predicted'], 'r-', label='predicted')
+            bottom.set_xlabel('x (m)')
+            bottom.set_ylabel('mGal')
+            bottom.legend()
+            figure.tight_layout()
+            canvas = FigureCanvasTkAgg(figure, window)
+            canvas.draw()
+            canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+            fitted = result['ert_chi2'] <= 1.5 and result['gravity_chi2'] <= 1.5
+            self._say(self.joint_status, "\n".join(
+                ["✓ Joint inversion finished" if fitted else "⚠️ Finished, but the data are NOT fitted",
+                 f"chi² ERT {result['ert_chi2']:.2f}, gravity {result['gravity_chi2']:.2f} (1 = to the errors)",
+                 f"{result['iterations']} iterations",
+                 "Density is a contrast; gravity alone has little depth resolution"] + notes))
+        except Exception as e:
+            self._say(self.joint_status, f"❌ {e}")
+
     def _cluster_data(self):
         """Cluster geophysical attributes using scikit-learn"""
         if not HAS_SKLEARN:
@@ -6032,7 +5913,6 @@ class GeophysicsAnalysisSuite:
             self.ml_status.delete(1.0, tk.END)
             self.ml_status.insert(1.0, "⚠️ Import data first")
             return
-        import threading
         def _worker():
             try:
                 # Get numeric columns for clustering
@@ -6160,7 +6040,7 @@ class GeophysicsAnalysisSuite:
                 self.ml_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
                 import traceback
                 traceback.print_exc()
-        threading.Thread(target=_worker, daemon=True).start()
+        _worker()
     def _xgboost_predict(self):
         """Run XGBoost prediction on REAL data"""
         if not HAS_XGBOOST:
@@ -6172,7 +6052,6 @@ class GeophysicsAnalysisSuite:
             self.ml_status.delete(1.0, tk.END)
             self.ml_status.insert(1.0, "⚠️ Import data first")
             return
-        import threading
         def _worker():
             try:
                 df = self.workflow_state.raw_data
@@ -6338,7 +6217,7 @@ class GeophysicsAnalysisSuite:
                 self.ml_status.insert(1.0, f"❌ Error: {str(e)[:100]}")
                 import traceback
                 traceback.print_exc()
-        threading.Thread(target=_worker, daemon=True).start()
+        _worker()
     def _detect_lineaments(self):
         """Detect lineaments using edge detection on gridded data"""
         if not self.workflow_state.grids:
@@ -6399,6 +6278,9 @@ class GeophysicsAnalysisSuite:
                 print(f"Canny failed: {e}")
                 canny_edges = sobel_edges > threshold
 
+            # keep edges whose normalised gradient reaches the Threshold slider
+            canny_edges = canny_edges & (sobel_edges >= threshold)
+
             # 3. Line detection using Hough transform
             lines = []
             try:
@@ -6424,7 +6306,9 @@ class GeophysicsAnalysisSuite:
                     line_lengths.append(length)
 
                     # Calculate angle in degrees
-                    angle = np.arctan2(p1[1] - p0[1], p1[0] - p0[0]) * 180 / np.pi
+                    sx_d = (X.max() - X.min()) / (Z.shape[1] - 1) if X is not None else 1
+                    sy_d = (Y.max() - Y.min()) / (Z.shape[0] - 1) if Y is not None else 1
+                    angle = np.degrees(np.arctan2((p1[1] - p0[1]) * sy_d, (p1[0] - p0[0]) * sx_d))
                     line_angles.append(angle)
 
             # Clear previous plot
@@ -6434,22 +6318,28 @@ class GeophysicsAnalysisSuite:
             if X is not None and Y is not None:
                 # Plot original grid as background
                 extent = [X.min(), X.max(), Y.min(), Y.max()]
+                x0, y0 = X.min(), Y.min()
+                sx_step = (X.max() - X.min()) / (Z.shape[1] - 1)
+                sy_step = (Y.max() - Y.min()) / (Z.shape[0] - 1)
                 self.model_ax.imshow(Z, cmap='gray', aspect='auto',
                                     extent=extent, alpha=0.7,
                                     origin='lower')
             else:
+                extent, x0, y0, sx_step, sy_step = None, 0, 0, 1, 1
                 # Just show array indices
                 self.model_ax.imshow(Z, cmap='gray', aspect='auto', alpha=0.7)
 
             # Overlay edges
             self.model_ax.imshow(canny_edges, cmap='Reds', aspect='auto',
-                                alpha=0.3, interpolation='nearest')
+                                alpha=0.3, interpolation='nearest', extent=extent,
+                                origin='lower' if extent else 'upper')
 
             # Draw detected lines
             if lines and len(lines) > 0:
                 for line in lines[:100]:  # Limit to first 100 lines for clarity
                     p0, p1 = line
-                    self.model_ax.plot([p0[0], p1[0]], [p0[1], p1[1]],
+                    self.model_ax.plot([x0 + p0[0] * sx_step, x0 + p1[0] * sx_step],
+                                    [y0 + p0[1] * sy_step, y0 + p1[1] * sy_step],
                                     'b-', linewidth=1, alpha=0.5)
 
             self.model_ax.set_title(f"Lineament Detection - {grid_name}")
@@ -6699,8 +6589,8 @@ class GeophysicsAnalysisSuite:
 
             df = self.workflow_state.raw_data
 
-            x_col = self._find_coord_column(df, ['x', 'lon', 'longitude', 'easting'])
-            y_col = self._find_coord_column(df, ['y', 'lat', 'latitude', 'northing'])
+            x_col = self._find_coord_column(df, ['x', 'easting', 'lon', 'longitude'])
+            y_col = self._find_coord_column(df, ['y', 'northing', 'lat', 'latitude'])
 
             if not x_col or not y_col:
                 self.viz_status.delete(1.0, tk.END)

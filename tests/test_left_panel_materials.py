@@ -10,6 +10,7 @@ check = Check()
 r = tk.Tk()
 p, mod, hub, opened = make_panel("materials_characterization_unified_suite", "materials", r)
 Plug = mod.MaterialsCharacterizationSuitePlugin
+real_try = Plug._hw_try_connect
 import ui.left_panel_materials as lp
 
 # ---- the instrument table equals the one in the suite's source (drift guard)
@@ -61,44 +62,29 @@ Plug._hw_try_connect = raise_imp
 p.param_var.set("COM1"); p.connect_device()
 check("missing library gives a clear message", p.driver is None and "missing" in p.status_var.get())
 
-# ---- real acquisition code against a fake instrument (end to end, sleeps removed)
+# ---- removed techniques: connect refuses, acquisition refuses, nothing is written to any port
 class FakeIO:
     def __init__(self): self.sent = []; self.closed = False
     def write(self, s): self.sent.append(s)
-    def read_until(self, term, timeout=None):
-        if self.sent and "FETCH:HARDNESS" in self.sent[-1]:
-            return ("# hdr\n500,40.1,40.3,451.2\n500,40.0,40.2,455.0\n500,40.4,40.2,449.9\n").encode()
-        return b"OK\n"
+    def read_until(self, term, timeout=None): return b"OK\n"
     def close(self): self.closed = True
 io = FakeIO()
-Plug._hw_try_connect = lambda self, t, mo, port: (True, "Serial fake", io)
-time.sleep_orig = time.sleep; time.sleep = lambda s: None
-p.category_var.set("Microhardness"); p._on_category(); p.param_var.set("COM1")
-p.connect_device()
-check("connected, instrument name filled", p.driver is io and p.values["Instrument"].get() == p.model)
-p.read_once()
-check("empty acquisition settings refused", "Fill in" in p.status_var.get() and not p._busy)
-p.values["Acq_P1"].set("500"); p.values["Acq_P2"].set("10")
-p.read_once()
-t0 = time.time()
-while p._busy and time.time() - t0 < 20:
-    r.update(); time.sleep_orig(0.01)
-r.update()
-check("fields filled from the reading", p.values["Mean_HV"].get().startswith("45") and p.values["N_Indents"].get() == "3")
-check("live text", "mean" in p.live_var.get())
-check("scpi commands were sent", any("LOAD 500 GF" in s for s in io.sent))
-p.sample_id_var.set("S1"); p.values["Acq_P1"].set("500")
-check("row added", p.commit() is True and len(hub.rows) == 1)
-row = hub.rows[0]
-d = lp.Panel  # noqa
-for k in ("Timestamp", "Sample_ID", "Instrument", "Scale", "N_Indents", "Mean_HV", "Std_HV", "Min_HV", "Max_HV", "Hardness_MPa", "File", "Data_Source"):
-    check(f"row has {k}", k in row)
-check("no acquisition settings in the row", not any(k.startswith("Acq_") for k in row) and "Notes" not in row)
-check("all values text", all(isinstance(v, str) for v in row.values()))
-check("Data_Source like the suite", row["Data_Source"] == "Measured / imported")
-p.disconnect_device()
-check("disconnect closes", io.closed and p.driver is None)
+Plug._hw_try_connect = real_try
+plug = p._plug()
+for tech in mod.REMOVED_SUPPORT:
+    for model in [m for m in lp.MODELS[tech] if "DV-III+" not in m]:
+        ok, msg, drv = plug._hw_try_connect(tech, model, "COM1")
+        check(f"{model}: connect refused", not ok and drv is None and "AI-fabricated" in msg)
+    try:
+        plug._hw_read_from_driver(tech, io, "s", 1, "1", "1"); refused = False
+    except RuntimeError as e:
+        refused = "AI-fabricated" in str(e)
+    check(f"{tech}: acquisition refused", refused)
+check("31 listed, 30 removed", sum(len(lp.MODELS[t]) for t in mod.REMOVED_SUPPORT) == 31)
+check("nothing sent to the port", io.sent == [])
 
+io2 = FakeIO(); Plug._hw_try_connect = lambda self, t, mo, port: (True, "Serial fake", io2)
+time.sleep_orig = time.sleep; time.sleep = lambda s: None
 # AFM read is not implemented in the suite: reported, not raised
 p.category_var.set("AFM"); p._on_category(); p.param_var.set("COM1"); p.connect_device(); p.read_once()
 t0 = time.time()
@@ -111,7 +97,7 @@ time.sleep = time.sleep_orig
 # ---- typed values only
 p.category_var.set("Profilometry"); p._on_category()
 p.sample_id_var.set("S2"); p.values["Ra_um"].set("0.4"); p.values["Acq_P2"].set("1"); p.notes_var.set("hello")
-p.commit(); row = hub.rows[1]
+p.commit(); row = hub.rows[0]
 check("manual row", row["Ra_um"] == "0.4" and row["Data_Source"].startswith("Manual") and row["Notes"] == "hello" and "Timestamp" in row)
 check("no Hardness columns in a profilometry row", "Mean_HV" not in row)
 
@@ -126,7 +112,7 @@ p.file_path = f; p.load_file()
 print("status:", p.status_var.get())
 check("file loaded as nanoindentation", p.category == "Nanoindentation" and "Loaded ind1.hld" in p.status_var.get())
 check("Max load filled from the file", p.values["Max_Load_mN"].get() != "" and p.sample_id_var.get() == "ind1")
-p.commit(); row = hub.rows[2]
+p.commit(); row = hub.rows[1]
 check("imported row has curves", row.get("Displacement_nm", "") != "" and row["Instrument"] == "Hysitron TriboIndenter")
 p.file_path = os.path.join(d, "x.xyz"); open(p.file_path, "w").write("1")
 p.load_file()

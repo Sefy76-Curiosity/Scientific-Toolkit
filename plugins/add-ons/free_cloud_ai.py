@@ -12,6 +12,7 @@ Only your question (plus, in the chat tab, what you tick) leaves your computer. 
 Category: add-ons
 """
 import json
+import queue
 import threading
 import tkinter as tk
 import webbrowser
@@ -271,14 +272,26 @@ class FreeCloudAIPlugin:
                           "Free model names change often: press Refresh models to list the current free ones "
                           "(or leave blank and the largest free model is used).")
 
+        results = queue.Queue()          # worker threads never call Tk; the dialog polls this
+
+        def poll():
+            if not dlg.winfo_exists():
+                return
+            while not results.empty():
+                callback, value = results.get()
+                callback(value)
+            dlg.after(100, poll)
+        poll()
+
         def refresh():
             name = current()
             status.config(text="Loading the model list...")
             dlg.update_idletasks()
 
+            key = key_var.get().strip() or None
+
             def work():
-                ids = self.fetch_models(name, key_var.get().strip() or None)
-                dlg.after(0, done, ids)
+                results.put((done, self.fetch_models(name, key)))
 
             def done(ids):
                 try:
@@ -302,11 +315,11 @@ class FreeCloudAIPlugin:
 
             def work():
                 ans = self.query("Reply with the single word: ready")
-                dlg.after(0, done, ans)
+                self.provider = old[0]          # restore here: the dialog may be closed before the reply
+                self.config["keys"], self.config["models"] = old[1], old[2]
+                results.put((done, ans))
 
             def done(ans):
-                self.provider = old[0]
-                self.config["keys"], self.config["models"] = old[1], old[2]
                 try:
                     ok = not ans.startswith("Error")
                     status.config(text=("✅ Works: " + ans[:80]) if ok else ans[:300])

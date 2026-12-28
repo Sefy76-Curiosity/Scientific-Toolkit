@@ -128,3 +128,7 @@ Hebrew, Arabic, Persian and Urdu text displays right-to-left, also mixed with La
 ## 14. Responsibility
 
 The software is provided "as is". You are responsible for validating results and for choosing methods suited to your samples. See the Disclaimer in the Tools menu and in the README. Licence: CC BY-NC-SA 4.0 - free to use, not to sell.
+
+## Removed hardware support
+
+Live control of many instruments was removed (AI-fabricated commands), including all nanoindentation, thermal conductivity, microhardness and profilometry models. See [Removed hardware support](REMOVED_HARDWARE_SUPPORT.md).

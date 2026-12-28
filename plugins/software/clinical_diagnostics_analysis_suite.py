@@ -106,6 +106,14 @@ C_INFO     = "#3498db"   # info blue
 C_SMART    = "#9b59b6"   # smart assistant purple
 PLOT_COLORS = ["#003366", "#CC3333", "#006633", "#FF9900", "#663399", "#008080", "#CC6600"]
 
+def _col_has(name, keys):
+    """Match a column name against keywords. One/two-letter keys (t, v, i, e...) must be
+    a whole token, so that e.g. 't' does not match 'heat_flow' or 'i' match 'time'."""
+    name = str(name).lower()
+    tokens = re.split(r'[^a-z0-9]+', name)
+    return any(k in tokens if (len(k) <= 2 and k.isalnum()) else k in name for k in keys)
+
+
 # ============================================================================
 # THREAD-SAFE UI QUEUE
 # ============================================================================
@@ -289,7 +297,7 @@ class AnalysisTab:
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -431,7 +439,9 @@ class qPCRAnalyzer:
             slope, intercept, r_value, p_value, std_err = linregress(x, y)
             r2 = r_value**2
 
-            if r2 > best_r2 and r2 > r2_threshold:
+            # rising part of the curve only, not flat baseline noise
+            rising = slope > 0 and np.min(fluorescence[start:end]) > 0.02 * np.max(fluorescence)
+            if rising and r2 > best_r2 and r2 > r2_threshold:
                 best_r2 = r2
                 best_start = start
                 best_end = end
@@ -440,7 +450,7 @@ class qPCRAnalyzer:
 
         if best_r2 > 0:
             # Calculate efficiency: E = 10^slope - 1
-            efficiency = 10**best_slope - 1
+            efficiency = np.exp(best_slope) - 1  # fit is of ln(F)
 
             return {
                 "efficiency": efficiency,
@@ -517,13 +527,15 @@ class qPCRAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['cycle', 'well', 'tube']):
+            if _col_has(col_lower, ['cycle', 'cycles', 'cyc']):
                 cycle_col = col
-            elif any(x in col_lower for x in ['fluor', 'rn', 'delta']):
+            elif _col_has(col_lower, ['fluor', 'rn', 'delta']):
                 fluor_cols.append(col)
 
         if cycle_col is None:
             cycle_col = df.columns[0]
+        if not fluor_cols:  # wide exports: one column per well (A1, A2, ...)
+            fluor_cols = [c for c in df.select_dtypes("number").columns if c != cycle_col]
 
         cycles = df[cycle_col].values
 
@@ -581,7 +593,7 @@ class qPCRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -593,7 +605,7 @@ class qPCRAnalysisTab(AnalysisTab):
             try:
                 data = json.loads(sample['Amplification_Data'])
                 self.cycles = np.array(data['cycles'])
-                self.fluorescence = data['fluorescence']  # dict of well: values
+                self.fluorescence = {w: np.asarray(v, float) for w, v in data['fluorescence'].items()}
                 self._update_well_list()
                 self._plot_amplification()
                 self.status_label.config(text=f"Loaded qPCR data from table")
@@ -647,7 +659,7 @@ class qPCRAnalysisTab(AnalysisTab):
         tk.Label(param_frame, text="Cq determination:", font=("Arial", 8), bg="white").pack(anchor=tk.W, padx=4)
         self.cq_method = tk.StringVar(value="Second Derivative Max")
         ttk.Combobox(param_frame, textvariable=self.cq_method,
-                     values=["Second Derivative Max", "Threshold (0.1)", "Threshold (0.2)", "Fit Point"],
+                     values=["Second Derivative Max", "Threshold (0.1 signal units)", "Threshold (0.2 signal units)"],
                      width=20, state="readonly").pack(fill=tk.X, padx=4, pady=2)
 
         ttk.Button(left, text="📊 ANALYZE SELECTED WELL",
@@ -790,6 +802,8 @@ class qPCRAnalysisTab(AnalysisTab):
                 def update_ui():
                     # Update results
                     self.qpcr_results["cq"].set(f"{cq:.2f}" if cq else "—")
+                    for key in ("eff", "slope", "r2"):
+                        self.qpcr_results[key].set("—")
                     if lin_result:
                         self.qpcr_results["eff"].set(f"{lin_result['efficiency']*100:.1f}%")
                         self.qpcr_results["slope"].set(f"{lin_result['slope']:.3f}")
@@ -830,7 +844,7 @@ class qPCRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -864,6 +878,7 @@ class qPCRAnalysisTab(AnalysisTab):
                         well_names.append(well)
 
                 def update_ui():
+                    self.results = results
                     if HAS_MPL and cq_values:
                         # Efficiency plot
                         self.qpcr_ax_eff.clear()
@@ -888,7 +903,7 @@ class qPCRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1054,7 +1069,7 @@ class DeltaDeltaCtTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1099,7 +1114,7 @@ class DeltaDeltaCtTab(AnalysisTab):
 
         self.ddct_method = tk.StringVar(value="Livak (2^-ΔΔCt)")
         ttk.Combobox(method_frame, textvariable=self.ddct_method,
-                     values=["Livak (2^-ΔΔCt)", "Pfaffl (efficiency corrected)", "Standard Curve"],
+                     values=["Livak (2^-ΔΔCt)", "Pfaffl (efficiency corrected)"],
                      width=25, state="readonly").pack(fill=tk.X, padx=4, pady=2)
 
         # Reference gene
@@ -1162,9 +1177,7 @@ class DeltaDeltaCtTab(AnalysisTab):
             ("Sample:", "sample"),
             ("ΔCt:", "dct"),
             ("ΔΔCt:", "ddct"),
-            ("RQ (fold change):", "rq"),
-            ("RQ min (95% CI):", "rq_min"),
-            ("RQ max (95% CI):", "rq_max")
+            ("RQ (fold change):", "rq")
         ]
 
         for i, (label, key) in enumerate(result_labels):
@@ -1245,9 +1258,11 @@ class DeltaDeltaCtTab(AnalysisTab):
                     target = row.get('Target', 'Unknown')
                     ct = row.get('Ct', row.get('Cq', 0))
 
-                    if sample not in ct_by_sample_target:
-                        ct_by_sample_target[sample] = {}
-                    ct_by_sample_target[sample][target] = ct
+                    ct_by_sample_target.setdefault(sample, {}).setdefault(target, []).append(float(ct))
+
+                # technical replicates: arithmetic mean Ct
+                ct_by_sample_target = {s: {t: float(np.mean(v)) for t, v in d.items()}
+                                       for s, d in ct_by_sample_target.items()}
 
                 # Calculate for each sample
                 results = []
@@ -1275,8 +1290,8 @@ class DeltaDeltaCtTab(AnalysisTab):
                             if "Livak" in method:
                                 rq = 2 ** (-ddct)
                             else:
-                                eff_target = float(self.target_eff.get()) / 100
-                                eff_ref = float(self.ref_eff.get()) / 100
+                                eff_target = 1 + float(self.target_eff.get()) / 100  # Pfaffl base E = 1 + efficiency
+                                eff_ref = 1 + float(self.ref_eff.get()) / 100
                                 rq = (eff_target ** (-(ct_target - ct_target_cal))) / \
                                      (eff_ref ** (-(ct_ref - ct_ref_cal)))
                         else:
@@ -1313,8 +1328,6 @@ class DeltaDeltaCtTab(AnalysisTab):
                         self.ddct_results["dct"].set(f"{first['dct']:.3f}" if first['dct'] is not None else "—")
                         self.ddct_results["ddct"].set(f"{first['ddct']:.3f}" if first['ddct'] is not None else "—")
                         self.ddct_results["rq"].set(f"{first['rq']:.4f}" if first['rq'] is not None else "—")
-                        self.ddct_results["rq_min"].set("—")
-                        self.ddct_results["rq_max"].set("—")
 
                     # Plot results
                     if HAS_MPL and results:
@@ -1364,13 +1377,17 @@ class DeltaDeltaCtTab(AnalysisTab):
                             self.ddct_canvas.draw()
 
                     self.status_label.config(text=f"✅ Calculated RQ for {len(results)} targets")
+                    self._after_rq(results)
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _after_rq(self, results):
+        """Hook: called once the RQ results are on screen."""
 
 
 # ============================================================================
@@ -1507,6 +1524,16 @@ class ELISAAnalyzer:
             return None
 
     @classmethod
+    def inverse_4pl(cls, y, A, B, C, D):
+        """Concentration at response y; None outside the asymptotes."""
+        if y == A or D == 0:
+            return None
+        ratio = (B - A) / (y - A) - 1
+        if not ratio > 0:
+            return None
+        return C * ratio ** (1 / D)
+
+    @classmethod
     def inverse_5pl(cls, y, A, B, C, D, E):
         """Numerical inverse for 5PL using root-finding (brentq)"""
         from scipy.optimize import root_scalar
@@ -1637,7 +1664,7 @@ class ELISAAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1695,8 +1722,8 @@ class ELISAAnalysisTab(AnalysisTab):
 
         self.elisa_results = {}
         result_labels = [
-            ("A (bottom):", "A"),
-            ("B (top):", "B"),
+            ("A (asymptote):", "A"),
+            ("B (asymptote):", "B"),
             ("C (EC50):", "C"),
             ("D (slope):", "D"),
             ("E (asym):", "E"),
@@ -1713,16 +1740,13 @@ class ELISAAnalysisTab(AnalysisTab):
             self.elisa_results[key] = var
 
         # Validation
-        val_frame = tk.LabelFrame(left, text="Validation (ICH Q2)", bg="white",
+        val_frame = tk.LabelFrame(left, text="Standards back-calculated", bg="white",
                                   font=("Arial", 8, "bold"), fg=C_HEADER)
         val_frame.pack(fill=tk.X, padx=4, pady=4)
 
         self.elisa_val = {}
         val_labels = [
-            ("% Recovery:", "recovery"),
-            ("%CV:", "cv"),
-            ("LOD:", "lod"),
-            ("LOQ:", "loq")
+            ("% Recovery:", "recovery")
         ]
 
         for i, (label, key) in enumerate(val_labels):
@@ -1808,13 +1832,9 @@ class ELISAAnalysisTab(AnalysisTab):
 
                 # Calculate validation metrics
                 # For simplicity, use standards as validation set
-                if fit['method'] == '4PL':
-                    pred_conc = [self.engine.inverse_4pl(r, fit['A'], fit['B'], fit['C'], fit['D'])
-                                 for r in resp]
-                    pred_conc = [c if c is not None else 0 for c in pred_conc]
-                    validation = self.engine.validation_metrics(conc, np.array(pred_conc))
-                else:
-                    validation = {}
+                pred_conc = [self.engine.calculate_concentration(r, fit) for r in resp]
+                pred_conc = np.array([np.nan if c is None else c for c in pred_conc], float)
+                ok = np.isfinite(pred_conc) & (conc > 0)
 
                 def update_ui():
                     # Update fit parameters
@@ -1826,12 +1846,9 @@ class ELISAAnalysisTab(AnalysisTab):
                         self.elisa_results["E"].set(f"{fit['E']:.3f} ± {fit.get('E_se', 0):.3f}")
                     self.elisa_results["r2"].set(f"{fit['r2']:.4f}")
 
-                    # Update validation
-                    if validation:
-                        self.elisa_val["recovery"].set(f"{validation['recovery_mean']:.1f}%")
-                        self.elisa_val["cv"].set(f"{validation['cv_pct']:.1f}%")
-                        self.elisa_val["lod"].set(f"{validation.get('lod', '—')}")
-                        self.elisa_val["loq"].set(f"{validation.get('loq', '—')}")
+                    self.elisa_val["recovery"].set(
+                        f"{np.mean(pred_conc[ok] / conc[ok]) * 100:.1f}% (mean of {ok.sum()}/{len(conc)})"
+                        if ok.any() else "—")
 
                     # Update plots
                     if HAS_MPL:
@@ -1883,16 +1900,11 @@ class ELISAAnalysisTab(AnalysisTab):
                         self.elisa_ax_resid.grid(True, alpha=0.3)
 
                         # Linearity plot
-                        if validation:
-                            pred_conc = np.array([self.engine.inverse_4pl(r, fit['A'], fit['B'],
-                                                                          fit['C'], fit['D'])
-                                                 for r in resp])
-                            pred_conc = np.array([c if c is not None else 0 for c in pred_conc])
-
-                            self.elisa_ax_linearity.clear()
-                            self.elisa_ax_linearity.scatter(conc, pred_conc, s=40, c=C_ACCENT2, alpha=0.7)
-                            self.elisa_ax_linearity.plot([conc.min(), conc.max()],
-                                                         [conc.min(), conc.max()],
+                        self.elisa_ax_linearity.clear()
+                        if ok.any():
+                            self.elisa_ax_linearity.scatter(conc[ok], pred_conc[ok], s=40, c=C_ACCENT2, alpha=0.7)
+                            self.elisa_ax_linearity.plot([conc[ok].min(), conc[ok].max()],
+                                                         [conc[ok].min(), conc[ok].max()],
                                                          'k--', lw=1, label="1:1 line")
                             self.elisa_ax_linearity.set_xlabel("Expected Conc", fontsize=8)
                             self.elisa_ax_linearity.set_ylabel("Measured Conc", fontsize=8)
@@ -1908,7 +1920,7 @@ class ELISAAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1936,11 +1948,14 @@ class ELISAAnalysisTab(AnalysisTab):
                     # For now, show in status
                     valid = [r for r in results if r['concentration'] is not None]
                     self.status_label.config(text=f"✅ Quantified {len(valid)} unknowns")
+                    messagebox.showinfo("Unknown concentrations", "\n".join(
+                        f"{r['id']}: " + ("outside curve range" if r['concentration'] is None
+                                          else f"{r['concentration']:.4g}") for r in results[:40]))
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2028,18 +2043,6 @@ class FlowCytometryAnalyzer:
             "covariances": gmm.covariances_,
             "weights": gmm.weights_
         }
-
-    @classmethod
-    def compensation_matrix(cls, single_stain_controls):
-        """
-        Calculate spillover compensation matrix from single-stain controls
-
-        Simplified implementation of fluorescence compensation
-        """
-        # In practice, this uses the method of Bagwell & Adams (1993)
-        # For now, return identity matrix
-        n_channels = len(single_stain_controls)
-        return np.eye(n_channels)
 
     @classmethod
     def apply_compensation(cls, data, spillover_matrix):
@@ -2189,24 +2192,12 @@ class FlowCytometryTab(AnalysisTab):
                     self.manual_label.config(text=f"✓ {Path(path).name}")
                     self._update_channel_selectors()
                     self._plot_scatter()
-                    source = data.get("_source", "unknown")
-                    if source == "synthetic_demo":
-                        self.status_label.config(
-                            text=f"⚠️ DEMO DATA shown — install fcsparser for real FCS files",
-                            fg=C_WARN)
-                        messagebox.showwarning(
-                            "FCS Library Missing",
-                            "Neither fcsparser nor FlowIO is installed.\n"
-                            "Synthetic demo data is displayed instead of your file.\n\n"
-                            "To read real FCS files, install:\n"
-                            "  pip install fcsparser")
-                    else:
-                        self.status_label.config(
-                            text=f"✅ Loaded {data['n_events']} events via {source}")
+                    self.status_label.config(
+                        text=f"✅ Loaded {data['n_events']} events via {data.get('_source', 'unknown')}")
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2394,7 +2385,8 @@ class FlowCytometryTab(AnalysisTab):
             if event.key in ['Q', 'q'] and rs.active:
                 rs.set_active(False)
 
-        rs = RectangleSelector(ax, onselect, useblit=True,
+        # keep a reference: matplotlib drops a selector nobody holds
+        rs = self._gate_selector = RectangleSelector(ax, onselect, useblit=True,
                             button=[1], minspanx=5, minspany=5,
                             spancoords='data', interactive=True)
         fig.canvas.mpl_connect('key_press_event', toggle_selector)
@@ -2515,15 +2507,10 @@ class ddPCRAnalyzer:
 
         LOD is the concentration that can be distinguished from blank
         """
-        if blank_positive == 0:
-            # Use Poisson threshold
-            max_blank = -np.log(alpha) / total_droplets
-            lod = max_blank / cls.DROPLET_VOLUME_UL
-        else:
-            # Use blank replicates
-            pass
-
-        return lod
+        if blank_positive != 0:
+            raise ValueError("LOD with positive blank droplets is not implemented.")
+        max_blank = -np.log(alpha) / total_droplets
+        return max_blank / cls.DROPLET_VOLUME_UL
 
     @classmethod
     def load_ddpcr_data(cls, path):
@@ -2581,7 +2568,7 @@ class ddPCRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2658,8 +2645,7 @@ class ddPCRAnalysisTab(AnalysisTab):
             ("λ (copies/droplet):", "lambda"),
             ("Concentration (cp/μL):", "conc"),
             ("95% CI lower:", "ci_low"),
-            ("95% CI upper:", "ci_up"),
-            ("CV (%):", "cv")
+            ("95% CI upper:", "ci_up")
         ]
 
         for i, (label, key) in enumerate(result_labels):
@@ -2721,7 +2707,6 @@ class ddPCRAnalysisTab(AnalysisTab):
                 lam = self.engine.poisson_lambda(pos, total)
                 conc = lam / float(self.dd_volume.get())
                 lower, upper = self.engine.confidence_interval(pos, total)
-                cv = np.sqrt(1/pos) * 100 if pos > 0 else 0
 
                 def update_ui():
                     self.dd_results["pos"].set(str(pos))
@@ -2730,7 +2715,6 @@ class ddPCRAnalysisTab(AnalysisTab):
                     self.dd_results["conc"].set(f"{conc:.1f}")
                     self.dd_results["ci_low"].set(f"{lower:.1f}")
                     self.dd_results["ci_up"].set(f"{upper:.1f}")
-                    self.dd_results["cv"].set(f"{cv:.1f}%")
 
                     # Update plots
                     if HAS_MPL:
@@ -2758,7 +2742,7 @@ class ddPCRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2813,8 +2797,9 @@ class ddPCRAnalysisTab(AnalysisTab):
                 "cv": result['cv'] * 100
             })
 
-        # Display results
-        # (Would update tree view in full implementation)
+        messagebox.showinfo("Merged replicates", "\n".join(
+            f"{m['target']}: {m['concentration']:.4g} copies/μL "
+            f"(95% CI {m['ci_lower']:.4g}-{m['ci_upper']:.4g})" for m in merged))
         self.status_label.config(text=f"✅ Merged {len(merged)} targets")
 
 
@@ -2845,7 +2830,7 @@ class MeltingCurveAnalyzer:
         """
         Calculate -dF/dT for Tm determination
 
-        Returns: temperature (shifted), -dF/dT
+        Returns: temperature, -dF/dT
         """
         if smooth and HAS_SCIPY:
             fluor_smooth = savgol_filter(fluorescence, window_length=min(11, len(fluorescence)//5*2+1), polyorder=3)
@@ -2855,11 +2840,8 @@ class MeltingCurveAnalyzer:
         # Calculate derivative
         dFdT = np.gradient(fluor_smooth, temperature)
 
-        # Return negative derivative (peak at Tm)
-        # Temperature for derivative is midpoint
-        t_mid = (temperature[:-1] + temperature[1:]) / 2
-
-        return t_mid, -dFdT[:-1]
+        # np.gradient is centred, so the derivative belongs to the same temperatures
+        return np.asarray(temperature, float), -dFdT
 
     @classmethod
     def find_tm(cls, temperature, fluorescence, method="peak"):
@@ -2952,13 +2934,16 @@ class MeltingCurveAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['temp', 'temperature', 't']):
+            if _col_has(col_lower, ['temp', 'temperature', 't']):
                 temp_col = col
-            elif any(x in col_lower for x in ['fluor', 'rfu', 'fluorescence', 'signal']):
+            elif _col_has(col_lower, ['fluor', 'rfu', 'fluorescence', 'signal']):
                 fluor_cols.append(col)
 
         if temp_col is None:
             temp_col = df.columns[0]
+
+        if not fluor_cols:  # wide exports: one column per sample
+            fluor_cols = [c for c in df.select_dtypes("number").columns if c != temp_col]
 
         temperature = df[temp_col].values
 
@@ -3016,7 +3001,7 @@ class MeltingCurveTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3024,11 +3009,12 @@ class MeltingCurveTab(AnalysisTab):
         """Auto-load from table"""
         sample = self.samples[idx]
 
-        if 'Melting_Curve' in sample and sample['Melting_Curve']:
+        raw = sample.get('Melting_Curve') or sample.get('Melt_Data')
+        if raw:
             try:
-                data = json.loads(sample['Melting_Curve'])
+                data = json.loads(raw)
                 self.temperature = np.array(data['temperature'])
-                self.fluorescence = data['fluorescence']
+                self.fluorescence = {k: np.asarray(v, float) for k, v in data['fluorescence'].items()}
                 self._update_sample_list()
                 self._plot_melting_curves()
                 self.status_label.config(text=f"Loaded melting curve data from table")
@@ -3294,6 +3280,7 @@ class MeltingCurveTab(AnalysisTab):
                     self.tm_results[sample] = {"tm": tm, "height": height}
 
                 def update_ui():
+                    self.genotypes = {r['sample']: {'tm': r['tm']} for r in results if r['tm']}
                     # Update tree
                     for row in self.melt_tree.get_children():
                         self.melt_tree.delete(row)
@@ -3333,7 +3320,7 @@ class MeltingCurveTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3401,7 +3388,7 @@ class MeltingCurveTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3416,7 +3403,7 @@ class ReferenceRangeAnalyzer:
     Methods:
     - Parametric: mean ± 1.96*SD (assuming normality)
     - Nonparametric: percentiles (2.5th - 97.5th)
-    - Robust: Horn's algorithm (Tukey's biweight)
+    - Robust: single-pass biweight (simplified, not Horn's method)
     - Partition testing: Harris-Boyd (1990) for subgroups
 
     References:
@@ -3454,8 +3441,8 @@ class ReferenceRangeAnalyzer:
             "method": "Parametric",
             "lower_limit": lower,
             "upper_limit": upper,
-            "lower_ci": [lower - 1.96*se_lower, lower + 1.96*se_lower],
-            "upper_ci": [upper - 1.96*se_upper, upper + 1.96*se_upper],
+            "lower_ci": [lower - 1.645*se_lower, lower + 1.645*se_lower],  # approximate 90% CI
+            "upper_ci": [upper - 1.645*se_upper, upper + 1.645*se_upper],
             "mean": mean,
             "sd": sd
         }
@@ -3465,31 +3452,17 @@ class ReferenceRangeAnalyzer:
         """Nonparametric percentile method (CLSI recommended)"""
         data_sorted = np.sort(data)
         n = len(data)
+        if n < 40:  # rank 0.025(n+1) would fall below the first observation
+            raise ValueError("Nonparametric limits need at least 40 values (120 are recommended).")
 
         # Percentiles for 95% interval
         p_lower = 2.5
         p_upper = 97.5
 
-        # Rank-based estimates
-        rank_lower = n * p_lower / 100
-        rank_upper = n * p_upper / 100
+        # rank numbers p(n+1) (CLSI EP28-A3c rule), interpolated between order statistics
+        lower, upper = np.interp([p_lower / 100 * (n + 1), p_upper / 100 * (n + 1)],
+                                 np.arange(1, n + 1), data_sorted)
 
-        # Interpolate if needed
-        if rank_lower.is_integer():
-            lower = data_sorted[int(rank_lower) - 1]
-        else:
-            i = int(np.floor(rank_lower))
-            f = rank_lower - i
-            lower = (1 - f) * data_sorted[i-1] + f * data_sorted[i]
-
-        if rank_upper.is_integer():
-            upper = data_sorted[int(rank_upper) - 1]
-        else:
-            i = int(np.floor(rank_upper))
-            f = rank_upper - i
-            upper = (1 - f) * data_sorted[i-1] + f * data_sorted[i]
-
-        # Confidence intervals (using bootstrap in production)
         return {
             "method": "Nonparametric",
             "lower_limit": lower,
@@ -3499,7 +3472,7 @@ class ReferenceRangeAnalyzer:
 
     @classmethod
     def robust_interval(cls, data, confidence=0.95):
-        """Horn's robust algorithm (Tukey's biweight)"""
+        """Single-pass biweight estimate. This is a simplification, not Horn's iterative robust method."""
         # Median
         med = np.median(data)
 
@@ -3524,7 +3497,7 @@ class ReferenceRangeAnalyzer:
         upper = robust_mean + z * robust_sd
 
         return {
-            "method": "Robust (Horn)",
+            "method": "Robust (simplified biweight)",
             "lower_limit": lower,
             "upper_limit": upper,
             "robust_mean": robust_mean,
@@ -3534,28 +3507,22 @@ class ReferenceRangeAnalyzer:
     @classmethod
     def partition_test(cls, data1, data2, test="harris-boyd"):
         """
-        Test if subgroups should have separate reference intervals
-
-        Harris-Boyd (1990) criteria:
-        - Standard deviation ratio > 1.5 or < 0.67
-        - Difference in means > 0.25 * (reference interval width)
+        Harris-Boyd z test (Clin Chem 1990;36:265):
+        z = |m1 - m2| / sqrt(s1^2/n1 + s2^2/n2), partition if z >= z* = 3 sqrt((n1 + n2)/240).
         """
-        mean1, sd1 = np.mean(data1), np.std(data1, ddof=1)
-        mean2, sd2 = np.mean(data2), np.std(data2, ddof=1)
-
-        # SD ratio test
+        data1, data2 = np.asarray(data1, float), np.asarray(data2, float)
+        n1, n2 = len(data1), len(data2)
+        sd1, sd2 = np.std(data1, ddof=1), np.std(data2, ddof=1)
         sd_ratio = max(sd1, sd2) / min(sd1, sd2)
-
-        # Mean difference test
-        pooled_sd = np.sqrt((sd1**2 + sd2**2) / 2)
-        mean_diff = abs(mean1 - mean2) / pooled_sd
-
-        needs_partition = sd_ratio > 1.5 or mean_diff > 0.25
+        z = abs(np.mean(data1) - np.mean(data2)) / np.sqrt(sd1**2 / n1 + sd2**2 / n2)
+        z_crit = 3 * np.sqrt((n1 + n2) / 240)
+        needs_partition = bool(z >= z_crit)
 
         return {
             "needs_partition": needs_partition,
             "sd_ratio": sd_ratio,
-            "standardized_diff": mean_diff,
+            "z": z,
+            "z_critical": z_crit,
             "separate_intervals": needs_partition
         }
 
@@ -3624,7 +3591,7 @@ class ReferenceRangeTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3674,7 +3641,7 @@ class ReferenceRangeTab(AnalysisTab):
                 bg="white").pack(anchor=tk.W, padx=4, pady=(4, 0))
         self.ref_method = tk.StringVar(value="Nonparametric (CLSI)")
         ttk.Combobox(left, textvariable=self.ref_method,
-                     values=["Nonparametric (CLSI)", "Parametric", "Robust (Horn)"],
+                     values=["Nonparametric (CLSI)", "Parametric", "Robust (simplified biweight)"],
                      width=20, state="readonly").pack(fill=tk.X, padx=4)
 
         # Outlier removal
@@ -3841,7 +3808,7 @@ class ReferenceRangeTab(AnalysisTab):
 
                 # Select method
                 method = self.ref_method.get()
-                if "Nonparametric" in method or (not is_normal and "Parametric" not in method):
+                if "Nonparametric" in method:
                     result = self.engine.nonparametric_interval(values_clean)
                 elif "Robust" in method:
                     result = self.engine.robust_interval(values_clean)
@@ -3875,6 +3842,8 @@ class ReferenceRangeTab(AnalysisTab):
                     self.ref_results["upper"].set(f"{result['upper_limit']:.2f}")
                     self.ref_results["normal"].set("Yes" if is_normal else "No")
 
+                    for key in ("ci_lower", "ci_upper"):
+                        self.ref_results[key].set("—")
                     if 'lower_ci' in result:
                         self.ref_results["ci_lower"].set(f"[{result['lower_ci'][0]:.2f}, {result['lower_ci'][1]:.2f}]")
                     if 'upper_ci' in result:
@@ -3931,7 +3900,7 @@ class ReferenceRangeTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4065,14 +4034,9 @@ class SmartAssistant:
         if 'qpcr' in tab_name:
             if hasattr(tab, 'results') and tab.results:
                 suggestions.append({
-                    'text': '📊 Check reference gene stability',
-                    'tooltip': 'Run geNorm analysis to find most stable reference genes',
-                    'command': lambda: self._suggest_action('geNorm', tab)
-                })
-                suggestions.append({
-                    'text': '🔍 Flag low-quality wells',
-                    'tooltip': 'Automatically mark wells with poor efficiency or late Cq',
-                    'command': lambda: self._suggest_action('flag_wells', tab)
+                    'text': '🎲 Propagate uncertainty',
+                    'tooltip': 'Send Cq and efficiency to the uncertainty plugin',
+                    'command': self._propagate_uncertainty
                 })
 
         elif 'elisa' in tab_name:
@@ -4082,16 +4046,10 @@ class SmartAssistant:
                     'tooltip': 'Determine which model better fits your standards',
                     'command': lambda: self._suggest_action('compare_models', tab)
                 })
-                suggestions.append({
-                    'text': '✅ Calculate validation metrics',
-                    'tooltip': 'LOD, LOQ, recovery, and parallelism',
-                    'command': lambda: self._suggest_action('validate_elisa', tab)
-                })
-
         elif 'flow' in tab_name:
             suggestions.append({
                 'text': '🧬 Auto-detect populations',
-                'tooltip': 'Use FlowSOM clustering to identify cell populations',
+                'tooltip': 'Cluster the two selected channels',
                 'command': lambda: self._suggest_action('auto_gate', tab)
             })
 
@@ -4104,7 +4062,7 @@ class SmartAssistant:
 
         elif 'melting' in tab_name:
             suggestions.append({
-                'text': '🧬 Classify genotypes',
+                'text': '🧬 Group melting curves',
                 'tooltip': 'Cluster samples by melting curve shape',
                 'command': lambda: self._suggest_action('classify_genotypes', tab)
             })
@@ -4134,18 +4092,12 @@ class SmartAssistant:
 
     def _suggest_action(self, action, tab):
         """Execute a suggested action"""
-        if action == 'geNorm' and hasattr(tab, '_run_genorm'):
-            tab._run_genorm()
-        elif action == 'flag_wells' and hasattr(tab, '_flag_quality'):
-            tab._flag_quality()
-        elif action == 'compare_models' and hasattr(tab, '_compare_models'):
+        if action == 'compare_models' and hasattr(tab, '_compare_models'):
             tab._compare_models()
-        elif action == 'validate_elisa' and hasattr(tab, '_calculate_validation'):
-            tab._calculate_validation()
         elif action == 'auto_gate' and hasattr(tab, '_auto_gate'):
             tab._auto_gate()
-        elif action == 'poisson_ci' and hasattr(tab, '_calculate_ci'):
-            tab._calculate_ci()
+        elif action == 'poisson_ci' and hasattr(tab, '_calculate_well'):
+            tab._calculate_well()
         elif action == 'classify_genotypes' and hasattr(tab, '_classify_genotypes'):
             tab._classify_genotypes()
         elif action == 'bootstrap_ref' and hasattr(tab, '_bootstrap_interval'):
@@ -4163,20 +4115,8 @@ class SmartAssistant:
         )
 
         if filename:
-            # Get recipe from tab
-            if hasattr(self.current_tab, 'get_recipe'):
-                recipe = self.current_tab.get_recipe()
-            else:
-                # Generic recipe
-                recipe = {
-                    'tab': self.current_tab.tab_name,
-                    'timestamp': datetime.now().isoformat(),
-                    'settings': {}
-                }
-
             try:
-                with open(filename, 'w') as f:
-                    json.dump(recipe, f, indent=2)
+                RecipeManager().save_recipe(self.current_tab, filename)
                 messagebox.showinfo("Recipe Saved", f"Recipe saved to {filename}")
             except Exception as e:
                 messagebox.showerror("Error", f"Failed to save recipe: {e}")
@@ -4204,7 +4144,7 @@ class SmartAssistant:
             self._generate_generic_publication(pub_dir)
 
         messagebox.showinfo("Publication Package",
-                           f"Package created at:\n{pub_dir}\n\nContains:\n- Figures\n- Tables\n- Methods\n- Data")
+                           f"Package created at:\n{pub_dir}\n\nContains: analysis_recipe.json (settings) and methods.txt")
 
     def _generate_generic_publication(self, pub_dir):
         """Generic publication generator"""
@@ -4325,50 +4265,13 @@ class RecipeManager:
 
     def _extract_settings(self, tab):
         """Extract settings based on tab type"""
-        settings = {}
-
-        # qPCR tab
-        if hasattr(tab, 'baseline_start'):
-            settings['baseline_start'] = tab.baseline_start.get()
-            settings['baseline_end'] = tab.baseline_end.get()
-            settings['cq_method'] = tab.cq_method.get()
-
-        # ΔΔCt tab
-        if hasattr(tab, 'ref_gene_var'):
-            settings['reference_gene'] = tab.ref_gene_var.get()
-            settings['calibrator'] = tab.calibrator_var.get()
-            settings['method'] = tab.ddct_method.get()
-
-        # ELISA tab
-        if hasattr(tab, 'elisa_model'):
-            settings['model'] = tab.elisa_model.get()
-
-        # Flow tab
-        if hasattr(tab, 'gate_type'):
-            settings['gate_type'] = tab.gate_type.get()
-            if hasattr(tab, 'fcm_x'):
-                settings['x_channel'] = tab.fcm_x.get()
-                settings['y_channel'] = tab.fcm_y.get()
-
-        # ddPCR tab
-        if hasattr(tab, 'dd_volume'):
-            settings['droplet_volume'] = tab.dd_volume.get()
-            settings['confidence'] = tab.dd_ci.get()
-
-        # Melting tab
-        if hasattr(tab, 'melt_pre_min'):
-            settings['pre_melt_min'] = tab.melt_pre_min.get()
-            settings['pre_melt_max'] = tab.melt_pre_max.get()
-            settings['post_melt_min'] = tab.melt_post_min.get()
-            settings['post_melt_max'] = tab.melt_post_max.get()
-
-        # Reference tab
-        if hasattr(tab, 'ref_method'):
-            settings['method'] = tab.ref_method.get()
-            settings['remove_outliers'] = tab.ref_remove_outliers.get()
-            settings['partition'] = tab.ref_partition.get()
-
-        return settings
+        # keys are the tab's Tk variable names, so loading writes back to the same ones
+        names = ('baseline_start', 'baseline_end', 'cq_method',
+                 'ref_gene_var', 'calibrator_var', 'ddct_method', 'target_eff', 'ref_eff',
+                 'elisa_model', 'gate_name', 'fcm_x', 'fcm_y', 'cluster_algo', 'n_clusters',
+                 'dd_volume', 'melt_pre_min', 'melt_pre_max', 'melt_post_min', 'melt_post_max',
+                 'ref_method', 'ref_remove_outliers', 'ref_partition')
+        return {n: getattr(tab, n).get() for n in names if hasattr(getattr(tab, n, None), 'get')}
 
     def _apply_settings(self, tab, settings):
         """Apply settings to tab"""
@@ -4426,35 +4329,14 @@ class UncertaintyBridge:
 class EnhancedAnalysisTab:
     """Mixin class that adds enhanced features to any AnalysisTab"""
 
-    def __init__(self, *args, **kwargs):
-        # Call original init
-        super().__init__(*args, **kwargs)
+    # The base tabs do not call super().__init__(), so __init__ below never runs
+    # for the enhanced tabs; these class attributes are what they actually get.
+    smart_assistant = None
+    uncertainty_bridge = None
 
-        # Add smart assistant reference
-        self.smart_assistant = None
-        self.recipe_manager = RecipeManager()
-        self.uncertainty_bridge = None
-
-        # Add enhanced UI elements
-        self._add_enhanced_ui()
-
-    def _add_enhanced_ui(self):
-        """Add enhanced UI elements to tab"""
-        # Add smart icon to status bar
-        if hasattr(self, 'status_label') and self.status_label:
-            self.smart_icon = tk.Label(self.status_label.master if hasattr(self.status_label, 'master') else self.frame,
-                                       text="🧠", font=("Arial", 10),
-                                       bg="white", fg=C_SMART, cursor="hand2")
-            self.smart_icon.place(relx=1.0, x=-5, y=0, anchor=tk.NE)
-            ToolTip(self.smart_icon, "Smart Assistant available",
-                   "Click to open Smart Assistant panel")
-            self.smart_icon.bind("<Button-1>", self._toggle_smart_assistant)
-
-    def _toggle_smart_assistant(self, event=None):
-        """Toggle smart assistant visibility"""
-        if hasattr(self.app, 'smart_assistant'):
-            # Smart assistant is already in main window
-            pass
+    @property
+    def recipe_manager(self):
+        return RecipeManager()
 
     def connect_smart_assistant(self, assistant):
         """Connect to the global smart assistant"""
@@ -4502,210 +4384,17 @@ class EnhancedqPCRAnalysisTab(qPCRAnalysisTab, EnhancedAnalysisTab):
     def __init__(self, parent, app, ui_queue):
         super().__init__(parent, app, ui_queue)
 
-        # Add advanced options panel (collapsed by default)
-        self._add_advanced_panel()
-
-        # Add quality flag storage
-        self.quality_flags = {}
-
-    def _add_advanced_panel(self):
-        """Add collapsible advanced options panel"""
-        self.advanced_frame = tk.Frame(self.content_frame, bg="white", relief=tk.GROOVE, borderwidth=1)
-        # Pack before the first child (which is the main_pane) to place at top
-        children = self.content_frame.winfo_children()
-        if children:
-            self.advanced_frame.pack(fill=tk.X, padx=5, pady=5, before=children[0])
-        else:
-            self.advanced_frame.pack(fill=tk.X, padx=5, pady=5)
-
-        # Header with toggle
-        header = tk.Frame(self.advanced_frame, bg=C_LIGHT)
-        header.pack(fill=tk.X)
-
-        self.advanced_expanded = False
-        tk.Label(header, text="⚡ ADVANCED OPTIONS", font=("Arial", 8, "bold"),
-                bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=5)
-
-        self.toggle_btn = tk.Button(header, text="▼", command=self._toggle_advanced,
-                                    bg=C_LIGHT, bd=0, font=("Arial", 8))
-        self.toggle_btn.pack(side=tk.RIGHT, padx=5)
-
-        # Content (hidden by default)
-        self.advanced_content = tk.Frame(self.advanced_frame, bg="white")
-        # Don't pack yet
-
-        # Add advanced controls
-        row1 = tk.Frame(self.advanced_content, bg="white")
-        row1.pack(fill=tk.X, pady=2)
-
-        tk.Label(row1, text="Baseline method:", font=("Arial", 8), bg="white").pack(side=tk.LEFT, padx=5)
-        self.baseline_method = tk.StringVar(value="Linear")
-        ttk.Combobox(row1, textvariable=self.baseline_method,
-                    values=["Linear", "Spline", "Adaptive"], width=10).pack(side=tk.LEFT)
-
-        tk.Label(row1, text="Quality threshold:", font=("Arial", 8), bg="white").pack(side=tk.LEFT, padx=5)
-        self.quality_thresh = tk.StringVar(value="0.8")
-        ttk.Entry(row1, textvariable=self.quality_thresh, width=5).pack(side=tk.LEFT)
-
-        row2 = tk.Frame(self.advanced_content, bg="white")
-        row2.pack(fill=tk.X, pady=2)
-
-        self.auto_flag = tk.BooleanVar(value=True)
-        tk.Checkbutton(row2, text="Auto-flag poor quality wells", variable=self.auto_flag,
-                      bg="white").pack(side=tk.LEFT, padx=5)
-
-        ttk.Button(row2, text="📊 geNorm Analysis", command=self._run_genorm).pack(side=tk.RIGHT, padx=5)
-
-    def _toggle_advanced(self):
-        """Toggle advanced panel visibility"""
-        if self.advanced_expanded:
-            self.advanced_content.pack_forget()
-            self.toggle_btn.config(text="▼")
-            self.advanced_expanded = False
-        else:
-            self.advanced_content.pack(fill=tk.X, padx=5, pady=5)
-            self.toggle_btn.config(text="▲")
-            self.advanced_expanded = True
-
-    def _run_genorm(self):
-        """Run geNorm analysis to rank reference gene stability"""
-        if not hasattr(self, 'fluorescence') or not self.fluorescence:
-            messagebox.showwarning("No Data", "Load qPCR data first")
-            return
-
-        # Get Ct values for all wells
-        ct_values = {}
-        for well, fluor in self.fluorescence.items():
-            fluor_corr = self.engine.baseline_correction(self.cycles, fluor)
-            cq, _ = self.engine.determine_cq_sdm(self.cycles, fluor_corr)
-            if cq:
-                ct_values[well] = cq
-
-        if len(ct_values) < 3:
-            messagebox.showwarning("Insufficient Data", "Need at least 3 wells for geNorm")
-            return
-
-        # Calculate stability (simplified geNorm)
-        # In real geNorm, we'd need multiple genes per sample
-        # This is a simplified version for demonstration
-
-        results = []
-        for well, ct in ct_values.items():
-            # Calculate M-value (stability)
-            # Lower M = more stable
-            m_value = np.std(list(ct_values.values()))  # Simplified
-            results.append((well, ct, m_value))
-
-        # Sort by stability
-        results.sort(key=lambda x: x[2])
-
-        # Display results
-        result_text = "📊 geNorm Stability Analysis\n"
-        result_text += "═" * 50 + "\n\n"
-        result_text += "Rank  Well     Ct     M-value\n"
-        result_text += "-" * 30 + "\n"
-
-        for i, (well, ct, m) in enumerate(results, 1):
-            result_text += f"{i:2d}    {well:8} {ct:6.2f}  {m:6.4f}\n"
-
-        result_text += "\n✓ Most stable: " + results[0][0]
-        result_text += "\n✗ Least stable: " + results[-1][0]
-
-        # Show in popup
-        self._show_text_popup("geNorm Results", result_text)
-
-    def _flag_quality(self):
-        """Flag wells with poor quality"""
-        if not hasattr(self, 'fluorescence') or not self.fluorescence:
-            return
-
-        self.quality_flags = {}
-        threshold = float(self.quality_thresh.get())
-
-        for well, fluor in self.fluorescence.items():
-            score = 1.0  # Default good
-
-            # Check various quality metrics
-            fluor_corr = self.engine.baseline_correction(self.cycles, fluor)
-
-            # Check baseline noise
-            baseline_noise = np.std(fluor[:10])
-            if baseline_noise > 0.1 * np.max(fluor):
-                score *= 0.7
-
-            # Check efficiency
-            lin_result = self.engine.find_log_linear_phase(self.cycles, fluor_corr)
-            if lin_result:
-                eff = lin_result['efficiency']
-                if eff < 1.8 or eff > 2.2:
-                    score *= 0.5
-                if lin_result['r2'] < 0.98:
-                    score *= 0.8
-            else:
-                score *= 0.3
-
-            # Check Cq
-            cq, _ = self.engine.determine_cq_sdm(self.cycles, fluor_corr)
-            if cq:
-                if cq > 35:
-                    score *= 0.6
-                if cq < 15:
-                    score *= 0.8
-            else:
-                score *= 0.2
-
-            self.quality_flags[well] = {
-                'score': score,
-                'flag': 'GOOD' if score >= threshold else 'CHECK' if score >= threshold*0.6 else 'FAIL'
-            }
-
-        # Update well list with flags
-        self._update_well_list_with_flags()
-
-        # Show summary
-        good = sum(1 for f in self.quality_flags.values() if f['flag'] == 'GOOD')
-        check = sum(1 for f in self.quality_flags.values() if f['flag'] == 'CHECK')
-        fail = sum(1 for f in self.quality_flags.values() if f['flag'] == 'FAIL')
-
-        messagebox.showinfo("Quality Flags",
-                           f"✅ Good: {good}\n⚠️ Check: {check}\n❌ Failed: {fail}")
-
-    def _update_well_list_with_flags(self):
-        """Update well list with quality flags"""
-        if not hasattr(self, 'well_listbox'):
-            return
-
-        self.well_listbox.delete(0, tk.END)
-
-        for well in sorted(self.fluorescence.keys()):
-            flag = self.quality_flags.get(well, {}).get('flag', '')
-            if flag == 'GOOD':
-                display = f"✅ {well}"
-            elif flag == 'CHECK':
-                display = f"⚠️ {well}"
-            elif flag == 'FAIL':
-                display = f"❌ {well}"
-            else:
-                display = well
-
-            self.well_listbox.insert(tk.END, display)
-
     def prepare_uncertainty_data(self):
         """Prepare qPCR data for uncertainty propagation"""
         data = []
 
-        if hasattr(self, 'results') and self.results:
-            for well, result in self.results.items():
-                # Get uncertainty from replicates or quality score
-                uncertainty = 0.05 * result.get('cq', 0) if result.get('cq') else 0.1
-
-                data.append({
-                    'Sample_ID': well,
-                    'Ct_Value': result.get('cq'),
-                    'Ct_Error': uncertainty,
-                    'Efficiency': result.get('eff', 100) / 100,
-                    'Group': 'All Wells'
-                })
+        for well, result in getattr(self, 'results', {}).items():
+            data.append({
+                'Sample_ID': well,
+                'Ct_Value': result.get('cq'),
+                'Efficiency': result['efficiency'] / 100,
+                'Group': 'All Wells'
+            })
 
         context = {
             'type': 'qpcr',
@@ -4733,11 +4422,6 @@ Efficiency:
 • 90-110%: Ideal
 • 80-90% or 110-120%: Acceptable with caution
 • <80% or >120%: Problematic - check primers and conditions
-
-Quality flags:
-• GOOD: All metrics within acceptable ranges
-• CHECK: One or more metrics borderline
-• FAIL: Multiple metrics indicate problem
 
 References:
 Ramakers, C. et al. (2003) Neuroscience Letters
@@ -4792,12 +4476,6 @@ class EnhancedDeltaDeltaCtTab(DeltaDeltaCtTab, EnhancedAnalysisTab):
         row1 = tk.Frame(content, bg="white")
         row1.pack(fill=tk.X, pady=2)
 
-        tk.Label(row1, text="Group column:", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
-        self.compare_group_var = tk.StringVar()
-        self.compare_group_combo = ttk.Combobox(row1, textvariable=self.compare_group_var,
-                                               values=[], width=15)
-        self.compare_group_combo.pack(side=tk.LEFT, padx=5)
-
         tk.Label(row1, text="Test:", font=("Arial", 8), bg="white").pack(side=tk.LEFT, padx=5)
         self.stat_test_var = tk.StringVar(value="t-test")
         ttk.Combobox(row1, textvariable=self.stat_test_var,
@@ -4809,35 +4487,11 @@ class EnhancedDeltaDeltaCtTab(DeltaDeltaCtTab, EnhancedAnalysisTab):
                                          bg="white", fg=C_HEADER)
         self.stat_result_label.pack(fill=tk.X, pady=2)
 
-    def _calculate_rq(self):
-        """Override to store RQ data with groups"""
-        super()._calculate_rq()
-
-        # Store RQ values with groups
-        self.rq_data = {}
-        for item in self.ddct_tree.get_children():
-            values = self.ddct_tree.item(item)['values']
-            if len(values) >= 5:
-                sample = values[0]
-                rq = values[4]
-                if rq != '—':
-                    try:
-                        rq_val = float(rq)
-                        # Try to get group from original data
-                        group = 'All'
-                        for row in self.ct_data:
-                            if row.get('Sample') == sample and 'Group' in row:
-                                group = row['Group']
-                                break
-                        self.rq_data[sample] = {'rq': rq_val, 'group': group}
-                    except:
-                        pass
-
-        # Update group combo
-        groups = set(d['group'] for d in self.rq_data.values())
-        self.compare_group_combo['values'] = list(groups)
-        if groups:
-            self.compare_group_var.set(list(groups)[0])
+    def _after_rq(self, results):
+        """Keep RQ with each sample's Group for the statistics panel."""
+        group_of = {r.get('Sample'): r.get('Group', 'All') for r in self.ct_data}
+        self.rq_data = {(r['sample'], r['target']): {'rq': r['rq'], 'group': group_of.get(r['sample'], 'All')}
+                        for r in results if r['rq'] is not None}
 
     def _compare_groups(self):
         """Perform statistical comparison between groups"""
@@ -4845,103 +4499,39 @@ class EnhancedDeltaDeltaCtTab(DeltaDeltaCtTab, EnhancedAnalysisTab):
             messagebox.showwarning("No Data", "Calculate RQ values first")
             return
 
-        group_col = self.compare_group_var.get()
         test = self.stat_test_var.get()
+        targets = {}
+        for (sample, target), d in self.rq_data.items():
+            targets.setdefault(target, {}).setdefault(d['group'], []).append(d['rq'])
 
-        # Group RQ values
-        groups = {}
-        for sample, data in self.rq_data.items():
-            group = data.get('group', 'Unknown')
-            groups.setdefault(group, []).append(data['rq'])
-
-        if len(groups) < 2:
-            self.stat_result_label.config(text="Need at least 2 groups for comparison")
-            return
-
-        if test == "t-test" and len(groups) == 2:
-            # Two-group t-test
-            group_names = list(groups.keys())
-            stat, p = ttest_ind(groups[group_names[0]], groups[group_names[1]])
-
-            result_text = f"{group_names[0]} vs {group_names[1]}: p = {p:.4f} "
-            if p < 0.05:
-                result_text += "✓ Significant"
+        lines = []
+        for target, groups in targets.items():
+            names, vals = list(groups), list(groups.values())
+            if len(groups) < 2 or min(map(len, vals)) < 2:
+                lines.append(f"{target}: needs 2 or more groups with 2 or more samples each")
+                continue
+            if test == "ANOVA":
+                p = f_oneway(*vals).pvalue
+            elif len(groups) != 2:
+                lines.append(f"{target}: {test} needs exactly 2 groups (use ANOVA)")
+                continue
+            elif test == "Mann-Whitney":
+                p = mannwhitneyu(*vals).pvalue
             else:
-                result_text += "✗ Not significant"
+                p = ttest_ind(*vals).pvalue
+            lines.append(f"{target}: {' vs '.join(map(str, names))}: {test} p = {p:.4g} "
+                         + ("(p < 0.05)" if p < 0.05 else "(not significant)"))
 
-        elif test == "Mann-Whitney" and len(groups) == 2:
-            group_names = list(groups.keys())
-            stat, p = mannwhitneyu(groups[group_names[0]], groups[group_names[1]])
-
-            result_text = f"{group_names[0]} vs {group_names[1]}: p = {p:.4f} "
-            if p < 0.05:
-                result_text += "✓ Significant"
-            else:
-                result_text += "✗ Not significant"
-
-        elif test == "ANOVA" and len(groups) >= 2:
-            # One-way ANOVA
-            group_vals = list(groups.values())
-            stat, p = f_oneway(*group_vals)
-
-            result_text = f"ANOVA: p = {p:.4f} "
-            if p < 0.05:
-                result_text += "✓ Significant differences detected"
-            else:
-                result_text += "✗ No significant differences"
-
-        else:
-            result_text = "Test not applicable"
-
-        self.stat_result_label.config(text=result_text)
-
-        # Update plot with significance
-        if HAS_MPL and p < 0.05:
-            self._add_significance_to_plot(groups, p)
-
-    def _add_significance_to_plot(self, groups, p):
-        """Add significance markers to the bar plot"""
-        if not HAS_MPL or not hasattr(self, 'ddct_ax_bar'):
-            return
-
-        ax = self.ddct_ax_bar
-        # Determine positions of groups on the x-axis
-        # Groups is a dict: group_name -> list of RQ values
-        group_names = list(groups.keys())
-        n_groups = len(group_names)
-        bar_positions = np.arange(n_groups)  # assuming one bar per group
-
-        # Determine the maximum y-value to place the bracket
-        max_y = max([max(vals) for vals in groups.values()]) * 1.1
-
-        # If exactly two groups, draw a bracket with significance stars
-        if n_groups == 2:
-            x1, x2 = bar_positions[0], bar_positions[1]
-            y = max_y
-            # draw bracket
-            ax.plot([x1, x1, x2, x2], [y, y*1.02, y*1.02, y], lw=1.5, c='k')
-            # add stars
-            if p < 0.001:
-                stars = '***'
-            elif p < 0.01:
-                stars = '**'
-            elif p < 0.05:
-                stars = '*'
-            else:
-                stars = 'ns'  # not significant
-            ax.text((x1+x2)/2, y*1.05, stars, ha='center', va='bottom', fontsize=12, fontweight='bold')
-        elif n_groups > 2:
-            # For ANOVA, we could add a note on the plot
-            ax.text(0.5, 0.95, f'ANOVA p = {p:.4f}', transform=ax.transAxes,
-                    ha='center', va='top', fontsize=10, bbox=dict(facecolor='white', alpha=0.8))
+        self.stat_result_label.config(text="\n".join(lines))
 
     def prepare_uncertainty_data(self):
         """Prepare ΔΔCt data for uncertainty propagation"""
         data = []
 
-        for sample, d in self.rq_data.items():
+        for (sample, target), d in self.rq_data.items():
             data.append({
                 'Sample_ID': sample,
+                'Target': target,
                 'RQ': d['rq'],
                 'Group': d.get('group', 'Unknown')
             })
@@ -4997,7 +4587,7 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
         else:
             self.val_frame.pack(fill=tk.X, padx=5, pady=5)
 
-        tk.Label(self.val_frame, text="✅ Validation Metrics (ICH Q2)", font=("Arial", 9, "bold"),
+        tk.Label(self.val_frame, text="Model comparison (AIC, unweighted residuals)", font=("Arial", 9, "bold"),
                 bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X)
 
         content = tk.Frame(self.val_frame, bg="white")
@@ -5006,11 +4596,6 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
         # Metrics display
         self.val_metrics = {}
         metrics = [
-            ("LOD:", "lod"),
-            ("LOQ:", "loq"),
-            ("Recovery:", "recovery"),
-            ("%CV:", "cv"),
-            ("Parallelism p-value:", "parallelism"),
             ("AIC 4PL:", "aic_4pl"),
             ("AIC 5PL:", "aic_5pl")
         ]
@@ -5034,19 +4619,6 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
 
         ttk.Button(btn_frame, text="📈 Compare Models",
                   command=self._compare_models).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="📊 Parallelism Test",
-                  command=self._parallelism_test).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="✅ Full Validation",
-                  command=self._calculate_validation).pack(side=tk.LEFT, padx=2)
-
-    def _fit_curve(self):
-        """Override to also calculate validation metrics"""
-        super()._fit_curve()
-
-        # Calculate validation metrics after fitting
-        if self.fit_params:
-            self._calculate_validation()
-
     def _compare_models(self):
         """Compare 4PL vs 5PL fits using AIC"""
         if not self.standards:
@@ -5087,12 +4659,8 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
         # Determine better model
         if aic_5pl < aic_4pl - 2:
             better = "5PL (asymmetric)"
-            self.val_metrics['aic_4pl'].config(fg="#888")
-            self.val_metrics['aic_5pl'].config(fg=C_ACCENT2)
         elif aic_4pl < aic_5pl - 2:
             better = "4PL (symmetric)"
-            self.val_metrics['aic_5pl'].config(fg="#888")
-            self.val_metrics['aic_4pl'].config(fg=C_ACCENT2)
         else:
             better = "Models equivalent"
 
@@ -5100,125 +4668,6 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
                            f"4PL AIC: {aic_4pl:.1f}\n"
                            f"5PL AIC: {aic_5pl:.1f}\n\n"
                            f"Better model: {better}")
-
-    def _parallelism_test(self):
-        """Test parallelism between diluted samples and standards"""
-        if not self.standards or not self.unknowns:
-            messagebox.showwarning("No Data", "Need standards and unknowns with dilution information")
-            return
-
-        # For this test, we assume that unknowns have a 'dilution' field (e.g., 1, 2, 4, 8)
-        # and that they are serial dilutions of the same sample.
-        # We'll group unknowns by Sample_ID and check each group.
-        from scipy.stats import linregress
-
-        # Prepare standard curve: log(concentration) vs log(response) (or use existing fit)
-        conc = np.array([s['conc'] for s in self.standards])
-        resp = np.array([s['response'] for s in self.standards])
-        log_conc = np.log(conc)
-        log_resp = np.log(resp)
-        slope_std, intercept_std, r_value, p_value, std_err = linregress(log_conc, log_resp)
-
-        # Group unknowns by sample ID (if available) or treat each unknown separately
-        # For simplicity, assume each unknown has a 'dilution' and 'sample_id'
-        samples = {}
-        for u in self.unknowns:
-            sample_id = u.get('sample_id', u.get('id', 'unknown'))
-            if 'dilution' not in u:
-                continue
-            samples.setdefault(sample_id, []).append(u)
-
-        if not samples:
-            messagebox.showwarning("No Dilution Data", "Unknowns must have a 'dilution' field for parallelism test.")
-            return
-
-        results = []
-        for sample_id, dilutions in samples.items():
-            if len(dilutions) < 3:
-                continue
-            # Sort by dilution factor (assuming higher dilution -> lower concentration)
-            dilutions.sort(key=lambda x: x['dilution'])
-            dil_factors = np.array([d['dilution'] for d in dilutions])
-            responses = np.array([d['response'] for d in dilutions])
-            # Log transform
-            log_dil = np.log(dil_factors)
-            log_resp = np.log(responses)
-            # Fit line
-            slope, intercept, r_val, p_val, err = linregress(log_dil, log_resp)
-
-            # Compare slopes: ideally, slope of diluted sample should equal -slope_std (since dilution reduces concentration)
-            # We'll check if slope is within 20% of -slope_std
-            expected_slope = -slope_std
-            ratio = slope / expected_slope if expected_slope != 0 else np.inf
-            within_tolerance = 0.8 <= ratio <= 1.2
-            results.append({
-                'sample': sample_id,
-                'slope': slope,
-                'expected': expected_slope,
-                'ratio': ratio,
-                'parallel': within_tolerance,
-                'p_value': p_val
-            })
-
-        # Show results
-        result_text = "Parallelism Test Results:\n"
-        result_text += "=" * 50 + "\n"
-        for r in results:
-            status = "✅ PASS" if r['parallel'] else "❌ FAIL"
-            result_text += f"Sample {r['sample']}: {status}\n"
-            result_text += f"  Slope: {r['slope']:.3f} (expected {r['expected']:.3f})\n"
-            result_text += f"  Ratio: {r['ratio']:.2f}  p={r['p_value']:.4f}\n\n"
-
-        # Display in a popup
-        self._show_text_popup("Parallelism Test", result_text)
-
-    def _calculate_validation(self):
-        """Calculate full validation metrics per ICH Q2"""
-        if not self.fit_params or not self.standards:
-            return
-
-        conc = np.array([s['conc'] for s in self.standards])
-        resp = np.array([s['response'] for s in self.standards])
-
-        # Calculate LOD and LOQ using signal-to-noise
-        if len(resp) > 0:
-            # Estimate noise from low concentrations
-            low_idx = conc < np.percentile(conc, 25)
-            if np.any(low_idx):
-                noise = np.std(resp[low_idx])
-
-                # LOD = 3.3 * noise / slope
-                # LOQ = 10 * noise / slope
-                if 'slope' in self.fit_params:
-                    lod = 3.3 * noise / abs(self.fit_params.get('slope', 1))
-                    loq = 10 * noise / abs(self.fit_params.get('slope', 1))
-
-                    self.val_metrics['lod'].set(f"{lod:.3f}")
-                    self.val_metrics['loq'].set(f"{loq:.3f}")
-
-        # Calculate recovery using back-fit
-        if self.fit_params['method'] == '4PL':
-            pred_conc = [self.engine.inverse_4pl(r, self.fit_params['A'],
-                                                self.fit_params['B'],
-                                                self.fit_params['C'],
-                                                self.fit_params['D'])
-                        for r in resp]
-        else:
-            pred_conc = [self.engine.calculate_concentration(r, self.fit_params)
-                        for r in resp]
-
-        pred_conc = np.array([c if c is not None else 0 for c in pred_conc])
-
-        # Recovery %
-        recovery = (pred_conc / conc) * 100
-        self.val_metrics['recovery'].set(f"{np.mean(recovery):.1f}%")
-
-        # CV %
-        cv = np.std(pred_conc) / np.mean(pred_conc) * 100
-        self.val_metrics['cv'].set(f"{cv:.1f}%")
-
-        # Note: parallelism test is handled by a separate button,
-        # so we do not compute a p-value here. The field will remain "—".
 
     def prepare_uncertainty_data(self):
         """Prepare ELISA data for uncertainty propagation"""
@@ -5254,20 +4703,12 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
 • E=1: Symmetric (4PL equivalent)
 • E≠1: Asymmetric curve
 
-Validation Metrics (ICH Q2):
-• LOD: Limit of Detection (3.3× noise)
-• LOQ: Limit of Quantification (10× noise)
-• Recovery: % of expected concentration
-• %CV: Precision
-• Parallelism: Dilution linearity
-
 AIC (Akaike Information Criterion):
 • Lower AIC = better fit
 • ΔAIC > 2 indicates significant difference
 
 References:
-Findlay & Dillard (2007) The AAPS Journal
-ICH Q2(R1) Validation Guidelines"""
+Findlay & Dillard (2007) The AAPS Journal"""
 
 
 class EnhancedFlowCytometryTab(FlowCytometryTab, EnhancedAnalysisTab):
@@ -5320,7 +4761,7 @@ class EnhancedFlowCytometryTab(FlowCytometryTab, EnhancedAnalysisTab):
         tk.Label(row1, text="Algorithm:", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
         self.cluster_algo = tk.StringVar(value="GMM")
         algo_combo = ttk.Combobox(row1, textvariable=self.cluster_algo,
-                                  values=["GMM", "k-means", "FlowSOM (if installed)", "DBSCAN"],
+                                  values=["GMM", "k-means", "DBSCAN"],
                                   width=20)
         algo_combo.pack(side=tk.LEFT, padx=5)
 
@@ -5333,9 +4774,9 @@ class EnhancedFlowCytometryTab(FlowCytometryTab, EnhancedAnalysisTab):
         row2 = tk.Frame(content, bg="white")
         row2.pack(fill=tk.X, pady=2)
 
-        self.population_tree = ttk.Treeview(row2, columns=("Population", "Events", "%Total", "MFI"),
+        self.population_tree = ttk.Treeview(row2, columns=("Population", "Events", "%Total", "Median X"),
                                             show="headings", height=4)
-        for col, w in [("Population", 80), ("Events", 60), ("%Total", 60), ("MFI", 60)]:
+        for col, w in [("Population", 80), ("Events", 60), ("%Total", 60), ("Median X", 60)]:
             self.population_tree.heading(col, text=col)
             self.population_tree.column(col, width=w, anchor=tk.CENTER)
 
@@ -5376,29 +4817,8 @@ class EnhancedFlowCytometryTab(FlowCytometryTab, EnhancedAnalysisTab):
                 return
             from sklearn.cluster import DBSCAN
             model = DBSCAN(eps=0.5, min_samples=10)
-            labels = model.fit_predict(X)
+            labels = model.fit_predict((X - X.mean(0)) / (X.std(0) + 1e-12))  # eps in SD units
 
-        elif algo == "FlowSOM (if installed)":
-            if not HAS_FLOWKIT:
-                messagebox.showwarning("Missing Dependency",
-                                    "FlowKit not installed.\n\npip install flowkit")
-                return
-            try:
-                import flowkit as fk
-                # Create a Sample object (need full data, not just 2 channels)
-                sample = fk.Sample(
-                    events=self.fcs_data,
-                    channel_names=self.channels,
-                    metadata={'FILENAME': 'unknown.fcs'}
-                )
-                # Run FlowSOM on selected channels
-                fs = fk.FlowSOM(sample, channels=[self.fcm_x.get(), self.fcm_y.get()],
-                                n_clusters=n_clust, seed=42, xdim=10, ydim=10)
-                fs.fit()
-                labels = fs.get_cluster_labels()
-            except Exception as e:
-                messagebox.showerror("FlowSOM Error", str(e))
-                return
         else:
             messagebox.showwarning("Not Available", f"Algorithm {algo} not available")
             return
@@ -5414,8 +4834,8 @@ class EnhancedFlowCytometryTab(FlowCytometryTab, EnhancedAnalysisTab):
             mask = labels == label
             events = np.sum(mask)
             pct = events / len(labels) * 100
-            mfi_x = np.mean(X[mask, 0])
-            mfi_y = np.mean(X[mask, 1])
+            mfi_x = np.median(X[mask, 0])
+            mfi_y = np.median(X[mask, 1])
             self.populations[name] = {
                 'mask': mask,
                 'events': events,
@@ -5484,17 +4904,12 @@ Gating Methods:
 • Manual: Draw gates interactively
 • GMM: Gaussian Mixture Model clustering
 • k-means: Partition data into k clusters
-• DBSCAN: Density-based clustering (finds arbitrary shapes)
-• FlowSOM: Self-organizing maps (best for immunophenotyping)
+• DBSCAN: Density-based clustering on standardised channels (eps 0.5 SD)
 
 Population Statistics:
 • Events: Number of cells in population
 • %Total: Percentage of total acquired cells
-• MFI: Median Fluorescence Intensity
-
-Compensation:
-Corrects for spectral overlap between fluorochromes.
-Use single-stain controls to calculate spillover matrix.
+• Median X: median of the X channel (no compensation is applied)
 
 References:
 Herzenberg et al. (2006) Nature Immunology
@@ -5507,116 +4922,6 @@ class EnhancedddPCRAnalysisTab(ddPCRAnalysisTab, EnhancedAnalysisTab):
     def __init__(self, parent, app, ui_queue):
         super().__init__(parent, app, ui_queue)
 
-        # Add advanced stats panel
-        self._add_advanced_stats()
-
-    def _add_advanced_stats(self):
-        """Add advanced statistics panel"""
-        self.adv_stats = tk.Frame(self.content_frame, bg="white", relief=tk.GROOVE, borderwidth=1)
-        # Pack at the top
-        children = self.content_frame.winfo_children()
-        if children:
-            self.adv_stats.pack(fill=tk.X, padx=5, pady=5, before=children[0])
-        else:
-            self.adv_stats.pack(fill=tk.X, padx=5, pady=5)
-
-        tk.Label(self.adv_stats, text="💧 Advanced ddPCR Statistics", font=("Arial", 9, "bold"),
-                bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X)
-
-        content = tk.Frame(self.adv_stats, bg="white")
-        content.pack(fill=tk.X, padx=5, pady=5)
-
-        # Metrics
-        self.dd_adv = {}
-        metrics = [
-            ("Fractional abundance:", "fractional"),
-            ("Poisson CI (95%):", "poisson_ci"),
-            ("Rain droplets:", "rain"),
-            ("LOD (copies/μL):", "lod")
-        ]
-
-        for i, (label, key) in enumerate(metrics):
-            row = tk.Frame(content, bg="white")
-            row.pack(fill=tk.X, pady=1)
-
-            tk.Label(row, text=label, font=("Arial", 7, "bold"), bg="white",
-                    width=18, anchor=tk.W).pack(side=tk.LEFT)
-
-            var = tk.StringVar(value="—")
-            tk.Label(row, textvariable=var, font=("Arial", 7), bg="white",
-                    fg=C_HEADER).pack(side=tk.LEFT, padx=2)
-
-            self.dd_adv[key] = var
-
-        ttk.Button(content, text="📊 Calculate All", command=self._calculate_advanced).pack(pady=5)
-
-    def _calculate_well(self):
-        """Override to also calculate advanced stats"""
-        super()._calculate_well()
-
-        # Calculate advanced stats after basic calculation
-        if hasattr(self, 'current_well_data'):
-            self._calculate_advanced()
-
-    def _calculate_advanced(self):
-        """Calculate advanced ddPCR statistics with GMM-based rain classification"""
-        if not hasattr(self, 'current_well_data'):
-            return
-
-        data = self.current_well_data
-        pos = data['positive']
-        total = data['total']
-
-        # Fractional abundance
-        if total > 0:
-            frac = pos / total * 100
-            self.dd_adv['fractional'].set(f"{frac:.3f}%")
-
-        # Poisson confidence interval (exact Clopper-Pearson)
-        if HAS_SCIPY and total > 0:
-            from scipy.stats import beta
-            alpha = 0.05  # 95% CI
-            if pos == 0:
-                lower_p = 0.0
-                upper_p = 1 - (alpha/2)**(1/total)
-            elif pos == total:
-                lower_p = (alpha/2)**(1/total)
-                upper_p = 1.0
-            else:
-                lower_p = beta.ppf(alpha/2, pos, total - pos + 1)
-                upper_p = beta.ppf(1 - alpha/2, pos + 1, total - pos)
-            volume = float(self.dd_volume.get())
-            lower_conc = -np.log(1 - lower_p) / volume if lower_p < 1 else float('inf')
-            upper_conc = -np.log(1 - upper_p) / volume if upper_p < 1 else float('inf')
-            self.dd_adv['poisson_ci'].set(f"{lower_conc:.1f} - {upper_conc:.1f}")
-
-        # Rain droplets classification using GMM if amplitude data available
-        if 'amplitudes' in data and len(data['amplitudes']) > 0:
-            amps = np.array(data['amplitudes']).reshape(-1, 1)
-            try:
-                gmm = GaussianMixture(n_components=2, random_state=42)
-                gmm.fit(amps)
-                probs = gmm.predict_proba(amps)
-                # Identify positive component (higher mean)
-                if gmm.means_[0] > gmm.means_[1]:
-                    pos_comp = 0
-                else:
-                    pos_comp = 1
-                # Rain: probability of positive between 0.2 and 0.8
-                rain_mask = (probs[:, pos_comp] > 0.2) & (probs[:, pos_comp] < 0.8)
-                rain_count = np.sum(rain_mask)
-                self.dd_adv['rain'].set(str(rain_count))
-            except Exception as e:
-                self.dd_adv['rain'].set("GMM error")
-        else:
-            self.dd_adv['rain'].set("N/A (no amplitude data)")
-
-        # Limit of detection (simplified, based on blank droplets)
-        if total > 0:
-            lod = -np.log(0.05) / total / float(self.dd_volume.get())
-            self.dd_adv['lod'].set(f"{lod:.1f}")
-        else:
-            self.dd_adv['lod'].set("—")
     def prepare_uncertainty_data(self):
         """Prepare ddPCR data for uncertainty propagation"""
         data = []
@@ -5645,17 +4950,6 @@ Poisson Statistics:
 • λ = -ln(1 - p) where p = positive/total
 • Concentration (copies/μL) = λ / droplet_volume
 
-Key Metrics:
-• Fractional abundance: % of mutant/wildtype
-• Poisson CI: Confidence interval based on droplet counts
-• Rain: Droplets between positive/negative clusters (ambiguous)
-• LOD: Limit of Detection (based on blank droplets)
-
-Interpretation:
-• More droplets = tighter confidence intervals
-• Rain indicates suboptimal partitioning or PCR conditions
-• Fractional abundance > 0.1% typically detectable
-
 References:
 Hindson et al. (2011) Analytical Chemistry
 Bio-Rad QX200 User Guide"""
@@ -5683,7 +4977,7 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
         else:
             self.geno_frame.pack(fill=tk.X, padx=5, pady=5)
 
-        tk.Label(self.geno_frame, text="🧬 HRM Genotyping", font=("Arial", 9, "bold"),
+        tk.Label(self.geno_frame, text="🧬 HRM curve grouping", font=("Arial", 9, "bold"),
                 bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X)
 
         content = tk.Frame(self.geno_frame, bg="white")
@@ -5699,29 +4993,16 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
                     values=["Peak clustering", "Curve shape", "Difference plot"],
                     width=15).pack(side=tk.LEFT, padx=5)
 
-        ttk.Button(row1, text="Classify Genotypes", command=self._classify_genotypes).pack(side=tk.RIGHT)
+        ttk.Button(row1, text="Group Curves", command=self._classify_genotypes).pack(side=tk.RIGHT)
 
         # Results tree
-        self.geno_tree = ttk.Treeview(content, columns=("Sample", "Tm", "Genotype", "Confidence"),
+        self.geno_tree = ttk.Treeview(content, columns=("Sample", "Tm", "Group", "Silhouette"),
                                       show="headings", height=4)
-        for col, w in [("Sample", 80), ("Tm", 60), ("Genotype", 100), ("Confidence", 70)]:
+        for col, w in [("Sample", 80), ("Tm", 60), ("Group", 100), ("Silhouette", 70)]:
             self.geno_tree.heading(col, text=col)
             self.geno_tree.column(col, width=w, anchor=tk.CENTER)
 
         self.geno_tree.pack(fill=tk.X, pady=5)
-
-    def _find_tm(self):
-        """Override to store Tm values"""
-        super()._find_tm()
-
-        # Store Tm values for genotyping
-        for item in self.melt_tree.get_children():
-            values = self.melt_tree.item(item)['values']
-            if len(values) >= 2:
-                sample = values[0]
-                tm = float(values[1]) if values[1] != '—' else None
-                if tm:
-                    self.genotypes[sample] = {'tm': tm}
 
     def _classify_genotypes(self):
         """Classify samples into genotypes using hierarchical clustering, curve shape, or difference plots"""
@@ -5749,37 +5030,24 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
             labels = fcluster(linkage_matrix, t=max_d, criterion='distance')
             n_clusters = len(set(labels))
 
-            # Assign genotype names based on mean Tm order
-            cluster_means = {}
-            for i, label in enumerate(labels):
-                cluster_means.setdefault(label, []).append(tms[i])
-            mean_tms = {k: np.mean(v) for k, v in cluster_means.items()}
-            sorted_clusters = sorted(mean_tms.items(), key=lambda x: x[1])
-            genotype_names = {}
-            if len(sorted_clusters) >= 1:
-                genotype_names[sorted_clusters[0][0]] = "Wildtype"
-            if len(sorted_clusters) >= 2:
-                genotype_names[sorted_clusters[1][0]] = "Heterozygous"
-            if len(sorted_clusters) >= 3:
-                genotype_names[sorted_clusters[2][0]] = "Homozygous Variant"
+            # Number the groups by mean Tm. They are not genotype calls.
+            means = {k: np.mean([t for t, l in zip(tms, labels) if l == k]) for k in set(labels)}
+            group_no = {k: i for i, k in enumerate(sorted(means, key=means.get), 1)}
 
             from sklearn.metrics import silhouette_samples
-            if n_clusters > 1:
-                sil_scores = silhouette_samples(X, labels)
-            else:
-                sil_scores = np.ones(len(X))
+            sil_scores = (silhouette_samples(X, labels) if 1 < n_clusters < len(X)
+                          else np.full(len(X), np.nan))
 
             # Clear tree and fill
             for item in self.geno_tree.get_children():
                 self.geno_tree.delete(item)
             for i, (sample, label) in enumerate(zip(samples, labels)):
-                genotype = genotype_names.get(label, f"Cluster {label}")
-                conf_pct = max(0, min(100, sil_scores[i] * 100))
+                genotype = f"Tm group {group_no[label]}"
                 self.geno_tree.insert("", tk.END, values=(
                     sample,
                     f"{tms[i]:.2f}",
                     genotype,
-                    f"{conf_pct:.0f}%"
+                    f"{sil_scores[i]:.2f}"
                 ))
 
         # ---------- Curve shape clustering (full curve morphology) ----------
@@ -5830,12 +5098,11 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
             for item in self.geno_tree.get_children():
                 self.geno_tree.delete(item)
             for i, sample in enumerate(samples):
-                conf_pct = max(0, min(100, sil_scores[i] * 100))
                 self.geno_tree.insert("", tk.END, values=(
                     sample,
                     "—",  # no single Tm
                     f"Cluster {labels[i]+1}",
-                    f"{conf_pct:.0f}%"
+                    f"{sil_scores[i]:.2f}"
                 ))
 
         # ---------- Difference plot clustering (relative to reference) ----------
@@ -5910,15 +5177,14 @@ class EnhancedMeltingCurveTab(MeltingCurveTab, EnhancedAnalysisTab):
             for item in self.geno_tree.get_children():
                 self.geno_tree.delete(item)
             for i, sample in enumerate(samples):
-                conf_pct = max(0, min(100, sil_scores[i] * 100))
                 self.geno_tree.insert("", tk.END, values=(
                     sample,
                     "—",
                     f"Cluster {labels[i]+1}",
-                    f"{conf_pct:.0f}%"
+                    f"{sil_scores[i]:.2f}"
                 ))
 
-        messagebox.showinfo("Genotyping Complete",
+        messagebox.showinfo("Grouping Complete",
                         f"Classified {len(self.geno_tree.get_children())} samples")
 
     def get_explanation(self):
@@ -5931,15 +5197,11 @@ Tm Determination:
 • Single peak = homogenous product
 • Multiple peaks = heterozygote or contamination
 
-Genotyping Methods:
-• Peak clustering: Groups samples by Tm value
-• Curve shape: Clusters by full curve morphology
-• Difference plot: Compares to reference genotype
-
-Interpretation:
-• Wildtype: Single peak at expected Tm
-• Heterozygous: Two peaks or shifted/shoulders
-• Homozygous variant: Single peak at different Tm
+Grouping methods (cluster numbers are not genotype calls;
+assign genotypes from known controls):
+• Peak clustering: groups samples by Tm value
+• Curve shape: clusters full curve morphology
+• Difference plot: clusters differences from a reference curve
 
 References:
 Ririe et al. (1997) Analytical Biochemistry
@@ -5977,8 +5239,6 @@ class EnhancedReferenceRangeTab(ReferenceRangeTab, EnhancedAnalysisTab):
 
         ttk.Button(row1, text="🎲 Bootstrap CI", command=self._bootstrap_interval).pack(side=tk.LEFT, padx=2)
         ttk.Button(row1, text="📊 Partition Test", command=self._partition_test).pack(side=tk.LEFT, padx=2)
-        ttk.Button(row1, text="🏥 Indirect Method", command=self._indirect_method).pack(side=tk.LEFT, padx=2)
-
         # Results
         self.adv_ref_results = tk.Label(content, text="", font=("Arial", 8), bg="white", fg=C_HEADER)
         self.adv_ref_results.pack(fill=tk.X, pady=5)
@@ -5993,27 +5253,15 @@ class EnhancedReferenceRangeTab(ReferenceRangeTab, EnhancedAnalysisTab):
         values = np.array([d['Value'] for d in self.ref_data
                           if d.get('Analyte') == self.current_analyte])
 
-        if len(values) < 10:
-            messagebox.showwarning("Insufficient Data", "Need at least 10 samples for bootstrap")
+        if len(values) < 40:
+            messagebox.showwarning("Insufficient Data", "Nonparametric limits need at least 40 values")
             return
 
-        # Bootstrap
-        n_bootstrap = 1000
-        n = len(values)
-
-        lower_limits = []
-        upper_limits = []
-
-        for i in range(n_bootstrap):
-            # Resample with replacement
-            boot_sample = np.random.choice(values, size=n, replace=True)
-
-            # Calculate percentiles
-            lower = np.percentile(boot_sample, 2.5)
-            upper = np.percentile(boot_sample, 97.5)
-
-            lower_limits.append(lower)
-            upper_limits.append(upper)
+        limits = [self.engine.nonparametric_interval(np.random.choice(values, size=len(values)))
+                  for _ in range(1000)]
+        lower_limits = [r['lower_limit'] for r in limits]
+        upper_limits = [r['upper_limit'] for r in limits]
+        point = self.engine.nonparametric_interval(values)
 
         # Calculate 90% CI for the limits
         ci_lower_lower = np.percentile(lower_limits, 5)
@@ -6022,9 +5270,9 @@ class EnhancedReferenceRangeTab(ReferenceRangeTab, EnhancedAnalysisTab):
         ci_upper_upper = np.percentile(upper_limits, 95)
 
         result_text = (f"Bootstrap Reference Interval (95%):\n"
-                      f"Lower limit: {np.percentile(values, 2.5):.2f} "
+                      f"Lower limit: {point['lower_limit']:.2f} "
                       f"(90% CI: {ci_lower_lower:.2f}-{ci_lower_upper:.2f})\n"
-                      f"Upper limit: {np.percentile(values, 97.5):.2f} "
+                      f"Upper limit: {point['upper_limit']:.2f} "
                       f"(90% CI: {ci_upper_lower:.2f}-{ci_upper_upper:.2f})")
 
         self.adv_ref_results.config(text=result_text)
@@ -6057,65 +5305,13 @@ class EnhancedReferenceRangeTab(ReferenceRangeTab, EnhancedAnalysisTab):
                 data1 = np.array(subgroups[g1])
                 data2 = np.array(subgroups[g2])
 
-                # SD ratio test
-                sd1 = np.std(data1, ddof=1)
-                sd2 = np.std(data2, ddof=1)
-                sd_ratio = max(sd1, sd2) / min(sd1, sd2)
-
-                # Mean difference test (standardized)
-                mean1 = np.mean(data1)
-                mean2 = np.mean(data2)
-                pooled_sd = np.sqrt((sd1**2 + sd2**2) / 2)
-                mean_diff = abs(mean1 - mean2) / pooled_sd
-
-                needs_partition = sd_ratio > 1.5 or mean_diff > 0.25
+                r = self.engine.partition_test(data1, data2)
 
                 results.append(f"{g1} vs {g2}:")
-                results.append(f"  SD ratio: {sd_ratio:.2f} {'⚠️' if sd_ratio>1.5 else '✓'}")
-                results.append(f"  Mean diff: {mean_diff:.2f} {'⚠️' if mean_diff>0.25 else '✓'}")
-                results.append(f"  Partition {'RECOMMENDED' if needs_partition else 'NOT NEEDED'}")
+                results.append(f"  z = {r['z']:.2f}, z* = {r['z_critical']:.2f}  (SD ratio {r['sd_ratio']:.2f})")
+                results.append(f"  Partition {'RECOMMENDED' if r['needs_partition'] else 'NOT NEEDED'}")
 
         self.adv_ref_results.config(text="\n".join(results))
-
-    def _indirect_method(self):
-        """Indirect reference interval using Bhattacharya method"""
-        if not self.current_analyte:
-            return
-
-        # Extract values
-        values = np.array([d['Value'] for d in self.ref_data
-                          if d.get('Analyte') == self.current_analyte])
-
-        if len(values) < 100:
-            self.adv_ref_results.config(text="Indirect methods need >100 samples (preferably >1000)")
-            return
-
-        # Simplified Bhattacharya method
-        # Assumes the central part of the distribution is the healthy population
-
-        # Remove extreme outliers
-        q1, q3 = np.percentile(values, [25, 75])
-        iqr = q3 - q1
-        mask = (values >= q1 - 3*iqr) & (values <= q3 + 3*iqr)
-        filtered = values[mask]
-
-        # Assume central 80% are from healthy population
-        lower = np.percentile(filtered, 10)
-        upper = np.percentile(filtered, 90)
-
-        # Estimate healthy population parameters
-        healthy = filtered[(filtered >= lower) & (filtered <= upper)]
-
-        if len(healthy) > 30:
-            ref_lower = np.percentile(healthy, 2.5)
-            ref_upper = np.percentile(healthy, 97.5)
-
-            result_text = (f"Indirect Reference Interval (Bhattacharya):\n"
-                          f"Estimated healthy population: n={len(healthy)}\n"
-                          f"95% Reference Interval: {ref_lower:.2f} - {ref_upper:.2f}\n\n"
-                          f"Note: Validate with direct sampling if possible")
-
-            self.adv_ref_results.config(text=result_text)
 
     def get_explanation(self):
         """Get explanation of reference range analysis"""
@@ -6123,14 +5319,13 @@ class EnhancedReferenceRangeTab(ReferenceRangeTab, EnhancedAnalysisTab):
 
 Methods:
 • Parametric: Mean ± 1.96×SD (assumes normal)
-• Nonparametric: 2.5th - 97.5th percentiles (CLSI recommended)
-• Robust: Horn's algorithm (resistant to outliers)
+• Nonparametric: order statistics at ranks 0.025(n+1) and 0.975(n+1)
+• Robust: single-pass biweight (simplified, not Horn's method)
 • Bootstrap: Resampling for confidence intervals
-• Indirect: Using routine patient data (Bhattacharya)
 
 Partition Testing (Harris-Boyd):
-• SD ratio > 1.5: Separate intervals needed
-• Mean diff > 0.25×pooled SD: Separate intervals needed
+• z = |m1-m2| / sqrt(s1²/n1 + s2²/n2)
+• Partition if z >= 3·sqrt((n1+n2)/240)
 
 Interpretation:
 • Reference interval contains 95% of healthy population
@@ -6264,16 +5459,17 @@ class EnhancedClinicalDiagnosticsSuite:
         # Bind tab change event to update smart assistant
         if hasattr(self, 'notebook') and self.smart_assistant:
             self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+            self._on_tab_changed(None)
 
     def _on_tab_changed(self, event):
         """Update smart assistant when tab changes"""
         if not self.smart_assistant:
             return
 
-        current_tab = self.notebook.tab(self.notebook.select(), "text").strip()
+        current = self.notebook.select()
 
         for tab_id, tab in self.tabs.items():
-            if getattr(tab, 'tab_name', '').strip() == current_tab:
+            if str(tab.frame) == current:
                 self.smart_assistant.update_for_tab(tab)
                 break
 
@@ -6377,8 +5573,8 @@ class EnhancedClinicalDiagnosticsSuite:
         """Configure smart assistant"""
         messagebox.showinfo("Smart Assistant",
                            "Smart Assistant provides context-aware suggestions.\n\n"
-                           "It learns from your data and offers relevant actions.\n"
-                           "No configuration needed - just click the 🧠 icon!")
+                           "Suggestions are fixed rules for the current tab; "
+                           "there is nothing to configure.")
 
     def _set_status(self, msg):
         """Update status"""

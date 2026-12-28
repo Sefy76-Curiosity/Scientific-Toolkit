@@ -13,10 +13,10 @@ PLUGIN_INFO = {
     "name": "Physical Properties Suite",
     "field": "Physics & Test/Measurement",
     "icon": "🧲",
-    "description": "MagSus · Granulometer · Caliper — PRODUCTION READY · Thread-safe · Real SPC",
+    "description": "MagSus · Granulometer · Caliper — Thread-safe",
     "version": "3.5.0",
     "requires": ["numpy", "pandas", "matplotlib", "pyserial"],
-    "optional": ["tdmagsus", "hidapi", "bleak>=", "openpyxl"],
+    "optional": ["hidapi", "bleak>=", "openpyxl"],
     "author": "Sefy Levy",
     "compact": True,
     "window_size": "950x600"
@@ -31,6 +31,7 @@ from tkinter import ttk, messagebox, filedialog
 import numpy as np
 import pandas as pd
 from datetime import datetime
+import os
 import time
 import re
 import csv
@@ -52,7 +53,7 @@ def check_dependencies():
     """Check all dependencies with graceful fallbacks"""
     deps = {
         'numpy': False, 'pandas': False, 'matplotlib': False,
-        'pyserial': False, 'tdmagsus': False, 'hidapi': False,
+        'pyserial': False, 'hidapi': False,
         'bleak': False, 'openpyxl': False
     }
 
@@ -75,11 +76,6 @@ def check_dependencies():
         import serial
         import serial.tools.list_ports
         deps['pyserial'] = True
-    except: pass
-
-    try:
-        import tdmagsus
-        deps['tdmagsus'] = True
     except: pass
 
     try:
@@ -135,87 +131,6 @@ class ThreadSafeUI:
     def schedule(self, callback):
         """Schedule UI update from any thread"""
         self.queue.put(callback)
-
-
-# ============================================================================
-# REAL MITUTOYO SPC PROTOCOL - 24-BIT DECODER
-# ============================================================================
-
-class MitutoyoSPCDecoder:
-    """
-    REAL Mitutoyo Digimatic SPC Protocol Decoder
-    24-bit absolute position, sign, decimal point, units
-    """
-
-    UNIT_MM = 0x00
-    UNIT_INCH = 0x01
-    DECIMAL_MM_1 = 0x00
-    DECIMAL_MM_2 = 0x01
-    DECIMAL_MM_3 = 0x02
-    DECIMAL_MM_4 = 0x03
-    DECIMAL_INCH_2 = 0x04
-    DECIMAL_INCH_3 = 0x05
-    DECIMAL_INCH_4 = 0x06
-    DECIMAL_INCH_5 = 0x07
-
-    @classmethod
-    def decode(cls, data: bytes) -> Dict[str, any]:
-        result = {
-            'value_mm': 0.0,
-            'value_in': 0.0,
-            'unit': 'mm',
-            'sign': 0,
-            'decimal_places': 2,
-            'raw_position': 0,
-            'valid': False
-        }
-
-        if len(data) < 6:
-            return result
-
-        if data[0] != 0x02:
-            return result
-
-        pos_high = data[2] << 16
-        pos_mid = data[3] << 8
-        pos_low = data[4]
-        position = pos_high | pos_mid | pos_low
-
-        sign = data[5] & 0x01
-        unit_mode = (data[5] >> 1) & 0x07
-
-        if unit_mode == cls.UNIT_MM:
-            result['unit'] = 'mm'
-            result['decimal_places'] = 1
-        elif unit_mode == cls.DECIMAL_MM_2:
-            result['unit'] = 'mm'
-            result['decimal_places'] = 2
-        elif unit_mode == cls.DECIMAL_MM_3:
-            result['unit'] = 'mm'
-            result['decimal_places'] = 3
-        elif unit_mode == cls.DECIMAL_MM_4:
-            result['unit'] = 'mm'
-            result['decimal_places'] = 4
-        elif unit_mode >= cls.DECIMAL_INCH_2:
-            result['unit'] = 'in'
-            result['decimal_places'] = unit_mode - cls.DECIMAL_INCH_2 + 2
-
-        if result['unit'] == 'mm':
-            result['value_mm'] = position * 0.01
-            if sign:
-                result['value_mm'] = -result['value_mm']
-            result['value_in'] = result['value_mm'] / 25.4
-        else:
-            result['value_in'] = position * 0.00005
-            if sign:
-                result['value_in'] = -result['value_in']
-            result['value_mm'] = result['value_in'] * 25.4
-
-        result['raw_position'] = position
-        result['sign'] = sign
-        result['valid'] = True
-
-        return result
 
 
 # ============================================================================
@@ -555,6 +470,7 @@ MAGSUS_INTERPRETATION = {
 
 
 class MagSusInterpreter:
+    """Rough screening bands for volume susceptibility. The band limits are not from a cited source."""
 
     @staticmethod
     def interpret(k: float) -> Dict:
@@ -563,7 +479,7 @@ class MagSusInterpreter:
             'category': 'No measurement',
             'description': '',
             'mineralogy': [],
-            'confidence': 0.0
+            'confidence': None      # no basis for a confidence figure or a mineral list from one k value
         }
 
         if k is None:
@@ -574,24 +490,8 @@ class MagSusInterpreter:
         for (lower, upper), desc in MAGSUS_INTERPRETATION.items():
             if lower <= k_abs < upper:
                 result['category'] = desc.split(' - ')[0]
-                result['description'] = desc
+                result['description'] = desc + ' (uncited guide)'
 
-                if k_abs < 10:
-                    result['mineralogy'] = ['Quartz', 'Calcite', 'Feldspar']
-                elif k_abs < 100:
-                    result['mineralogy'] = ['Weakly magnetic']
-                elif k_abs < 500:
-                    result['mineralogy'] = ['Mafic minerals']
-                elif k_abs < 1000:
-                    result['mineralogy'] = ['Magnetite', 'Titanomagnetite']
-                elif k_abs < 5000:
-                    result['mineralogy'] = ['Ferrimagnetic']
-                elif k_abs < 10000:
-                    result['mineralogy'] = ['Maghemite', 'Pyrrhotite']
-                else:
-                    result['mineralogy'] = ['Iron formations']
-
-                result['confidence'] = min(95, 100 - (k_abs / 200))
                 break
 
         return result
@@ -600,6 +500,13 @@ class MagSusInterpreter:
 # ============================================================================
 # THREAD-SAFE MAGNETIC SUSCEPTIBILITY DRIVERS
 # ============================================================================
+
+# Live control for these devices was AI-fabricated (invented commands or library calls) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md. Manual entry and file import are unaffected.
+REMOVED_SUPPORT = ("AGICO Kappabridge", "Terraplus KT-10/20", "Generic Serial", "Generic USB HID")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
 
 class MagSusDriver:
 
@@ -636,80 +543,60 @@ class MagSusDriver:
 
 
 class AGICOKappabridgeDriver(MagSusDriver):
-
-    def __init__(self, port=None, ui_scheduler=None):
-        super().__init__(port, ui_scheduler)
-        self.device = None
+    """AGICO Kappabridge: tdmagsus only processes data files (it has no Kappabridge class); no protocol document."""
 
     def connect(self):
-        if not DEPS['tdmagsus']:
-            return False, "tdmagsus not installed. Install: pip install tdmagsus"
-        try:
-            import tdmagsus
-            self.device = tdmagsus.Kappabridge(port=self.port)
-            self.device.connect()
-            self.connected = True
-            info = self.device.identify()
-            return True, f"AGICO {info.get('model', 'Kappabridge')}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            info = self.device.identify()
-            return True, f"Model: {info.get('model', 'Unknown')}, S/N: {info.get('serial', 'N/A')}"
-        except:
-            return False, "Test failed"
+        return False, REMOVED_MESSAGE
 
     def read(self):
-        if not self.connected:
-            return None
-        try:
-            meas = self.device.measure_susceptibility()
-            return {
-                'k': meas.get('susceptibility', 0) * 1e5,
-                'instrument': 'AGICO',
-                'frequency': meas.get('frequency', ''),
-                'field': meas.get('field', ''),
-                'temperature': meas.get('temperature', 25)
-            }
-        except:
-            return None
+        return None
 
 
 class BartingtonMS2Driver(MagSusDriver):
+    """Bartington MS2 meter; the MS3 meter mimics the same RS-232 protocol.
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'bytesize': 8,
-        'parity': 'N',
-        'stopbits': 1,
-        'timeout': 2,
-        'cmd_read': 'R\r\n',
-        'cmd_id': 'I\r\n',
-    }
+    "Operation Manual for MS2 Magnetic Susceptibility System" OM0408, sections 5.6 Serial Interface and
+    5.8 Data Transmission: Z<CR> zeroes (no reply), M<CR> makes one measurement; reply is sign, four
+    digits, CR; rear switch A 1200 7N2, B 1200 8N2, C 9600 8N2; no handshaking.
+    https://www.bartingtondownloads.com/wp-content/uploads/OM0408.pdf
+    "MS3 Magnetic Susceptibility Meter" OM3227, section 8.2 (MS3 mimics the MS2 protocol, settings A/B/C).
+    https://www.bartingtondownloads.com/wp-content/uploads/OM3227.pdf
+    There is no identify command, so connecting takes one real measurement.
+    The value is the display count: 10^-5 SI on the 1.0 range with the meter set to SI units.
+    """
+
+    SETTINGS = ((9600, 8), (1200, 8), (1200, 7))
+    REPLY = re.compile(r'^\s*([+-]?)\s*(\d{1,4}(?:\.\d)?)\s*$')
+    last_value = None
+
+    def _measure(self):
+        self.serial.reset_input_buffer()
+        self.serial.write(b'M\r')
+        raw = self.serial.read_until(b'\r')       # arrives after the sensor's measuring period
+        if not raw.endswith(b'\r'):
+            return None
+        match = self.REPLY.match(raw.decode('ascii', errors='replace').strip('\r\n'))
+        if not match:
+            return None
+        return float(match.group(1) + match.group(2))
 
     def connect(self):
         if not DEPS['pyserial']:
             return False, "pyserial not installed"
         try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            time.sleep(0.1)
-            resp = self.serial.readline().decode().strip()
-            if 'MS2' in resp or 'MS3' in resp:
-                self.connected = True
-                return True, f"Bartington {resp}"
-            return False, "Not a Bartington MS2/MS3"
+            for baud, bits in self.SETTINGS:
+                self.serial = serial.Serial(port=self.port, baudrate=baud, bytesize=bits,
+                                            parity='N', stopbits=2, timeout=15)
+                value = self._measure()
+                if value is not None:
+                    self.last_value = value
+                    self.connected = True
+                    return True, f"Bartington MS2/MS3 at {baud} baud, {bits} bit (set SI units, 1.0 range)"
+                self.serial.close()
+            return False, "No MS2/MS3 reading in reply to M (check cable, power and the baud switch)"
         except Exception as e:
             return False, str(e)
 
@@ -717,47 +604,50 @@ class BartingtonMS2Driver(MagSusDriver):
         if not self.connected:
             return False, "Not connected"
         try:
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-            return True, f"ID: {resp}"
-        except:
-            return False, "Test failed"
+            value = self._measure()
+            if value is None:
+                return False, "No reply to M"
+            return True, f"Measured: {value:g}"
+        except Exception as e:
+            return False, str(e)
 
     def read(self):
         if not self.connected:
             return None
         try:
-            self.serial.reset_input_buffer()
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(128).decode(errors='ignore')
-            match = re.search(r'([-+]?[\d\.]+)', data)
-            if match:
-                return {'k': float(match.group(1)), 'instrument': 'Bartington'}
-        except:
-            pass
-        return None
+            value = self._measure()
+        except Exception:
+            return None
+        return None if value is None else {'k': value, 'instrument': 'Bartington'}
 
 
 class ZHInstrumentsDriver(MagSusDriver):
+    """ZH Instruments SM-30.
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'M\r\n',
-        'cmd_id': '?\r\n'
-    }
+    "Magnetic susceptibility meter SM-30 USER'S MANUAL", section 3.6 Communication with computer:
+    9600 baud, DTR=1, RTS=0, ASCII; "v" asks for the software version; the meter sends the displayed
+    data itself: M<data><LF> (drift mode: M<data1> .... M<data2><LF>); the reading times 10^-3 is SI
+    (section 3, measuring modes). http://www.zhinstruments.com/assets/sm-30-manual.pdf
+    The SM-20 has no document opened here; this is the SM-30 protocol.
+    """
+
+    READ_WAIT = 30      # seconds for the operator to take the measurement on the meter
 
     def connect(self):
         if not DEPS['pyserial']:
             return False, "pyserial not installed"
         try:
             self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-            if 'SM-' in resp:
+            self.serial.dtr = True
+            self.serial.rts = False
+            self.serial.reset_input_buffer()
+            self.serial.write(b'v')
+            resp = self.serial.readline().decode('ascii', errors='ignore').strip()
+            if resp:
                 self.connected = True
-                return True, f"ZH {resp}"
-            return False, "Not a ZH Instruments"
+                return True, f"ZH SM-30, version reply: {resp}"
+            self.serial.close()
+            return False, "No reply to the version request (check cable and that the meter is on)"
         except Exception as e:
             return False, str(e)
 
@@ -765,118 +655,61 @@ class ZHInstrumentsDriver(MagSusDriver):
         if not self.connected:
             return False, "Not connected"
         try:
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-            return True, f"ID: {resp}"
-        except:
-            return False, "Test failed"
+            self.serial.reset_input_buffer()
+            self.serial.write(b'v')
+            resp = self.serial.readline().decode('ascii', errors='ignore').strip()
+            return (True, f"Version: {resp}") if resp else (False, "No reply")
+        except Exception as e:
+            return False, str(e)
 
     def read(self):
+        """Wait for the next measurement line the meter sends."""
         if not self.connected:
             return None
         try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(128).decode(errors='ignore')
-            match = re.search(r'([-+]?[\d\.]+)', data)
-            if match:
-                return {'k': float(match.group(1)), 'instrument': 'ZH Instruments'}
-        except:
+            deadline = time.time() + self.READ_WAIT
+            while time.time() < deadline:
+                raw = self.serial.readline()
+                if not raw.endswith(b'\n'):
+                    continue
+                line = raw.decode('ascii', errors='ignore').strip()
+                values = re.findall(r'M\s*(-?\d+\.\d+)', line)
+                if line.startswith('M') and values:
+                    # SI = reading * 10^-3; the suite's k is in 10^-5 SI
+                    return {'k': float(values[-1]) * 100, 'instrument': 'ZH Instruments'}
+        except Exception:
             pass
         return None
 
 
 class TerraplusKTDriver(MagSusDriver):
-
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'R\r\n',
-        'cmd_id': 'I\r\n'
-    }
+    """Terraplus KT-10: the user manual describes transfer through the GeoView software, not a command set."""
 
     def connect(self):
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-            if 'KT-' in resp:
-                self.connected = True
-                return True, f"Terraplus {resp}"
-            return False, "Not a Terraplus KT series"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-            return True, f"ID: {resp}"
-        except:
-            return False, "Test failed"
+        return False, REMOVED_MESSAGE
 
     def read(self):
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(128).decode(errors='ignore')
-            match = re.search(r'([-+]?[\d\.]+)', data)
-            if match:
-                return {'k': float(match.group(1)), 'instrument': 'Terraplus KT'}
-        except:
-            pass
         return None
 
 
 class GenericSerialMagSusDriver(MagSusDriver):
+    """There is no generic serial protocol for susceptibility meters."""
 
     def connect(self):
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'\r\n')
-            time.sleep(0.1)
-            if self.serial.in_waiting:
-                self.connected = True
-                return True, "Generic Serial Magnetometer"
-            return False, "No response from device"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(b'?\r\n')
-            time.sleep(0.1)
-            resp = self.serial.read(128).decode().strip()
-            return True, f"Response: {resp[:30]}"
-        except:
-            return False, "Test failed"
+        return False, REMOVED_MESSAGE
 
     def read(self):
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(b'R\r\n')
-            time.sleep(0.1)
-            data = self.serial.read(128).decode(errors='ignore')
-            match = re.search(r'([-+]?[\d\.]+)', data)
-            if match:
-                return {'k': float(match.group(1)), 'instrument': 'Generic'}
-        except:
-            pass
         return None
 
 
 # ============================================================================
-# THREAD-SAFE DIGITAL CALIPER DRIVERS - FIXED HID.OPEN() METHOD
+# THREAD-SAFE DIGITAL CALIPER DRIVERS
 # ============================================================================
 
 class CaliperDriver:
@@ -905,153 +738,225 @@ class CaliperDriver:
 
 
 class MitutoyoDigimaticDriver(CaliperDriver):
-    """FIXED: Uses hid_device.open(vid, pid) instead of open_path()"""
+    """Mitutoyo Digimatic gauges through a Mitutoyo serial interface (COM port, or MITUTOYO_PORT).
 
-    MITUTOYO_VID = 0x04D9
-    MITUTOYO_PID = 0xA0A0
+    * IT-007R RS-232C input tool - Mitutoyo catalogue E12051(2), "IT-007R": 2400 bps 8N1, no flow control,
+      any character from the PC requests data; reply "01A" + sign + value + CR, errors "91x",
+      1 s or more between requests.
+      https://www2.mitutoyo.co.jp/eng/support/service/catalog/10/E12051.pdf
+    * U-WAVE-R wireless receiver (virtual COM port) - U-WAVE User's Manual: 57600 bps 8N1 RTS/CTS;
+      "DT" ver(1) group(2) channel(2) sign value(11) unit(M/I/0) CR. The PC cannot request data:
+      press DATA on the gauge/transmitter. https://manual.mitutoyo.co.jp/download/pdf?id=78262&type=inc
+    Not tested on a gauge.
+    """
+    IT007R_REPLY = re.compile(rb'01A([+-])([0-9.]+)\r')
+    IT007R_ERROR = re.compile(rb'91([12])')
+    UWAVE_DATA = re.compile(rb'DT\d\d{2}\d{2}([+-])([0-9.]{11})([MI0])\r')
+    CONNECT_WAIT = 10.0      # seconds to wait for a U-WAVE packet while connecting
+
+    def __init__(self, ui_scheduler=None, port=None):
+        super().__init__(ui_scheduler)
+        self.port = port
+        self.serial = None
+        self.link = ""
+        self.last_message = ""
+        self._buffer = b""
+        self._last_request = 0.0
 
     def connect(self):
-        if not DEPS['hidapi']:
-            return False, "hidapi not installed. Install: pip install hidapi"
+        port = self.port or os.environ.get("MITUTOYO_PORT")
+        if not port:
+            return False, "Set MITUTOYO_PORT to the COM port of the IT-007R input tool or U-WAVE-R receiver"
+        if not DEPS['pyserial']:
+            return False, "pyserial not installed"
         try:
-            import hid
-            self.hid_device = hid.device()
-            # FIXED: Use open(vid, pid) instead of open_path()
-            self.hid_device.open(self.MITUTOYO_VID, self.MITUTOYO_PID)
-            self.hid_device.set_nonblocking(1)
-            self.connected = True
-            return True, "Mitutoyo Digimatic"
+            self.serial = serial.Serial(port=port, baudrate=2400, bytesize=8, parity='N', stopbits=1, timeout=2)
+            self.serial.reset_input_buffer()
+            self.serial.write(b'\r')
+            self._last_request = time.monotonic()
+            reply = self.serial.read_until(b'\r')
+            if self.IT007R_REPLY.search(reply) or self.IT007R_ERROR.search(reply):
+                self.connected, self.link = True, "IT-007R"
+                return True, f"Mitutoyo IT-007R on {port}"
+            self.serial.close()
+            # U-WAVE-R only speaks when a gauge sends: wait for one packet
+            self.serial = serial.Serial(port=port, baudrate=57600, bytesize=8, parity='N', stopbits=1,
+                                        rtscts=True, timeout=self.CONNECT_WAIT)
+            packet = self.serial.read_until(b'\r')
+            if packet.startswith((b'DT', b'ST')):
+                self.connected, self.link, self._buffer = True, "U-WAVE", packet
+                return True, f"Mitutoyo U-WAVE-R on {port}"
+            self.disconnect()
+            return False, "No IT-007R reply and no U-WAVE packet (press DATA on the gauge while connecting)"
         except Exception as e:
+            self.disconnect()
             return False, str(e)
+
+    def _value(self, sign, digits, inch):
+        try:
+            value = float(digits)
+        except ValueError:
+            return None
+        if sign == b'-':
+            value = -value
+        value_mm = value * 25.4 if inch else value
+        return {'value_mm': value_mm, 'value_in': value_mm / 25.4, 'unit': 'in' if inch else 'mm',
+                'instrument': 'Mitutoyo Digimatic'}
+
+    def _read_serial(self):
+        if self.link == "IT-007R":
+            wait = 1.0 - (time.monotonic() - self._last_request)
+            if wait > 0:
+                time.sleep(wait)
+            self.serial.reset_input_buffer()
+            self.serial.write(b'\r')
+            self._last_request = time.monotonic()
+            reply = self.serial.read_until(b'\r')
+            m = self.IT007R_REPLY.search(reply)
+            if not m:
+                self.last_message = ("IT-007R: the gauge sent no data" if self.IT007R_ERROR.search(reply)
+                                     else "IT-007R: no reply")
+                return None
+            # the IT-007R string carries no unit: the value is taken as mm (keep the gauge in mm)
+            return self._value(m.group(1), m.group(2), False)
+        self.serial.timeout = 0.2
+        self._buffer += self.serial.read(max(1, self.serial.in_waiting))
+        while b'\r' in self._buffer:
+            packet, self._buffer = self._buffer.split(b'\r', 1)
+            m = self.UWAVE_DATA.search(packet + b'\r')
+            if not m:
+                continue          # status (ST) packet
+            if m.group(3) == b'0':
+                self.last_message = "U-WAVE: the value has no unit, not used"
+                continue
+            return self._value(m.group(1), m.group(2), m.group(3) == b'I')
+        return None
+
+    def read(self):
+        if not self.connected or not self.serial:
+            return None
+        try:
+            return self._read_serial()
+        except Exception as e:
+            self.last_message = str(e)
+            return None
 
     def test(self):
         if not self.connected:
             return False, "Not connected"
-        try:
-            data = self.hid_device.read(8)
-            if len(data) >= 6:
-                decoded = MitutoyoSPCDecoder.decode(data)
-                if decoded['valid']:
-                    return True, f"SPC OK - {decoded['value_mm']:.3f} mm"
-            return False, "No data from caliper"
-        except:
-            return False, "Test failed"
+        data = self.read()
+        if data:
+            return True, f"{data['value_mm']:.3f} mm"
+        return False, self.last_message or "No data from caliper"
 
-    def read(self):
-        if not self.connected:
-            return None
-        try:
-            data = self.hid_device.read(8)
-            if len(data) >= 6:
-                decoded = MitutoyoSPCDecoder.decode(data)
-                if decoded['valid']:
-                    return {
-                        'value_mm': decoded['value_mm'],
-                        'value_in': decoded['value_in'],
-                        'unit': decoded['unit'],
-                        'decimal_places': decoded['decimal_places'],
-                        'instrument': 'Mitutoyo Digimatic',
-                        'raw': decoded
-                    }
-        except:
-            pass
-        return None
+    def disconnect(self):
+        if self.serial:
+            self.serial.close()
+            self.serial = None
+        self.connected = False
 
 
 class GenericHIDCaliperDriver(CaliperDriver):
-    """FIXED: Uses hid_device.open_path() with proper error handling"""
+    """There is no generic HID report format for calipers."""
 
     def connect(self):
-        if not DEPS['hidapi']:
-            return False, "hidapi not installed"
-        try:
-            import hid
-            devices = hid.enumerate()
-            for dev in devices:
-                vid = dev.get('vendor_id')
-                if vid in [0x04D9, 0x0C45, 0x1A86]:
-                    self.hid_device = hid.device()
-                    # FIXED: open_path requires bytes on Windows, handle both platforms
-                    if platform.system() == 'Windows':
-                        self.hid_device.open_path(dev['path'])
-                    else:
-                        self.hid_device.open_path(dev['path'].encode('utf-8'))
-                    self.hid_device.set_nonblocking(1)
-                    self.connected = True
-                    product = dev.get('product_string', 'Generic USB Caliper')
-                    return True, f"{product}"
-            return False, "No USB caliper found"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            data = self.hid_device.read(8)
-            if len(data) >= 4:
-                if data[0] == 0x02:
-                    decoded = MitutoyoSPCDecoder.decode(data)
-                    if decoded['valid']:
-                        return True, f"SPC compatible - {decoded['value_mm']:.3f} mm"
-            return False, "No data from caliper"
-        except:
-            return False, "Test failed"
+        return False, REMOVED_MESSAGE
 
     def read(self):
-        if not self.connected:
-            return None
-        try:
-            data = self.hid_device.read(8)
-            if len(data) >= 4:
-                decoded = MitutoyoSPCDecoder.decode(data)
-                if decoded['valid']:
-                    return {
-                        'value_mm': decoded['value_mm'],
-                        'value_in': decoded['value_in'],
-                        'unit': decoded['unit'],
-                        'instrument': 'Generic USB Caliper',
-                        'raw': decoded
-                    }
-        except:
-            pass
         return None
 
 
+class _BleLoop:
+    """One background asyncio loop: bleak notifications only arrive while the loop that connected keeps running."""
+    _loop = None
+
+    @classmethod
+    def run(cls, coro, timeout=30):
+        import asyncio
+        if cls._loop is None:
+            cls._loop = asyncio.new_event_loop()
+            threading.Thread(target=cls._loop.run_forever, daemon=True).start()
+        future = asyncio.run_coroutine_threadsafe(coro, cls._loop)
+        try:
+            return future.result(timeout)
+        except BaseException:
+            future.cancel()
+            raise
+
+
 class BluetoothCaliperDriver(CaliperDriver):
+    """Sylvac Bluetooth calipers (and OEM MTY instruments). Other makers' Bluetooth calipers are not supported.
 
-    def __init__(self, ui_scheduler=None):
+    Source: "Sylvac custom Bluetooth GATT profiles", Sylvac SA,
+    https://github.com/SylvacDev/BluetoothDevTools/tree/main/gatt-profiles
+    Simple Data Service: Measurement 0x5020 (notify, little-endian SINT32), scaled by its Characteristic
+    Presentation Format descriptor 0x2904 (exponent, unit; 0x2701 = metre). 0x7FFFFFFF means no value.
+    Not tested on an instrument.
+    """
+    MEASUREMENT = "00005020-0000-1000-8000-00805f9b34fb"
+    FORMAT = "00002904"
+    METRE = 0x2701
+    NAME_PREFIXES = ('SY', 'MTY')
+
+    def __init__(self, ui_scheduler=None, address=None):
         super().__init__(ui_scheduler)
-        self.address = None
+        self.address = address
         self.ble_client = None
+        self.exponent = None
+        self.last = None
 
-    async def connect_async(self):
+    async def _scan(self):
+        from bleak import BleakScanner
+        found = await BleakScanner.discover(timeout=5)
+        return [d.address for d in found if d.name and d.name.startswith(self.NAME_PREFIXES)]
+
+    async def _connect_async(self):
+        from bleak import BleakClient
+        self.ble_client = BleakClient(self.address, disconnected_callback=self._lost)
+        await self.ble_client.connect()
+        measurement = self.ble_client.services.get_characteristic(self.MEASUREMENT)
+        if measurement is None:
+            raise RuntimeError("no Sylvac Simple Data Service on this device")
+        descriptor = next((d for d in measurement.descriptors if str(d.uuid).startswith(self.FORMAT)), None)
+        if descriptor is None:
+            raise RuntimeError("the measurement has no 0x2904 descriptor, so its unit is unknown")
+        data = await self.ble_client.read_gatt_descriptor(descriptor.handle)
+        if len(data) < 4 or int.from_bytes(data[2:4], 'little') != self.METRE:
+            raise RuntimeError("the instrument does not report a length")
+        self.exponent = int.from_bytes(data[1:2], 'little', signed=True)
+        await self.ble_client.start_notify(measurement, self._notification)
+
+    def _notification(self, sender, data):
+        if len(data) < 4 or self.exponent is None:
+            return
+        raw = int.from_bytes(data[:4], 'little', signed=True)
+        if raw in (0x7FFFFFFF, -0x80000000):
+            self.last = None
+            return
+        self.last = round(raw * 10.0 ** (self.exponent + 3), 6)
+
+    def _lost(self, client):
+        self.connected = False
+        self.last = None              # never record a value from a dropped link
+
+    def connect(self):
         if not DEPS['bleak']:
             return False, "bleak not installed"
         try:
-            from bleak import BleakScanner, BleakClient
-            devices = await BleakScanner.discover(timeout=5)
-            for dev in devices:
-                if dev.name and 'caliper' in dev.name.lower():
-                    self.address = dev.address
-                    self.ble_client = BleakClient(dev.address)
-                    await self.ble_client.connect()
-                    self.connected = True
-                    return True, f"{dev.name}"
-            return False, "No Bluetooth caliper found"
+            if not self.address:
+                found = _BleLoop.run(self._scan())
+                if len(found) != 1:
+                    return False, f"{len(found)} Sylvac instruments in range: switch on exactly one"
+                self.address = found[0]
+            _BleLoop.run(self._connect_async())
+            self.connected = True
+            return True, f"Sylvac Bluetooth ({self.address})"
         except Exception as e:
-            return False, str(e)
-
-    def connect(self):
-        import asyncio
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            success, message = loop.run_until_complete(self.connect_async())
-            loop.close()
-            return success, message
-        except:
-            return False, "Bluetooth connection failed"
+            self.disconnect()
+            return False, f"Sylvac Bluetooth connection failed: {e}"
 
     def test(self):
         if not self.connected:
@@ -1059,7 +964,20 @@ class BluetoothCaliperDriver(CaliperDriver):
         return True, f"Connected to {self.address}"
 
     def read(self):
-        return None
+        if not self.connected or self.last is None:
+            return None
+        return {'value_mm': self.last, 'value_in': self.last / 25.4, 'unit': 'mm',
+                'instrument': 'Sylvac Bluetooth'}
+
+    def disconnect(self):
+        client, self.ble_client = self.ble_client, None
+        if client:
+            try:
+                _BleLoop.run(client.disconnect(), 10)
+            except Exception:
+                pass
+        self.connected = False
+        self.last = None
 
 
 # ============================================================================
@@ -1223,7 +1141,6 @@ class PhysicalPropertiesUnifiedSuitePlugin:
 
     def _check_dependencies(self):
         self.deps = DEPS
-        self.has_tdmagsus = self.deps['tdmagsus']
         self.has_hid = self.deps['hidapi']
         self.has_bleak = self.deps['bleak']
         self.has_serial = self.deps['pyserial']
@@ -1306,7 +1223,7 @@ class PhysicalPropertiesUnifiedSuitePlugin:
                 bg="#8e44ad", fg="white").pack(side=tk.LEFT, padx=8)
         tk.Label(header, text="PHYSICAL PROPERTIES UNIFIED", font=("Arial", 12, "bold"),
                 bg="#8e44ad", fg="white").pack(side=tk.LEFT, padx=2)
-        tk.Label(header, text="v3.1 · SPC · THREAD-SAFE", font=("Arial", 8, "bold"),
+        tk.Label(header, text="v3.1 · THREAD-SAFE", font=("Arial", 8, "bold"),
                 bg="#8e44ad", fg="#f39c12").pack(side=tk.LEFT, padx=8)
 
         badge_frame = tk.Frame(header, bg="#8e44ad")
@@ -1316,7 +1233,7 @@ class PhysicalPropertiesUnifiedSuitePlugin:
             ("🔵" if self.deps['pyserial'] else "⚪", "Serial"),
             ("🔵" if self.deps['hidapi'] else "⚪", "HID"),
             ("🔵" if self.deps['bleak'] else "⚪", "BLE"),
-            ("🔵" if self.deps['tdmagsus'] else "⚪", "AGICO"),
+            ("⚪", "AGICO"),
         ]
 
         for color, name in deps_status:
@@ -1404,7 +1321,7 @@ class PhysicalPropertiesUnifiedSuitePlugin:
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
         status_bar.pack_propagate(False)
 
-        status_text = "AGICO·Bartington·ZH·Terraplus · Malvern·Horiba·Beckman · Mitutoyo SPC·HID·BLE"
+        status_text = "Bartington·ZH · Malvern·Horiba·Beckman · Mitutoyo·Sylvac BLE"
         tk.Label(status_bar, text=status_text,
                 font=("Arial", 7), bg="#34495e", fg="white").pack(side=tk.LEFT, padx=8)
 
@@ -1499,13 +1416,12 @@ class PhysicalPropertiesUnifiedSuitePlugin:
                                    font=("Arial", 10), bg="white")
         self.mag_status.pack(side=tk.LEFT, padx=5)
 
-        if not self.deps['tdmagsus']:
-            tk.Label(content, text="⚠️ AGICO: pip install tdmagsus",
-                    font=("Arial", 6), fg="#e67e22", bg="white").pack()
+        tk.Label(content, text="⚠️ AGICO, Terraplus, Generic: live control removed",
+                 font=("Arial", 6), fg="#e67e22", bg="white").pack()
 
         supported = tk.Frame(content, bg="#f8f9fa", relief=tk.GROOVE, bd=1)
         supported.pack(fill=tk.X, pady=2, padx=1)
-        tk.Label(supported, text="✓ AGICO · Bartington · ZH · Terraplus · Generic",
+        tk.Label(supported, text="✓ Bartington · ZH SM-30",
                 font=("Arial", 6), bg="#f8f9fa", anchor=tk.W).pack(fill=tk.X, padx=2, pady=1)
 
     def _create_granulometry_panel(self, parent):
@@ -1647,7 +1563,7 @@ class PhysicalPropertiesUnifiedSuitePlugin:
 
         proto = tk.Frame(content, bg="#f8f9fa", relief=tk.GROOVE, bd=1)
         proto.pack(fill=tk.X, pady=2, padx=1)
-        tk.Label(proto, text="✓ Mitutoyo SPC (24-bit) · Generic HID · BLE",
+        tk.Label(proto, text="✓ Mitutoyo (serial) · Sylvac BLE",
                 font=("Arial", 6), bg="#f8f9fa", anchor=tk.W).pack(fill=tk.X, padx=2, pady=1)
 
         if self.deps['matplotlib'] and HAS_MPL:
@@ -1682,8 +1598,8 @@ class PhysicalPropertiesUnifiedSuitePlugin:
 
     def _on_magsus_brand_select(self, event=None):
         brand = self.magsus_brand_var.get()
-        if 'AGICO' in brand and not self.deps['tdmagsus']:
-            self._safe_status("⚠️ AGICO driver requires: pip install tdmagsus")
+        if any(name.split()[0] in brand for name in REMOVED_SUPPORT[:3]):
+            self._safe_status(f"⚠️ {REMOVED_MESSAGE}")
 
     def _connect_magsus(self):
         brand = self.magsus_brand_var.get()
@@ -1801,8 +1717,7 @@ class PhysicalPropertiesUnifiedSuitePlugin:
                     else:
                         self.magsus_mineralogy.config(text="")
 
-                    self.magsus_confidence.config(
-                        text=f"Confidence: {interpretation['confidence']:.0f}%")
+                    self.magsus_confidence.config(text="Bands are an uncited guide")
 
                     self._safe_status(f"🧲 {instrument}: {k:.1f} ×10⁻⁵ SI")
                 else:
@@ -2184,17 +2099,16 @@ class PhysicalPropertiesUnifiedSuitePlugin:
         lines.append(f"Physical Properties Unified Suite v3.1")
         lines.append(f"✅ Platform: {platform.system()} {platform.release()}")
         lines.append(f"✅ Thread-safe UI: ✓")
-        lines.append(f"✅ SPC Protocol: ✓ (24-bit Mitutoyo)")
+        lines.append("✅ Mitutoyo: IT-007R / U-WAVE-R serial")
         lines.append(f"✅ USDA Triangle: {'✓' if self.deps['matplotlib'] and HAS_MPL else '✗'}")
         lines.append(f"✅ Pandas: {'✓' if self.deps['pandas'] else '✗'}")
         lines.append(f"✅ PySerial: {'✓' if self.deps['pyserial'] else '✗'}")
         lines.append(f"✅ HIDAPI: {'✓' if self.deps['hidapi'] else '✗'}")
         lines.append(f"✅ Bleak: {'✓' if self.deps['bleak'] else '✗'}")
-        lines.append(f"✅ tdmagsus: {'✓' if self.deps['tdmagsus'] else '✗'}")
         lines.append(f"\n✅ REAL DRIVERS IMPLEMENTED:")
-        lines.append(f"   • MagSus: AGICO, Bartington, ZH, Terraplus, Generic")
+        lines.append(f"   • MagSus: Bartington, ZH SM-30")
         lines.append(f"   • Granulometer: Malvern, Horiba, Beckman, Generic")
-        lines.append(f"   • Caliper: Mitutoyo SPC, Generic HID, Bluetooth LE")
+        lines.append(f"   • Caliper: Mitutoyo (serial), Sylvac Bluetooth")
         lines.append(f"\n✅ Main App Integration: send_to_table() ✓")
         return True, "\n".join(lines)
 

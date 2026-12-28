@@ -255,7 +255,7 @@ class ThermalMeasurement:
     # ============ COMMON THERMAL PARAMETERS ============
     temperature_c: Optional[np.ndarray] = None
     time_s: Optional[np.ndarray] = None
-    atmosphere: str = "N2"
+    atmosphere: str = ""
     flow_rate_ml_min: float = 0
     heating_rate_c_min: float = 0
     cooling_rate_c_min: float = 0
@@ -745,9 +745,9 @@ class TADSCParser:
             # Extract sample info from metadata
             sample_id = metadata.get('Sample ID', metadata.get('Sample',
                                    metadata.get('Sample Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', 'Discovery DSC')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', metadata.get('Procedure', ''))
-            atmosphere = metadata.get('Atmosphere', metadata.get('Gas', 'N2'))
+            atmosphere = metadata.get('Atmosphere', metadata.get('Gas', ''))
             sample_mass = 0
 
             # Try multiple mass fields
@@ -952,9 +952,9 @@ class NetzschDSCParser:
             # Extract metadata
             sample_id = metadata.get('Sample', metadata.get('Identifier',
                                    metadata.get('Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', metadata.get('Device', 'DSC 214 Polyma'))
+            instrument = metadata.get('Instrument', metadata.get('Device', ''))
             method = metadata.get('Method', metadata.get('Program', ''))
-            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', 'N2'))
+            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', ''))
 
             # Mass
             sample_mass = 0
@@ -1068,9 +1068,9 @@ class PerkinElmerDSCParser:
             # Extract metadata
             sample_id = metadata.get('Sample ID', metadata.get('Sample',
                                    metadata.get('Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', metadata.get('Model', 'DSC 8000'))
+            instrument = metadata.get('Instrument', metadata.get('Model', ''))
             method = metadata.get('Method', metadata.get('Program', ''))
-            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', 'N2'))
+            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', ''))
 
             # Mass
             sample_mass = 0
@@ -1175,9 +1175,9 @@ class MettlerDSCParser:
             # Extract metadata
             sample_id = metadata.get('Sample', metadata.get('Sample ID',
                                    metadata.get('Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', metadata.get('Device', 'DSC 3'))
+            instrument = metadata.get('Instrument', metadata.get('Device', ''))
             method = metadata.get('Method', metadata.get('Program', ''))
-            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', 'N2'))
+            atmosphere = metadata.get('Gas', metadata.get('Atmosphere', ''))
 
             # Mass
             sample_mass = 0
@@ -1305,9 +1305,9 @@ class TATGAParser:
             # Extract metadata
             sample_id = metadata.get('Sample ID', metadata.get('Sample',
                                    metadata.get('Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', 'Discovery TGA')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', '')
-            atmosphere = metadata.get('Atmosphere', metadata.get('Gas', 'N2'))
+            atmosphere = metadata.get('Atmosphere', metadata.get('Gas', ''))
 
             # Mass
             sample_mass = 0
@@ -1530,9 +1530,9 @@ class NetzschTGAParser:
             mass_col = next((c for c in df.columns if 'TG' in c or 'Mass' in c), None)
 
             sample_id = metadata.get('Sample', metadata.get('Identifier', Path(filepath).stem))
-            instrument = metadata.get('Instrument', 'TG 209 F1 Libra')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', '')
-            atmosphere = metadata.get('Gas', 'N2')
+            atmosphere = metadata.get('Gas', '')
 
             sample_mass = 0
             if mass_col in df.columns and len(df[mass_col]) > 0:
@@ -1640,9 +1640,9 @@ class NetzschSTAParser:
             mass_col = next((c for c in df.columns if 'TG' in c or 'Mass' in c), None)
 
             sample_id = metadata.get('Sample', metadata.get('Identifier', Path(filepath).stem))
-            instrument = metadata.get('Instrument', 'STA 449 F3 Jupiter')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', '')
-            atmosphere = metadata.get('Gas', 'N2')
+            atmosphere = metadata.get('Gas', '')
 
             sample_mass = 0
             if mass_col in df.columns and len(df[mass_col]) > 0:
@@ -1749,7 +1749,7 @@ class NetzschLFAParser:
                             pass
 
             sample_id = metadata.get('Sample', metadata.get('Identifier', Path(filepath).stem))
-            instrument = metadata.get('Instrument', 'LFA 467 HyperFlash')
+            instrument = metadata.get('Instrument', '')
 
             meas = ThermalMeasurement(
                 timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
@@ -1862,7 +1862,7 @@ class TADMAParser:
             tan_col = next((c for c in df.columns if 'Tan' in c), None)
 
             sample_id = metadata.get('Sample ID', metadata.get('Sample', Path(filepath).stem))
-            instrument = metadata.get('Instrument', 'DMA Q800')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', '')
             frequency = 0
 
@@ -1979,7 +1979,7 @@ class MettlerRC1Parser:
             jacket_col = next((c for c in df.columns if 'Jacket' in c or 'T_j' in c), None)
 
             sample_id = metadata.get('Sample ID', metadata.get('Sample', metadata.get('Name', Path(filepath).stem)))
-            instrument = metadata.get('Instrument', 'RC1mx')
+            instrument = metadata.get('Instrument', '')
             method = metadata.get('Method', metadata.get('Procedure', ''))
 
             meas = ThermalMeasurement(
@@ -2106,7 +2106,7 @@ class HotDiskDriver:
                 probing_depth_mm=result.get('probing_depth'),
                 total_temperature_rise_K=result.get('total_temperature_rise'),
                 anisotropy=result.get('anisotropy'),
-                measurement_quality_pct=result.get('quality', 100)
+                measurement_quality_pct=result.get('quality')
             )
 
             if time_data and temp_rise:

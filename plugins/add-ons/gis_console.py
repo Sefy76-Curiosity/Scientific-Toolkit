@@ -1,7 +1,9 @@
 """
 GIS Console - Spatial analysis for archaeological/geological data
 """
+import ast
 import tkinter as tk
+from tkinter import messagebox
 from tkinter import ttk, filedialog
 import subprocess
 import tempfile
@@ -173,7 +175,8 @@ class GISConsolePlugin:
         self._print_welcome()
 
     def _create_gdf(self):
-        """Create GeoDataFrame from samples with coordinates"""
+        """Create GeoDataFrame from samples with coordinates (rebuilt before every use: the table changes)"""
+        self.gdf = None
         samples = self.app.data_hub.get_all()
         if not samples:
             return
@@ -206,7 +209,7 @@ class GISConsolePlugin:
                 except Exception as e:
                     pass
 
-            if lat and lon:
+            if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
                 points.append(Point(lon, lat))
                 data.append({
                     'Sample_ID': s.get('Sample_ID', f'SAMPLE_{i}'),
@@ -328,6 +331,7 @@ EXPORT:
 
     def _show_map(self):
         """Show interactive map with points"""
+        self._create_gdf()
         if self.gdf is None or len(self.gdf) == 0:
             self._print_output("No points to display\n", error=True)
             return
@@ -344,9 +348,9 @@ EXPORT:
             # Add points
             for idx, row in self.gdf.iterrows():
                 color = 'red'
-                if 'SINAI' in row['Classification']:
+                if 'SINAI' in str(row['Classification']):
                     color = 'blue'
-                elif 'EGYPT' in row['Classification']:
+                elif 'EGYPT' in str(row['Classification']):
                     color = 'green'
 
                 popup = f"""
@@ -395,11 +399,16 @@ EXPORT:
                        variable=target_var, value="selected").pack(anchor=tk.W)
 
         class_var = tk.StringVar()
+        self._create_gdf()
         classes = self.gdf['Classification'].unique() if self.gdf is not None else []
         ttk.Combobox(main, textvariable=class_var, values=list(classes)).pack(fill=tk.X, pady=5)
 
         def do_buffer():
-            dist = float(dist_var.get())
+            try:
+                dist = float(dist_var.get())
+            except ValueError:
+                messagebox.showerror("Buffer", "Enter the distance as a number of meters.", parent=dialog)
+                return
             if target_var.get() == "all":
                 cmd = f"gdf.to_crs('EPSG:3857').buffer({dist})"
             else:
@@ -472,6 +481,7 @@ joined.head()
 
     def _export_shapefile(self):
         """Export as shapefile"""
+        self._create_gdf()
         if self.gdf is None or len(self.gdf) == 0:
             self._print_output("No data to export\n", error=True)
             return
@@ -506,11 +516,13 @@ joined.head()
         self.input.delete("1.0", tk.END)
 
         # Create a local namespace with gdf and other useful objects
-        local_ns = {
+        self._create_gdf()
+        namespace = {
             'gdf': self.gdf,
             'gpd': gpd,
             'Point': Point,
-            'show_points': self._show_map
+            'show_points': self._show_map,
+            'export_shapefile': self._export_shapefile
         }
 
         # Capture output
@@ -519,27 +531,27 @@ joined.head()
 
         stdout = io.StringIO()
         stderr = io.StringIO()
+        error = None
 
-        try:
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                # Special commands
-                if code == 'show_points()':
-                    self._show_map()
-                else:
-                    result = eval(code, globals(), local_ns)
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                # statements run in order; the value of a last expression is shown
+                tree = ast.parse(code, "<gis>")
+                last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+                exec(compile(tree, "<gis>", "exec"), namespace)
+                if last is not None:
+                    result = eval(compile(ast.Expression(last.value), "<gis>", "eval"), namespace)
                     if result is not None:
                         print(result)
+            except (Exception, SystemExit) as e:
+                error = f"Error: {type(e).__name__}: {e}\n"
 
-            output = stdout.getvalue()
-            if output:
-                self._print_output(output)
-
-            error = stderr.getvalue()
-            if error:
-                self._print_output(error, error=True)
-
-        except Exception as e:
-            self._print_output(f"Error: {str(e)}\n", error=True)
+        if stdout.getvalue():
+            self._print_output(stdout.getvalue())
+        if stderr.getvalue():
+            self._print_output(stderr.getvalue(), error=True)
+        if error:
+            self._print_output(error, error=True)
 
         self._print_output("\n")
 

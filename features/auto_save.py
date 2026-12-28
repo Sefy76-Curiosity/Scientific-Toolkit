@@ -82,14 +82,33 @@ class AutoSaveManager:
                 if not hasattr(self.app, 'project_manager') or self.app.project_manager is None:
                     return
 
-                # Stream a recovery copy (atomic, no second copy of the table in memory). It writes nothing
-                # when the data has not changed since the last auto-save, so the timer is cheap.
-                with self._data_lock:
-                    wrote = self.app.project_manager.autosave_project(str(self.recovery_file))
-                    if wrote:
-                        self.last_auto_save = datetime.now()
-                    # NOTE: the "unsaved changes" flag is NOT cleared here: only the recovery file was written,
-                    # the project file itself is not saved (the exit prompt must still appear).
+                hub = self.app.data_hub
+                stamp = getattr(hub, '_last_change_time', None)     # time of the newest edit (mark_saved leaves it alone)
+                pm = self.app.project_manager
+                wrote = False
+                # (no _data_lock here: save_project calls manual_save_triggered(), which takes that lock itself;
+                #  _save_lock is already held, so two saves cannot overlap)
+                proj = getattr(pm, 'current_project_file', None)
+                if proj and Path(proj).parent.exists():
+                    # A project file is open: auto-save writes IT (same as pressing Save), quietly.
+                    wrote = bool(pm.save_project(proj, quiet=True))
+                    if wrote and self.recovery_file.exists():
+                        try:
+                            self.recovery_file.unlink()              # the project file now holds everything
+                        except OSError:
+                            pass
+                else:
+                    # No project file yet: stream a recovery copy (offered again at the next start).
+                    wrote = pm.autosave_project(str(self.recovery_file))
+                    if not wrote and pm.autosave_is_current(str(self.recovery_file)):
+                        wrote = True
+                if wrote:
+                    self.last_auto_save = datetime.now()
+                    # Everything is on disk now, so the table counts as saved, unless it changed while we wrote.
+                    if stamp == getattr(hub, '_last_change_time', None):
+                        hub.mark_saved()
+                    else:
+                        hub.mark_unsaved()           # something changed while the file was being written: not saved yet
                 if not wrote:
                     return
 

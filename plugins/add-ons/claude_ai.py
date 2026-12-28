@@ -36,7 +36,7 @@ PLUGIN_INFO = {
 # API IDs from platform.claude.com (models overview + model deprecations, checked Dec 2026).
 # Retired: claude-sonnet-4-5-20250929 (30 Nov 2026), claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022.
 DEFAULT_MODEL = "claude-sonnet-5-5"
-MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-haiku-4-5-20251001"]
+MODELS = ["claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-haiku-4-5-20251001"]
 RETIRED_MODELS = {"claude-sonnet-4-5-20250929", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022",
                   "claude-opus-4-5-20251101"}
 MODELS_URL = "https://platform.claude.com/docs/en/about-claude/models/overview"
@@ -168,7 +168,7 @@ class ClaudeAIPlugin:
 
         def update_temp(*args):
             temp_label.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace('w', update_temp)
+        temp_var.trace_add('write', update_temp)
 
         # Max Tokens
         ttk.Label(main, text="Max Tokens:", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=(10, 2))

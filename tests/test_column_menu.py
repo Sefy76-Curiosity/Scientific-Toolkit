@@ -25,6 +25,12 @@ root.update(); cp._refresh(); root.update()
 cols0 = [c for c in cp.tree["columns"] if c != "☐"]
 check(cols0[0] == "Sample_ID", f"default layout unchanged ({cols0})")
 
+def shown_now():
+    """Redraw and return the columns on screen.  The app redraws 100 ms after a data change, so without this an
+    action would see the old or the new table depending on how fast the machine is (a user sees the new one)."""
+    root.update(); cp._refresh(); root.update()
+    return [c for c in cp.tree["columns"] if c != "☐"]
+
 # ---- add several columns at once, after 'taxon'
 n_undo = len(hub.history())
 with hub.operation("x"): pass
@@ -43,12 +49,13 @@ def run_dialog(text, after):
     win = [w for w in cp.frame.winfo_children() if isinstance(w, tk.Toplevel)][-1]
     ent = [w for w in win.winfo_children()[0].winfo_children() if w.winfo_class() in ("TEntry", "Entry")][0]
     ent.insert(0, text); ent.focus_force(); root.update(); ent.event_generate("<Return>"); root.update()
+before = shown_now()
 run_dialog("Wthr, cut marks ,burning", "taxon")
 cp._refresh(); root.update()
 cols = [c for c in cp.tree["columns"] if c != "☐"]
 i = cols.index("taxon")
 check(cols[i + 1:i + 4] == ["Wthr", "cut marks", "burning"], f"new columns appear right after the clicked one ({cols[i:i+5]})")
-check(cols[:i + 1] == cols0[:cols0.index("taxon") + 1], "columns before it keep their place")
+check(cols[:i + 1] == before[:before.index("taxon") + 1], "columns before it keep their place")
 hub.undo(); root.update(); cp._refresh(); root.update()
 check("Wthr" not in cp.tree["columns"] and "burning" not in hub.columns, "ONE undo removes all three and their placement")
 hub.redo(); root.update(); cp._refresh(); root.update()
@@ -89,9 +96,11 @@ cols = [c for c in cp.tree["columns"] if c != "☐"]
 check(cols[0] == "Sample_ID", "undo puts the dragged column back")
 
 # ---- shift left/right + reset + new column from hub when order is user-set
-cp._shift_column("taxon", -1); root.update(); cp._refresh(); root.update()
-cols = [c for c in cp.tree["columns"] if c != "☐"]
-check(cols.index("taxon") == cols0.index("taxon") - 1 if "taxon" in cols0 else True, "Move left shifts one place")
+before = shown_now()
+cp._shift_column("taxon", -1)
+cols = shown_now()
+k = before.index("taxon")
+check(cols == before[:k - 1] + ["taxon", before[k - 1]] + before[k + 1:], "Move left shifts one place")
 hub.set_column_order([], "Reset"); root.update(); cp._refresh(); root.update()
 check(hub.user_column_order() is None, "reset returns to the default layout")
 
@@ -155,18 +164,20 @@ ent.insert(0, "cut marks, notes"); ent.focus_force(); root.update(); ent.event_g
 check(len(answers) == 1 and "cut_marks" in answers[0][1] and "notes" in hub.columns and "cut marks" not in hub.columns,
       "Add: 'cut marks' asked about and skipped on Yes, 'notes' added")
 mb.askyesnocancel = lambda *a, **k: False                                         # No = add anyway
+shown_now()
 cp.add_columns_dialog("taxon")
 win = [w for w in cp.frame.winfo_children() if isinstance(w, tk.Toplevel)][-1]
 ent = [w for w in win.winfo_children()[0].winfo_children() if w.winfo_class() in ("TEntry", "Entry")][0]
 ent.insert(0, "cut marks"); ent.focus_force(); root.update(); ent.event_generate("<Return>"); root.update()
 check("cut marks" in hub.columns, "Add: No keeps it as a separate column")
+before = shown_now()
 cp.rename_column_dialog("cut marks")
 win = [w for w in cp.frame.winfo_children() if isinstance(w, tk.Toplevel)][-1]
 ent = [w for w in win.winfo_children()[0].winfo_children() if w.winfo_class() in ("TEntry", "Entry")][0]
 ent.delete(0, tk.END); ent.insert(0, "burning"); ent.focus_force(); root.update(); ent.event_generate("<Return>"); root.update(); cp._refresh(); root.update()
 check("burning" in hub.columns and "cut marks" not in hub.columns and "burning" in cp.tree["columns"], "rename dialog renames and the table follows")
 shown = [c for c in cp.tree["columns"] if c != "☐"]
-check(shown.index("burning") == 1 and shown.index("cut_marks") == 2, "renamed column keeps its place (second, as 'cut marks' was)")
+check(shown == ["burning" if c == "cut marks" else c for c in before], f"renamed column keeps its place, as do the others ({shown})")
 mb.askyesno = lambda *a, **k: True
 cp.rename_column_dialog("burning")
 win = [w for w in cp.frame.winfo_children() if isinstance(w, tk.Toplevel)][-1]
@@ -197,5 +208,10 @@ check("partly" not in hub.samples[0], "redo deletes again")
 asked.clear(); mb.askyesno = lambda *a, **k: asked.append(1) or False
 cp.delete_column_dialog("keep"); root.update()
 check("keep" in hub.columns and hub.samples[0]["keep"] == "k", "answering No leaves everything as it was")
+hub.add_columns(["late"])                      # redraw is only scheduled
+cp._move_column("late", 1)
+check(shown_now()[1] == "late", "move before the redraw acts on the current columns")
+hub.add_columns(["later"])
+check("later" in shown_now(), "the table still redraws after a flushed redraw")
 root.destroy()
 print("ALL OK" if not fails else "FAILED"); sys.exit(1 if fails else 0)

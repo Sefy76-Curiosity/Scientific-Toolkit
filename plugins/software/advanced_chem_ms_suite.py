@@ -16,7 +16,7 @@ PLUGIN_INFO = {
     "field": "Chromatography & Analytical Chemistry",
     "icon": "📊",
     "version": "1.1.0",
-    "author": "Sefy Levy & Claude",
+    "author": "Sefy Levy & DeepSeek",
     "description": "PCA/PLS · MS Deconvolution · AMDIS · Spectral Matching",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "scikit-learn"],
     "optional": [
@@ -30,6 +30,7 @@ PLUGIN_INFO = {
 # ============================================================================
 # IMPORTS (with graceful fallbacks)
 # ============================================================================
+import inspect
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import numpy as np
@@ -63,7 +64,7 @@ except ImportError:
 
 try:
     import matchms
-    from matchms.importing import load_from_mzml, load_from_mgf, load_from_msp
+    from matchms.importing import load_from_mzml, load_from_mgf, load_from_msp, load_from_mzxml
     from matchms.filtering import default_filters, normalize_intensities, select_by_mz
     from matchms.similarity import CosineGreedy, ModifiedCosine
     HAS_MATCHMS = True
@@ -250,7 +251,16 @@ class ChemometricsTab(BaseTab):
             messagebox.showwarning("No numeric data", "Selected samples have no numeric columns.")
             return
 
-        df = pd.DataFrame(df_list).fillna(0)
+        df = pd.DataFrame(df_list)
+        # a missing measurement is not zero: drop incomplete variables instead
+        dropped = df.columns[df.isna().any()].tolist()
+        df = df.drop(columns=dropped)
+        if df.shape[1] == 0:
+            messagebox.showwarning("Missing data", "Every variable has missing values in the selected samples.")
+            return
+        if dropped:
+            messagebox.showwarning("Missing data", "Variables with missing values were left out:\n"
+                                   + ", ".join(map(str, dropped[:20])))
         self.sample_names = df.index.tolist()
         self.variable_names = df.columns.tolist()
         self.data_matrix = df.values
@@ -395,6 +405,7 @@ class ChemometricsTab(BaseTab):
 
         n_comp = min(self.n_comp_var.get(), X_scaled.shape[1])
         method = self.method_var.get()
+        center = self.center_var.get()
 
         self.progress.start()
 
@@ -403,10 +414,19 @@ class ChemometricsTab(BaseTab):
                 if method == "PCA":
                     if not HAS_SKLEARN:
                         raise ImportError("scikit‑learn not installed")
-                    self.pca_model = PCA(n_components=n_comp)
-                    scores = self.pca_model.fit_transform(X_scaled)
-                    loadings = self.pca_model.components_.T
-                    var_exp = self.pca_model.explained_variance_ratio_
+                    if center:
+                        self.pca_model = PCA(n_components=n_comp)
+                        scores = self.pca_model.fit_transform(X_scaled)
+                        loadings = self.pca_model.components_.T
+                        var_exp = self.pca_model.explained_variance_ratio_
+                    else:
+                        # sklearn PCA always centres, so "Mean center" off is a
+                        # plain SVD (share of total sum of squares)
+                        self.pca_model = None
+                        u, sv, vt = np.linalg.svd(X_scaled, full_matrices=False)
+                        scores = u[:, :n_comp] * sv[:n_comp]
+                        loadings = vt[:n_comp].T
+                        var_exp = (sv ** 2 / np.sum(sv ** 2))[:n_comp]
                     cum_var = np.cumsum(var_exp)
                     result_text = f"PC1: {var_exp[0]:.2%}"
                     if len(var_exp) > 1:
@@ -428,16 +448,18 @@ class ChemometricsTab(BaseTab):
                         X_pls = self.scaler.fit_transform(X_pls)
                         y_scaler = StandardScaler(with_mean=True, with_std=False)
                         Y = y_scaler.fit_transform(Y)
-                    self.pls_model = PLSRegression(n_components=n_comp)
+                    # scaling was done above as chosen; PLSRegression's default
+                    # scale=True would auto-scale regardless (sklearn _pls.py)
+                    self.pls_model = PLSRegression(n_components=n_comp, scale=False)
                     self.pls_model.fit(X_pls, Y)
                     scores = self.pls_model.x_scores_
                     loadings = self.pls_model.x_weights_
                     self.ui_queue.schedule(lambda: self._plot_pls(scores))
                     self.current_scores = scores
                     self.current_loadings = loadings
-                    self.ui_queue.schedule(lambda: self.var_explained_var.set("PLS model computed"))
+                    self.ui_queue.schedule(lambda: self.var_explained_var.set("PLS model computed" + ("" if center else " (PLS always mean-centres)")))
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Computation error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Computation error", str(e)))
             finally:
                 self.ui_queue.schedule(lambda: self.progress.stop())
 
@@ -448,6 +470,8 @@ class ChemometricsTab(BaseTab):
             return
         self.figure.clear()
         ax = self.figure.add_subplot(111)
+        if scores.shape[1] == 1:
+            scores = np.column_stack([scores, np.zeros(len(scores))])
         ax.scatter(scores[:, 0], scores[:, 1], c=PLOT_COLORS[0], edgecolors='k')
         if self.sample_names:
             for i, txt in enumerate(self.sample_names):
@@ -464,6 +488,8 @@ class ChemometricsTab(BaseTab):
             return
         self.figure.clear()
         ax = self.figure.add_subplot(111)
+        if scores.shape[1] == 1:
+            scores = np.column_stack([scores, np.zeros(len(scores))])
         ax.scatter(scores[:, 0], scores[:, 1], c=PLOT_COLORS[1], edgecolors='k')
         if self.sample_names:
             for i, txt in enumerate(self.sample_names):
@@ -565,7 +591,11 @@ class MSDeconvolutionTab(BaseTab):
         try:
             ext = Path(path).suffix.lower()
             if ext == '.mzml':
-                spectra = list(load_from_mzml(path))
+                # matchms reads MS2 only by default; fall back to MS1 (GC-MS / full-scan files)
+                spectra = list(load_from_mzml(path)) or list(load_from_mzml(path, ms_level=1))
+            elif ext == '.mzxml':
+                # matchms reads MS2 only by default; fall back to MS1 (GC-MS / full-scan files)
+                spectra = list(load_from_mzxml(path)) or list(load_from_mzxml(path, ms_level=1))
             elif ext == '.mgf':
                 spectra = list(load_from_mgf(path))
             elif ext == '.msp':
@@ -607,12 +637,15 @@ class MSDeconvolutionTab(BaseTab):
         intensity = self.current_spectrum.intensities
         if HAS_SCIPY:
             threshold = self.thresh_var.get() / 100 * np.max(intensity)
-            if len(mz) > 1:
-                min_mz_step = np.min(np.diff(mz))
-                distance = int(self.dist_var.get() / min_mz_step) if min_mz_step > 0 else 1
-            else:
-                distance = 1
-            peaks_idx, _ = find_peaks(intensity, height=threshold, distance=distance)
+            # "Min dist" is in Da; scipy's find_peaks(distance=) counts samples
+            # (scipy/signal/_peak_finding.py), so apply the m/z spacing here.
+            candidates, _ = find_peaks(intensity, height=threshold)
+            min_da = self.dist_var.get()
+            kept = []
+            for i in sorted(candidates, key=lambda i: -intensity[i]):
+                if all(abs(mz[i] - mz[j]) >= min_da for j in kept):
+                    kept.append(i)
+            peaks_idx = sorted(kept)
             self.peaks = [{'mz': mz[i], 'intensity': intensity[i]} for i in peaks_idx]
             self.status_label.config(text=f"Found {len(self.peaks)} peaks")
             self._populate_peak_table()
@@ -663,14 +696,32 @@ class MSDeconvolutionTab(BaseTab):
         query = self.current_spectrum
         query = default_filters(query)
         query = normalize_intensities(query)
-        query = select_by_mz(query, mz_from=0, mz_to=1000)
+        query = select_by_mz(query, mz_from=0, mz_to=np.inf)
 
         method_name = self.sim_method_var.get()
         tolerance = self.tolerance_var.get()
         if method_name == "CosineGreedy":
-            similarity = CosineGreedy(tolerance=tolerance)
+            # matchms >= 1.0 removes peaks above the precursor by default and then
+            # requires precursor_mz, which EI spectra do not have
+            opts = ({'remove_precursor': False} if 'remove_precursor'
+                    in inspect.signature(CosineGreedy).parameters else {})
+            similarity = CosineGreedy(tolerance=tolerance, **opts)
         else:
             similarity = ModifiedCosine(tolerance=tolerance)
+
+        library = self.library
+        if method_name != "CosineGreedy":
+            library = [r for r in library if r.get('precursor_mz') is not None]
+            if query.get('precursor_mz') is None or not library:
+                messagebox.showerror(
+                    "Precursor m/z missing",
+                    "ModifiedCosine needs a precursor m/z in both the query and the "
+                    "library spectra. Use CosineGreedy for spectra without one.")
+                return
+            if len(library) < len(self.library):
+                self.status_label.config(
+                    text=f"{len(self.library) - len(library)} library spectra without "
+                         "precursor m/z were skipped")
 
         self.progress.start()
 
@@ -678,15 +729,18 @@ class MSDeconvolutionTab(BaseTab):
             try:
                 scores = []
                 ref_spectra = []
-                for ref in self.library:
-                    score = similarity.pair(query, ref)
+                for ref in library:
+                    # pair() returns a structured (score, matches) array
+                    # (matchms similarity/cosine_greedy.py)
+                    result = similarity.pair(query, ref)
+                    score = float(result['score'])
                     name = ref.metadata.get('compound_name', 'Unknown')
                     scores.append((score, name, ref))
                 scores.sort(key=lambda x: x[0], reverse=True)
                 self.matches = scores[:20]
                 self.ui_queue.schedule(self._populate_match_list)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Matching error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Matching error", str(e)))
             finally:
                 self.ui_queue.schedule(lambda: self.progress.stop())
 
@@ -752,7 +806,10 @@ class MSDeconvolutionTab(BaseTab):
         if path.endswith('.mgf'):
             with open(path, 'w') as f:
                 f.write("BEGIN IONS\n")
-                f.write(f"PEPMASS={np.max(self.current_spectrum.mz)}\n")
+                # PEPMASS is the precursor m/z; never invent one from the fragments
+                precursor = self.current_spectrum.metadata.get('precursor_mz')
+                if precursor:
+                    f.write(f"PEPMASS={precursor}\n")
                 for mz, inten in zip(self.current_spectrum.mz, self.current_spectrum.intensities):
                     f.write(f"{mz:.4f} {inten:.1f}\n")
                 f.write("END IONS\n")

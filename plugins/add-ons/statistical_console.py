@@ -4,6 +4,8 @@ Statistical Console - Easy statistics for non-programmers
 import tkinter as tk
 from tkinter import ttk
 import statistics
+from collections import Counter
+import numpy as np
 import math
 import re
 from collections import Counter
@@ -107,37 +109,47 @@ class StatisticalConsolePlugin:
         if not self.data:
             return
 
-        # Find numeric columns
-        if self.data:
-            sample = self.data[0]
-            self.numeric_columns = [
-                col for col in sample.keys()
-                if col not in ['Sample_ID', 'Notes', 'Display_Color', 'Flag_For_Review']
-                and isinstance(sample[col], (int, float))
-            ]
+        # Columns holding at least one number in any row
+        skip = {'Sample_ID', 'Notes', 'Display_Color', 'Flag_For_Review'}
+        columns = dict.fromkeys(k for s in self.data for k in s if k not in skip)
+        self.numeric_columns = [c for c in columns if any(self._number(s.get(c)) is not None for s in self.data)]
+
+    @staticmethod
+    def _number(value):
+        """value as a finite float (numbers typed or imported as text too), else None."""
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
 
     def _get_values(self, column):
-        """Get numeric values for a column, filtering out None"""
+        """Get numeric values for a column, filtering out blanks"""
         if not self.data:
             return []
-        values = []
-        for s in self.data:
-            val = s.get(column)
-            if val is not None and isinstance(val, (int, float)):
-                values.append(float(val))
-        return values
+        return [v for v in (self._number(s.get(column)) for s in self.data) if v is not None]
 
     def _get_groups(self, column, group_col='Auto_Classification'):
         """Get values grouped by classification"""
         groups = {}
         for s in self.data:
-            group = s.get(group_col, 'UNCLASSIFIED')
-            val = s.get(column)
-            if val is not None and isinstance(val, (int, float)):
-                if group not in groups:
-                    groups[group] = []
-                groups[group].append(float(val))
+            group = str(s.get(group_col) or 'UNCLASSIFIED')
+            val = self._number(s.get(column))
+            if val is not None:
+                groups.setdefault(group, []).append(val)
         return groups
+
+    def _pairs(self, col1, col2):
+        """(x, y) of the rows that have both values."""
+        pairs = [(self._number(s.get(col1)), self._number(s.get(col2))) for s in self.data]
+        return [p for p in pairs if None not in p]
+
+    def _resolve_columns(self, parts):
+        """Command words are case-insensitive; give column names back their real spelling."""
+        names = {str(k).lower(): k for s in self.data for k in s}
+        return [parts[0].lower()] + [names.get(p.lower(), p.lower()) for p in parts[1:]]
 
     def _print_welcome(self):
         """Print welcome message"""
@@ -237,7 +249,9 @@ EXAMPLES:
     def _cmd_summary(self):
         """Quick command for summary"""
         self.input.delete("1.0", tk.END)
-        self.input.insert("1.0", "summary Zr_ppm")
+        col = next((c for c in self.numeric_columns if c == 'Zr_ppm'),
+                   self.numeric_columns[0] if self.numeric_columns else "Zr_ppm")
+        self.input.insert("1.0", f"summary {col}")
         self.execute_input()
 
     def _cmd_describe_all(self):
@@ -293,10 +307,11 @@ EXAMPLES:
             return
 
         # Parse and execute command
-        parts = cmd.lower().split()
+        parts = cmd.split()
         if not parts:
             return
 
+        parts = self._resolve_columns(parts)
         command = parts[0]
         result = None
 
@@ -345,6 +360,12 @@ EXAMPLES:
                 result = self._cmd_quantile(parts)
             elif command == 'iqr':
                 result = self._cmd_iqr(parts)
+            elif command == 'anova':
+                result = self._cmd_anova(parts)
+            elif command == 'freq':
+                result = self._cmd_freq(parts)
+            elif command in ('skew', 'kurtosis'):
+                result = self._cmd_shape(parts)
             elif command == 'help':
                 self._show_help()
                 return
@@ -495,10 +516,8 @@ EXAMPLES:
         lines.append(f"Range:   {self._format_number(max(values) - min(values))}")
         lines.append(f"Sum:     {self._format_number(sum(values))}")
 
-        # Add quartiles
-        values.sort()
-        q1 = values[len(values)//4]
-        q3 = values[3*len(values)//4]
+        # Quartiles (linear interpolation)
+        q1, q3 = np.percentile(values, [25, 75])
         lines.append(f"Q1:      {self._format_number(q1)}")
         lines.append(f"Q3:      {self._format_number(q3)}")
         lines.append(f"IQR:     {self._format_number(q3 - q1)}")
@@ -544,13 +563,7 @@ EXAMPLES:
         if not values1 or not values2:
             return "One or both columns have no numeric data"
 
-        # Pair up values by index
-        pairs = []
-        for i, s in enumerate(self.data):
-            v1 = s.get(col1)
-            v2 = s.get(col2)
-            if v1 is not None and v2 is not None and isinstance(v1, (int, float)) and isinstance(v2, (int, float)):
-                pairs.append((float(v1), float(v2)))
+        pairs = self._pairs(col1, col2)
 
         if len(pairs) < 3:
             return "Need at least 3 paired values for correlation"
@@ -590,6 +603,54 @@ Correlation: {col1} vs {col2}
   {strength.capitalize()} {direction} correlation
   r² = {r*r:.4f} ({r*r*100:.1f}% of variance explained)"""
 
+    def _cmd_covariance(self, parts):
+        if len(parts) < 3:
+            return "Usage: covariance <column1> <column2>"
+        pairs = self._pairs(parts[1], parts[2])
+        if len(pairs) < 2:
+            return "Need at least 2 paired values for covariance"
+        x, y = zip(*pairs)
+        mx, my = statistics.mean(x), statistics.mean(y)
+        cov = sum((a - mx) * (b - my) for a, b in pairs) / (len(pairs) - 1)
+        return f"Sample covariance of {parts[1]} and {parts[2]}: {self._format_number(cov)} (n={len(pairs)})"
+
+    def _cmd_anova(self, parts):
+        if len(parts) < 4 or parts[2].lower() != 'by':
+            return "Usage: anova <column> by <groupcolumn>"
+        groups = {g: v for g, v in self._get_groups(parts[1], parts[3]).items() if len(v) > 1}
+        if len(groups) < 2:
+            return "Need at least 2 groups with 2 or more values"
+        from scipy.stats import f_oneway
+        f, p = f_oneway(*groups.values())
+        lines = [f"\nOne-way ANOVA: {parts[1]} by {parts[3]}"]
+        lines += [f"  {g}: n={len(v)}, mean={statistics.mean(v):.2f}" for g, v in groups.items()]
+        lines.append(f"  F = {f:.4f}, p = {p:.4g}")
+        return "\n".join(lines)
+
+    def _cmd_freq(self, parts):
+        col = self._get_column_name(parts)
+        if not col:
+            return "Usage: freq <column>"
+        counts = Counter(str(s[col]) for s in self.data if s.get(col) not in (None, ''))
+        if not counts:
+            return f"No values in '{col}'"
+        lines = [f"\nFrequency of {col}:"] + [f"  {v}: {n}" for v, n in counts.most_common(30)]
+        if len(counts) > 30:
+            lines.append(f"  ... and {len(counts) - 30} more values")
+        return "\n".join(lines)
+
+    def _cmd_shape(self, parts):
+        col = self._get_column_name(parts)
+        if not col:
+            return f"Usage: {parts[0]} <column>"
+        values = self._get_values(col)
+        if len(values) < 3 or len(set(values)) < 2:
+            return f"Need at least 3 values that differ in '{col}'"
+        from scipy.stats import skew, kurtosis
+        if parts[0] == 'skew':
+            return f"Skewness of {col}: {skew(values):.4f} (moment estimator, n={len(values)})"
+        return f"Excess kurtosis of {col}: {kurtosis(values):.4f} (moment estimator, normal = 0, n={len(values)})"
+
     def _cmd_groups_col(self, parts):
         col = self._get_column_name(parts)
         if not col:
@@ -618,7 +679,7 @@ Correlation: {col1} vs {col2}
         """Simple t-test between two groups"""
         # Parse: ttest <col> by <groupcol>
         # For simplicity, assume groups are in Auto_Classification
-        if len(parts) < 4 or parts[2] != 'by':
+        if len(parts) < 4 or parts[2].lower() != 'by':
             return "Usage: ttest <column> by <groupcolumn>"
 
         col = parts[1]
@@ -659,7 +720,7 @@ Correlation: {col1} vs {col2}
             p = "N/A"
 
         return f"""
-T-Test: {col}
+Welch T-Test: {col}
   {group1}: n={n1}, mean={mean1:.2f}, var={var1:.2f}
   {group2}: n={n2}, mean={mean2:.2f}, var={var2:.2f}
 
@@ -667,6 +728,7 @@ T-Test: {col}
   df = {df:.1f}
   p = {p if p == "N/A" else f"{p:.4f}"}
 
+  (compares the first two of {len(groups)} groups; use anova to compare them all)
   {'Significant difference' if p != "N/A" and p < 0.05 else 'No significant difference'} (α=0.05)"""
 
     def _cmd_outliers(self, parts):
@@ -680,8 +742,7 @@ T-Test: {col}
 
         # IQR method
         values.sort()
-        q1 = values[len(values)//4]
-        q3 = values[3*len(values)//4]
+        q1, q3 = np.percentile(values, [25, 75])
         iqr = q3 - q1
 
         lower_bound = q1 - 1.5 * iqr
@@ -765,9 +826,7 @@ T-Test: {col}
         if not values:
             return f"No numeric data in '{col}'"
 
-        values.sort()
-        idx = int(q * (len(values) - 1))
-        quantile_val = values[idx]
+        quantile_val = float(np.quantile(values, q))
 
         return f"{q*100:.0f}th percentile of {col}: {self._format_number(quantile_val)}"
 
@@ -781,8 +840,7 @@ T-Test: {col}
             return "Need at least 4 values for IQR"
 
         values.sort()
-        q1 = values[len(values)//4]
-        q3 = values[3*len(values)//4]
+        q1, q3 = np.percentile(values, [25, 75])
         iqr = q3 - q1
 
         return f"Interquartile range of {col}: {self._format_number(iqr)}"

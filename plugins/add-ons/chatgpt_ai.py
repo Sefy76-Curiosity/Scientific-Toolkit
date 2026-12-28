@@ -24,6 +24,11 @@ except ImportError:
     pass
 
 
+# developers.openai.com/api/docs/deprecations and .../models (checked 28 Dec 2026): gpt-4o, gpt-4o-mini, gpt-4.1 and
+# gpt-4.1-mini shut down 14 Jan 2027 (replacement gpt-6-luna); gpt-3.5-turbo shut down 23 Oct 2026.
+DEFAULT_MODEL = "gpt-6-luna"
+OLD_MODELS = {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-3.5-turbo"}
+
 PLUGIN_INFO = {
     "id": "chatgpt_ai",
     "name": "ChatGPT",
@@ -46,7 +51,9 @@ class ChatGPTAIPlugin:
         self.config = self.load_config()
 
         self.api_key = self.config.get("api_key", "")
-        self.model = self.config.get("model", "gpt-4o-mini")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in OLD_MODELS:
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 2048)
 
@@ -82,15 +89,21 @@ class ChatGPTAIPlugin:
         try:
             client = OpenAI(api_key=self.api_key)
 
-            response = client.chat.completions.create(
+            kwargs = dict(
                 model=self.model,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt}
                 ],
-                temperature=self.temperature,
                 max_completion_tokens=self.max_tokens      # max_tokens is the older name; OpenAI's reference uses this one
             )
+            try:
+                response = client.chat.completions.create(temperature=self.temperature, **kwargs)
+            except Exception as first:
+                # reasoning models may not accept a temperature setting: ask again without it
+                if "temperature" not in str(first).lower():
+                    raise
+                response = client.chat.completions.create(**kwargs)
 
             return (response.choices[0].message.content or "").strip() or "(empty answer)"
 
@@ -152,11 +165,10 @@ class ChatGPTAIPlugin:
         ttk.Label(main, text="Model:", font=("Arial", 10, "bold")).pack(anchor=tk.W)
         model_var = tk.StringVar(value=self.model)
         models = [
-            "gpt-4o",
-            "gpt-4o-mini",
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-3.5-turbo"
+            "gpt-6-luna",
+            "gpt-6.1-terra",
+            "gpt-6.2-sol",
+            "gpt-6.3-astra"
         ]
         model_combo = ttk.Combobox(
             main,

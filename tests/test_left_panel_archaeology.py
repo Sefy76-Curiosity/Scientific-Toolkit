@@ -78,7 +78,7 @@ mod2 = importlib.import_module("hwpanel_helper").load_suite("archaeology_archaeo
 mod.KonicaMinoltaCMDriver = mod2.KonicaMinoltaCMDriver
 mod2.HAS_SERIAL = False; mod.KonicaMinoltaCMDriver.connect.__globals__["HAS_SERIAL"] = False
 p.param_var.set("COM9"); p.connect_device()
-check("missing pyserial message", p.driver is None and "pyserial" in p.status_var.get())
+check("removed Konica driver gives the removal message", p.driver is None and "removed" in p.status_var.get().lower())
 sel("XRD")
 p.connect_device()
 check("file-only category says so", "file based" in p.status_var.get())

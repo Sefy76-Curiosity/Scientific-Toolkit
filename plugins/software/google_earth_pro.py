@@ -33,6 +33,7 @@ import json
 from pathlib import Path
 import webbrowser
 import subprocess
+import re
 import sys
 from datetime import datetime
 import math
@@ -537,8 +538,7 @@ class GoogleEarthProPlugin:
 
     def _add_3d_sample(self, folder, sample, extrusion_field):
         """Add a 3D extruded sample to KML"""
-        lat = self._safe_float(sample.get('Latitude') or sample.get('lat'))
-        lon = self._safe_float(sample.get('Longitude') or sample.get('lon'))
+        lat, lon = self._lat_lon(sample)
 
         if lat is None or lon is None:
             return
@@ -603,6 +603,16 @@ class GoogleEarthProPlugin:
 
         return pnt
 
+    def _lat_lon(self, sample):
+        """Numeric (lat, lon) from any of the accepted column names; 0 is a valid coordinate."""
+        def first(*keys):
+            for k in keys:
+                v = self._safe_float(sample.get(k))
+                if v is not None:
+                    return v
+            return None
+        return first('Latitude', 'lat', 'LAT'), first('Longitude', 'lon', 'LON')
+
     def _get_color_for_sample(self, sample):
         """Get KML color for sample based on classification"""
         classification = self._get_classification(sample)
@@ -661,21 +671,21 @@ class GoogleEarthProPlugin:
                 html.append(f"<tr><td><b>{elem}</b></td><td>{sample[elem]}</td></tr>")
 
         # Ratios
-        if 'Zr_Nb_Ratio' in sample:
-            html.append(f"<tr><td><b>Zr/Nb</b></td><td>{sample['Zr_Nb_Ratio']:.2f}</td></tr>")
-        if 'Cr_Ni_Ratio' in sample:
-            html.append(f"<tr><td><b>Cr/Ni</b></td><td>{sample['Cr_Ni_Ratio']:.2f}</td></tr>")
+        for key, shown in (('Zr_Nb_Ratio', 'Zr/Nb'), ('Cr_Ni_Ratio', 'Cr/Ni')):
+            ratio = self._safe_float(sample.get(key))
+            if ratio is not None:
+                html.append(f"<tr><td><b>{shown}</b></td><td>{ratio:.2f}</td></tr>")
 
         html.append("</table>")
 
         # Coordinates
-        lat = sample.get('Latitude') or sample.get('lat')
-        lon = sample.get('Longitude') or sample.get('lon')
-        html.append(f"<p><b>Location:</b> {lat:.5f}°, {lon:.5f}°</p>")
+        lat, lon = self._lat_lon(sample)
+        if lat is not None and lon is not None:
+            html.append(f"<p><b>Location:</b> {lat:.5f}°, {lon:.5f}°</p>")
 
         # Notes
         if sample.get('Notes'):
-            html.append(f"<p><b>Notes:</b> {sample['Notes'][:200]}</p>")
+            html.append(f"<p><b>Notes:</b> {str(sample['Notes'])[:200]}</p>")
 
         # Quartz source info
         if sample.get('_from_quartz'):
@@ -697,9 +707,13 @@ class GoogleEarthProPlugin:
             if date:
                 try:
                     year = int(float(date))
-                    dated_samples.append((year, s))
                 except (ValueError, TypeError):
-                    pass
+                    # ISO calendar date (YYYY-MM-DD)
+                    m = re.match(r"\s*(\d{4})-\d{1,2}-\d{1,2}", str(date))
+                    if not m:
+                        continue
+                    year = int(m.group(1))
+                dated_samples.append((year, s))
 
         if len(dated_samples) < 2:
             messagebox.showwarning("Insufficient Data",
@@ -731,20 +745,26 @@ class GoogleEarthProPlugin:
             min_year = dated_samples[0][0]
             max_year = dated_samples[-1][0]
 
+            def kml_date(y):
+                # KML dateTime needs at least four year digits (-0500-01-01)
+                return f"{'-' if y < 0 else ''}{abs(y):04d}-01-01"
+
             for i, (year, sample) in enumerate(dated_samples):
                 pnt = self._add_time_slice(kml, sample, year, i, len(dated_samples))
+                if pnt is None:
+                    continue
 
                 # Add time span for this sample
                 timespan = simplekml.TimeSpan()
 
                 # Set begin and end times (KML uses ISO format)
-                timespan.begin = f"{year}-01-01"
+                timespan.begin = kml_date(year)
 
                 if i < len(dated_samples) - 1:
                     next_year = dated_samples[i+1][0]
-                    timespan.end = f"{next_year}-01-01"
+                    timespan.end = kml_date(next_year)
                 else:
-                    timespan.end = f"{year+50}-01-01"
+                    timespan.end = kml_date(year + 50)
 
                 pnt.timespan = timespan
 
@@ -773,8 +793,7 @@ class GoogleEarthProPlugin:
 
     def _add_time_slice(self, kml, sample, year, index, total):
         """Add a sample with time information"""
-        lat = self._safe_float(sample.get('Latitude') or sample.get('lat'))
-        lon = self._safe_float(sample.get('Longitude') or sample.get('lon'))
+        lat, lon = self._lat_lon(sample)
 
         if lat is None or lon is None:
             return None
@@ -938,7 +957,8 @@ class GoogleEarthProPlugin:
 
         # Create description with photo
         # For KML, we need to reference the photo file
-        photo_filename = os.path.basename(photo['path'])
+        # absolute file URI: a bare file name only resolves if the KML sits beside the photo
+        photo_filename = Path(photo['path']).resolve().as_uri()
 
         html = []
         html.append("<html><body>")
@@ -971,9 +991,8 @@ class GoogleEarthProPlugin:
         # Extract coordinates
         coords = []
         for s in self.samples:
-            lat = self._safe_float(s.get('Latitude') or s.get('lat'))
-            lon = self._safe_float(s.get('Longitude') or s.get('lon'))
-            if lat and lon:
+            lat, lon = self._lat_lon(s)
+            if lat is not None and lon is not None:
                 coords.append([lon, lat])
 
         if len(coords) < 10:
@@ -1674,9 +1693,10 @@ class GoogleEarthProPlugin:
             if sys.platform == 'win32':
                 os.startfile(kml_path)
             elif sys.platform == 'darwin':
-                subprocess.call(['open', kml_path])
+                subprocess.Popen(['open', kml_path])
             else:
-                subprocess.call(['xdg-open', kml_path])
+                # Popen: waiting for the viewer to exit would freeze the window
+                subprocess.Popen(['xdg-open', kml_path])
         except Exception as e:
             messagebox.showinfo("Open Manually",
                               f"KML saved to:\n{kml_path}\n\nOpen in Google Earth manually.",

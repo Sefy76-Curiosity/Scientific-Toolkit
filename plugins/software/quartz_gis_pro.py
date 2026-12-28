@@ -101,7 +101,6 @@ try:
     import rasterio
     from rasterio.plot import show
     from rasterio.mask import mask
-    import rioxarray
     from scipy.ndimage import gaussian_filter
     from scipy.spatial import distance
     from scipy.interpolate import griddata
@@ -289,7 +288,8 @@ class IdentifyPopup:
 class MeasurementTool:
     """Interactive measurement tool for distances and bearings"""
 
-    def __init__(self, parent, map_ax, map_canvas, status_var):
+    def __init__(self, parent, map_ax, map_canvas, status_var, to_lonlat=lambda x, y: (x, y)):
+        self.to_lonlat = to_lonlat          # map coordinates (display CRS) -> longitude, latitude
         self.parent = parent
         self.map_ax = map_ax
         self.map_canvas = map_canvas
@@ -354,8 +354,8 @@ class MeasurementTool:
 
             # Calculate distance (haversine formula for great-circle distance)
             R = 6371000  # Earth's radius in meters
-            lat1, lon1 = math.radians(y1), math.radians(x1)
-            lat2, lon2 = math.radians(y2), math.radians(x2)
+            lon1, lat1 = map(math.radians, self.to_lonlat(x1, y1))
+            lon2, lat2 = map(math.radians, self.to_lonlat(x2, y2))
 
             dlat = lat2 - lat1
             dlon = lon2 - lon1
@@ -831,13 +831,13 @@ class CRSSelector:
         "WGS84 (Global - GPS)": "EPSG:4326",
         "WGS84 UTM Zone 36N (Israel/Jordan)": "EPSG:32636",
         "WGS84 UTM Zone 37N (Sinai)": "EPSG:32637",
-        "Palestine 1923 (Israel Grid)": "EPSG:28191",
-        "Palestine 1923 (Israel Grid) / Metric": "EPSG:6991",
+        "Palestine 1923 / Palestine Grid": "EPSG:28191",
+        "Israeli Grid 05/12": "EPSG:6991",
         "ED50 / UTM Zone 36N (Mediterranean)": "EPSG:23036",
         "WGS84 UTM Zone 35N (Egypt)": "EPSG:32635",
         "WGS84 UTM Zone 38N (Arabia)": "EPSG:32638",
-        "Syrian Lambert (Syria)": "EPSG:22780",
-        "Jordan JTM (Jordan)": "EPSG:20996"
+        "Deir ez Zor / Levant Stereographic (Syria)": "EPSG:22780",
+        "ED50 / Jordan TM (Jordan)": "EPSG:3066"
     }
 
     @staticmethod
@@ -1347,21 +1347,18 @@ class QuartzGISPlugin:
         if not hasattr(self.app, 'samples') or not self.app.samples:
             return
 
-        all_cols = list(self.app.samples[0].keys())
+        all_cols = list(dict.fromkeys(str(k) for row in self.app.samples for k in row))
 
-        lat_patterns = ['lat', 'latitude', 'Latitude', 'LAT', 'y', 'Y']
-        lon_patterns = ['lon', 'long', 'longitude', 'Longitude', 'LON', 'LONG', 'x', 'X']
+        # exact names first (a bare "y" inside "Humidity" is not a latitude)
+        def find(names, prefixes):
+            lower = {c.lower(): c for c in all_cols}
+            for name in names:
+                if name in lower:
+                    return lower[name]
+            return next((c for c in all_cols if c.lower().startswith(prefixes)), None)
 
-        for col in all_cols:
-            col_str = str(col)
-            for pattern in lat_patterns:
-                if pattern in col_str:
-                    self.lat_col = col_str
-                    break
-            for pattern in lon_patterns:
-                if pattern in col_str:
-                    self.lon_col = col_str
-                    break
+        self.lat_col = find(('latitude', 'lat', 'y'), ('latitude', 'lat_'))
+        self.lon_col = find(('longitude', 'lon', 'long', 'lng', 'x'), ('longitude', 'lon_', 'long_'))
 
     # ============================================================================
     # GOOGLE EARTH INTEGRATION
@@ -1516,6 +1513,7 @@ class QuartzGISPlugin:
             return False
 
         self.samples = self.app.samples.copy()
+        self._detect_coordinate_columns()
 
         points = []
         attributes = []
@@ -1628,7 +1626,7 @@ class QuartzGISPlugin:
 
             if x is not None and y is not None:
                 # Find nearest point
-                sample = self._find_nearest_point(x, y)
+                sample = self._find_nearest_point(*self._to_lonlat(x, y))
 
                 if sample is not None:
                     # Get screen coordinates for popup
@@ -1652,7 +1650,7 @@ class QuartzGISPlugin:
             self.status_var.set("Measurement mode deactivated")
         else:
             self.measurement_tool = MeasurementTool(
-                self.window, self.map_ax, self.map_canvas, self.status_var
+                self.window, self.map_ax, self.map_canvas, self.status_var, self._to_lonlat
             )
             self.measurement_tool.activate()
             self.measurement_active = True
@@ -1669,7 +1667,7 @@ class QuartzGISPlugin:
             return
 
         # Find nearest sample
-        sample = self._find_nearest_point(x, y, max_distance=0.001)
+        sample = self._find_nearest_point(*self._to_lonlat(x, y), max_distance=0.001)
         if sample is None:
             return
 
@@ -1705,13 +1703,21 @@ class QuartzGISPlugin:
             # Transform to DEM CRS if needed
             dem = self.raster_layers[self.dem_layer]
 
-            # Convert geographic to pixel coordinates
-            transform = dem.transform
-            col, row = ~transform * (lon, lat)
-            col, row = int(col), int(row)
+            x, y = lon, lat
+            if dem.crs and dem.crs.to_epsg() != 4326:
+                from rasterio.warp import transform as warp_points
+                xs, ys = warp_points('EPSG:4326', dem.crs, [lon], [lat])
+                x, y = xs[0], ys[0]
+            col, row = ~dem.transform * (x, y)
+            col, row = int(math.floor(col)), int(math.floor(row))
 
-            # Get DEM data
-            dem_data = dem.read(1)
+            dem_data = dem.read(1).astype(float)
+            if dem.nodata is not None:
+                dem_data[dem_data == dem.nodata] = np.nan
+            if not (0 <= row < dem_data.shape[0] and 0 <= col < dem_data.shape[1]):
+                raise ValueError("The sample lies outside the DEM")
+            if np.isnan(dem_data[row, col]):
+                raise ValueError("The DEM has no data at the sample position")
 
             # Calculate viewshed
             visible = ViewshedCalculator.calculate(
@@ -1721,9 +1727,14 @@ class QuartzGISPlugin:
                 resolution=self.dem_resolution
             )
 
-            # Create overlay
-            extent = [dem.bounds.left, dem.bounds.right,
-                     dem.bounds.bottom, dem.bounds.top]
+            visible &= ~np.isnan(dem_data)
+
+            # Create overlay (map coordinates are longitude/latitude)
+            bounds = tuple(dem.bounds)
+            if dem.crs and dem.crs.to_epsg() != 4326:
+                from rasterio.warp import transform_bounds
+                bounds = transform_bounds(dem.crs, 'EPSG:4326', *bounds)
+            extent = [bounds[0], bounds[2], bounds[1], bounds[3]]
 
             # Create a colormap for visibility
             visible_rgb = np.zeros((*visible.shape, 4), dtype=np.float32)
@@ -1808,6 +1819,16 @@ class QuartzGISPlugin:
     # RASTER SUPPORT
     # ============================================================================
 
+    @staticmethod
+    def _pixel_size_m(src):
+        """(x, y) pixel size in metres; approximate (111.32 km per degree) for lon/lat rasters."""
+        res_x, res_y = abs(src.res[0]), abs(src.res[1])
+        if src.crs and src.crs.is_geographic:
+            lat = (src.bounds.top + src.bounds.bottom) / 2
+            return res_x * 111320 * math.cos(math.radians(lat)), res_y * 111320
+        factor = src.crs.linear_units_factor[1] if src.crs and src.crs.is_projected else 1.0
+        return res_x * factor, res_y * factor
+
     def _add_raster_layer(self):
         """Add raster layer (DEM, satellite, etc.)"""
         if not HAS_RASTER:
@@ -1837,7 +1858,13 @@ class QuartzGISPlugin:
             # If it's a DEM, store as the active DEM for viewshed
             if src.count >= 1:
                 self.dem_layer = name
-                self.dem_resolution = src.res[0]  # Get resolution in meters/pixel
+                res_x, res_y = self._pixel_size_m(src)
+                self.dem_resolution = (res_x + res_y) / 2  # metres per pixel
+                # the map is drawn in longitude/latitude
+                bounds = tuple(src.bounds)
+                if src.crs and src.crs.to_epsg() != 4326:
+                    from rasterio.warp import transform_bounds
+                    bounds = transform_bounds(src.crs, 'EPSG:4326', *bounds)
 
                 # Create hillshade
                 try:
@@ -1845,7 +1872,7 @@ class QuartzGISPlugin:
                     dem = np.where(dem == src.nodata, np.nan, dem)
 
                     # Calculate hillshade
-                    x, y = np.gradient(dem)
+                    x, y = np.gradient(dem, res_y, res_x)
                     slope = np.pi/2. - np.arctan(np.sqrt(x*x + y*y))
                     aspect = np.arctan2(-x, y)
                     altitude = np.radians(45)
@@ -1861,8 +1888,7 @@ class QuartzGISPlugin:
                     hillshade_name = f"{name}_hillshade"
                     self.hillshade_layers[hillshade_name] = {
                         'data': hillshade,
-                        'extent': [src.bounds.left, src.bounds.right,
-                                  src.bounds.bottom, src.bounds.top]
+                        'extent': [bounds[0], bounds[2], bounds[1], bounds[3]]
                     }
                     self.layer_visible[hillshade_name] = True
                     self.layer_opacity[hillshade_name] = 0.7
@@ -1897,7 +1923,9 @@ class QuartzGISPlugin:
         y = coords[:, 1]
 
         # Use radius from style for bin size
-        radius = style.get('heatmap_radius', 0.01)
+        radius = style.get('heatmap_radius', 0.01)          # in degrees
+        if not self._display_crs().is_geographic:
+            radius *= 111320                                 # same distance in metres
 
         # Calculate number of bins based on radius
         x_range = x.max() - x.min()
@@ -2377,11 +2405,11 @@ class QuartzGISPlugin:
         current = self.layer_crs.get('display', 'EPSG:4326')
 
         def set_crs(code):
+            self._cancel_measurement()          # its points are in the old coordinates
             self.layer_crs['display'] = code
             self.crs_label.config(text=f"CRS: {code}")
-            self.status_var.set(f"✅ Display CRS set to {code}")
-            # Would need to reproject layers for display
-            # For now, just store the preference
+            self._draw_map()
+            self.status_var.set(f"Map drawn in {code}")
 
         CRSSelector.show_dialog(self.window, current, set_crs)
 
@@ -2470,6 +2498,16 @@ class QuartzGISPlugin:
 
         MetadataEditor.edit(self.window, layer_name, current_metadata, save_metadata)
 
+    def _draw_layers_on(self, ax, xlim, ylim):
+        """Draw the visible layers and basemap on an export axis, with the on-screen extent."""
+        live, self.map_ax = self.map_ax, ax
+        try:
+            self._draw_map()
+        finally:
+            self.map_ax = live
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
+
     def _export_publication_map(self):
         """Export publication-ready map with layout"""
         path = filedialog.asksaveasfilename(
@@ -2492,17 +2530,9 @@ class QuartzGISPlugin:
             xlim = self.map_ax.get_xlim()
             ylim = self.map_ax.get_ylim()
 
-            # Redraw map on this axis
-            if HAS_CONTEXTILY:
-                try:
-                    source = self._get_basemap_source()
-                    ctx.add_basemap(ax_map, crs='EPSG:4326', source=source)
-                except Exception as e:
-                    print(f"Basemap error: {e}")
-                    ax_map.set_facecolor('#34495e')
-
-            ax_map.set_xlim(xlim)
-            ax_map.set_ylim(ylim)
+            self._draw_layers_on(ax_map, xlim, ylim)
+            if ax_map.get_legend():
+                ax_map.get_legend().remove()      # the publication layout has its own legend panel
 
             # Add scale bar
             self._add_scale_bar(ax_map)
@@ -2515,7 +2545,7 @@ class QuartzGISPlugin:
             ax_legend.axis('off')
 
             # Get legend from main map
-            handles, labels = self.map_ax.get_legend_handles_labels()
+            handles, labels = ax_map.get_legend_handles_labels()
             if handles:
                 # Remove duplicates
                 unique = dict(zip(labels, handles))
@@ -2570,6 +2600,8 @@ class QuartzGISPlugin:
         import math
         mid_lat = (ylim[0] + ylim[1]) / 2.0
         km_per_deg_lon = 111.320 * math.cos(math.radians(mid_lat))
+        if not self._display_crs().is_geographic:
+            km_per_deg_lon = 0.001                          # axes are metres
         width_km = (xlim[1] - xlim[0]) * km_per_deg_lon
         if width_km <= 0:
             return
@@ -3016,20 +3048,71 @@ class QuartzGISPlugin:
         step = len(gdf) // max_points
         return gdf.iloc[::step]
 
+    # Layer data stays in longitude/latitude; only what is drawn is converted to the display CRS.
+    def _display_crs(self):
+        try:
+            return pyproj.CRS.from_user_input(self.layer_crs.get('display', 'EPSG:4326'))
+        except Exception:                      # e.g. an unknown code saved in an older project
+            return pyproj.CRS.from_epsg(4326)
+
+    def _to_display(self, gdf):
+        if gdf.crs is None:
+            gdf = gdf.set_crs('EPSG:4326')
+        return gdf.to_crs(self._display_crs())
+
+    def _to_lonlat(self, x, y):
+        crs = self._display_crs()
+        if crs.to_epsg() == 4326:
+            return x, y
+        return pyproj.Transformer.from_crs(crs, 'EPSG:4326', always_xy=True).transform(x, y)
+
+    def _imshow_warped(self, data, transform, src_crs, **kwargs):
+        """Draw a north-up array (rows, cols[, bands]) reprojected to the display CRS."""
+        from rasterio.warp import calculate_default_transform, reproject
+        from rasterio.transform import array_bounds
+        dst_crs = self._display_crs().to_wkt()
+        h, w = data.shape[:2]
+        out_t, out_w, out_h = calculate_default_transform(src_crs, dst_crs, w, h, *array_bounds(h, w, transform))
+        bands = data[None] if data.ndim == 2 else np.moveaxis(data, -1, 0)
+        out = np.full((len(bands), out_h, out_w), np.nan, dtype=np.float32)
+        for band, dst in zip(bands, out):
+            reproject(np.ascontiguousarray(band, dtype=np.float32), dst, src_transform=transform, src_crs=src_crs,
+                      dst_transform=out_t, dst_crs=dst_crs, src_nodata=np.nan, dst_nodata=np.nan)
+        if data.ndim == 2:
+            out = out[0]
+        else:
+            out = np.moveaxis(out, 0, -1)
+            out[np.isnan(out)] = 0             # outside the source: transparent
+        left, bottom, right, top = array_bounds(out_h, out_w, out_t)
+        self.map_ax.imshow(out, extent=[left, right, bottom, top], origin='upper', **kwargs)
+
+    def _draw_raster(self, src, opacity):
+        if src.crs is None or self._display_crs().equals(src.crs.to_wkt(), ignore_axis_order=True):
+            show(src, ax=self.map_ax, alpha=opacity)
+            return
+        data = src.read(masked=True).astype(np.float32).filled(np.nan)
+        if len(data) >= 3:
+            rgb = np.moveaxis(data[:3], 0, -1) / (255.0 if src.dtypes[0] == 'uint8' else np.nanmax(data[:3]) or 1.0)
+            data = np.dstack([np.clip(rgb, 0, 1), np.where(np.isnan(rgb).any(axis=2), 0.0, 1.0)])
+        else:
+            data = data[0]
+        self._imshow_warped(data, src.transform, src.crs, alpha=opacity)
+
+    def _draw_overlay(self, hill, opacity):
+        """Hillshade or viewshed array whose extent is in longitude/latitude."""
+        kwargs = {'alpha': opacity} if hill.get('type') == 'rgba' else {'alpha': opacity, 'cmap': 'gray'}
+        if self._display_crs().to_epsg() == 4326:
+            self.map_ax.imshow(hill['data'], extent=hill['extent'], origin='upper', **kwargs)
+            return
+        from rasterio.transform import from_bounds
+        left, right, bottom, top = hill['extent']
+        h, w = hill['data'].shape[:2]
+        self._imshow_warped(hill['data'], from_bounds(left, bottom, right, top, w, h), 'EPSG:4326', **kwargs)
+
     def _draw_map(self):
         """Draw map with all layers"""
         self.map_ax.clear()
-
-        # Add basemap
-        if HAS_CONTEXTILY:
-            try:
-                source = self._get_basemap_source()
-                ctx.add_basemap(self.map_ax, crs='EPSG:4326', source=source)
-            except Exception as e:
-                print(f"Basemap error: {e}")
-                self.map_ax.set_facecolor('#34495e')
-        else:
-            self.map_ax.set_facecolor('#34495e')
+        self.map_ax.set_facecolor('#34495e')
 
         # Draw layers in order
         for layer_name in self.layer_order:
@@ -3041,27 +3124,21 @@ class QuartzGISPlugin:
 
             # Raster layers
             if layer_name in self.raster_layers:
-                src = self.raster_layers[layer_name]
                 try:
-                    show(src, ax=self.map_ax, alpha=opacity)
+                    self._draw_raster(self.raster_layers[layer_name], opacity)
                 except Exception as e:
                     print(f"Raster error: {e}")
 
-            # Hillshade layers
+            # Hillshade and viewshed layers
             elif layer_name in self.hillshade_layers:
-                hill = self.hillshade_layers[layer_name]
-                if hill.get('type') == 'rgba':
-                    # Viewshed overlay with transparency
-                    self.map_ax.imshow(hill['data'], extent=hill['extent'],
-                                      alpha=opacity)
-                else:
-                    # Regular hillshade
-                    self.map_ax.imshow(hill['data'], extent=hill['extent'],
-                                      cmap='gray', alpha=opacity, origin='upper')
+                try:
+                    self._draw_overlay(self.hillshade_layers[layer_name], opacity)
+                except Exception as e:
+                    print(f"Overlay error: {e}")
 
             # Samples layer
             elif layer_name == 'samples' and self.point_layer is not None:
-                gdf = self.point_layer
+                gdf = self._to_display(self.point_layer)
 
                 # Check heatmap
                 if style.get('heatmap', False):
@@ -3136,7 +3213,7 @@ class QuartzGISPlugin:
 
             # Vector layers
             elif layer_name in self.vector_layers:
-                gdf = self.vector_layers[layer_name]
+                gdf = self._to_display(self.vector_layers[layer_name])
                 color = style.get('color', 'blue')
 
                 if len(gdf) > 0:
@@ -3173,8 +3250,17 @@ class QuartzGISPlugin:
                 self.map_ax.legend(unique.values(), unique.keys(),
                                   loc='lower left', fontsize=8)
 
-        self.map_ax.set_xlabel('Longitude')
-        self.map_ax.set_ylabel('Latitude')
+        # basemap last, so that it covers the area of the drawn layers
+        if HAS_CONTEXTILY:
+            try:
+                ctx.add_basemap(self.map_ax, crs=self._display_crs().to_string(), source=self._get_basemap_source(),
+                                zorder=-1)
+            except Exception as e:
+                print(f"Basemap error: {e}")
+
+        geographic = self._display_crs().is_geographic
+        self.map_ax.set_xlabel('Longitude' if geographic else 'Easting (m)')
+        self.map_ax.set_ylabel('Latitude' if geographic else 'Northing (m)')
         self.map_ax.grid(True, alpha=0.3, linestyle='--')
 
         self.map_canvas.draw()
@@ -3275,26 +3361,10 @@ class QuartzGISPlugin:
             xlim = self.map_ax.get_xlim()
             ylim = self.map_ax.get_ylim()
 
-            # Redraw at high resolution
-            if HAS_CONTEXTILY:
-                try:
-                    source = self._get_basemap_source()
-                    ctx.add_basemap(self.map_ax, crs='EPSG:4326', source=source)
-                except Exception as e:
-                    print(f"Basemap error with {self.basemap_var.get()}: {e}")
-                    # Fallback to OpenStreetMap
-                    try:
-                        ctx.add_basemap(self.map_ax, crs='EPSG:4326',
-                                    source=ctx.providers.OpenStreetMap.Mapnik)
-                    except:
-                        self.map_ax.set_facecolor('#34495e')
-            else:
-                self.map_ax.set_facecolor('#34495e')
+            self._draw_layers_on(ax, xlim, ylim)
 
             # Add title
             ax.set_title(f"Quartz GIS - {self.project_name}", fontsize=14, fontweight='bold')
-            ax.set_xlim(xlim)
-            ax.set_ylim(ylim)
 
             # Save
             fig.savefig(path, dpi=fig_dpi, bbox_inches='tight')
@@ -3368,6 +3438,8 @@ class QuartzGISPlugin:
         if path and HAS_GEOPANDAS:
             try:
                 gdf = gpd.read_file(path)
+                if gdf.crs is not None and gdf.crs.to_epsg() != 4326:
+                    gdf = gdf.to_crs('EPSG:4326')   # the map is drawn in lon/lat
                 name = Path(path).stem
                 self.vector_layers[name] = gdf
                 self.layer_visible[name] = True
@@ -3662,7 +3734,8 @@ class QuartzGISPlugin:
     def _on_mouse_move(self, event):
         """Update coordinate display"""
         if event.inaxes == self.map_ax and event.xdata and event.ydata:
-            self.coord_var.set(f"Lon: {event.xdata:.5f}°  Lat: {event.ydata:.5f}°")
+            lon, lat = self._to_lonlat(event.xdata, event.ydata)
+            self.coord_var.set(f"Lon: {lon:.5f}°  Lat: {lat:.5f}°")
 
     def _on_close(self):
         """Cleanup on close"""

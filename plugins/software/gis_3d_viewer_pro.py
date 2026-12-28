@@ -24,6 +24,7 @@ PLUGIN_INFO = {
              "'geopandas' for shapefile export, 'cartopy' for advanced mapping",
     "author": "Professional GIS Team",
 }
+import math
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import webbrowser, tempfile, os, json, math, warnings
@@ -265,7 +266,9 @@ def render_full_2d(frame, samples, lat_col, lon_col, color_col, settings):
         y0 = bounds['min_lat'] + bounds['height'] * 0.05
         sb_kw = dict(transform=ccrs.PlateCarree()) if HAS_CARTOPY else {}
         ax.plot([x0, x0+bld], [y0, y0], 'k-', lw=3, zorder=6, **sb_kw)
-        ax.text(x0+bld/2, y0 - bounds['height']*0.015, f'{bld*111:.0f} km',
+        # a degree of longitude shrinks with cos(latitude)
+        km = bld * 111.32 * math.cos(math.radians(y0))
+        ax.text(x0+bld/2, y0 - bounds['height']*0.015, f'{km:.0f} km',
                 ha='center', va='top', fontsize=8, zorder=6, **sb_kw)
 
     # Legend
@@ -886,8 +889,13 @@ class Gis3dViewerPlugin:
                              (self.color_combo, self.color_col, None)]:
             if cb: cb['values'] = ([''] + cols) if cb is self.elev_combo else cols
             if kw and not var.get():
-                match = next((c for c in cols if any(k in c.lower() for k in
-                               ([kw] if isinstance(kw, str) else kw))), None)
+                keys = [kw] if isinstance(kw, str) else list(kw)
+                full = {'lat': 'latitude', 'lon': 'longitude', 'long': 'longitude',
+                        'elev': 'elevation', 'alt': 'altitude'}
+                # exact names, then full-word starts: "alt" must not match "Basalt"
+                match = next((c for k in keys for c in cols if c.lower() in (full[k], k)),
+                             next((c for c in cols if c.lower().startswith(
+                                 tuple(full[k] for k in keys))), None))
                 if match: var.set(match)
 
         self._update_data_info()

@@ -20,7 +20,7 @@ PLUGIN_INFO = {
 }
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog, scrolledtext
+from tkinter import ttk, messagebox, filedialog, scrolledtext, simpledialog
 import numpy as np
 import pandas as pd
 from datetime import datetime
@@ -34,6 +34,7 @@ import subprocess
 import re
 import time
 import threading
+import queue
 
 try:
     import matplotlib
@@ -203,31 +204,32 @@ class PetrogeneticModelingSuitePlugin:
 
     def _init_reference_data(self):
         """Initialize reference compositions and Kd databases"""
+        # Sun & McDonough (1989) Geol. Soc. Spec. Publ. 42:313, ppm, as tabulated in
+        # pyrolite: https://github.com/morganjwilliams/pyrolite/tree/main/pyrolite/data/geochem/refcomp
         self.primitive_mantle = {
-            "La": 0.687, "Ce": 1.775, "Pr": 0.276, "Nd": 1.354,
-            "Sm": 0.444, "Eu": 0.168, "Gd": 0.596, "Tb": 0.108,
-            "Dy": 0.737, "Ho": 0.164, "Er": 0.480, "Tm": 0.074,
-            "Yb": 0.493, "Lu": 0.074,
-            "Rb": 0.6, "Ba": 6.6, "Th": 0.08, "U": 0.02, "Nb": 0.7,
-            "Ta": 0.04, "Sr": 20.0, "Zr": 11.0, "Hf": 0.3, "Y": 4.3
+            "Cs": 0.032, "Rb": 0.635, "Ba": 6.989, "Th": 0.085, "U": 0.021, "Nb": 0.713,
+            "Ta": 0.041, "K": 250, "La": 0.687, "Ce": 1.775, "Pb": 0.185, "Pr": 0.276,
+            "Sr": 21.1, "Nd": 1.354, "P": 95, "Sm": 0.444, "Zr": 11.2, "Hf": 0.309,
+            "Eu": 0.168, "Ti": 1300, "Gd": 0.596, "Tb": 0.108, "Dy": 0.737, "Y": 4.55,
+            "Ho": 0.164, "Er": 0.48, "Tm": 0.074, "Yb": 0.493, "Lu": 0.074,
         }
 
+        # N-MORB
         self.morbs = {
-            "La": 3.5, "Ce": 10.0, "Pr": 1.6, "Nd": 9.0,
-            "Sm": 3.3, "Eu": 1.2, "Gd": 4.5, "Tb": 0.8,
-            "Dy": 5.2, "Ho": 1.1, "Er": 3.3, "Tm": 0.5,
-            "Yb": 3.3, "Lu": 0.5,
-            "Rb": 1.0, "Ba": 14.0, "Th": 0.2, "U": 0.1, "Nb": 4.0,
-            "Ta": 0.3, "Sr": 120.0, "Zr": 90.0, "Hf": 2.5, "Y": 35.0
+            "Cs": 0.007, "Rb": 0.56, "Ba": 6.3, "Th": 0.12, "U": 0.047, "Nb": 2.33,
+            "Ta": 0.132, "K": 600, "La": 2.5, "Ce": 7.5, "Pb": 0.3, "Pr": 1.32,
+            "Sr": 90, "Nd": 7.3, "P": 510, "Sm": 2.63, "Zr": 74, "Hf": 2.05,
+            "Eu": 1.02, "Ti": 7600, "Gd": 3.68, "Tb": 0.67, "Dy": 4.55, "Y": 28,
+            "Ho": 1.01, "Er": 2.97, "Tm": 0.456, "Yb": 3.05, "Lu": 0.455,
         }
 
+        # CI chondrite
         self.chondrite = {
-            "La": 0.237, "Ce": 0.612, "Pr": 0.095, "Nd": 0.467,
-            "Sm": 0.153, "Eu": 0.058, "Gd": 0.205, "Tb": 0.037,
-            "Dy": 0.254, "Ho": 0.057, "Er": 0.166, "Tm": 0.026,
-            "Yb": 0.170, "Lu": 0.025,
-            "Rb": 0.35, "Ba": 4.5, "Th": 0.042, "U": 0.012, "Nb": 0.42,
-            "Ta": 0.03, "Sr": 9.8, "Zr": 7.1, "Hf": 0.2, "Y": 1.8
+            "Cs": 0.188, "Rb": 2.32, "Ba": 2.41, "Th": 0.029, "U": 0.008, "Nb": 0.246,
+            "Ta": 0.014, "K": 545, "La": 0.237, "Ce": 0.612, "Pb": 2.47, "Pr": 0.095,
+            "Sr": 7.26, "Nd": 0.467, "P": 1220, "Sm": 0.153, "Zr": 3.87, "Hf": 0.1066,
+            "Eu": 0.058, "Ti": 445, "Gd": 0.2055, "Tb": 0.0374, "Dy": 0.254, "Y": 1.57,
+            "Ho": 0.0566, "Er": 0.1655, "Tm": 0.0255, "Yb": 0.17, "Lu": 0.0254,
         }
 
         self.mineral_compositions = {
@@ -241,7 +243,10 @@ class PetrogeneticModelingSuitePlugin:
             "Ilm": {"TiO₂": 53.0, "FeO": 47.0}
         }
 
-        # Comprehensive Kd databases
+        # Kd databases. UNVERIFIED: none of these values has been traced to a
+        # published source; treat them as placeholders. Where a key appears
+        # twice in one mineral (basalt Plag Eu; basalt Grt Yb, Lu) Python
+        # keeps the later value.
         self.kd_databases = {
             "basalt": {
                 "Ol": {"Ni": 10.0, "Cr": 5.0, "Co": 3.0, "Sc": 0.1, "V": 0.05,
@@ -299,31 +304,43 @@ class PetrogeneticModelingSuitePlugin:
             }
         }
 
-        # TAS diagram boundaries
+        # TAS fields (Le Maitre et al. 2002), vertices from pyrolite:
+        # https://github.com/morganjwilliams/pyrolite/blob/main/pyrolite/data/models/TAS/config_lemaitre.json
         self.tas_fields = {
-            'Foidite': [(41, 5), (45, 9), (45, 14), (41, 14)],
-            'Phonolite': [(45, 14), (64, 14), (64, 17), (45, 17)],
-            'Tephriphonolite': [(45, 9), (52, 9), (52, 14), (45, 14)],
-            'Phonotephrite': [(41, 5), (45, 9), (45, 14), (41, 9)],
-            'Trachyte': [(64, 8), (77, 8), (77, 14), (64, 14)],
-            'Trachydacite': [(64, 5), (69, 5), (69, 8), (64, 8)],
-            'Rhyolite': [(69, 0), (77, 0), (77, 5), (69, 5)],
-            'Dacite': [(63, 0), (69, 0), (69, 5), (63, 5)],
-            'Andesite': [(57, 0), (63, 0), (63, 5), (57, 5)],
-            'Basaltic andesite': [(52, 0), (57, 0), (57, 5), (52, 5)],
-            'Basalt': [(45, 0), (52, 0), (52, 5), (45, 5)],
-            'Picrobasalt': [(41, 0), (45, 0), (45, 5), (41, 3)]
+            'Alkalic Basalt': [(45, 5), (52, 5), (45, 2)],
+            'Subalkalic Basalt': [(45, 2), (52, 5), (52, 0), (45, 0)],
+            'Foidite': [(35, 9), (37, 14), (52.5, 18), (52.5, 14), (48.4, 11.5), (45, 9.4), (41, 7), (41, 3), (37, 3)],
+            'Basaltic Andesite': [(52, 0), (52, 5), (57, 5.9), (57, 0)],
+            'Andesite': [(57, 0), (57, 5.9), (63, 7), (63, 0)],
+            'Dacite': [(63, 0), (63, 7), (69, 8), (77.3, 0)],
+            'Picrite': [(41, 3), (45, 3), (45, 2), (45, 0), (41, 0)],
+            'Phonolite': [(52.5, 14), (52.5, 18), (57, 18), (63, 16.2), (61, 13.5), (57.6, 11.7)],
+            'Rhyolite': [(69, 8), (69, 13), (85.9, 6.8), (87.5, 4.7), (77.3, 0)],
+            'Trachybasalt': [(45, 5), (49.4, 7.3), (52, 5)],
+            'Basaltic Trachyandesite': [(49.4, 7.3), (53, 9.3), (57, 5.9), (52, 5)],
+            'Trachyandesite': [(53, 9.3), (57.6, 11.7), (61, 8.6), (63, 7), (57, 5.9)],
+            'Trachyte': [(57.6, 11.7), (61, 13.5), (63, 16.2), (69, 13), (61, 8.6)],
+            'Trachydacite': [(61, 8.6), (69, 13), (69, 8), (63, 7)],
+            'Tephrite': [(41, 3), (41, 7), (45, 9.4), (49.4, 7.3), (45, 5), (45, 3)],
+            'Phonotephrite': [(45, 9.4), (48.4, 11.5), (53, 9.3), (49.4, 7.3)],
+            'Tephriphonolite': [(48.4, 11.5), (52.5, 14), (57.6, 11.7), (53, 9.3)],
         }
 
-        # Pearce tectonic diagrams
+        # Pearce et al. (1984) Y-Nb granite diagram, x = Y, y = Nb (ppm):
+        # https://github.com/pvermees/GeoplotR/blob/main/inst/Pearce_Y-Nb.json
         self.pearce_fields = {
-            'VAB': {'Nb': [2, 10], 'Y': [10, 50], 'Rb': [10, 100]},
-            'ORB': {'Nb': [0.2, 2], 'Y': [10, 50], 'Rb': [1, 10]},
-            'WPB': {'Nb': [10, 100], 'Y': [1, 10], 'Rb': [10, 100]}
+            'solid': [[(1, 2000), (50, 10)], [(40, 1), (50, 10)], [(50, 10), (1000, 100)]],
+            'dashed': [[(25, 25), (1000, 400)]],
+            'labels': {'VAG + syn-COLG': (5, 5), 'WPG': (30, 500), 'ORG': (200, 5)}
         }
 
-        # AFM diagram boundaries
-        self.afm_tholeiitic_line = [(0, 100), (40, 60), (70, 30)]
+        # Irvine & Baragar (1971) AFM divide as (F, A, M) points:
+        # https://github.com/pvermees/GeoplotR/blob/main/inst/AFM.json
+        self.afm_tholeiitic_line = [
+            (35.0, 60.0, 5.0), (37.9, 55.0, 7.1), (40.8, 50.0, 9.2), (43.8, 45.0, 11.2),
+            (46.7, 40.0, 13.3), (49.6, 35.0, 15.4), (52.5, 30.0, 17.5), (54.1, 26.4, 19.5),
+            (54.5, 23.0, 22.5), (53.5, 20.5, 26.0), (51.0, 19.1, 29.9), (46.9, 18.1, 35.0),
+            (42.8, 17.1, 40.1), (38.6, 16.2, 45.2), (34.5, 15.2, 50.3)]
 
     # ============ TDF DATABASE INTEGRATION ============
     def _load_tdf_database(self):
@@ -348,22 +365,6 @@ class PetrogeneticModelingSuitePlugin:
             print(f"⚠️ Error loading TDF database: {e}")
             self.tdf_db = None
             return False
-
-    def _lookup_tdf(self, taxon=None, tissue=None, diet_type=None, trophic_level=None):
-        """Look up TDF values from database"""
-        # [full code from previous message]
-        pass
-
-    def _get_citation_for_source(self, source):
-        """Get full citation for a source code"""
-        citations = {
-            'Stephens2023': 'Stephens, R.B. et al. (2023). Functional Ecology, 37(9), 2297-2548.',
-            # [rest of citations]
-        }
-        for key, citation in citations.items():
-            if key in source:
-                return citation
-        return source
 
     def _init_composition_vars(self):
         """Initialize composition variables for custom input"""
@@ -401,6 +402,37 @@ class PetrogeneticModelingSuitePlugin:
         except (ValueError, TypeError):
             return None
 
+    def _oxide(self, sample, name):
+        """Oxide wt% under its bare or standardised column name, else None."""
+        for key in (name, f"{name}_wt"):
+            value = self._safe_float(sample.get(key))
+            if value is not None:
+                return value
+        return None
+
+    def _element(self, sample, name):
+        """Trace element in ppm under its bare or standardised column name, else None."""
+        for key in (name, f"{name}_ppm"):
+            value = self._safe_float(sample.get(key))
+            if value is not None:
+                return value
+        return None
+
+    def _feo_total(self, sample):
+        """Total iron as FeO, wt% (FeO_T if reported, else FeO + 0.8998 Fe2O3)."""
+        for key in ('FeO_T', 'FeOt'):
+            value = self._oxide(sample, key)
+            if value is not None:
+                return value
+        value = self._oxide(sample, 'Fe2O3_T')
+        if value is not None:
+            return 0.8998 * value
+        return (self._oxide(sample, 'FeO') or 0.0) + 0.8998 * (self._oxide(sample, 'Fe2O3') or 0.0)
+
+    def _element_name(self):
+        """Element symbol of the selected column ('La_ppm' -> 'La')."""
+        return self.element_var.get().split('_')[0]
+
     def _load_from_main_app(self):
         """Load geochemical data from main app samples"""
         if not hasattr(self.app, 'samples') or not self.app.samples:
@@ -409,16 +441,9 @@ class PetrogeneticModelingSuitePlugin:
         self.samples = self.app.samples
         self.numeric_columns = []
 
-        if self.samples and len(self.samples) > 0:
-            first_sample = self.samples[0]
-            for col in first_sample.keys():
-                try:
-                    val = first_sample[col]
-                    if val and val != '':
-                        float(val)
-                        self.numeric_columns.append(col)
-                except (ValueError, TypeError):
-                    pass
+        for col in dict.fromkeys(k for sample in self.samples for k in sample):
+            if any(self._safe_float(sample.get(col)) is not None for sample in self.samples):
+                self.numeric_columns.append(col)
 
         self._update_ui_columns()
         return True
@@ -431,14 +456,27 @@ class PetrogeneticModelingSuitePlugin:
                 self.element_var.set(self.numeric_columns[0])
 
     def _create_tdf_selector_ui(self, parent):
-        """Create TDF selector UI for the mixing tab"""
-        # [full code from previous message]
-        pass
+        """TDF row for the mixing tab: the user's own value, or none."""
+        row = tk.Frame(parent, bg="#f5f5f5")
+        row.pack(fill=tk.X, pady=2)
+        self.tdf_label = tk.Label(row, text="TDF: none", bg="#f5f5f5")
+        self.tdf_label.pack(side=tk.LEFT)
+        tk.Button(row, text="Set TDF...", command=self._open_custom_tdf_dialog).pack(side=tk.LEFT, padx=4)
+        tk.Button(row, text="Clear", command=lambda: self._set_tdf(None)).pack(side=tk.LEFT)
 
     def _open_custom_tdf_dialog(self):
-        """Dialog for custom TDF input"""
-        # [full code from previous message]
-        pass
+        """Ask for the trophic discrimination factor (no built-in value is applied)."""
+        value = simpledialog.askfloat(
+            "Trophic discrimination factor",
+            "TDF in per mil, added to every source (from a published study of your consumer and tissue):",
+            parent=self.window if getattr(self, "window", None) else None)
+        if value is not None:
+            self._set_tdf(value)
+
+    def _set_tdf(self, value):
+        self.current_tdf = None if value is None else {'Δ13C_mean': float(value)}
+        if hasattr(self, 'tdf_label'):
+            self.tdf_label.config(text="TDF: none" if value is None else f"TDF: {value:+.2f} per mil")
 
     def _send_to_uncertainty(self):
         """Send current tab's model to uncertainty plugin"""
@@ -521,7 +559,7 @@ class PetrogeneticModelingSuitePlugin:
                 if element in self.kd_databases[other_db][mineral]:
                     return self.kd_databases[other_db][mineral][element]
 
-        # Default values for common elements
+        # Default values for common elements (UNVERIFIED, no published source)
         defaults = {
             'La': 0.01, 'Ce': 0.01, 'Pr': 0.015, 'Nd': 0.02, 'Sm': 0.05,
             'Eu': 0.1, 'Gd': 0.12, 'Tb': 0.15, 'Dy': 0.2, 'Ho': 0.25,
@@ -573,7 +611,10 @@ class PetrogeneticModelingSuitePlugin:
 
     def _package_model_for_uncertainty(self, model_key, result):
         """Package model results for uncertainty plugin"""
-        element = self.element_var.get()
+        element = self._element_name()
+        if not element:
+            messagebox.showwarning("No Element", "Select an element column first")
+            return
         data = []
 
         if model_key == 'afc':
@@ -586,7 +627,6 @@ class PetrogeneticModelingSuitePlugin:
                     'Sample_ID': f"AFC_{i:03d}",
                     'F': f,
                     element: c,
-                    f'{element}_error': c * 0.05,
                     'Model': 'AFC',
                     'C0': params.get('C0', 0),
                     'D': params.get('D', 0.5),
@@ -610,7 +650,6 @@ class PetrogeneticModelingSuitePlugin:
                     'Sample_ID': f"Fractional_{i:03d}",
                     'F': f,
                     element: c,
-                    f'{element}_error': c * 0.05,
                     'Model': params.get('model', 'Fractional'),
                     'C0': params.get('C0', 0),
                     'D': params.get('D', 0.5)
@@ -634,7 +673,6 @@ class PetrogeneticModelingSuitePlugin:
                         'Sample_ID': f"Melting_{i:03d}",
                         'F': f,
                         element: c,
-                        f'{element}_error': c * 0.05,
                         'Model': params.get('model', 'Melting'),
                         'Source': params.get('source', '')
                     })
@@ -658,15 +696,20 @@ class PetrogeneticModelingSuitePlugin:
     # AFC MODEL (Enhanced with Kd)
     # ============================================================================
     def _afc_model(self, C0, Ca, D, r, F):
-        """AFC equation from DePaolo (1981)"""
-        r = max(r, 0.001)
-        z = r / (r + D - 1)
-        term1 = F ** (-z)
-        if abs(r - 1) < 1e-6:
-            result = C0 * F ** (-z) + (Ca / (z * C0)) * (1 - F ** (-z))
-        else:
-            result = C0 * F ** (-z) + (r / (r - 1)) * (Ca / (z * C0)) * (1 - F ** (-z))
-        return result
+        """AFC concentration, DePaolo (1981) Eq. 6a, r != 1.
+
+        C/C0 = F^-z + r/(r-1) * Ca/(z C0) * (1 - F^-z), z = (r + D - 1)/(r - 1)
+        As printed in J. A. Pearce, Trace Element Modelling short course:
+        https://ugv.sci.muni.cz/media/3075934/brno-short-course-notes.pdf
+        """
+        if r < 0 or abs(r - 1) < 1e-9:
+            raise ValueError("AFC needs r >= 0 and r != 1 (at r = 1 the magma mass "
+                             "is constant, so F is not a variable).")
+        F = np.asarray(F, dtype=float)
+        z = (r + D - 1) / (r - 1)
+        if abs(z) < 1e-9:       # limit z -> 0
+            return C0 + r / (r - 1) * Ca * np.log(F)
+        return C0 * F ** (-z) + r / (r - 1) * Ca / z * (1 - F ** (-z))
 
     def _calculate_afc(self):
         """Calculate AFC model curve with optional Kd"""
@@ -676,10 +719,10 @@ class PetrogeneticModelingSuitePlugin:
         r = self.afc_r_var.get()
 
         # Option to calculate D from mineral modes
-        if messagebox.askyesno("Calculate D?", "Calculate bulk D from mineral modes?"):
+        if messagebox.askyesno("Calculate D?", "Calculate bulk D from mineral modes?\n\nThe built-in Kd values are UNVERIFIED (no published source)."):
             modes = self._get_mineral_mode_dialog()
             if modes and self.element_var.get():
-                D = self._calculate_bulk_distribution(modes, self.element_var.get())
+                D = self._calculate_bulk_distribution(modes, self._element_name())
                 self.afc_D_var.set(D)
                 messagebox.showinfo("Bulk D", f"Calculated D = {D:.3f}")
 
@@ -687,7 +730,11 @@ class PetrogeneticModelingSuitePlugin:
                         self.afc_F_max_var.get(),
                         self.afc_F_steps_var.get())
 
-        C = self._afc_model(C0, Ca, D, r, F)
+        try:
+            C = self._afc_model(C0, Ca, D, r, F)
+        except ValueError as err:
+            messagebox.showerror("AFC", str(err))
+            return None
 
         return {
             'F': F,
@@ -709,9 +756,15 @@ class PetrogeneticModelingSuitePlugin:
         """Equilibrium crystallization"""
         return C0 / (D + F * (1 - D))
 
-    def _in_situ_model(self, C0, D, F):
-        """In-situ crystallization (Langmuir 1989)"""
-        return C0 / (1 - F * (1 - D)) ** (1 / D)
+    def _in_situ_model(self, C0, D, F, f=0.2):
+        """In-situ crystallization (Langmuir 1989), no trapped liquid (fA = f).
+
+        C/C0 = F^(f (D-1) / (D (1-f) + f)); f = fraction of interstitial liquid
+        returned to the magma (f = 1 gives Rayleigh). W. M. White, Geochemistry,
+        Eqs. 7.70-7.76:
+        https://www.soest.hawaii.edu/krubin/GG325/textbook/Chapter07.pdf
+        """
+        return C0 * np.asarray(F, dtype=float) ** (f * (D - 1) / (D * (1 - f) + f))
 
     def _calculate_fractional(self):
         """Calculate fractional crystallization model"""
@@ -720,10 +773,10 @@ class PetrogeneticModelingSuitePlugin:
         model_type = self.frac_model_var.get()
 
         # Option to calculate D from mineral modes
-        if messagebox.askyesno("Calculate D?", "Calculate bulk D from mineral modes?"):
+        if messagebox.askyesno("Calculate D?", "Calculate bulk D from mineral modes?\n\nThe built-in Kd values are UNVERIFIED (no published source)."):
             modes = self._get_mineral_mode_dialog()
             if modes and self.element_var.get():
-                D = self._calculate_bulk_distribution(modes, self.element_var.get())
+                D = self._calculate_bulk_distribution(modes, self._element_name())
                 self.frac_D_var.set(D)
                 messagebox.showinfo("Bulk D", f"Calculated D = {D:.3f}")
 
@@ -738,8 +791,14 @@ class PetrogeneticModelingSuitePlugin:
             C = self._equilibrium_model(C0, D, F)
             model_name = 'Equilibrium Crystallization'
         else:
-            C = self._in_situ_model(C0, D, F)
-            model_name = 'In-Situ Crystallization (Langmuir 1989)'
+            f = simpledialog.askfloat(
+                "In-situ crystallization",
+                "Fraction f of interstitial liquid returned to the magma (0-1):",
+                minvalue=0.001, maxvalue=1.0, parent=getattr(self, 'window', None))
+            if f is None:
+                return None
+            C = self._in_situ_model(C0, D, F, f)
+            model_name = f'In-Situ Crystallization (Langmuir 1989, f={f:g})'
 
         return {
             'F': F,
@@ -758,8 +817,28 @@ class PetrogeneticModelingSuitePlugin:
         return C0 * (1 - (1 - k) * np.exp(-k * x / L))
 
     def _zone_refining_multi_pass(self, C0, k, x, n_passes, L=1.0):
-        """Multiple pass zone refining"""
-        return C0 * (1 - (1 - k) ** n_passes * np.exp(-n_passes * k * x / L))
+        """n zone passes (Pfann), by stepping the solute mass balance.
+
+        Ingot length is max(x), zone width L; the last zone freezes normally.
+        Cell-by-cell algorithm: https://arxiv.org/abs/2105.06431 (Eqs. 1-7).
+        """
+        x = np.asarray(x, dtype=float)
+        length = float(x.max())
+        width = 200                                   # cells per zone
+        n = max(width, int(round(width * length / L)))
+        conc = np.full(n, float(C0))
+        for _ in range(int(n_passes)):
+            old = conc.copy()
+            m, v = old[:width].sum(), float(width)
+            for i in range(n):
+                conc[i] = k * m / v if v > 1 else m   # last cell keeps the rest
+                m -= conc[i]
+                v -= 1
+                if i + width < n:
+                    m += old[i + width]
+                    v += 1
+        centres = (np.arange(n) + 0.5) * length / n
+        return np.interp(x, centres, conc)
 
     def _calculate_zone_refining(self):
         """Calculate zone refining model"""
@@ -770,11 +849,10 @@ class PetrogeneticModelingSuitePlugin:
 
         x = np.linspace(0, 10 * L, self.zone_steps_var.get())
 
+        C = self._zone_refining_multi_pass(C0, k, x, n_passes, L)
         if n_passes == 1:
-            C = self._zone_refining_single_pass(C0, k, x, L)
             model_name = f'Zone Refining (1 pass, k={k:.3f})'
         else:
-            C = self._zone_refining_multi_pass(C0, k, x, n_passes, L)
             model_name = f'Zone Refining ({n_passes} passes, k={k:.3f})'
 
         return {
@@ -793,6 +871,13 @@ class PetrogeneticModelingSuitePlugin:
         """Binary mixing"""
         return CA * fA + CB * (1 - fA)
 
+    def _mix_partition_values(self):
+        out = []
+        for name in ('mix_D_A', 'mix_D_B', 'mix_D_C'):
+            v = getattr(self, name, 1.0)
+            out.append(float(v.get() if hasattr(v, 'get') else v))
+        return out
+
     def _ternary_mixing(self, CA, CB, CC, fA, fB):
         """
         Full ternary mixing implementation with support for:
@@ -802,19 +887,13 @@ class PetrogeneticModelingSuitePlugin:
         """
         # Check if we're in trace element mode
         if hasattr(self, 'mixing_mode') and self.mixing_mode == 'trace':
-            fC = 1 - fA - fB
-
-            # Get partition coefficients (default to 1.0 if not set)
-            D_A = getattr(self, 'mix_D_A', 1.0)
-            D_B = getattr(self, 'mix_D_B', 1.0)
-            D_C = getattr(self, 'mix_D_C', 1.0)
-            phi = getattr(self, 'mix_phi', 0.1)
-
-            # Equilibrium partitioning during mixing
-            numerator = fA * CA * D_A + fB * CB * D_B + fC * CC * D_C
-            denominator = fA * D_A + fB * D_B + fC * D_C + phi * (1 - (fA + fB + fC))
-
-            return numerator / denominator if denominator > 0 else np.nan
+            # Mixing is a mass balance, C = sum(f*C), whatever the partition
+            # coefficients (Pearce, Trace Element Modelling course, sec. 4.1:
+            # https://ugv.sci.muni.cz/media/3075934/brno-short-course-notes.pdf).
+            # No verified model uses unequal D here, so give no number then.
+            if len(set(self._mix_partition_values())) > 1:
+                return np.nan
+            return CA * fA + CB * fB + CC * (1 - fA - fB)
 
         # Check if we're in isotope mode
         elif hasattr(self, 'mixing_mode') and self.mixing_mode == 'isotope':
@@ -824,39 +903,17 @@ class PetrogeneticModelingSuitePlugin:
             ratios = getattr(self, 'mix_ratios', {'A': CA, 'B': CB, 'C': CC})
             conc = getattr(self, 'mix_concentrations', {'A': 1.0, 'B': 1.0, 'C': 1.0})
 
-            # Apply TDF correction if in binary mode and TDF is selected
-            if (hasattr(self, 'mix_model_var') and self.mix_model_var.get() == 'binary' and
-                hasattr(self, 'current_tdf') and self.current_tdf and
-                hasattr(self, 'include_tdf_uncertainty') and self.include_tdf_uncertainty.get()):
-
-                # For consumer-diet systems: consumer = diet + TDF
-                # So when mixing, we need to correct consumer values to dietary equivalents
-                # This assumes we're working with δ13C and δ15N values
-                CA_corrected = CA - self.current_tdf['Δ13C_mean']
-                CB_corrected = CB - self.current_tdf['Δ13C_mean']
-
-                # For ternary mixing, we would need to correct all three end-members
-                # But TDF typically applies to consumer tissue, not all end-members
-                # This is a simplified approach - in practice, you'd need to know
-                # which end-member represents the consumer
-                if fA > 0.5:  # Assume A is the consumer if it's dominant
-                    CA_used = CA_corrected
-                    CB_used = CB
-                    CC_used = CC
-                elif fB > 0.5:  # Assume B is the consumer
-                    CA_used = CA
-                    CB_used = CB_corrected
-                    CC_used = CC
-                else:  # Assume mixture, apply proportional correction
-                    correction_factor = (fA * self.current_tdf['Δ13C_mean'] +
-                                        fB * self.current_tdf['Δ13C_mean']) / (fA + fB) if (fA + fB) > 0 else 0
-                    CA_used = CA - correction_factor
-                    CB_used = CB - correction_factor
-                    CC_used = CC
-            else:
-                CA_used = CA
-                CB_used = CB
-                CC_used = CC
+            # TDF: end-members are sources, so predicted consumer = mix of
+            # (source + TDF), as in MixSIAR:
+            # https://github.com/brianstock/MixSIAR/blob/master/R/write_JAGS_model.R
+            shift = 0.0
+            if (getattr(self, 'current_tdf', None) and
+                    hasattr(self, 'include_tdf_uncertainty') and
+                    self.include_tdf_uncertainty.get()):
+                shift = self.current_tdf['Δ13C_mean']
+            CA_used, CB_used, CC_used = CA + shift, CB + shift, CC + shift
+            ratios = {k: v + shift for k, v in ratios.items()} \
+                if hasattr(self, 'mix_ratios') else {'A': CA_used, 'B': CB_used, 'C': CC_used}
 
             # Standard isotope mixing equation
             numerator = (fA * conc['A'] * ratios['A'] +
@@ -901,9 +958,9 @@ class PetrogeneticModelingSuitePlugin:
                 # Apply TDF correction if selected
                 if (hasattr(self, 'current_tdf') and self.current_tdf and
                     self.include_tdf_uncertainty.get()):
-                    # Correct the consumer values to dietary equivalents
-                    CA_corrected = CA - self.current_tdf['Δ13C_mean']
-                    CB_corrected = CB - self.current_tdf['Δ13C_mean']
+                    # Sources are shifted by +TDF to consumer space (MixSIAR)
+                    CA_corrected = CA + self.current_tdf['Δ13C_mean']
+                    CB_corrected = CB + self.current_tdf['Δ13C_mean']
                     model_name = 'Binary Isotope Mixing'
                     if hasattr(self, 'current_tdf') and self.current_tdf:
                         taxon = self.current_tdf.get('taxon', 'custom')
@@ -945,6 +1002,12 @@ class PetrogeneticModelingSuitePlugin:
             CA = self.mix_CA_var.get()
             CB = self.mix_CB_var.get()
             CC = self.mix_CC_var.get()
+            if self.mixing_mode == 'trace' and len(set(self._mix_partition_values())) > 1:
+                messagebox.showerror(
+                    "No result available",
+                    "No verified ternary mixing model uses unequal partition "
+                    "coefficients. Set D(A) = D(B) = D(C) for mass-balance mixing.")
+                return None
 
             steps = self.mix_steps_var.get()
             fA = np.linspace(0, 1, steps)
@@ -989,7 +1052,16 @@ class PetrogeneticModelingSuitePlugin:
         """Calculate and plot mixing model"""
         self.progress.start()
         self.status_var.set("Calculating mixing model...")
-        self.model_results['mixing'] = self._calculate_mixing()
+        result = self._calculate_mixing()
+        if result is None:
+            self.status_var.set("No mixing result")
+            self.progress.stop()
+            return
+        self.model_results['mixing'] = result
+
+        figure = self.mix_ax.figure
+        figure.clear()  # drops the colour bar of a previous ternary plot
+        self.mix_ax = figure.add_subplot(111)
 
         if self.mix_model_var.get() == 'binary':
             self._plot_binary_mixing(self.mix_ax, self.model_results['mixing'])
@@ -1007,23 +1079,30 @@ class PetrogeneticModelingSuitePlugin:
         return C0 / (D + F * (1 - D))
 
     def _fractional_melting(self, C0, D, F):
-        """Fractional melting (aggregated): C/C0 = (1 - F)^((1-D)/D) / D"""
-        if abs(D) < 1e-6:
-            return C0 / F
-        return C0 * (1 - F) ** ((1/D) - 1) / D
+        """Aggregated (pooled) fractional melt, modal (P = D), Shaw (1970):
+        C/C0 = (1/F) (1 - (1 - F)^(1/D)).  White, Geochemistry, Eq. 7.47:
+        https://www.soest.hawaii.edu/krubin/GG325/textbook/Chapter07.pdf
+        """
+        F = np.maximum(np.asarray(F, dtype=float), 1e-12)
+        return C0 * (1 - (1 - F) ** (1 / D)) / F
 
     def _dynamic_melting(self, C0, D, F, porosity):
-        """Dynamic melting (continuous removal)"""
-        if porosity > 0:
-            return C0 * (1 - F) ** ((1/D) - 1) / (D + porosity * (1 - D))
-        return self._fractional_melting(C0, D, F)
+        """Continuous (dynamic) melting, instantaneous liquid, mass porosity phi:
+        D' = (1-phi) D + phi;  C/C0 = (1/D') (1-F)^(1/D' - 1).
+        White, Geochemistry, Eqs. 7.48-7.49 (URL above).
+        """
+        Dp = (1 - porosity) * D + porosity
+        return C0 * (1 - np.asarray(F, dtype=float)) ** (1 / Dp - 1) / Dp
 
     def _critical_melting(self, C0, D, F, porosity):
-        """Critical melting with porosity"""
-        if F <= porosity:
-            return C0 / (D + F * (1 - D))
-        else:
-            return C0 * porosity / D * (1 - F) ** ((1/D) - 1)
+        """Critical melting, pooled melt: pooled fractional melting with the
+        trapped melt treated as a phase with K = 1 that does not melt
+        (modal solid assumed). J. A. Pearce short course, section 2.3:
+        https://ugv.sci.muni.cz/media/3075934/brno-short-course-notes.pdf
+        """
+        F = np.maximum(np.asarray(F, dtype=float), 1e-12)
+        D0 = (1 - porosity) * D + porosity
+        return C0 * (1 - np.maximum(1 - F * D / D0, 0.0) ** (1 / D)) / F
 
     def _calculate_melting(self):
         """Calculate partial melting model with Kd database integration"""
@@ -1050,7 +1129,7 @@ class PetrogeneticModelingSuitePlugin:
             # Get mineral modes for source
             modes = self._get_mineral_mode_dialog(elements=list(source.keys()))
             if not modes:
-                modes = {"Ol": 0.6, "Opx": 0.2, "Cpx": 0.1, "Grt": 0.1}  # default lherzolite
+                return None     # cancelled: never substitute a made-up source mineralogy
         else:
             modes = None
 
@@ -1060,7 +1139,7 @@ class PetrogeneticModelingSuitePlugin:
             if self.use_kd_database_var.get() and modes:
                 D = self._calculate_bulk_distribution(modes, elem, database="melting")
             else:
-                # Default D values
+                # Default D values (UNVERIFIED, no published source)
                 default_D = {
                     "La": 0.01, "Ce": 0.015, "Pr": 0.02, "Nd": 0.025,
                     "Sm": 0.05, "Eu": 0.08, "Gd": 0.12, "Tb": 0.15,
@@ -1088,7 +1167,9 @@ class PetrogeneticModelingSuitePlugin:
             'F': F_values,
             'results': results,
             'params': {
-                'model': model,
+                'model': {"Fractional Melting": "Fractional Melting (pooled)",
+                          "Dynamic Melting": "Dynamic Melting (instantaneous)",
+                          "Critical Melting": "Critical Melting (pooled)"}.get(model, model),
                 'source': source_type,
                 'porosity': porosity,
                 'used_kd': self.use_kd_database_var.get()
@@ -1099,38 +1180,8 @@ class PetrogeneticModelingSuitePlugin:
     # SIMPLE MELTS FALLBACK
     # ============================================================================
     def _calculate_simple_melts(self):
-        """Simplified MELTS model as fallback"""
-        T_start = self.melts_T_start_var.get()
-        T_end = self.melts_T_end_var.get()
-        steps = self.melts_steps_var.get()
-
-        T = np.linspace(T_start, T_end, steps)
-
-        SiO2 = self.comp_vars['SiO2'].get()
-        MgO = self.comp_vars['MgO'].get()
-        H2O = self.comp_vars['H2O'].get()
-
-        T_liquidus = 1200 + 5*MgO - 0.5*(SiO2-50) - 20*H2O
-        T_solidus = 900 + 10*H2O
-
-        melt_fraction = np.zeros_like(T)
-        for i, temp in enumerate(T):
-            if temp >= T_liquidus:
-                melt_fraction[i] = 1.0
-            elif temp <= T_solidus:
-                melt_fraction[i] = 0.0
-            else:
-                melt_fraction[i] = ((temp - T_solidus) / (T_liquidus - T_solidus)) ** 1.5
-
-        return {
-            'T': T,
-            'melt_fraction': melt_fraction,
-            'params': {
-                'T_liquidus': T_liquidus,
-                'T_solidus': T_solidus,
-                'model': 'Simple MELTS (Fallback)'
-            }
-        }
+        """Formerly an invented liquidus/solidus formula. Returns None."""
+        return None
 
     # ============================================================================
     # PHASE DIAGRAMS - FULLY IMPLEMENTED
@@ -1183,24 +1234,14 @@ class PetrogeneticModelingSuitePlugin:
                           label=field_name, linewidth=0.5, edgecolor='gray')
             ax.add_patch(poly)
 
-        # Add major dividing lines
-        x_line = [45, 77]
-        ax.plot(x_line, [5, 5], 'k--', linewidth=0.5, alpha=0.5)
-        ax.plot(x_line, [8, 8], 'k--', linewidth=0.5, alpha=0.5)
-        ax.plot(x_line, [14, 14], 'k--', linewidth=0.5, alpha=0.5)
-
         # Plot sample data
         sample_points = []
         for sample in self.samples:
-            try:
-                si = float(sample.get('SiO2', 0))
-                na = float(sample.get('Na2O', 0))
-                k = float(sample.get('K2O', 0))
-                if si > 0 and (na > 0 or k > 0):
-                    alkali = na + k
-                    sample_points.append([si, alkali])
-            except (ValueError, TypeError):
-                continue
+            si = self._oxide(sample, 'SiO2')
+            na = self._oxide(sample, 'Na2O')
+            k = self._oxide(sample, 'K2O')
+            if si and na is not None and k is not None:  # both alkalis needed
+                sample_points.append([si, na + k])
 
         if sample_points:
             sample_points = np.array(sample_points)
@@ -1224,47 +1265,34 @@ class PetrogeneticModelingSuitePlugin:
         ax.set_ylim(0, 18)
         ax.set_aspect('auto')
 
+    @staticmethod
+    def _afm_xy(F, A, M):
+        """Ternary coordinates: F top, A lower left, M lower right."""
+        t = F + A + M
+        return (M + 0.5 * F) / t, np.sqrt(3) / 2 * F / t
+
     def _plot_afm_diagram(self, ax):
         """AFM diagram (Irvine & Baragar 1971)"""
         # Calculate A, F, M for each sample
         sample_points = []
         for sample in self.samples:
-            try:
-                na2o = float(sample.get('Na2O', 0))
-                k2o = float(sample.get('K2O', 0))
-                feo = float(sample.get('FeO', 0))
-                fe2o3 = float(sample.get('Fe2O3', 0))
-                mgo = float(sample.get('MgO', 0))
-
-                # Convert Fe2O3 to FeO
-                total_fe_as_feo = feo + fe2o3 * 0.8998
-
-                # Calculate A, F, M
-                alk = na2o + k2o
-                total = alk + total_fe_as_feo + mgo
-
-                if total > 0:
-                    A = 100 * alk / total
-                    F = 100 * total_fe_as_feo / total
-                    M = 100 * mgo / total
-
-                    # Convert to triangular coordinates
-                    x = F + 0.5 * A
-                    y = M
-                    sample_points.append([x, y])
-            except (ValueError, TypeError):
+            na2o = self._oxide(sample, 'Na2O')
+            k2o = self._oxide(sample, 'K2O')
+            mgo = self._oxide(sample, 'MgO')
+            fe = self._feo_total(sample)
+            if na2o is None or k2o is None or mgo is None or fe <= 0:
                 continue
+            alk = na2o + k2o
+            total = alk + fe + mgo
+            sample_points.append(self._afm_xy(100 * fe / total, 100 * alk / total, 100 * mgo / total))
 
-        # Plot tholeiitic-calcalkaline dividing line
-        line_x = [20, 80]
-        line_y = [80, 20]
-        ax.plot(line_x, line_y, 'r--', linewidth=2, label='Tholeiitic - Calcalkaline boundary')
-
-        # Fill fields
-        tholeiitic = Polygon([(0, 100), (50, 50), (0, 0)], alpha=0.1, color='blue', label='Tholeiitic')
-        calcalkaline = Polygon([(50, 50), (100, 0), (0, 0)], alpha=0.1, color='green', label='Calc-alkaline')
-        ax.add_patch(tholeiitic)
-        ax.add_patch(calcalkaline)
+        ax.plot([0, 1, 0.5, 0], [0, 0, np.sqrt(3) / 2, 0], 'k-', linewidth=1)
+        line = np.array([self._afm_xy(f, a, m) for f, a, m in self.afm_tholeiitic_line])
+        ax.plot(line[:, 0], line[:, 1], 'r--', linewidth=2,
+                label='Irvine & Baragar (1971): tholeiitic above, calc-alkaline below')
+        for label, (f, a, m) in (('F (FeO*)', (100, 0, 0)), ('A (Na₂O+K₂O)', (0, 100, 0)),
+                                 ('M (MgO)', (0, 0, 100))):
+            ax.annotate(label, self._afm_xy(f, a, m), ha='center', fontsize=10)
 
         # Plot samples
         if sample_points:
@@ -1273,227 +1301,110 @@ class PetrogeneticModelingSuitePlugin:
                       c='red', s=60, alpha=0.7, edgecolors='black',
                       label='Samples', zorder=5)
 
-        ax.set_xlabel('F (FeO*)', fontsize=12)
-        ax.set_ylabel('M (MgO)', fontsize=12)
         ax.set_title('AFM Diagram (Irvine & Baragar 1971)', fontsize=14)
-        ax.set_xlim(0, 100)
-        ax.set_ylim(0, 100)
+        ax.set_xlim(-0.1, 1.1)
+        ax.set_ylim(-0.08, 0.95)
+        ax.set_aspect('equal')
+        ax.set_axis_off()
+
+    def _normative_qap(self, sample):
+        """(Q, A, P) from the CIPW norm in wt%, or None if not applicable.
+
+        A = normative orthoclase, P = albite + anorthite. Silica-undersaturated
+        norms (feldspathoid) fall in the F half of QAPF and return None.
+        """
+        import importlib.util
+        if not hasattr(self, '_norm_module'):
+            path = Path(__file__).with_name('advanced_normative_calculations.py')
+            spec = importlib.util.spec_from_file_location('_anc_for_qapf', path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            self._norm_module = mod
+        mod = self._norm_module
+        oxides = {ox: self._oxide(sample, ox) or 0.0 for ox in mod.OXIDES}
+        if not oxides.get('FeO') and not oxides.get('Fe2O3'):
+            oxides['FeO'] = self._feo_total(sample)
+        if oxides.get('SiO2', 0) <= 0:
+            return None
+        mol = mod.CIPWEngine().calculate(oxides)
+        if mol.get('Nepheline', 0) > 0 or mol.get('Leucite', 0) > 0:
+            return None
+        wt = lambda n: mol.get(n, 0.0) * mod.MineralDatabase.MINERALS[n].mw
+        q, a, p = wt('Quartz'), wt('Orthoclase'), wt('Albite') + wt('Anorthite')
+        t = q + a + p
+        return (100 * q / t, 100 * a / t, 100 * p / t) if t > 0 else None
 
     def _plot_qapf_diagram(self, ax):
-        """QAPF diagram with proper CIPW norm calculation"""
+        """QAP triangle (upper half of QAPF) with samples from the CIPW norm"""
         from matplotlib.patches import Polygon
 
         ax.clear()
 
-        # ============ HELPER: CIPW Norm Calculation ============
-        def calculate_cipw_norm(sample):
-            """Calculate CIPW norm for a single sample"""
-            try:
-                # Get oxide weights
-                SiO2 = float(sample.get('SiO2', 0))
-                TiO2 = float(sample.get('TiO2', 0))
-                Al2O3 = float(sample.get('Al2O3', 0))
-                Fe2O3 = float(sample.get('Fe2O3', 0))
-                FeO = float(sample.get('FeO', 0))
-                MnO = float(sample.get('MnO', 0))
-                MgO = float(sample.get('MgO', 0))
-                CaO = float(sample.get('CaO', 0))
-                Na2O = float(sample.get('Na2O', 0))
-                K2O = float(sample.get('K2O', 0))
-                P2O5 = float(sample.get('P2O5', 0))
-
-                # Molecular weights
-                mol_wt = {
-                    'SiO2': 60.08, 'TiO2': 79.90, 'Al2O3': 101.96,
-                    'Fe2O3': 159.69, 'FeO': 71.85, 'MnO': 70.94,
-                    'MgO': 40.30, 'CaO': 56.08, 'Na2O': 61.98,
-                    'K2O': 94.20, 'P2O5': 141.95
-                }
-
-                # Convert to molecular proportions
-                mol = {}
-                mol['SiO2'] = SiO2 / mol_wt['SiO2']
-                mol['TiO2'] = TiO2 / mol_wt['TiO2']
-                mol['Al2O3'] = Al2O3 / mol_wt['Al2O3']
-                mol['Fe2O3'] = Fe2O3 / mol_wt['Fe2O3']
-                mol['FeO'] = FeO / mol_wt['FeO']
-                mol['MnO'] = MnO / mol_wt['MnO']
-                mol['MgO'] = MgO / mol_wt['MgO']
-                mol['CaO'] = CaO / mol_wt['CaO']
-                mol['Na2O'] = Na2O / mol_wt['Na2O']
-                mol['K2O'] = K2O / mol_wt['K2O']
-                mol['P2O5'] = P2O5 / mol_wt['P2O5']
-
-                # Step 1: Apatite (Ap)
-                Ap = mol['P2O5']
-                mol['CaO'] -= 10/3 * Ap
-
-                # Step 2: Ilmenite (Il) and Magnetite (Mt)
-                Il = mol['TiO2']
-                mol['FeO'] -= Il
-                mol['Fe2O3'] -= Il
-
-                if mol['Fe2O3'] > mol['FeO']:
-                    Mt = mol['FeO']
-                    mol['Fe2O3'] -= Mt
-                    mol['FeO'] = 0
-                else:
-                    Mt = mol['Fe2O3']
-                    mol['FeO'] -= Mt
-                    mol['Fe2O3'] = 0
-
-                # Step 3: Orthoclase (Or)
-                Or = mol['K2O']
-                mol['Al2O3'] -= Or
-                mol['SiO2'] -= 6 * Or
-
-                # Step 4: Albite (Ab)
-                Ab = mol['Na2O']
-                mol['Al2O3'] -= Ab
-                mol['SiO2'] -= 6 * Ab
-
-                # Step 5: Anorthite (An)
-                An = mol['CaO']
-                if An > mol['Al2O3']:
-                    An = mol['Al2O3']
-                mol['Al2O3'] -= An
-                mol['CaO'] -= An
-                mol['SiO2'] -= 2 * An
-
-                # Step 6: Diopside (Di)
-                if mol['CaO'] > 0 and mol['MgO'] > 0:
-                    Di = min(mol['CaO'], mol['MgO'])
-                    mol['CaO'] -= Di
-                    mol['MgO'] -= Di
-                    mol['SiO2'] -= 2 * Di
-
-                # Step 7: Hypersthene (Hy)
-                Hy = mol['MgO'] + mol['FeO']
-                mol['SiO2'] -= Hy
-
-                # Step 8: Olivine (Ol)
-                Ol = 0
-                if mol['SiO2'] < 0:
-                    Ol = -mol['SiO2'] / 2
-                    mol['SiO2'] = 0
-
-                # Step 9: Quartz (Q)
-                Q = mol['SiO2'] if mol['SiO2'] > 0 else 0
-
-                # Calculate normative mineral percentages
-                total_norm = (Ap + Il + Mt + Or + Ab + An + Di + Hy + Ol + Q) * 100
-
-                if total_norm == 0:
-                    return 0, 0, 0
-
-                # QAPF parameters
-                Q_norm = Q * 100 / total_norm
-                A_norm = Or * 100 / total_norm
-                P_norm = An * 100 / total_norm
-
-                # Normalize Q, A, P to 100%
-                total_felsic = Q_norm + A_norm + P_norm
-                if total_felsic > 0:
-                    Q_final = Q_norm / total_felsic * 100
-                    A_final = A_norm / total_felsic * 100
-                    P_final = P_norm / total_felsic * 100
-                else:
-                    Q_final = A_final = P_final = 0
-
-                return Q_final, A_final, P_final
-
-            except (ValueError, TypeError, ZeroDivisionError):
-                return 0, 0, 0
-
-        # ============ PLOT FIELD BOUNDARIES ============
-        # QAPF fields after Streckeisen (1976)
+        # Field vertices as (Q, A, P), IUGS (Streckeisen; Le Maitre et al. 2002), from
+        # https://github.com/morganjwilliams/pyrolite/blob/main/pyrolite/data/models/QAP/config.json
         fields = {
-            'Alkali feldspar granite': [(20, 80), (20, 20), (35, 20), (35, 35), (65, 35), (65, 80)],
-            'Granite': [(20, 35), (20, 20), (65, 20), (65, 35)],
-            'Granodiorite': [(20, 65), (20, 35), (35, 35), (35, 65)],
-            'Tonalite': [(10, 90), (10, 10), (35, 10), (35, 35), (65, 35), (65, 65), (90, 65), (90, 90)],
-            'Quartz syenite': [(0, 80), (0, 20), (20, 20), (20, 80)],
-            'Quartz monzonite': [(0, 65), (0, 35), (20, 35), (20, 65)],
-            'Quartz monzodiorite': [(0, 90), (0, 65), (10, 65), (10, 90)],
-            'Quartz diorite': [(0, 35), (0, 10), (20, 10), (20, 35)],
-            'Syenite': [(-20, 80), (-20, 20), (0, 20), (0, 80)],
-            'Monzonite': [(-20, 65), (-20, 35), (0, 35), (0, 65)],
-            'Monzodiorite': [(-20, 90), (-20, 65), (-10, 65), (-10, 90)],
-            'Diorite': [(-20, 35), (-20, 10), (0, 10), (0, 35)],
-            'Foid syenite': [(-40, 80), (-40, 20), (-20, 20), (-20, 80)],
-            'Foid monzosyenite': [(-40, 65), (-40, 35), (-20, 35), (-20, 65)],
-            'Foid monzodiorite': [(-40, 90), (-40, 65), (-30, 65), (-30, 90)],
-            'Foid diorite': [(-40, 35), (-40, 10), (-20, 10), (-20, 35)],
-            'Foidolite': [(-60, 100), (-60, 0), (0, 0), (0, 100)]
+            'Quartzolite': [[100,0,0],[90,10,0],[90,0,10]],
+            'Quartz-rich Granitoid': [[90,10,0],[90,0,10],[60,0,40],[60,40,0]],
+            'Alkali Feldspar Granite': [[60,40,0],[60,36,4],[20,72,8],[20,80,0]],
+            'Quartz Alkali Feldspar Granite': [[20,80,0],[20,72,8],[5,85.5,9.5],[5,95,0]],
+            'Alkali Feldspar Syenite': [[5,95,0],[5,85.5,9.5],[0,90,10],[0,100,0]],
+            'Syenogranite': [[60,36,4],[60,26,14],[20,52,28],[20,72,8]],
+            'Quartz Syenite': [[20,72,8],[20,52,28],[5,61.75,33.25],[5,85.5,9.5]],
+            'Syenite': [[5,85.5,9.5],[5,61.75,33.25],[0,65,35],[0,90,10]],
+            'Monzogranite': [[60,26,14],[60,14,26],[20,28,52],[20,52,28]],
+            'Quartz Monzonite': [[20,52,28],[20,28,52],[5,33.25,61.75],[5,61.75,33.25]],
+            'Monzonite': [[5,61.75,33.25],[5,33.25,61.75],[0,35,65],[0,65,35]],
+            'Granodiorite': [[60,14,26],[60,4,36],[20,8,72],[20,28,52]],
+            'Quartz Monzodiorite/Monzogabbro': [[20,28,52],[20,8,72],[5,9.5,85.5],[5,33.25,61.75]],
+            'Monzodiorite/Monzogabbro': [[5,9.5,85.5],[5,33.25,61.75],[0,35,65],[0,10,90]],
+            'Tonalite': [[60,4,36],[60,0,40],[20,0,80],[20,8,72]],
+            'Quartz Diorite/Gabbro/Anorthosite': [[20,8,72],[20,0,80],[5,0,95],[5,9.5,85.5]],
+            'Diorite/Gabbro/Anorthosite': [[5,9.5,85.5],[5,0,95],[0,0,100],[0,10,90]],
+            'Granite': [[60,36,4],[60,14,26],[20,28,52],[20,72,8]],
         }
 
-        # Plot fields with transparency
+        def xy(q, a, p):
+            t = q + a + p
+            return (p + 0.5 * q) / t * 100, np.sqrt(3) / 2 * q / t * 100
+
         colors = plt.cm.Set3(np.linspace(0, 1, len(fields)))
-        for (field_name, vertices), color in zip(fields.items(), colors):
-            poly = Polygon(vertices, alpha=0.1, closed=True,
-                        facecolor=color, edgecolor='gray', linewidth=0.5)
-            ax.add_patch(poly)
+        for (name, vertices), color in zip(fields.items(), colors):
+            pts = [xy(*v) for v in vertices]
+            ax.add_patch(Polygon(pts, alpha=0.2, closed=True, facecolor=color,
+                                 edgecolor='gray', linewidth=0.5))
+            ax.text(np.mean([v[0] for v in pts]), np.mean([v[1] for v in pts]), name,
+                    ha='center', va='center', fontsize=5, alpha=0.6, wrap=True)
 
-            # Add label at center of field
-            if len(vertices) > 0:
-                center_x = sum(v[0] for v in vertices) / len(vertices)
-                center_y = sum(v[1] for v in vertices) / len(vertices)
-                if field_name in ['Granite', 'Granodiorite', 'Syenite', 'Diorite']:
-                    ax.text(center_x, center_y, field_name.split()[-1],
-                        ha='center', va='center', fontsize=7, alpha=0.5)
-
-        # Add grid lines
-        for q in [0, 20, 35, 65, 80, 100]:
-            ax.plot([-60, 100], [q, q], 'k-', alpha=0.1, linewidth=0.5)
-        for a in [0, 20, 35, 65, 80, 100]:
-            ax.plot([a, 100 - a], [0, 100], 'k-', alpha=0.1, linewidth=0.5)
-
-        # ============ PLOT SAMPLES ============
-        sample_points = []
-        valid_samples = []
-
+        points, ids, skipped = [], [], 0
         for i, sample in enumerate(self.samples):
-            Q, A, P = calculate_cipw_norm(sample)
-            if Q >= 0 and A >= 0 and P >= 0 and (Q + A + P) > 0:
-                # Convert to ternary coordinates: x = P + A/2, y = Q
-                x = P + A/2
-                y = Q
-                if -20 <= x <= 100 and 0 <= y <= 100:
-                    sample_points.append([x, y])
-                    valid_samples.append(i)
+            qap = self._normative_qap(sample)
+            if qap is None:
+                skipped += 1
+                continue
+            points.append(xy(*qap))
+            ids.append(sample.get('Sample_ID', str(i + 1)))
 
-        if sample_points:
-            sample_points = np.array(sample_points)
+        if points:
+            pts = np.array(points)
+            ax.scatter(pts[:, 0], pts[:, 1], c='red', s=60, alpha=0.7,
+                       edgecolors='black', label='Samples', zorder=5)
+            if len(points) < 20:
+                for sid, pt in zip(ids, points):
+                    ax.annotate(sid, pt, xytext=(3, 3), textcoords='offset points',
+                                fontsize=6, alpha=0.6)
 
-            # Plot sample points
-            scatter = ax.scatter(sample_points[:, 0], sample_points[:, 1],
-                                c='red', s=60, alpha=0.7, edgecolors='black',
-                                label='Samples', zorder=5)
-
-            # Add sample labels if not too crowded
-            if len(sample_points) < 20:
-                for i, (x, y) in enumerate(sample_points):
-                    sample_id = self.samples[valid_samples[i]].get('Sample_ID', str(valid_samples[i]+1))
-                    ax.annotate(sample_id, (x, y), xytext=(3, 3),
-                            textcoords='offset points', fontsize=6, alpha=0.6)
-
-        # ============ FORMATTING ============
-        ax.set_xlabel('P + A', fontsize=12)
-        ax.set_ylabel('Q', fontsize=12)
-        ax.set_title('QAPF Diagram (Streckeisen, 1976)', fontsize=14)
-        ax.set_xlim(-60, 110)
-        ax.set_ylim(-5, 105)
+        for label, v in (('Q', (100, 0, 0)), ('A', (0, 100, 0)), ('P', (0, 0, 100))):
+            ax.annotate(label, xy(*v), fontsize=10, fontweight='bold', ha='center')
+        title = 'QAP diagram: CIPW normative, wt% (A=Or, P=Ab+An)'
+        if skipped:
+            title += f'\n{skipped} sample(s) not plotted (no SiO₂ or feldspathoid-normative)'
+        ax.set_title(title, fontsize=11)
+        ax.set_xlim(-5, 105)
+        ax.set_ylim(-5, 95)
         ax.set_aspect('equal')
+        ax.set_axis_off()
 
-        # Add ternary axes labels
-        ax.text(105, -2, 'A', ha='center', va='top', fontsize=10, fontweight='bold')
-        ax.text(50, 108, 'Q', ha='center', va='bottom', fontsize=10, fontweight='bold')
-        ax.text(-65, 50, 'P', ha='center', va='center', fontsize=10, fontweight='bold', rotation=90)
-
-        if self.show_grid_var.get():
-            ax.grid(True, alpha=0.2, linestyle='--')
-
-        if self.show_legend_var.get():
+        if self.show_legend_var.get() and points:
             ax.legend(loc='upper left', fontsize=8)
 
     def _plot_ree_pattern(self, ax):
@@ -1505,7 +1416,7 @@ class PetrogeneticModelingSuitePlugin:
         for i, sample in enumerate(self.samples):
             values = []
             for elem in ree_elements:
-                val = self._safe_float(sample.get(elem))
+                val = self._element(sample, elem)
                 if val is not None and val > 0:
                     if self.normalize_data_var.get() and self.chondrite_normalize_var.get():
                         # Normalize to chondrite
@@ -1553,7 +1464,7 @@ class PetrogeneticModelingSuitePlugin:
         for i, sample in enumerate(self.samples):
             values = []
             for elem in elements:
-                val = self._safe_float(sample.get(elem))
+                val = self._element(sample, elem)
                 if val is not None and val > 0:
                     if self.normalize_data_var.get():
                         # Normalize to primitive mantle
@@ -1578,50 +1489,42 @@ class PetrogeneticModelingSuitePlugin:
     def _plot_pearce_diagram(self, ax):
         """Pearce tectonic discrimination diagrams"""
         # Nb-Y diagram
-        if 'Nb' in self.numeric_columns and 'Y' in self.numeric_columns:
-            # Plot fields
-            syn_collisional = patches.Rectangle((1, 10), 9, 90, alpha=0.1, color='red', label='Syn-COLG')
-            within_plate = patches.Rectangle((10, 20), 90, 80, alpha=0.1, color='blue', label='WPG')
-            volcanic_arc = patches.Rectangle((0.1, 1), 3.9, 49, alpha=0.1, color='green', label='VAG')
-            ocean_ridge = patches.Rectangle((0.1, 0.1), 3.9, 4.9, alpha=0.1, color='orange', label='ORG')
-
-            ax.add_patch(syn_collisional)
-            ax.add_patch(within_plate)
-            ax.add_patch(volcanic_arc)
-            ax.add_patch(ocean_ridge)
+        if any(self._element(s, 'Nb') and self._element(s, 'Y') for s in self.samples):
+            for style, lines in (('-', self.pearce_fields['solid']),
+                                 ('--', self.pearce_fields['dashed'])):
+                for (x1, y1), (x2, y2) in lines:
+                    ax.plot([x1, x2], [y1, y2], 'k' + style, linewidth=1)
+            for label, (x, y) in self.pearce_fields['labels'].items():
+                ax.text(x, y, label, fontsize=9)
 
             # Plot samples
             for sample in self.samples:
-                nb = self._safe_float(sample.get('Nb'))
-                y = self._safe_float(sample.get('Y'))
+                nb = self._element(sample, 'Nb')
+                y = self._element(sample, 'Y')
                 if nb is not None and y is not None and nb > 0 and y > 0:
-                    ax.scatter(nb, y, c='red', s=50, alpha=0.7, edgecolors='black')
+                    ax.scatter(y, nb, c='red', s=50, alpha=0.7, edgecolors='black')
 
-            ax.set_xlabel('Nb (ppm)', fontsize=12)
-            ax.set_ylabel('Y (ppm)', fontsize=12)
-            ax.set_title('Pearce Nb-Y Diagram', fontsize=14)
+            ax.set_xlabel('Y (ppm)', fontsize=12)
+            ax.set_ylabel('Nb (ppm)', fontsize=12)
+            ax.set_title('Pearce et al. (1984) Nb-Y Diagram', fontsize=14)
             ax.set_xscale('log')
             ax.set_yscale('log')
-            ax.set_xlim(0.1, 100)
-            ax.set_ylim(0.1, 100)
+            ax.set_xlim(1, 1000)
+            ax.set_ylim(1, 2000)
+        else:
+            ax.text(0.5, 0.5, 'Needs Nb and Y (ppm) columns', ha='center', transform=ax.transAxes)
 
     def _plot_sio2_vs_mg_number(self, ax):
         """SiO₂ vs Mg# diagram"""
         sample_data = []
         for sample in self.samples:
-            try:
-                sio2 = float(sample.get('SiO2', 0))
-                mgo = float(sample.get('MgO', 0))
-                feo = float(sample.get('FeO', 0))
-                fe2o3 = float(sample.get('Fe2O3', 0))
-
-                if sio2 > 0 and (mgo > 0 or feo > 0):
-                    # Calculate Mg#
-                    total_fe_as_feo = feo + fe2o3 * 0.8998
-                    mg_number = 100 * mgo / (mgo + total_fe_as_feo) if (mgo + total_fe_as_feo) > 0 else 0
-                    sample_data.append([sio2, mg_number])
-            except (ValueError, TypeError):
-                continue
+            sio2 = self._oxide(sample, 'SiO2')
+            mgo = self._oxide(sample, 'MgO')
+            total_fe_as_feo = self._feo_total(sample)
+            if sio2 and mgo is not None and (mgo > 0 or total_fe_as_feo > 0):
+                # molar Mg/(Mg + total Fe as Fe2+)
+                mg_mol, fe_mol = mgo / 40.3044, total_fe_as_feo / 71.844
+                sample_data.append([sio2, 100 * mg_mol / (mg_mol + fe_mol)])
 
         if sample_data:
             sample_data = np.array(sample_data)
@@ -1780,7 +1683,7 @@ class PetrogeneticModelingSuitePlugin:
         params = result['params']
 
         contour = ax.contourf(FA, FB, C, levels=20, cmap='viridis', alpha=0.8)
-        plt.colorbar(contour, ax=ax, label='Concentration (ppm)')
+        ax.figure.colorbar(contour, ax=ax, label='Concentration (ppm)')
 
         ax.plot([0, 1, 0, 0], [0, 0, 1, 0], 'k-', linewidth=1)
 
@@ -1810,7 +1713,8 @@ class PetrogeneticModelingSuitePlugin:
         ax.set_xlabel('Melt Fraction (F)')
         ax.set_ylabel('Concentration (ppm)')
         ax.set_title(f'{params["model"]}\nSource: {params["source"]}' +
-                    (' (with Kd database)' if params.get('used_kd', False) else ''))
+                    ('\nbuilt-in Kd (UNVERIFIED)' if params.get('used_kd', False)
+                      else '\nbuilt-in default D (UNVERIFIED)'))
         ax.grid(True, alpha=0.3)
         ax.legend(loc='best', ncol=2, fontsize=8)
         ax.set_yscale('log')
@@ -2033,7 +1937,7 @@ class PetrogeneticModelingSuitePlugin:
         self.compare_plot_type = tk.StringVar(value="linear")
         ttk.Combobox(elem_frame, textvariable=self.compare_plot_type,
                     values=["linear", "log"], width=8).pack(side=tk.LEFT)
-        self.compare_plot_type.trace('w', lambda *args: self._update_comparison_plot())
+        self.compare_plot_type.trace_add('write', lambda *args: self._update_comparison_plot())
 
         # Compare button
         tk.Button(control_frame, text="🔄 Update Comparison",
@@ -2290,10 +2194,28 @@ class PetrogeneticModelingSuitePlugin:
             return False
         return True
 
+    def _ui(self, fn):
+        """Queue fn for the UI thread (safe to call from the worker)."""
+        self._ui_queue.put(fn)
+
+    def _pump_ui(self, window):
+        if not window.winfo_exists():
+            return
+        try:
+            while True:
+                fn = self._ui_queue.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    traceback.print_exc()
+        except queue.Empty:
+            pass
+        self.app.root.after(100, self._pump_ui, window)
+
     def _run_magemin_thread(self):
         """Run MAGEMin calculation in thread with improved error handling"""
         if not HAS_PETTERMO:
-            self.window.after(0, lambda: messagebox.showerror(
+            self._ui(lambda: messagebox.showerror(
                 "PetThermoTools Missing",
                 "Please install petthermotools first:\npip install petthermotools"
             ))
@@ -2321,25 +2243,25 @@ class PetrogeneticModelingSuitePlugin:
                 finally:
                     done.set()
 
-            self.window.after(0, _ask)
+            self._ui(_ask)
             done.wait()
             if not answer.get("yes"):
-                self.window.after(0, lambda: self.status_var.set("MAGEMin setup skipped"))
+                self._ui(lambda: self.status_var.set("MAGEMin setup skipped"))
                 return
 
         # One-time install check
         if not self._julia_env_is_ready():
-            self.window.after(0, lambda: self.status_var.set(
+            self._ui(lambda: self.status_var.set(
                 "🔧 First-time setup — installing MAGEMin (~3-5 min, once only)..."))
-            self.window.after(0, lambda: self.julia_status_label.config(
+            self._ui(lambda: self.julia_status_label.config(
                 text="⏳ First-time install — please wait...", fg="orange"))
             try:
                 ptt.install_MAGEMinCalc()
                 self._mark_julia_env_ready()
-                self.window.after(0, lambda: self.julia_status_label.config(
+                self._ui(lambda: self.julia_status_label.config(
                     text="✅ Julia env ready", fg="green"))
             except Exception as e:
-                self.window.after(0, lambda: messagebox.showerror(
+                self._ui(lambda e=e: messagebox.showerror(
                     "Installation Failed",
                     f"Failed to install MAGEMinCalc:\n{str(e)}\n\n"
                     "Please try:\n"
@@ -2349,17 +2271,13 @@ class PetrogeneticModelingSuitePlugin:
                 ))
                 return
 
-        # Build parameters
-        composition = self._prepare_composition_for_magemin(self.comp_vars)
+        # parameters were read from the widgets on the UI thread
+        p = self._magemin_params
+        composition = p['composition']
         print(f"\nComposition: {composition}")
-
-        T_start = self.melts_T_start_var.get()
-        T_end = self.melts_T_end_var.get()
-        steps = self.melts_steps_var.get()
-        pressure = self.melts_pressure_var.get()
-        fo2 = self.melts_fo2_var.get()
-        fo2_offset = self.melts_fo2_offset_var.get()
-        frac_solid = "Fractional" in self.melts_calc_type_var.get()
+        T_start, T_end, steps = p['T_start'], p['T_end'], p['steps']
+        pressure, fo2, fo2_offset = p['pressure'], p['fo2'], p['fo2_offset']
+        frac_solid = "Fractional" in p['calc_type']
         dt = (T_start - T_end) / max(steps, 1)
 
         timeout_seconds = int(steps * 30 + 480)
@@ -2387,7 +2305,7 @@ class PetrogeneticModelingSuitePlugin:
 
         def on_progress(pct):
             pct = min(pct, 100.0)
-            self.window.after(0, lambda p=pct: (
+            self._ui(lambda p=pct: (
                 self.melts_pct_label.config(text=f"{p:.0f}%"),
                 self.status_var.set(
                     f"⚙️ MAGEMin running… {p:.0f}% "
@@ -2395,8 +2313,8 @@ class PetrogeneticModelingSuitePlugin:
                 )
             ))
 
-        self.window.after(0, lambda: self.melts_pct_label.config(text="0%"))
-        self.window.after(0, lambda: self.status_var.set(
+        self._ui(lambda: self.melts_pct_label.config(text="0%"))
+        self._ui(lambda: self.status_var.set(
             f"⚙️ MAGEMin running… 0%  ({steps} steps, up to {timeout_seconds}s)"))
 
         orig_stdout = sys.stdout
@@ -2410,7 +2328,7 @@ class PetrogeneticModelingSuitePlugin:
                 "Weller2024": "Weller2024",
                 "MAGEMin": "Green2025"  # fallback
             }
-            model_str = model_map.get(self.melts_model_var.get(), "Green2025")
+            model_str = model_map.get(p['model'], "Green2025")
             print(f"Using petthermotools model: {model_str!r}")
 
             # Run calculation
@@ -2428,18 +2346,18 @@ class PetrogeneticModelingSuitePlugin:
         except Exception as e:
             sys.stdout = orig_stdout
             err_msg = str(e)
-            self.window.after(0, lambda: self._show_magemin_error(err_msg))
+            self._ui(lambda: self._show_magemin_error(err_msg))
             traceback.print_exc()
             return
         finally:
             sys.stdout = orig_stdout
-            self.window.after(0, self._enable_run_button)
-            self.window.after(0, lambda: self.progress.stop())
+            self._ui(self._enable_run_button)
+            self._ui(lambda: self.progress.stop())
 
         elapsed = time.time() - start_time
-        self.window.after(0, lambda: self.melts_pct_label.config(text="100%"))
+        self._ui(lambda: self.melts_pct_label.config(text="100%"))
         print(f"\nDone in {elapsed:.1f}s")
-        self.window.after(0, self._display_magemin_results, results, elapsed)
+        self._ui(lambda: self._display_magemin_results(results, elapsed))
 
     def _show_magemin_error(self, error_msg):
         """Show user-friendly MAGEMin error"""
@@ -2485,23 +2403,15 @@ class PetrogeneticModelingSuitePlugin:
                 self.melts_ax = self.melts_fig.add_subplot(111)
                 self.melts_ax.set_facecolor('#f8f9fa')
 
-                # Find the MELTS tab right panel and create canvas
-                for child in self.window.winfo_children():
-                    if isinstance(child, ttk.Notebook):
-                        # Get the MELTS tab (index 6)
-                        melts_tab = child.winfo_children()[6]
-                        # Find the right panel (second child of paned window)
-                        right_panel = melts_tab.winfo_children()[0].winfo_children()[1]
-
-                        self.melts_canvas = FigureCanvasTkAgg(self.melts_fig, right_panel)
-                        self.melts_canvas.draw()
-                        self.melts_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-
-                        # Add toolbar
-                        toolbar_frame = tk.Frame(right_panel, height=25)
-                        toolbar_frame.pack(fill=tk.X)
-                        NavigationToolbar2Tk(self.melts_canvas, toolbar_frame).update()
-                        break
+                # MELTS tab is the seventh notebook page; its plot goes in the right pane
+                melts_tab = self.window.nametowidget(self.notebook.tabs()[6])
+                right_panel = melts_tab.winfo_children()[0].winfo_children()[1]
+                self.melts_canvas = FigureCanvasTkAgg(self.melts_fig, right_panel)
+                self.melts_canvas.draw()
+                self.melts_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+                toolbar_frame = tk.Frame(right_panel, height=25)
+                toolbar_frame.pack(fill=tk.X)
+                NavigationToolbar2Tk(self.melts_canvas, toolbar_frame).update()
 
             parsed = self._parse_petthermotools_results(results)
             if len(parsed) == 3:
@@ -2511,12 +2421,14 @@ class PetrogeneticModelingSuitePlugin:
                 mass_dict = {}
 
             if T is None or not comp_dict:
-                print("⚠️  Could not extract T+composition — using fallback plot")
-                self.status_var.set("⚠️ No liquid composition extracted — using fallback")
-                simple = self._calculate_simple_melts()
-                self._plot_simple_melts(self.melts_ax, simple)
+                print("⚠️  Could not extract T+composition — no result")
+                self.melts_fig.clear()
                 self.melts_canvas.draw()
-                self.model_results['melts'] = simple
+                self.model_results.pop('melts', None)
+                self.status_var.set("❌ No MAGEMin liquid results - nothing to plot")
+                messagebox.showerror(
+                    "MAGEMin", "No temperature/liquid composition could be read from "
+                    "the MAGEMin output, so there is no result to show.")
                 return
 
             # Build 2-panel figure
@@ -2574,11 +2486,8 @@ class PetrogeneticModelingSuitePlugin:
             self.status_var.set(
                 f"✅ MAGEMin complete! {elapsed:.0f}s — {plotted} oxides, {len(mass_dict)} phases")
 
-            # Results are already in main app via the export button if clicked
-            # Just notify user
-            messagebox.showinfo("Export Complete",
-                            "Results have been added to main data table.\n"
-                            "Use the Export button in the MELTS tab to save to file.")
+            messagebox.showinfo("MAGEMin complete",
+                            "Results are plotted on the MELTS tab (not added to the main table).")
 
         except Exception as e:
             messagebox.showerror("Display Error", str(e))
@@ -2730,7 +2639,12 @@ class PetrogeneticModelingSuitePlugin:
     def _calculate_and_plot_afc(self):
         self.progress.start()
         self.status_var.set("Calculating AFC model...")
-        self.model_results['afc'] = self._calculate_afc()
+        result = self._calculate_afc()
+        if result is None:
+            self.status_var.set("Calculation not run")
+            self.progress.stop()
+            return
+        self.model_results['afc'] = result
         self._plot_afc(self.afc_ax, self.model_results['afc'])
         self.afc_canvas.draw()
         self.status_var.set("✅ AFC model complete")
@@ -2787,7 +2701,12 @@ class PetrogeneticModelingSuitePlugin:
     def _calculate_and_plot_fractional(self):
         self.progress.start()
         self.status_var.set("Calculating fractional crystallization...")
-        self.model_results['fractional'] = self._calculate_fractional()
+        result = self._calculate_fractional()
+        if result is None:
+            self.status_var.set("Calculation not run")
+            self.progress.stop()
+            return
+        self.model_results['fractional'] = result
         self._plot_fractional(self.frac_ax, self.model_results['fractional'])
         self.frac_canvas.draw()
         self.status_var.set("✅ Fractional crystallization complete")
@@ -3031,8 +2950,8 @@ class PetrogeneticModelingSuitePlugin:
                     self.binary_iso_frame.pack(fill=tk.X, pady=2)
 
         # Bind toggle functions
-        self.mix_mode_var.trace('w', toggle_param_frames)
-        self.mix_model_var.trace('w', toggle_param_frames)
+        self.mix_mode_var.trace_add('write', toggle_param_frames)
+        self.mix_model_var.trace_add('write', toggle_param_frames)
 
         # ============ SAVE ISOTOPE PARAMETERS BUTTON ============
         def save_isotope_params():
@@ -3119,7 +3038,7 @@ class PetrogeneticModelingSuitePlugin:
         # Kd database option
         kd_row = tk.Frame(source_frame, bg="#f5f5f5")
         kd_row.pack(fill=tk.X, pady=2)
-        tk.Checkbutton(kd_row, text="Use Kd database for bulk D",
+        tk.Checkbutton(kd_row, text="Use built-in Kd values for bulk D (UNVERIFIED)",
                       variable=self.use_kd_database_var, bg="#f5f5f5").pack(anchor=tk.W)
 
         for label, var, minv, maxv in [("F start:", self.melting_F_start_var, 0.001, 1),
@@ -3156,7 +3075,12 @@ class PetrogeneticModelingSuitePlugin:
     def _calculate_and_plot_melting(self):
         self.progress.start()
         self.status_var.set("Calculating partial melting...")
-        self.model_results['melting'] = self._calculate_melting()
+        result = self._calculate_melting()
+        if result is None:
+            self.status_var.set("Calculation not run")
+            self.progress.stop()
+            return
+        self.model_results['melting'] = result
         self._plot_melting(self.melting_ax, self.model_results['melting'])
         self.melting_canvas.draw()
         self.status_var.set("✅ Partial melting complete")
@@ -3320,7 +3244,7 @@ class PetrogeneticModelingSuitePlugin:
                 step_est_label.config(text=f"~{est_min} min")
             except Exception:
                 pass
-        self.melts_steps_var.trace('w', _update_step_estimate)
+        self.melts_steps_var.trace_add('write', _update_step_estimate)
 
         tk.Label(cond_frame, text="Pressure (bars):", bg="#f5f5f5", anchor=tk.W).grid(row=1, column=1, sticky=tk.W, pady=2, padx=5)
         tk.Spinbox(cond_frame, from_=1, to=30000, increment=100, textvariable=self.melts_pressure_var, width=8).grid(row=1, column=1, sticky=tk.W, padx=(70, 5), pady=2)
@@ -3444,6 +3368,21 @@ class PetrogeneticModelingSuitePlugin:
         self.status_var.set("⚡ Starting MAGEMin...")
         self.window.update()
 
+        try:
+            self._magemin_params = {
+                'composition': self._prepare_composition_for_magemin(self.comp_vars),
+                'T_start': self.melts_T_start_var.get(), 'T_end': self.melts_T_end_var.get(),
+                'steps': self.melts_steps_var.get(), 'pressure': self.melts_pressure_var.get(),
+                'fo2': self.melts_fo2_var.get(), 'fo2_offset': self.melts_fo2_offset_var.get(),
+                'calc_type': self.melts_calc_type_var.get(), 'model': self.melts_model_var.get()}
+        except tk.TclError as e:
+            self.progress.stop()
+            self._enable_run_button()
+            messagebox.showerror("Invalid input", str(e))
+            return
+        self._ui_queue = queue.Queue()
+        self._pump_ui(self.window)
+
         thread = threading.Thread(target=self._run_magemin_thread)
         thread.daemon = True
         thread.start()
@@ -3477,7 +3416,7 @@ class PetrogeneticModelingSuitePlugin:
             total_label.config(fg="green" if abs(total - 100) <= 1 else "red")
 
         for var in self.comp_vars.values():
-            var.trace('w', update_total)
+            var.trace_add('write', update_total)
 
         total_label = tk.Label(scrollable_frame, textvariable=total_var, font=("Arial", 10, "bold"))
         total_label.grid(row=row, column=0, columnspan=3, pady=10)

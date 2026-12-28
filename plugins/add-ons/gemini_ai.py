@@ -29,7 +29,8 @@ except ImportError:
 DEFAULT_MODEL = "gemini-3.8-flash"
 MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
           "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-2.5-pro", "gemini-2.5-flash"]
-SHUT_DOWN_MODELS = {"gemini-2.0-flash", "gemini-2.0-flash-lite"}
+SHUT_DOWN_MODELS = {"gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-3-pro-preview",
+                    "gemini-3.1-flash-lite-preview"}
 
 PLUGIN_INFO = {
     'id': 'gemini_ai',
@@ -97,7 +98,7 @@ class GeminiAIPlugin:
                 )
             )
 
-            return response.text
+            return response.text or "(empty answer)"
 
         except Exception as e:
             error_msg = str(e)
@@ -212,7 +213,7 @@ class GeminiAIPlugin:
 
         def update_temp(*args):
             temp_label.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace('w', update_temp)
+        temp_var.trace_add('write', update_temp)
 
         # Max Tokens
         ttk.Label(main, text="Max Tokens:", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=(10, 2))

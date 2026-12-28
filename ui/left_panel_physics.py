@@ -111,7 +111,7 @@ class _VisaDriver:
             ch = str(channel or "1")
             out.update(type="V", value=float(w.measure(ch)), unit="V", channel=int(ch))
             try:
-                out["current"] = float(w.query(f"MEAS:CURR? {w.channel_map.get(ch, 'P6V')}"))
+                out["current"] = float(w.measure_current(ch))
             except Exception:
                 out["current"] = None
         return out

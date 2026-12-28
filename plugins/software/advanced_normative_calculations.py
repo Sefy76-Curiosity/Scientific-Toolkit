@@ -41,7 +41,7 @@ except ImportError:
 
 class NormSystem(Enum):
     CIPW_STANDARD       = "CIPW Standard (Cross et al. 1903)"
-    CIPW_MATRIX         = "CIPW Matrix Algebra (Pandey 2009)"
+    CIPW_MATRIX         = "CIPW, Fe ratio set from SiO2 (source unknown)"
     HUTCHISON           = "Hutchison Norm (1974/1975)"
     HUTCHISON_BIOTITE   = "Hutchison with Biotite"
     NIGGLI_CATANORM     = "Niggli Catanorm (1936)"
@@ -1256,7 +1256,7 @@ def make_charts(results_wt: Dict[str, float]) -> 'plt.Figure':
 
 METHOD_DESC = {
     NormSystem.CIPW_STANDARD.value:        "Standard CIPW norm (Cross et al. 1903). Anhydrous, low-pressure igneous assemblage.",
-    NormSystem.CIPW_MATRIX.value:          "NOT the Pandey (2009) method: CIPW after replacing FeO/Fe2O3 by a fixed ratio chosen from SiO2. Unverified.",
+    NormSystem.CIPW_MATRIX.value:          "CIPW after replacing FeO/Fe2O3 by a fixed ratio chosen from SiO2 (source of that table unknown). Unverified.",
     NormSystem.HUTCHISON.value:            "Hutchison (1974/1975) modifications for granites & pegmatites.",
     NormSystem.HUTCHISON_BIOTITE.value:    "Hutchison Norm including biotite + muscovite allocation.",
     NormSystem.NIGGLI_CATANORM.value:      "Niggli's molecular norm, the catanorm, in cation units (Niggli 1936; rules and example from Barth 1962, Theoretical Petrology, checked against its Table III-9).",
@@ -1507,7 +1507,7 @@ class AdvancedNormativeCalculationsPlugin:
                         "worked example. Only the standard CIPW norm has been (against Pruseth 2009). Treat these numbers as provisional.")
                 if system in (NormSystem.CIPW_MATRIX, NormSystem.SINCLAS):
                     msg += ("\nThis entry replaces the FeO / Fe2O3 you entered by a fixed ratio chosen from the SiO2 content, "
-                            "a table whose source has not been found. It is not the SINCLAS procedure of Verma et al. and it is not a matrix-algebra method.")
+                            "a table whose source has not been found. It is not the SINCLAS procedure of Verma et al.")
             if abs(self._balance - 1.0) > 0.03:
                 msg += (f"\n\nWARNING: the norm minerals weigh {self._balance*100:.0f}% of the oxides they were made from "
                         "(they should be within 3%). This method gains or loses mass for this composition, so do not rely on "
@@ -1624,6 +1624,7 @@ class AdvancedNormativeCalculationsPlugin:
             w.destroy()
         try:
             fig = make_charts(self.results_wt)
+            plt.close(fig)  # pyplot must not keep one figure per calculation alive
             canvas = FigureCanvasTkAgg(fig, master=self.chart_frame)
             canvas.draw()
             canvas.get_tk_widget().pack(fill='both', expand=True)
@@ -1643,6 +1644,7 @@ class AdvancedNormativeCalculationsPlugin:
         win.geometry("850x650")
 
         fig = make_charts(self.results_wt)
+        plt.close(fig)  # the window's canvas holds it from here on
 
         # Toolbar frame (top)
         toolbar_frame = ttk.Frame(win)

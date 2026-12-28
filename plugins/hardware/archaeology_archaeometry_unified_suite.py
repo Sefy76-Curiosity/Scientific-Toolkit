@@ -5,7 +5,7 @@ ARCHAEOLOGY & ARCHAEOMETRY UNIFIED SUITE v1.5 - PRODUCTION RELEASE
 ✓ SEM-EDS:     Thermo Phenom · JEOL · Hitachi · Tescan — EMSA/SPX/DM3 parsers
 ✓ Micro-XRF:   Bruker M4 Tornado · Horiba XGT · Olympus Vanta — map + spectrum
 ✓ Micro-CT:    Bruker SkyScan · Nikon Metris — LOG/XTEKCT/TIFF parsers
-✓ OSL/TL:      Risø DA-20 · Lexsyg — serial control + BIN/BINX/SEQ parsers
+✓ OSL/TL:      BIN/BINX/SEQ parsers (live control of Risø DA-20 / Lexsyg removed)
 ✓ GPR:         GSSI SIR · Sensors & Software Noggin · Malå — DZT/DT1/RD3 parsers
 ✓ Gradiometer: Bartington Grad601 · Sensys MXPDA — serial ASCII stream
 ✓ Total Station: Leica TS (GeoCom) · Trimble (SDR) · Generic — serial/TCP
@@ -371,10 +371,13 @@ class XRDParser:
             try:
                 return cls._parse_bruker_raw(path)
             except Exception:
-                try:
-                    return cls._parse_rigaku_raw(path)
-                except Exception:
-                    return cls._parse_generic_xy(path)
+                with open(path, 'rb') as f:
+                    head = f.read(4096)
+                if head[:3] == b'RAW' and b'\0' in head:
+                    raise                                 # Bruker magic: report its error
+                if head[:3] != b'RAW' and b'\0' not in head:
+                    return cls._parse_generic_xy(path)   # a text XY file named .raw
+                return cls._parse_rigaku_raw(path)
         elif ext in ('.brml',):
             return cls._parse_bruker_brml(path)
         elif ext in ('.xrdml',):
@@ -426,18 +429,10 @@ class XRDParser:
                 two_theta_arr.append(start2t + i * step2t)
 
             f2.close()
-        except Exception:
-            # Fallback: scan for plausible float block
-            idx = 0
-            while idx < len(raw) - 8:
-                try:
-                    v = struct.unpack_from('<f', raw, idx)[0]
-                    if 0 < v < 1e8:
-                        intensity_arr.append(v)
-                except Exception:
-                    pass
-                idx += 4
-            two_theta_arr = list(range(len(intensity_arr)))
+        except Exception as e:
+            raise ValueError(
+                "Bruker .raw: this file layout could not be decoded, so no data is shown "
+                "(2-theta is never guessed). Export it as .brml or XY text.") from e
 
         meta['n_points'] = len(two_theta_arr)
         return {
@@ -579,34 +574,10 @@ class XRDParser:
     # ------------------------------------------------------------------
     @classmethod
     def _parse_rigaku_raw(cls, path: str) -> Dict:
-        """Rigaku binary RAW — heuristic parsing"""
-        meta = {'instrument': 'Rigaku', 'format': 'RAW-binary'}
-        with open(path, 'rb') as f:
-            raw = f.read()
-
-        # Rigaku RAW starts with header; try to find float data block
-        two_theta = []
-        intensity = []
-        # Try offset 256 (common for Rigaku SmartLab)
-        for offset in [256, 128, 512]:
-            tmp = []
-            for i in range(0, min(len(raw) - offset - 4, 200000), 4):
-                v = struct.unpack_from('<f', raw, offset + i)[0]
-                if 0 < v < 1e7:
-                    tmp.append(v)
-            if len(tmp) > 50:
-                intensity = tmp
-                # Reconstruct 2theta from file size heuristic
-                n = len(intensity)
-                two_theta = list(np.linspace(5.0, 5.0 + n * 0.02, n))
-                break
-
-        meta['n_points'] = len(two_theta)
-        return {
-            'two_theta': np.array(two_theta),
-            'intensity': np.array(intensity),
-            'metadata':  meta,
-        }
+        """Binary .raw of unknown layout: not decoded (no verified format description)."""
+        raise ValueError(
+            "Binary .raw: this layout is not decoded (no verified format description), so no data "
+            "is shown. Export the scan as Rigaku .ras or as two-column XY text.")
 
     # ------------------------------------------------------------------
     @classmethod
@@ -879,173 +850,65 @@ class OslDriver:
         self.connected = False
 
 
+# Instruments whose earlier serial commands were invented and for which no public manufacturer protocol
+# was found. File import is unaffected. See documentation/REMOVED_HARDWARE_SUPPORT.md.
+REMOVED_SUPPORT = ("Risø DA-20", "Lexsyg", "Sensys MXPDA", "Trimble SDR", "Konica Minolta CM")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
+
 class RisoDa20Driver(OslDriver):
     """
-    Risø DA-20 TL/OSL reader — serial protocol.
-    Baud: 9600, 8N1.  Commands follow Risø TDT-OSL-DA-20 protocol.
+    Risø TL/OSL DA-20 reader (BIN/BINX files are still read).
+    Live connection removed: see REMOVED_SUPPORT above. No command is sent to the instrument.
     """
-    BAUD = 9600
-    CMD_IDENT   = b'\\IDN?\r\n'
-    CMD_TEMP    = b'\\TMP?\r\n'
-    CMD_PMT     = b'\\PMT?\r\n'
-    CMD_RUNSEQ  = b'\\RUN\r\n'
-    CMD_STOP    = b'\\STP\r\n'
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(
-                self.port, self.BAUD, timeout=2,
-                bytesize=8, parity='N', stopbits=1
-            )
-            self.serial.write(self.CMD_IDENT)
-            time.sleep(0.3)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, f"Risø DA-20: {resp[:60]}"
-            return False, "No response from DA-20"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_TEMP)
-            time.sleep(0.2)
-            resp = self.serial.read(64).decode('ascii', errors='ignore').strip()
-            return True, f"Temperature: {resp}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def read(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(self.CMD_PMT)
-            time.sleep(0.5)
-            data = self.serial.read(256).decode('ascii', errors='ignore')
-            m = re.search(r'([\d.]+)', data)
-            if m:
-                return {
-                    'pmt_counts': float(m.group(1)),
-                    'instrument': 'Risø DA-20',
-                    'timestamp': datetime.now().isoformat(),
-                }
-        except Exception:
-            pass
         return None
 
 
 class LexsygDriver(OslDriver):
     """
-    Lexsyg Research / Smart / Junior — serial protocol.
-    Baud: 115200, 8N1.
+    Freiberg Instruments lexsyg readers.
+    Live connection removed: see REMOVED_SUPPORT above. No command is sent to the instrument.
     """
-    BAUD = 115200
-    CMD_ID   = b'*IDN?\r\n'
-    CMD_MEAS = b'MEAS:OSL?\r\n'
-    CMD_TEMP = b'SENS:TEMP?\r\n'
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=2)
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.3)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if 'LEXSYG' in resp.upper() or resp:
-                self.connected = True
-                return True, f"Lexsyg: {resp[:60]}"
-            return False, "No response from Lexsyg"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_TEMP)
-            time.sleep(0.2)
-            resp = self.serial.read(64).decode('ascii', errors='ignore').strip()
-            return True, f"Temp: {resp}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def read(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(self.CMD_MEAS)
-            time.sleep(1.0)
-            data = self.serial.read(512).decode('ascii', errors='ignore')
-            m = re.search(r'([\d.]+)', data)
-            if m:
-                return {
-                    'osl_counts': float(m.group(1)),
-                    'instrument': 'Lexsyg',
-                    'timestamp': datetime.now().isoformat(),
-                }
-        except Exception:
-            pass
         return None
 
 
 class BinxParser:
     """
-    Risø BIN/BINX format parser — binary luminescence data.
-    Spec: Risø National Laboratory BIN/BINX file format description.
+    Risø BIN/BINX. The record layout is NOT decoded: no verified format description
+    is implemented, so no records, counts or curves are reported.
     """
-    HEADER_SIZE = 32
-    RECORD_SIZE = 178  # BINX v08
 
     @classmethod
     def parse(cls, path: str) -> Dict:
-        records = []
         try:
-            with open(path, 'rb') as f:
-                header = f.read(cls.HEADER_SIZE)
-                # Check magic
-                magic = header[:3]
-                version = header[3]
-                n_records = struct.unpack_from('<I', header, 4)[0]
-                meta = {
-                    'format':    'BINX',
-                    'version':   version,
-                    'n_records': n_records,
-                    'file':      Path(path).name,
-                }
-
-                for _ in range(min(n_records, 10000)):
-                    rec_data = f.read(cls.RECORD_SIZE)
-                    if len(rec_data) < cls.RECORD_SIZE:
-                        break
-                    try:
-                        rec = {
-                            'run':       struct.unpack_from('<H', rec_data, 0)[0],
-                            'set':       struct.unpack_from('<H', rec_data, 2)[0],
-                            'position':  struct.unpack_from('<H', rec_data, 4)[0],
-                            'grain':     struct.unpack_from('<H', rec_data, 6)[0],
-                            'ltype':     rec_data[8],
-                            'unit':      rec_data[9],
-                            'an_temp':   struct.unpack_from('<f', rec_data, 10)[0],
-                            'time':      struct.unpack_from('<f', rec_data, 14)[0],
-                            'starttemp': struct.unpack_from('<f', rec_data, 18)[0],
-                            'endtemp':   struct.unpack_from('<f', rec_data, 22)[0],
-                        }
-                        # Data points (up to 9999 per record) stored after fixed header
-                        n_pts = struct.unpack_from('<H', rec_data, 26)[0]
-                        rec['n_data_points'] = n_pts
-                        records.append(rec)
-                    except Exception:
-                        pass
-        except Exception as e:
+            size = os.path.getsize(path)
+        except OSError as e:
             return {'records': [], 'metadata': {'error': str(e)}}
-
-        return {'records': records, 'metadata': meta}
+        return {'records': [], 'metadata': {
+            'format':    'BIN/BINX (not decoded)',
+            'version':   'unknown',
+            'n_records': 'unknown',
+            'file':      Path(path).name,
+            'size_bytes': size,
+            'decoded':   False,
+        }}
 
 
 # ============================================================================
@@ -1220,120 +1083,134 @@ class GradiometerDriver:
 
 class BartingtonGrad601Driver(GradiometerDriver):
     """
-    Bartington Grad601 fluxgate gradiometer.
-    RS-232: 9600 baud, 8N1. Outputs space-separated X Y Z nT values.
+    Bartington Grad601 / Grad601-2: download of the logged grids over RS-232.
+
+    Bartington OM1800, Grad601 Operation Manual, serial data output:
+    9600 baud 8N1, no handshaking. On the logger choose "Output data" and press ENTER ("Waiting for PC"),
+    then CONNECT. The PC sends S for each block of 32 signed 16-bit integers (64 bytes, MSB first).
+    Markers: 32700/32701 header, 32702 dummy, 32703 end of data, 32704 end of grid file, 32705 end of
+    transmission + 2-byte XOR checksum. Range code 1 = +/-100 nT (value/100), 10 = +/-1000 nT (value/10).
+    https://www.bartingtondownloads.com/wp-content/uploads/OM1800.pdf
+    (The manual does not give the NMEA-mode sentence format, so live NMEA streaming is not read.)
     """
     BAUD = 9600
-    CMD_READ = b'D\r\n'
-    CMD_ID   = b'I\r\n'
+    CMD_NEXT = b'S'
+    HEADER, HEADER_END, DUMMY, DATA_END, FILE_END, TX_END = 32700, 32701, 32702, 32703, 32704, 32705
+
+    def __init__(self, port=None, ui=None):
+        super().__init__(port, ui)
+        self.first_block = b''
+        self.last_error = ''
 
     def connect(self):
         if not HAS_SERIAL:
             return False, "pyserial not installed"
         try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=2)
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.3)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
+            self.serial = serial.Serial(self.port, self.BAUD, timeout=2, bytesize=8, parity='N', stopbits=1)
+            block = self._next_block()
+            if len(block) >= 2 and struct.unpack('>h', block[:2])[0] == self.HEADER:
+                self.first_block = block
                 self.connected = True
-                return True, f"Bartington Grad601: {resp[:50]}"
-            # Try to read a data line to confirm
-            self.serial.write(self.CMD_READ)
-            time.sleep(0.3)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, "Bartington Grad601 (no ID)"
-            return False, "No response from Grad601"
+                return True, "Bartington Grad601: download started, press READ"
+            self.disconnect()
+            return False, "Grad601: no data. On the logger choose 'Output data', press ENTER, then CONNECT"
         except Exception as e:
             return False, str(e)
+
+    def _next_block(self) -> bytes:
+        self.serial.reset_input_buffer()
+        self.serial.write(self.CMD_NEXT)
+        return self.serial.read(64)
 
     def test(self):
         if not self.connected:
             return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_READ)
-            time.sleep(0.3)
-            data = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            return True, f"Data: {data[:50]}"
-        except Exception as e:
-            return False, str(e)
+        return True, "Grad601 download link open (the logger answered S with a grid header)"
+
+    def _download(self) -> List[int]:
+        """All integers up to and including the end-of-transmission marker and checksum."""
+        raw, self.first_block = self.first_block or self._next_block(), b''
+        for _ in range(100000):
+            values = [v[0] for v in struct.iter_unpack('>h', raw[:len(raw) // 2 * 2])]
+            if self.TX_END in values and len(values) > values.index(self.TX_END) + 1:
+                return values[:values.index(self.TX_END) + 2]
+            block = self._next_block()
+            if not block:
+                break
+            raw += block
+        raise RuntimeError("the download stopped before the end-of-transmission marker")
+
+    def _parse(self, values: List[int]) -> List[Dict]:
+        grids, i = [], 0
+        while i < len(values) and values[i] == self.HEADER:
+            head = values[i + 1:i + 10]
+            if len(head) < 9 or values[i + 10] != self.HEADER_END:
+                raise RuntimeError("unexpected grid header")
+            number, sensors, size, _, range_code = head[:5]
+            divisor = {1: 100.0, 10: 10.0}.get(range_code)
+            if divisor is None:
+                raise RuntimeError(f"unknown range code {range_code}")
+            end = values.index(self.DATA_END, i + 11)
+            data = values[i + 11:end]
+            for _ in range(sensors):                      # one zero per sensor closes the readings
+                if data and data[-1] == 0:
+                    data.pop()
+            mean, maximum, minimum = (v / divisor for v in values[end + 1:end + 4])
+            grids.append({'grid': number, 'sensors': sensors, 'size_m': size,
+                          'readings_nT': [None if v == self.DUMMY else v / divisor for v in data],
+                          'mean_nT': mean, 'max_nT': maximum, 'min_nT': minimum})
+            i = values.index(self.FILE_END, end) + 1
+        if not grids:
+            raise RuntimeError("no grid data received")
+        return grids
 
     def read(self) -> Optional[Dict]:
+        """Download every stored grid; nT is the logger's own mean of the last grid, all readings go to a CSV."""
         if not self.connected:
             return None
+        self.last_error = ''
         try:
-            self.serial.reset_input_buffer()
-            self.serial.write(self.CMD_READ)
-            time.sleep(0.3)
-            data = self.serial.read(256).decode('ascii', errors='ignore').strip()
-            parts = data.split()
-            if len(parts) >= 1:
-                vals = [float(p) for p in parts if re.match(r'^-?[\d.]+$', p)]
-                return {
-                    'nT': vals[0] if vals else 0.0,
-                    'x': vals[1] if len(vals) > 1 else 0.0,
-                    'y': vals[2] if len(vals) > 2 else 0.0,
-                    'instrument': 'Bartington Grad601',
-                }
-        except Exception:
-            pass
+            values = self._download()
+            grids = self._parse(values)
+            checksum = 0
+            for v in values[:-1]:
+                checksum ^= v & 0xFFFF
+            # the manual does not say whether the end marker is part of the XOR: either is accepted
+            checksum_ok = (values[-1] & 0xFFFF) in (checksum, checksum ^ self.TX_END)
+            path = os.path.join(os.path.expanduser('~'),
+                                f"grad601_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write("grid,sequence,nT\n")
+                for g in grids:
+                    for n, v in enumerate(g['readings_nT'], 1):
+                        f.write(f"{g['grid']},{n},{'' if v is None else v}\n")
+            last = grids[-1]
+            count = sum(len(g['readings_nT']) for g in grids)
+            return {
+                'nT': last['mean_nT'], 'x': None, 'y': None,
+                'grids': grids, 'file': path, 'checksum_ok': checksum_ok,
+                'instrument': (f"Bartington Grad601 (grid {last['grid']} mean; {count} readings in ~/{os.path.basename(path)}"
+                               f"{'' if checksum_ok else '; CHECKSUM MISMATCH'})"),
+            }
+        except Exception as e:
+            self.last_error = str(e)
+            print(f"Grad601 download: {e}")
         return None
 
 
 class SensysMXPDADriver(GradiometerDriver):
     """
-    Sensys MXPDA multichannel gradiometer array.
-    USB serial, 115200 baud.
+    SENSYS MXPDA magnetometer array.
+    Live connection removed: see REMOVED_SUPPORT above. No command is sent to the instrument.
     """
-    BAUD = 115200
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=2)
-            time.sleep(0.5)
-            self.serial.write(b'GET_STATUS\r\n')
-            time.sleep(0.3)
-            resp = self.serial.read(256).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, f"Sensys MXPDA: {resp[:50]}"
-            return False, "No response from Sensys"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(b'GET_STATUS\r\n')
-            time.sleep(0.2)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            return True, f"Status: {resp[:50]}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def read(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(b'MEAS\r\n')
-            time.sleep(0.5)
-            data = self.serial.read(512).decode('ascii', errors='ignore')
-            vals = re.findall(r'-?[\d.]+', data)
-            if vals:
-                return {
-                    'nT': float(vals[0]),
-                    'x': float(vals[1]) if len(vals) > 1 else 0.0,
-                    'y': float(vals[2]) if len(vals) > 2 else 0.0,
-                    'instrument': 'Sensys MXPDA',
-                    'channels': len(vals),
-                }
-        except Exception:
-            pass
         return None
 
 
@@ -1392,20 +1269,56 @@ class TotalStationDriver:
 
 class LeicaGeoCom(TotalStationDriver):
     """
-    Leica TS/TPS GeoCom protocol.
-    Serial: 9600 baud, 8N1  OR  TCP/IP port 1212.
-    GeoCom ASCII command: %R1Q,<code>:<params>
-    Response: %R1P,0,0:<rc>,<data>
+    Leica GeoCOM ASCII protocol, serial or TCP.
+    Source: "Leica TPS1200 GeoCOM Reference Manual, Version 1.10" (754953-1.10.0en,
+    Copyright Leica Geosystems AG 2006), section 2.3 ASCII protocol and the COM/TMC
+    functions; read on a university mirror:
+    https://www.geometh-data.ethz.ch/student/anleitungen/leicaman/tps1200/TPS1200_GeoCOM_Manual.pdf
+      request  [<LF>]%R1Q,<RPC>:[<P0>,...]<CR/LF>
+      reply    %R1P,<RC_COM>[,<TrId>]:<RC>[,<P0>,...]<CR/LF>      (0 = GRC_OK)
+    Default baud rate in that manual: 19200 (set the instrument to match).
+    Not tested on an instrument.
     """
-    BAUD = 9600
-    GEOCOM_PORT = 1212
+    BAUD = 19200
+    GEOCOM_PORT = 1212      # TCP port: not from the manual above, unverified
 
-    # GeoCom request codes
-    RC_OK        = '0'
-    CMD_GETVERS  = '%R1Q,110:\r\n'     # get instrument version
-    CMD_GETCOORD = '%R1Q,2082:1,1,1\r\n'  # get last measured coordinates
-    CMD_MEASURE  = '%R1Q,2008:1,1\r\n'    # trigger distance measurement
-    CMD_GETANGLES= '%R1Q,2003:\r\n'   # get angular values
+    CMD_NULLPROC = '%R1Q,0:'                 # COM_NullProc
+    CMD_MEASURE  = '%R1Q,2008:1,1'           # TMC_DoMeasure(TMC_DEF_DIST=1, TMC_AUTO_INC=1)
+    CMD_GETCOORD = '%R1Q,2082:5000,1'        # TMC_GetCoordinate(WaitTime ms, TMC_AUTO_INC=1)
+    REPLY_RE = re.compile(r'%R1P,(\d+)(?:,\d+)?:(\d+)(?:,([^\r\n]*))?')
+
+    last_error = ""
+
+    def _request(self, cmd: str, timeout: float = 10.0) -> Optional[List[str]]:
+        """Send one request. Returns the reply parameters only if RC_COM and RC are 0."""
+        data = b''
+        try:
+            payload = ('\n' + cmd + '\r\n').encode('ascii')
+            if self.use_tcp:
+                self.socket.settimeout(timeout)
+                self.socket.sendall(payload)
+                while b'\n' not in data:
+                    chunk = self.socket.recv(1024)
+                    if not chunk:
+                        break
+                    data += chunk
+            else:
+                self.serial.reset_input_buffer()
+                self.serial.timeout = timeout
+                self.serial.write(payload)
+                data = self.serial.read_until(b'\n')
+        except Exception as e:
+            self.last_error = str(e)
+            return None
+        m = self.REPLY_RE.search(data.decode('ascii', errors='ignore'))
+        if not m:
+            self.last_error = "no GeoCOM reply"
+            return None
+        if m.group(1) != '0' or m.group(2) != '0':
+            self.last_error = f"GeoCOM return code RC_COM={m.group(1)}, RC={m.group(2)}"
+            return None
+        self.last_error = ""
+        return m.group(3).split(',') if m.group(3) else []
 
     def connect(self):
         try:
@@ -1420,119 +1333,52 @@ class LeicaGeoCom(TotalStationDriver):
                     self.port, self.BAUD, timeout=2,
                     bytesize=8, parity='N', stopbits=1
                 )
-            resp = self._send_recv(self.CMD_GETVERS.strip())
-            if resp:
-                self.connected = True
-                return True, f"Leica GeoCom: {resp[:80]}"
-            # Some instruments respond to a simpler ping
+            if self._request(self.CMD_NULLPROC, timeout=3.0) is None:
+                reason = self.last_error
+                self.disconnect()
+                return False, f"Leica GeoCOM: not connected ({reason})"
             self.connected = True
-            return True, "Leica TS (GeoCom)"
+            return True, "Leica GeoCOM: instrument replied"
         except Exception as e:
             return False, str(e)
 
     def test(self):
         if not self.connected:
             return False, "Not connected"
-        resp = self._send_recv(self.CMD_GETVERS.strip())
-        return (True, f"Version: {resp}") if resp else (False, "No response")
+        if self._request(self.CMD_NULLPROC, timeout=3.0) is None:
+            return False, self.last_error
+        return True, "Instrument replied (COM_NullProc OK)"
 
     def measure(self) -> Optional[Dict]:
         if not self.connected:
             return None
-        # Trigger measurement
-        self._send_recv(self.CMD_MEASURE.strip())
-        time.sleep(2.0)
-        # Get coordinates
-        resp = self._send_recv(self.CMD_GETCOORD.strip())
-        if not resp:
+        if self._request(self.CMD_MEASURE) is None:
             return None
-        # Parse: %R1P,0,0:0,N,E,H
-        m = re.search(r'%R1P,\d+,\d+:(\d+),([-\d.]+),([-\d.]+),([-\d.]+)', resp)
-        if m and m.group(1) == '0':
-            return {
-                'northing':   float(m.group(2)),
-                'easting':    float(m.group(3)),
-                'elevation':  float(m.group(4)),
-                'instrument': 'Leica GeoCom',
-            }
-        # Fallback: parse any 3 floats
-        nums = re.findall(r'[-+]?\d+\.\d+', resp)
-        if len(nums) >= 3:
-            return {
-                'northing':  float(nums[0]),
-                'easting':   float(nums[1]),
-                'elevation': float(nums[2]),
-                'instrument': 'Leica GeoCom',
-            }
-        return None
+        p = self._request(self.CMD_GETCOORD)
+        if p is None or len(p) < 3:
+            return None
+        try:
+            # reply order is E, N, H, CoordTime, ...
+            e, n, h = float(p[0]), float(p[1]), float(p[2])
+        except ValueError:
+            return None
+        return {'northing': n, 'easting': e, 'elevation': h,
+                'instrument': 'Leica GeoCom'}
 
 
 class TrimbleSDRDriver(TotalStationDriver):
     """
-    Trimble total station — SDR ASCII protocol.
-    Serial: 9600 baud, 8N1.
-    Command format: <CR> to initiate measurement.
+    Trimble total station ("SDR").
+    Live connection removed: see REMOVED_SUPPORT above. No command is sent to the instrument.
     """
-    BAUD = 9600
-    CMD_STATUS   = b'??\r\n'
-    CMD_MEASURE  = b'M1\r\n'
-    CMD_GETCOORD = b'CO\r\n'
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=2)
-            self.serial.write(self.CMD_STATUS)
-            time.sleep(0.3)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, f"Trimble SDR: {resp[:50]}"
-            self.connected = True
-            return True, "Trimble (SDR, no response to status)"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_STATUS)
-            time.sleep(0.2)
-            resp = self.serial.read(64).decode('ascii', errors='ignore').strip()
-            return True, f"Status: {resp[:50]}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def measure(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(self.CMD_MEASURE)
-            time.sleep(3.0)
-            self.serial.write(self.CMD_GETCOORD)
-            time.sleep(0.5)
-            data = self.serial.read(512).decode('ascii', errors='ignore')
-            # SDR coordinate record: 08 N XXXXXXX.XXX E XXXXXXX.XXX H XXX.XXX
-            m = re.search(r'N\s+([\d.]+)\s+E\s+([\d.]+)\s+H\s+([\d.]+)', data, re.IGNORECASE)
-            if m:
-                return {
-                    'northing':  float(m.group(1)),
-                    'easting':   float(m.group(2)),
-                    'elevation': float(m.group(3)),
-                    'instrument': 'Trimble SDR',
-                }
-            nums = re.findall(r'[\d.]{6,}', data)
-            if len(nums) >= 3:
-                return {
-                    'northing':  float(nums[0]),
-                    'easting':   float(nums[1]),
-                    'elevation': float(nums[2]),
-                    'instrument': 'Trimble SDR',
-                }
-        except Exception:
-            pass
         return None
 
 
@@ -1672,121 +1518,89 @@ class ColorimeterDriver:
 class KonicaMinoltaCMDriver(ColorimeterDriver):
     """
     Konica Minolta CM-2600d / CM-700d / CM-600d.
-    RS-232 protocol at 9600 baud, 8N1.
-    Commands: MS (measure + send), CR (calibration request).
+    Live connection removed: see REMOVED_SUPPORT above. No command is sent to the instrument.
     """
-    BAUD = 9600
-    CMD_MEASURE  = b'MS\r\n'
-    CMD_CALIB    = b'CR\r\n'
-    CMD_ID       = b'RM\r\n'
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=3,
-                                         bytesize=8, parity='N', stopbits=1)
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.5)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, f"Konica Minolta CM: {resp[:60]}"
-            self.connected = True
-            return True, "Konica Minolta CM (no model ID)"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def test(self):
-        if not self.connected:
-            return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.3)
-            resp = self.serial.read(64).decode('ascii', errors='ignore').strip()
-            return True, f"ID: {resp[:50]}"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def measure(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(self.CMD_MEASURE)
-            time.sleep(2.0)
-            data = self.serial.read(512).decode('ascii', errors='ignore')
-            # CM response: CM,OK,L,a,b  or  D65,2,L,a,b,...
-            m = re.search(r'([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)', data)
-            if m:
-                L, a, b = float(m.group(1)), float(m.group(2)), float(m.group(3))
-                if 0 <= L <= 100 and -150 <= a <= 150 and -150 <= b <= 150:
-                    munsell = self.lab_to_munsell_approx(L, a, b)
-                    return {
-                        'L': L, 'a': a, 'b': b,
-                        'munsell': munsell,
-                        'instrument': 'Konica Minolta CM',
-                    }
-        except Exception:
-            pass
         return None
 
 
 class XRiteI1ProDriver(ColorimeterDriver):
     """
-    X-Rite i1Pro / i1Pro 2 spectrophotometer.
-    USB-HID or serial interface.
-    i1Pro uses a proprietary protocol; community reverse-engineered commands.
+    X-Rite i1Pro / i1Pro 2 (USB) read with ArgyllCMS "spotread" (install ArgyllCMS
+    and put it on PATH). No serial port is used.
+    Sources: https://www.argyllcms.com/doc/spotread.html (option -O: one
+    calibration or measurement, then exit) and spectro/spotread.c in
+    https://www.argyllcms.com/Argyll_V3.5.0_src.zip (the result line
+    "Result is XYZ: X Y Z, D50 Lab: L a b").
+    Reflective mode, instrument port 1 (spotread defaults). Not tested on an instrument.
     """
-    BAUD = 9600
-    CMD_MEASURE = b'Meas\r\n'
-    CMD_ID      = b'HiDev\r\n'
+    COMMAND = ['spotread', '-O']
+    TIMEOUT = 60
+    RESULT_RE = re.compile(
+        r'Result is XYZ:\s*\S+\s+\S+\s+\S+,\s*D50 Lab:\s*'
+        r'(-?\d+\.?\d*)\s+(-?\d+\.?\d*)\s+(-?\d+\.?\d*)')
+    last_error = ""
+
+    def _spot(self):
+        """One spotread run. Returns (L, a, b) or None. Never answers its prompts."""
+        rfd, wfd = os.pipe()       # stdin stays open and silent: no key is ever "pressed"
+        try:
+            proc = subprocess.run(self.COMMAND, stdin=rfd, capture_output=True,
+                                  timeout=self.TIMEOUT)
+        except FileNotFoundError:
+            self.last_error = "spotread not found: install ArgyllCMS and add it to PATH"
+            return None
+        except subprocess.TimeoutExpired:
+            self.last_error = (f"no result from spotread within {self.TIMEOUT} s. If the instrument "
+                               "needs calibration, run 'spotread -O' in a terminal and follow its prompts")
+            return None
+        except Exception as e:
+            self.last_error = str(e)
+            return None
+        finally:
+            os.close(rfd)
+            os.close(wfd)
+        out = (proc.stdout + proc.stderr).decode('utf-8', errors='ignore')
+        m = self.RESULT_RE.search(out)
+        if not m:
+            tail = " ".join(out.split())[-200:]
+            self.last_error = f"spotread gave no reading: {tail or 'no output'}"
+            return None
+        self.last_error = ""
+        return tuple(float(v) for v in m.groups())
 
     def connect(self):
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            self.serial = serial.Serial(self.port, self.BAUD, timeout=3)
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.5)
-            resp = self.serial.read(128).decode('ascii', errors='ignore').strip()
-            if resp:
-                self.connected = True
-                return True, f"X-Rite i1Pro: {resp[:60]}"
-            self.connected = True
-            return True, "X-Rite i1Pro"
-        except Exception as e:
-            return False, str(e)
+        # takes one reading: the only proof that the instrument really opened
+        if self._spot() is None:
+            return False, f"X-Rite i1Pro: {self.last_error}"
+        self.connected = True
+        return True, "X-Rite i1Pro: read by ArgyllCMS spotread"
 
     def test(self):
         if not self.connected:
             return False, "Not connected"
-        try:
-            self.serial.write(self.CMD_ID)
-            time.sleep(0.3)
-            resp = self.serial.read(64).decode('ascii', errors='ignore').strip()
-            return True, f"ID: {resp[:50]}"
-        except Exception as e:
-            return False, str(e)
+        lab = self._spot()
+        if lab is None:
+            return False, self.last_error
+        return True, "L*a*b* (D50): %.2f %.2f %.2f" % lab
 
     def measure(self) -> Optional[Dict]:
         if not self.connected:
             return None
-        try:
-            self.serial.write(self.CMD_MEASURE)
-            time.sleep(2.0)
-            data = self.serial.read(512).decode('ascii', errors='ignore')
-            m = re.search(r'([-\d.]+)[,\s]+([-\d.]+)[,\s]+([-\d.]+)', data)
-            if m:
-                L, a, b = float(m.group(1)), float(m.group(2)), float(m.group(3))
-                munsell = self.lab_to_munsell_approx(L, a, b)
-                return {
-                    'L': L, 'a': a, 'b': b,
-                    'munsell': munsell,
-                    'instrument': 'X-Rite i1Pro',
-                }
-        except Exception:
-            pass
-        return None
+        lab = self._spot()
+        if lab is None:
+            return None
+        L, a, b = lab
+        return {'L': L, 'a': a, 'b': b,
+                'munsell': self.lab_to_munsell_approx(L, a, b),
+                'instrument': 'X-Rite i1Pro'}
 
 
 # ============================================================================
@@ -2627,9 +2441,10 @@ class ArchaeologyArchaeometryPlugin:
                     self._set_status(f"✅ XRD loaded: {inst}, {n} data points")
                 self.ui_q.schedule(update)
             except Exception as e:
+                msg = str(e)      # 'e' is gone when the callback runs
                 self.ui_q.schedule(lambda: (
                     self._show_progress(False),
-                    messagebox.showerror("XRD Load Error", str(e)),
+                    messagebox.showerror("XRD Load Error", msg),
                 ))
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2756,7 +2571,7 @@ class ArchaeologyArchaeometryPlugin:
                             'metadata': {'format': 'CSV'}
                         }
             except Exception as e:
-                self.ui_q.schedule(lambda: messagebox.showerror("Load Error", str(e)))
+                self.ui_q.schedule(lambda e=e: messagebox.showerror("Load Error", str(e)))
                 return
 
             def update():
@@ -2960,7 +2775,7 @@ class ArchaeologyArchaeometryPlugin:
 
                 elements.sort(key=lambda x: -x[1])
             except Exception as e:
-                self.ui_q.schedule(lambda: messagebox.showerror("µ-XRF Error", str(e)))
+                self.ui_q.schedule(lambda e=e: messagebox.showerror("µ-XRF Error", str(e)))
                 self.ui_q.schedule(lambda: self._show_progress(False))
                 return
 
@@ -3089,28 +2904,17 @@ class ArchaeologyArchaeometryPlugin:
             result_text = ""
             try:
                 if ext in ('.bin', '.binx'):
-                    parsed = BinxParser.parse(path)
-                    meta = parsed['metadata']
-                    recs = parsed['records']
-                    result_text = (f"Risø {meta.get('format','BIN')}\n"
-                                   f"Records: {meta.get('n_records', len(recs))}\n"
-                                   f"Version: {meta.get('version','?')}")
-                    # Simulate glow curve from first record
-                    if recs and HAS_MPL:
-                        n = recs[0].get('n_data_points', 50)
-                        t = np.linspace(20, 450, n)
-                        # Synthetic TL curve for display
-                        glow = (np.exp(-(t-300)**2 / 2000) * 5000 +
-                                np.random.poisson(50, n).astype(float))
-                        def plot_glow():
+                    meta = BinxParser.parse(path)['metadata']
+                    if meta.get('error'):
+                        raise ValueError(meta['error'])
+                    result_text = (f"BIN/BINX, {meta['size_bytes']} bytes\n"
+                                   f"Not decoded: no curve")
+                    if HAS_MPL:
+                        def clear_plot():
                             self.osl_ax.clear()
-                            self.osl_ax.plot(t, glow, color=self.COL_ACCENT)
-                            self.osl_ax.set_xlabel("Temperature (°C)", fontsize=8)
-                            self.osl_ax.set_ylabel("Luminescence (counts)", fontsize=8)
-                            self.osl_ax.set_title(f"TL Glow Curve — {Path(path).name}", fontsize=8)
-                            self.osl_fig.tight_layout()
+                            self.osl_ax.set_title(f"{Path(path).name}: record data not decoded", fontsize=8)
                             self.osl_canvas.draw()
-                        self.ui_q.schedule(plot_glow)
+                        self.ui_q.schedule(clear_plot)
                 elif ext == '.seq':
                     with open(path, 'r', encoding='utf-8', errors='ignore') as f:
                         content = f.read()
@@ -3127,7 +2931,8 @@ class ArchaeologyArchaeometryPlugin:
                 self._show_progress(False)
                 self.osl_file_label.config(text=f"✓ {Path(path).name}")
                 self.osl_result_var.set(result_text[:60])
-                self._set_status(f"✅ OSL file parsed: {Path(path).name}")
+                self._set_status(f"ℹ️ BIN/BINX data not decoded: {Path(path).name}" if ext in ('.bin', '.binx')
+                                 else f"✅ OSL file parsed: {Path(path).name}")
             self.ui_q.schedule(update)
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3369,7 +3174,7 @@ class ArchaeologyArchaeometryPlugin:
     def _color_connect(self):
         inst = self.color_inst_var.get()
         port = self.color_port_var.get()
-        if not port:
+        if not port and 'Konica' in inst:     # the i1Pro is USB (spotread), no port
             messagebox.showwarning("No Port", "Select a serial port first")
             return
         self.color_driver = (KonicaMinoltaCMDriver(port)

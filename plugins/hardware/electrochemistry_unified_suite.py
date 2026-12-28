@@ -4,10 +4,15 @@ ELECTROCHEMISTRY UNIFIED SUITE
 Live control (through each vendor's own Python package):
   PalmSens  (pypalmsens)          CV · LSV · CA · CP · EIS
   BioLogic  (easy-biologic)       CV · CA · CP · EIS   [Windows, EC-Lab DLL]
-  Zahner    (zahner-potentiostat) CV · LSV · CA · CP
+  Zahner    (zahner-potentiostat) CV · LSV · CA · CP           [external potentiostats]
+            (thales-remote, TCP)  CA · CP · EIS                [Zennium with Thales]
   Arbin     (pycti-arbin)         run a schedule built in Arbin software
   Ivium     (pyvium)              run an IviumSoft .imf method [Windows]
+  Neware    (aurora-neware, TCP)  run a BTS XML protocol       [BTS 8.0, API activated]
+  Maccor    (pymacnet, TCP)       run a Maccor test procedure  [MacNet]
+  CHI       (hardpotato)          CV · LSV · CA via CHI's software macro [Windows]
 File import only (no control):
+  (also how Neware/Maccor/CHI data are read without a connection)
   Gamry .DTA · BioLogic .mpr · Neware .nda/.ndax · PalmSens .pssession
   CSV / TXT / XLSX exports (Arbin, Maccor, CHI, ...)
 Safety limits · Real-time data · Batch import · Direct to table
@@ -27,9 +32,9 @@ PLUGIN_INFO = {
     "icon": "⚡",
     "version": "1.5.0",
     "author": "Electrochemistry Unified Team",
-    "description": "Live control (PalmSens, BioLogic, Zahner, Arbin, Ivium) and file import (Gamry, Neware, CHI, Maccor and more) · Safety limits",
+    "description": "Live control (PalmSens, BioLogic, Zahner, Arbin, Ivium, Gamry CV, Neware, Maccor, CHI) and file import · Safety limits",
     "requires": ["numpy", "pandas"],
-    "optional": ["pypalmsens", "easy-biologic", "zahner-potentiostat", "pycti-arbin", "pyvium", "gamry-parser", "galvani", "NewareNDA", "openpyxl"],
+    "optional": ["pypalmsens", "easy-biologic", "zahner-potentiostat", "thales-remote", "pycti-arbin", "pyvium", "aurora-neware", "pymacnet", "hardpotato", "gamry-parser", "galvani", "NewareNDA", "openpyxl"],
     "compact": True,
     "window_size": "800x600"
 }
@@ -88,6 +93,10 @@ def check_dependencies():
         'zahner_potentiostat': _have('zahner_potentiostat'),  # pip: zahner-potentiostat
         'pyctiarbin': _have('pyctiarbin'),              # pip: pycti-arbin
         'pyvium': _have('pyvium'),                      # pip: pyvium
+        'thales_remote': _have('thales_remote'),        # pip: thales-remote
+        'aurora_neware': _have('aurora_neware'),        # pip: aurora-neware
+        'pymacnet': _have('pymacnet'),                  # pip: pymacnet
+        'hardpotato': _have('hardpotato'),              # pip: hardpotato
         'gamry_parser': _have('gamry_parser'),          # pip: gamry-parser
         'galvani': _have('galvani'),                    # pip: galvani
         'NewareNDA': _have('NewareNDA'),                # pip: NewareNDA
@@ -192,6 +201,14 @@ class EchemMeasurement:
 
         if self.scan_rate_mV_s:
             d['Scan_rate_mV_s'] = f"{self.scan_rate_mV_s:.2f}"
+
+        if self.frequency_Hz is not None and len(self.frequency_Hz) > 0:
+            d['EIS_points'] = str(len(self.frequency_Hz))
+            d['Freq_max_Hz'] = f"{np.max(self.frequency_Hz):.6g}"
+            d['Freq_min_Hz'] = f"{np.min(self.frequency_Hz):.6g}"
+            if self.impedance_real_Ohm is not None and len(self.impedance_real_Ohm) > 0:
+                d['Zreal_min_Ohm'] = f"{np.min(self.impedance_real_Ohm):.6g}"
+                d['Zreal_max_Ohm'] = f"{np.max(self.impedance_real_Ohm):.6g}"
 
         return {k: v for k, v in d.items() if v}
 
@@ -324,13 +341,18 @@ class EchemInstrumentWrapper:
 #   BioLogic  -> easy-biologic         (wraps BioLogic's EC-Lab Development
 #                                       Package DLL; Windows only)
 #   Zahner    -> zahner-potentiostat   (Zahner's official SCPI package)
+#                thales-remote         (Zahner's official Thales remote package)
 #   Arbin     -> pycti-arbin           (Arbin CTI over TCP; schedule based)
 #   Ivium     -> pyvium                (IviumSoft driver DLL; Windows only)
+#   Neware    -> aurora-neware         (Empa; Neware BTS API over TCP)
+#   Maccor    -> pymacnet              (BattGenie; Maccor MacNet over TCP)
+#   CHI       -> hardpotato            (macro for CHI's own software)
 #
-# Gamry, Neware, CHI and Maccor are FILE-IMPORT ONLY (see parse_echem_file):
-# no remote-control interface for them could be verified, so no control code
-# is written for them.  Nothing here has been run against real hardware by the
-# author of this file; see the notes in each class for what is assumed.
+#   Gamry     -> ToolkitPy (CV only, in Gamry's own Python; see GamryWrapper)
+#
+# Nothing here has been
+# run against real hardware by the author of this file; see the notes in each
+# class for what is assumed.
 # ============================================================================
 
 class _RunWrapper(EchemInstrumentWrapper):
@@ -517,6 +539,7 @@ class _RunWrapper(EchemInstrumentWrapper):
 
 # ----------------------------------------------------------------------------
 # PalmSens  (pypalmsens)
+# Source: PalmSens SDK, PyPalmSens, https://dev.palmsens.com/sdk/index.html
 # ----------------------------------------------------------------------------
 class PalmSensWrapper(_RunWrapper):
     """PalmSens / EmStat / Sensit via the official `pypalmsens` package.
@@ -687,6 +710,8 @@ class PalmSensWrapper(_RunWrapper):
 # ----------------------------------------------------------------------------
 # BioLogic  (easy-biologic, EC-Lab Development Package DLL, Windows only)
 # ----------------------------------------------------------------------------
+# Source: easy-biologic (GPL-3) package source, BiologicDevice / base_programs.
+# BioLogic's own SDK: https://www.biologic.net/softwares/ec-lab-oem-development-package/
 class BioLogicWrapper(_RunWrapper):
     """BioLogic potentiostats/galvanostats via `easy_biologic`.
 
@@ -824,7 +849,14 @@ class ZahnerWrapper(_RunWrapper):
     setCurrentParameter, setMaximumTimeParameter, setSamplingFrequency,
     setVoltageValue, measurePolarization, measureRampValueInScanRate,
     abortCommand, DataReceiver.getCompleteAndOnlinePoints.
-    EIS needs Zahner's separate remote package and is not implemented.
+    Over USB/serial (external potentiostats, SCPI) EIS is not available.
+
+    Zahner Zennium workstations are controlled through Thales instead: choose TCP
+    and enter the address of the PC running Thales and its "Term" program.
+    Source: Zahner `thales_remote` (MIT), connection.py, script_wrapper.py and
+    Examples/BasicIntroduction, https://github.com/Zahner-elektrik/Thales-Remote-Python
+    Supported there: CA, CP, potentiostatic EIS (CV is saved by Thales on its own
+    PC only, so it is not offered here).  Time stamps are this computer's clock.
     CV is composed of consecutive ramp primitives; the vendor documents a short
     dead time after every primitive, so the CV has small gaps at the vertices.
     Global voltage/current limits are applied from the safety panel before each
@@ -838,8 +870,94 @@ class ZahnerWrapper(_RunWrapper):
         self.manufacturer = "Zahner"
         self._dev = None
         self._z = None        # imported zahner modules
+        self._thales = None   # ThalesRemoteScriptWrapper when connected over TCP
+        self._term = None
+
+    def _connect_thales(self) -> Tuple[bool, str]:
+        if not _have('thales_remote'):
+            return False, "thales-remote is not installed (pip install thales-remote)"
+        host = str(self.kwargs['ip'])
+        try:
+            from thales_remote.connection import ThalesRemoteConnection
+            from thales_remote.script_wrapper import PotentiostatMode, ThalesRemoteScriptWrapper
+            term = ThalesRemoteConnection()
+            term.connectToTerm(host)
+            self._term = term
+            z = ThalesRemoteScriptWrapper(term)
+            z.forceThalesIntoRemoteScript()
+            self.serial = str(z.getSerialNumber()).strip()
+            self.model = str(z.getDeviceName()).strip() or "Zennium"
+            self._thales, self._mode = z, PotentiostatMode
+            self.supported = ("CA", "CP", "EIS")
+            self.idn = f"Zahner {self.model} {self.serial}"
+            self.channels = 1
+            self.connected = True
+            return True, f"Connected to {self.idn} via Thales at {host}"
+        except Exception as exc:
+            self._close()
+            return False, f"Thales at {host}: {type(exc).__name__}: {exc}"
+
+    # ---- Thales runs ------------------------------------------------------
+    def _thales_hold(self, galvanostatic: bool, setpoint: float, duration_s: float, rate_Hz: float):
+        z = self._thales
+        z.setPotentiostatMode(self._mode.POTMODE_GALVANOSTATIC if galvanostatic
+                              else self._mode.POTMODE_POTENTIOSTATIC)
+        if galvanostatic:
+            z.setCurrent(setpoint)
+        else:
+            z.setPotential(setpoint)
+        period = 1.0 / rate_Hz if rate_Hz > 0 else 1.0
+        try:
+            z.enablePotentiostat()
+            start = time.monotonic()
+            while not self._stop_requested:
+                t = time.monotonic() - start
+                if t > duration_s:
+                    break
+                self._push(t=t, v=z.getPotential(), i=z.getCurrent())
+                time.sleep(max(0.0, period - (time.monotonic() - start - t)))
+        finally:
+            z.disablePotentiostat()
+
+    def _thales_eis(self, frequencies, amplitude_V: float, bias_V: float):
+        z = self._thales
+        z.setPotentiostatMode(self._mode.POTMODE_POTENTIOSTATIC)
+        z.setPotential(bias_V)
+        z.setAmplitude(amplitude_V)
+        try:
+            z.enablePotentiostat()
+            for f in frequencies:
+                if self._stop_requested:
+                    break
+                bad, why = self._limit_violation(z.getPotential(), z.getCurrent())
+                if bad:
+                    self.safety_violation, self.violation_reason = True, why
+                    break
+                value = z.getImpedance(float(f))
+                with self._lock:
+                    self._eis['frequency_Hz'].append(float(f))
+                    self._eis['impedance_real_Ohm'].append(float(value.real))
+                    self._eis['impedance_imag_Ohm'].append(float(value.imag))
+                    self._eis['impedance_modulus_Ohm'].append(float(abs(value)))
+        finally:
+            z.disablePotentiostat()
+
+    def set_eis_params(self, freq_start_Hz, freq_end_Hz, points_per_decade=10,
+                       amplitude_V=0.01, bias_V=0.0, mode="PEIS") -> bool:
+        if self._thales is None:
+            return self._unsupported("EIS")
+        if str(mode).upper() != "PEIS":
+            return self._unsupported(f"{mode} (only PEIS)")
+        if min(freq_start_Hz, freq_end_Hz) <= 0 or points_per_decade < 1:
+            self.last_error = "Frequencies must be positive and points per decade at least 1"
+            return False
+        n = int(round(abs(math.log10(freq_start_Hz / freq_end_Hz)) * points_per_decade)) + 1
+        freqs = np.logspace(math.log10(freq_start_Hz), math.log10(freq_end_Hz), n)
+        return self._arm("EIS", lambda: self._thales_eis(freqs, amplitude_V, bias_V))
 
     def connect(self) -> Tuple[bool, str]:
+        if self.kwargs.get('ip'):
+            return self._connect_thales()
         if not _have('zahner_potentiostat'):
             return False, "zahner-potentiostat is not installed (pip install zahner-potentiostat)"
         import builtins
@@ -888,8 +1006,15 @@ class ZahnerWrapper(_RunWrapper):
         dev, self._dev = self._dev, None
         if dev is not None:
             dev.close()
+        term, self._term = self._term, None
+        self._thales = None
+        if term is not None:
+            if self._thread is not None and self._thread is not threading.current_thread():
+                self._thread.join(timeout=30)     # let the run switch the potentiostat off
+            term.disconnectFromTerm()
 
     def _request_stop(self):
+        # Thales runs poll _stop_requested and switch the potentiostat off themselves
         if self._dev is not None:
             self._dev.abortCommand()
 
@@ -907,6 +1032,9 @@ class ZahnerWrapper(_RunWrapper):
 
     # ---- technique set-up --------------------------------------------------
     def set_ca_params(self, setpoint_V, duration_s, sampling_rate_Hz=10) -> bool:
+        if self._thales is not None:
+            return self._arm("CA", lambda: self._thales_hold(False, setpoint_V, duration_s, sampling_rate_Hz))
+
         def job():
             zc, d = self._z['zc'], self._dev
             self._apply_limits()
@@ -919,6 +1047,9 @@ class ZahnerWrapper(_RunWrapper):
         return self._arm("CA", job)
 
     def set_cp_params(self, setpoint_A, duration_s, sampling_rate_Hz=10) -> bool:
+        if self._thales is not None:
+            return self._arm("CP", lambda: self._thales_hold(True, setpoint_A, duration_s, sampling_rate_Hz))
+
         def job():
             d = self._dev
             self._apply_limits()
@@ -941,9 +1072,13 @@ class ZahnerWrapper(_RunWrapper):
             d.measureRampValueInScanRate(target, scan_rate_mV_s / 1000.0)
 
     def set_lsv_params(self, start_V, end_V, scan_rate_mV_s) -> bool:
+        if self._thales is not None:
+            return self._unsupported("LSV")
         return self._arm("LSV", lambda: self._ramps(start_V, [end_V], scan_rate_mV_s))
 
     def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        if self._thales is not None:
+            return self._unsupported("CV")
         targets = [vertex1_V, vertex2_V] * int(cycles) + [start_V]
         return self._arm("CV", lambda: self._ramps(start_V, targets, scan_rate_mV_s))
 
@@ -954,6 +1089,8 @@ class ZahnerWrapper(_RunWrapper):
         return super().start()
 
     def fetch_data(self) -> Dict:
+        if self._thales is not None:
+            return super().fetch_data()
         rx = self._dev.getDataReceiver() if self._dev is not None else None
         if rx is None:
             return {}
@@ -1002,8 +1139,10 @@ class ArbinWrapper(_RunWrapper):
     An Arbin channel runs a SCHEDULE built in Arbin's own software, so the CV/CA/
     CP/EIS/CCCV parameter panels do not apply: choose the schedule and test name
     with the 📄 button, then press Start.
-    The default TCP port 7031 is the CTI default and is only used when no port
-    is entered.  The .env path may be given with the 'env_path' kwarg
+    Source: BattGenie pycti (MIT), https://github.com/BattGenie/pycti - its README
+    says the CyclerInterface port is generally 9031 and the ChannelInterface port
+    generally 7031; 7031 is used only when no port is entered (try ip:9031 if the
+    connection fails).  The .env path may be given with the 'env_path' kwarg
     (default: .env in the working directory).
     """
 
@@ -1023,6 +1162,7 @@ class ArbinWrapper(_RunWrapper):
         self._cfg = None
         self._env = kwargs.get('env_path', os.path.join(os.getcwd(), '.env'))
         self._last_poll = 0.0
+        self._io = threading.RLock()     # the stop button and the poll share one socket
 
     def connect(self) -> Tuple[bool, str]:
         if not _have('pyctiarbin'):
@@ -1064,12 +1204,15 @@ class ArbinWrapper(_RunWrapper):
 
     def _run_schedule(self):
         self._chan = self._channel_interface()
-        if not self._chan.start_test():
+        with self._io:
+            accepted = self._chan.start_test()
+        if not accepted:
             raise RuntimeError("Arbin refused to start the test (see log; name already used? "
                                "channel busy?)")
         started = time.time()
         while not self._stop_requested:
-            st = self._chan.read_channel_status() or {}
+            with self._io:
+                st = self._chan.read_channel_status() or {}
             label = st.get('status')
             self._sample(st)
             if label in self._ENDED and time.time() - started > 5.0:
@@ -1082,8 +1225,10 @@ class ArbinWrapper(_RunWrapper):
                        q=st.get('charge_capacity_ah'))
 
     def _request_stop(self):
-        chan = self._chan or self._channel_interface()
-        if not chan.stop_test():
+        with self._io:
+            chan = self._chan or self._channel_interface()
+            stopped = chan.stop_test()
+        if not stopped:
             raise RuntimeError("Arbin did not confirm the stop")
 
     def start(self) -> bool:
@@ -1103,14 +1248,17 @@ class IviumWrapper(_RunWrapper):
     connect_device(), load/start/abort_method(), get_available_data_points_number(),
     get_data_point() (1-based), close_driver().  Experiments are IviumSoft method
     files (.imf) made in IviumSoft: choose one with the 📄 button.
-    Live data: pyvium documents that LSV/CV methods return (E, I, 0) per point and
-    transient methods return (time, I/E, 0).  This driver maps the first two
-    values to voltage and current, which is correct for LSV/CV methods only; the
-    current unit is not stated in the package and is taken as A (unverified).
+    Source: pyvium (Apache-2.0), get_data_point documentation and the bundled
+    Ivium header IVIUM_remdriver.h; Ivium product note
+    https://www.ivium.com/wp-content/uploads/2017/05/Product_note_Ivium_labview_driver_1-0.pdf
+    Live data: LSV/CV methods return (E, I, 0) per point, transient methods
+    (time, I/E, 0) and impedance methods (Z1, Z2, frequency).  A non-zero third
+    value is stored as impedance; otherwise the first two values are voltage and
+    current, which is correct for LSV/CV methods only.  Current is taken as A.
     """
 
     program_kind = 'file'
-    supported = ("IviumSoft .imf method run (live mapping valid for LSV/CV)",)
+    supported = ("IviumSoft .imf method run (live mapping valid for LSV/CV and impedance)",)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -1167,8 +1315,14 @@ class IviumWrapper(_RunWrapper):
             avail = pv.get_available_data_points_number()
             while n < avail:
                 n += 1
-                e, i, _third = pv.get_data_point(n)
-                self._push(v=e, i=i)
+                e, i, third = pv.get_data_point(n)
+                if third:                      # impedance method: (Z1, Z2, frequency)
+                    with self._lock:
+                        self._eis['frequency_Hz'].append(float(third))
+                        self._eis['impedance_real_Ohm'].append(float(e))
+                        self._eis['impedance_imag_Ohm'].append(float(i))
+                else:
+                    self._push(v=e, i=i)
             if code == 2:
                 seen_busy = True
             elif code == 1 and (seen_busy or time.time() - started > 5.0):
@@ -1187,20 +1341,517 @@ class IviumWrapper(_RunWrapper):
 
 
 # ----------------------------------------------------------------------------
+# Neware  (aurora-neware: Neware BTS API over TCP)
+# ----------------------------------------------------------------------------
+class _SocketGuard:
+    """aurora-neware loops forever if the server closes the socket; raise instead."""
+
+    def __init__(self, sock):
+        self._sock = sock
+
+    def recv(self, size):
+        data = self._sock.recv(size)
+        if not data:
+            raise ConnectionError("Neware BTS server closed the connection")
+        return data
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+class NewareWrapper(_RunWrapper):
+    """Neware cyclers through the BTS server, via `aurora-neware` (Empa, MIT).
+
+    Source: aurora_neware/neware.py (NewareAPI connect/getdevinfo/start/stop/
+    inquire), https://github.com/EmpaEconversion/aurora-neware
+    Needs BTS 8.0 with its API activated (Help -> Mode settings; Neware may have
+    to supply an activation key).  The library logs in with Neware's factory
+    default API account, which it has built in.  Default port 502.
+    A channel runs a protocol XML made in the BTS software (📄 button); the XML
+    path is handed to BTS, so run on the BTS PC or use a path both can open.
+    Channels are the pipelines "device-subdevice-channel" in numeric order.
+    """
+
+    program_kind = 'neware'
+    supported = ("Neware protocol run",)
+    DEFAULT_PORT = 502
+    _ENDED = {'finish', 'stop', 'protect'}
+    POLL_S = 1.0
+    START_GRACE_S = 15.0
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Neware"
+        self._nw = None
+        self.pipelines: List[str] = []
+        self._protocol = ""
+        self._sample_id = ""
+        self.pipeline = ""
+        self._active = ""
+        self._io = threading.RLock()
+
+    def connect(self) -> Tuple[bool, str]:
+        if not _have('aurora_neware'):
+            return False, "aurora-neware is not installed (pip install aurora-neware)"
+        ip = str(self.kwargs.get('ip'))
+        port = int(self.kwargs.get('port', self.DEFAULT_PORT))
+        try:
+            from aurora_neware import NewareAPI
+            nw = NewareAPI(ip, port)
+            nw.neware_socket.settimeout(10)
+            nw.neware_socket = _SocketGuard(nw.neware_socket)
+            self._nw = nw
+            nw.connect()
+            self.pipelines = sorted(nw.channel_map,
+                                    key=lambda p: [int(x) if x.isdigit() else 0 for x in p.split('-')])
+            if not self.pipelines:
+                raise RuntimeError("the BTS server reports no channels")
+            self.channels = len(self.pipelines)
+            self.model, self.idn = "BTS", f"Neware BTS @ {ip}:{port}"
+            self.connected = True
+            return True, f"Connected to {self.idn} ({self.channels} channels)"
+        except Exception as exc:
+            self._close()
+            return False, f"Neware {ip}:{port}: {type(exc).__name__}: {exc}"
+
+    def _close(self):
+        nw, self._nw = self._nw, None
+        if nw is not None:
+            nw.disconnect()
+
+    def default_pipeline(self, channel: int) -> str:
+        return self.pipelines[channel - 1] if 1 <= channel <= len(self.pipelines) else ""
+
+    def set_protocol(self, xml_path: str, sample_id: str, pipeline: str) -> bool:
+        if not (xml_path and xml_path.lower().endswith('.xml') and os.path.isfile(xml_path)):
+            self.last_error = "Choose an existing BTS protocol file (.xml)"
+            return False
+        if pipeline not in self.pipelines:
+            self.last_error = f"Unknown channel {pipeline!r} (e.g. {self.default_pipeline(1)})"
+            return False
+        if not sample_id or any(c in sample_id for c in '<>"&'):
+            self.last_error = 'A sample ID without < > " & is required'
+            return False
+        self._protocol, self._sample_id, self.pipeline = xml_path, sample_id, pipeline
+        return self._arm(f"Protocol {os.path.basename(xml_path)} on {pipeline}", self._run_protocol)
+
+    def _run_protocol(self):
+        pid = self._active = self.pipeline
+        with self._io:
+            reply = self._nw.start(pid, self._sample_id, self._protocol)
+        if not reply or reply[0].get('start') != 'ok':
+            raise RuntimeError(f"Neware did not start the job: {reply}")
+        began, seen_working = time.monotonic(), False
+        while not self._stop_requested:
+            with self._io:
+                rec = self._nw.inquire(pid)[pid]
+            state = rec.get('workstatus')
+            seen_working = seen_working or state == 'working'
+            v, i = rec.get('voltage'), rec.get('current')
+            elapsed = time.monotonic() - began
+            if state == 'working' and isinstance(v, (int, float)) and isinstance(i, (int, float)):
+                self._push(t=elapsed, v=v, i=i)          # host clock; V and A
+            if state in self._ENDED and (seen_working or elapsed > self.START_GRACE_S):
+                if state == 'protect':
+                    self.warnings.append("channel ended in protection state")
+                    self.last_error = "Neware channel went into protection"
+                elif not seen_working:
+                    self.last_error = f"the channel never started working (state {state!r})"
+                break
+            time.sleep(self.POLL_S)
+
+    def _request_stop(self):
+        pid = self._active or self.pipeline
+        with self._io:
+            reply = self._nw.stop(pid)
+        if not reply or reply[0].get('stop') != 'ok':
+            raise RuntimeError(f"Neware did not confirm the stop: {reply}")
+
+
+# ----------------------------------------------------------------------------
+# Maccor  (pymacnet: MacNet over TCP)
+# ----------------------------------------------------------------------------
+class MaccorWrapper(_RunWrapper):
+    """Maccor cyclers via `pymacnet` (BattGenie, MIT).
+
+    Source: pymacnet/cycler_interface.py and channel_interface.py,
+    https://github.com/BattGenie/pymacnet
+    Ports: JSON 57570 (or ip:port), binary 57560.  The channel runs a test
+    procedure that exists on the Maccor PC: enter it with the 📄 button.  The
+    safety panel limits are sent as the channel's safety limits.
+    """
+
+    program_kind = 'maccor'
+    supported = ("Maccor procedure run",)
+    JSON_PORT, BIN_PORT = 57570, 57560
+    _ENDED = {'Available', 'Completed', 'Problem', 'Reset', 'PWR Fail', 'ShutDown'}
+    POLL_S = 1.0
+    START_GRACE_S = 15.0
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Maccor"
+        self._cfg = None
+        self._chan = None
+        self._procedure = ""
+        self._test = ""
+        self._c_rate_ah = 1.0
+        self._io = threading.RLock()
+
+    def connect(self) -> Tuple[bool, str]:
+        if not _have('pymacnet'):
+            return False, "pymacnet is not installed (pip install pymacnet)"
+        ip = str(self.kwargs.get('ip'))
+        cfg = {'server_ip': ip, 'json_msg_port': int(self.kwargs.get('port', self.JSON_PORT)),
+               'bin_msg_port': self.BIN_PORT, 'msg_buffer_size_bytes': 1024}
+        try:
+            from pymacnet import CyclerInterface
+            self.channels = int(CyclerInterface(cfg).get_num_channels())
+            self._cfg = cfg
+            self.model, self.idn = "MacNet", f"Maccor MacNet @ {ip}:{cfg['json_msg_port']}"
+            self.connected = True
+            return True, f"Connected to {self.idn} ({self.channels} channels)"
+        except (AssertionError, TypeError):
+            return False, f"Maccor: no MacNet reply from {ip}:{cfg['json_msg_port']}/{self.BIN_PORT}"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _close(self):
+        self._chan = None
+
+    def set_procedure(self, procedure: str, test_name: str, c_rate_ah: float) -> bool:
+        if not procedure or not test_name:
+            self.last_error = "Procedure name and a unique test name are both required"
+            return False
+        if not c_rate_ah > 0:
+            self.last_error = "C-rate capacity (Ah) must be positive"
+            return False
+        self._procedure, self._test, self._c_rate_ah = procedure, test_name, float(c_rate_ah)
+        return self._arm(f"Procedure {procedure}", self._run_procedure)
+
+    def _channel_interface(self):
+        from pymacnet import ChannelInterface
+        lim = self.safety_limits
+        power = max(abs(lim['v_max']), abs(lim['v_min'])) * abs(lim['i_max'])
+        cfg = dict(self._cfg, channel=self.current_channel,
+                   test_name=self._test, test_procedure=self._procedure, c_rate_ah=self._c_rate_ah,
+                   v_max_safety_limit_v=lim['v_max'], v_min_safety_limit_v=lim['v_min'],
+                   i_max_safety_limit_a=abs(lim['i_max']), i_min_safety_limit_a=abs(lim['i_max']),
+                   power_safety_limit_chg_w=power, power_safety_limit_dsg_w=power,
+                   v_max_v=lim['v_max'], v_min_v=lim['v_min'],
+                   data_record_time_s=0, data_record_voltage_delta_vbys=0,
+                   data_record_current_delta_abys=0)
+        return ChannelInterface(cfg)
+
+    def _run_procedure(self):
+        from pymacnet.messages import status_dictionary
+        with self._io:
+            self._chan = chan = self._channel_interface()
+            accepted = chan.start_test_with_procedure()
+        if not accepted:
+            raise RuntimeError("Maccor did not start the test (see log: channel busy, "
+                               "test name used, or procedure not found)")
+        began, seen_active = time.monotonic(), False
+        while not self._stop_requested:
+            with self._io:
+                st = chan.read_channel_status()
+            if not st:
+                raise RuntimeError("no status reply from Maccor")
+            label = status_dictionary.get(st.get('Stat'), str(st.get('Stat')))
+            seen_active = seen_active or label == 'Active'
+            if seen_active and 'Voltage' in st:
+                self._push(t=st.get('TestTime'), v=st.get('Voltage'), i=st.get('Current'))
+            if label in self._ENDED and (seen_active or time.monotonic() - began > self.START_GRACE_S):
+                if label not in ('Completed', 'Available'):
+                    self.last_error = f"Maccor channel status: {label}"
+                elif not seen_active:
+                    self.last_error = f"the test never became active (status {label})"
+                break
+            time.sleep(self.POLL_S)
+
+    def _request_stop(self):
+        with self._io:
+            chan = self._chan or self._channel_interface()
+            stopped = chan.reset_channel()
+        if not stopped:
+            raise RuntimeError("Maccor did not confirm the stop")
+
+    def start(self) -> bool:
+        if not self._procedure:
+            self.last_error = "Enter the procedure and test name with the 📄 button first"
+            return False
+        return super().start()
+
+
+# ----------------------------------------------------------------------------
+# CH Instruments  (hardpotato: macro run by CHI's own software)
+# ----------------------------------------------------------------------------
+class CHIWrapper(_RunWrapper):
+    """CH Instruments potentiostats through CHI's Windows software.
+
+    Source: hardpotato (GPL-3), potentiostat.py (`"chi.exe" /runmacro:"file.mcr"`),
+    chi760e/chi1205b/chi601e/chi1242b.py (macro text) and load_data.py,
+    https://github.com/jrlLAB/hardpotato
+    Choose "Serial" and enter the full path of the CHI program (e.g.
+    C:\\CHI\\chi760e.exe).  Data arrive when the run ends, not live.  The current
+    sensitivity is the decade at or above the safety panel's current limit (at
+    most 0.1 A/V).  hardpotato reverses CHI's current sign.  STOP ends the CHI
+    program; whether that switches the cell off has not been verified.
+    """
+
+    supported = ("CV", "LSV", "CA")
+    MODELS = ('760e', '1205b', '601e', '1242b')
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "CHI"
+        self._exe = ""
+        self._tech = None
+        self._proc = None
+        self.folder = kwargs.get('folder', "")
+
+    def connect(self) -> Tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "CHI control runs CHI's Windows software, so it needs Windows"
+        if not _have('hardpotato'):
+            return False, "hardpotato is not installed (pip install hardpotato)"
+        path = str(self.kwargs.get('port', '')).strip().strip('"')
+        if not os.path.isfile(path):
+            return False, f"CHI program not found: {path!r}"
+        found = [m for m in self.MODELS if m in path.lower()]
+        if not found:
+            return False, ("The path does not name a supported model (chi760e, chi1205b, "
+                           "chi601e, chi1242b)")
+        try:
+            self._tech = importlib.import_module(f"hardpotato.chi{found[-1]}")
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+        self._exe = path
+        self.model = f"CHI{found[-1]}"
+        self.idn = f"{self.model} software"
+        self.channels = 1
+        self.connected = True
+        return True, (f"{self.model} program found; the instrument itself is contacted "
+                      "only when a run starts")
+
+    def _sensitivity(self) -> float:
+        limit = abs(self.safety_limits['i_max']) or 0.1
+        return min(0.1, max(1e-12, 10.0 ** math.ceil(math.log10(limit))))
+
+    def _run_macro(self, technique: str, args: tuple):
+        import tempfile
+        from hardpotato import load_data
+        folder = self.folder or tempfile.mkdtemp(prefix="chi_")
+        name = f"{technique.lower()}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        model = self.model.lower()
+        macro = getattr(self._tech, technique)(*args, self._sensitivity(), folder, name,
+                                               name, self._exe)
+        macro_path = f"{folder}/{name}.mcr"
+        with open(macro_path, 'wb') as fh:
+            fh.write(macro.text.encode('ascii'))
+        if self._stop_requested:
+            return
+        self._proc = subprocess.Popen(f'"{self._exe}" /runmacro:"{macro_path}"')
+        try:
+            while self._proc.poll() is None:
+                time.sleep(0.2)
+        finally:
+            self._proc = None
+        if self._stop_requested:
+            return
+        if not os.path.isfile(f"{folder}/{name}.txt"):
+            raise RuntimeError(f"CHI software wrote no data file in {folder} (check the "
+                               "instrument connection in the CHI program)")
+        data = getattr(load_data, technique)(name + '.txt', folder, model)
+        x = np.ravel(data.t if technique == 'CA' else data.E)
+        current = np.asarray(data.i, dtype=float)
+        current = current[:, 0] if current.ndim == 2 else np.ravel(current)
+        if not len(x):
+            raise RuntimeError(f"no data found in {folder}/{name}.txt")
+        for a, b in zip(x, current):
+            if technique == 'CA':
+                self._push(t=a, i=b)
+            else:
+                self._push(v=a, i=b)
+
+    def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        args = (start_V, vertex1_V, vertex2_V, start_V, scan_rate_mV_s / 1000.0, 0.001, int(cycles))
+        return self._arm("CV", lambda: self._run_macro("CV", args))
+
+    def set_lsv_params(self, start_V, end_V, scan_rate_mV_s) -> bool:
+        args = (start_V, end_V, scan_rate_mV_s / 1000.0, 0.001)
+        return self._arm("LSV", lambda: self._run_macro("LSV", args))
+
+    def set_ca_params(self, setpoint_V, duration_s, sampling_rate_Hz=10) -> bool:
+        if not sampling_rate_Hz > 0:
+            self.last_error = "Sampling rate must be positive"
+            return False
+        args = (setpoint_V, 1.0 / sampling_rate_Hz, duration_s)
+        return self._arm("CA", lambda: self._run_macro("CA", args))
+
+    def _request_stop(self):
+        proc = self._proc
+        if proc is not None:
+            proc.terminate()
+
+
+# ----------------------------------------------------------------------------
+# Gamry: cyclic voltammetry through ToolkitPy
+# ----------------------------------------------------------------------------
+GAMRY_WORKER = r'''
+# Runs inside Gamry's own 32-bit Python 3.7 (keep it 3.7 compatible).
+import csv, json, os, sys, time
+import toolkitpy as tkp
+
+job = json.load(open(sys.argv[1]))
+tkp.toolkitpy_init("scientific_toolkit_cv.py")
+pstats = tkp.enum_sections()
+if not pstats:
+    sys.exit("no Gamry potentiostat found")
+if job.get("probe"):
+    print(str(pstats[0]))
+    sys.exit(0)
+pstat = tkp.Pstat(pstats[0])
+e0, e1, e2, rate = job["start"], job["v1"], job["v2"], job["rate"]
+signal = pstat.signal_r_up_dn([e0, e1, e2, e0], [rate] * 3, [0, 0, 0], 0.002, job["cycles"], tkp.PSTATMODE)
+pstat.set_signal_r_up_dn(signal)
+pstat.init_signal()
+curve = tkp.RcvCurve(pstat, 250000)
+
+
+def column(names, wanted):
+    for name in names:
+        if name.lower() in wanted:
+            return name
+    sys.exit("unknown ToolkitPy data columns: " + ", ".join(names))
+
+
+def save(data):
+    names = data.dtype.names
+    with open(job["out"], "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(names)
+        writer.writerows([[row[n] for n in names] for row in data])
+
+
+data = None
+try:
+    pstat.set_cell(True)
+    curve.run(True)
+    while curve.running():
+        time.sleep(0.2)
+        data = curve.acq_data()
+        if len(data):
+            names = data.dtype.names
+            v = float(data[-1][column(names, ("vf",))])
+            i = float(data[-1][column(names, ("im",))])
+            if v > job["v_max"] or v < job["v_min"] or abs(i) > job["i_max"]:
+                print("SAFETY", v, i)
+                break
+        if os.path.exists(job["stop"]):
+            break
+finally:
+    pstat.set_cell(False)
+data = curve.acq_data()
+save(data)
+'''
+
+
+class GamryWrapper(_RunWrapper):
+    """Gamry potentiostats (Interface / Reference), cyclic voltammetry only.
+
+    Source: Gamry, "Electrochemistry ToolkitPy" brochure Rev. 1.0 (11/4/2024),
+    https://www.gamry.com/assets/uploads/ToolKitPy-Brochure_final.pdf
+    ToolkitPy runs in the 32-bit Python 3.7 that Gamry's Software Suite installs, so the run is a
+    separate process of that Python: choose "Serial" and enter the full path of its python.exe.
+    The brochure does not list the data column names; Vf and Im (as in Gamry's .DTA files) are
+    expected, and the run stops with the cell off if they differ. Data arrive when the run ends.
+    Not tested on an instrument.
+    """
+
+    supported = ("CV",)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.manufacturer = "Gamry"
+        self._python = ""
+        self._stop_file = ""
+
+    def _prepare(self, job):
+        import json, tempfile
+        folder = tempfile.mkdtemp(prefix="gamry_")
+        script = os.path.join(folder, "gamry_cv.py")
+        with open(script, "w") as fh:
+            fh.write(GAMRY_WORKER)
+        job = dict(job, stop=os.path.join(folder, "stop"), out=os.path.join(folder, "cv.csv"))
+        with open(os.path.join(folder, "job.json"), "w") as fh:
+            json.dump(job, fh)
+        return [self._python, script, os.path.join(folder, "job.json")], job
+
+    def connect(self) -> Tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "Gamry ToolkitPy needs Windows"
+        self._python = str(self.kwargs.get('port', '')).strip().strip('"')
+        if not os.path.isfile(self._python):
+            return False, f"Gamry's python.exe not found: {self._python!r}"
+        try:
+            done = subprocess.run(self._prepare({"probe": True})[0], capture_output=True, text=True, timeout=60)
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+        if done.returncode:
+            return False, (done.stderr or done.stdout).strip()[-300:]
+        self.idn = self.model = f"Gamry {done.stdout.strip().splitlines()[-1]}"
+        self.channels = 1
+        self.connected = True
+        return True, f"Connected: {self.model} (CV only)"
+
+    def set_cv_params(self, start_V, vertex1_V, vertex2_V, scan_rate_mV_s, cycles=1) -> bool:
+        job = {"start": float(start_V), "v1": float(vertex1_V), "v2": float(vertex2_V),
+               "rate": scan_rate_mV_s / 1000.0, "cycles": int(cycles)}
+        return self._arm("CV", lambda: self._run_cv(job))
+
+    def _run_cv(self, job):
+        import csv
+        limits = {k: self.safety_limits[k] for k in ("v_max", "v_min", "i_max")}
+        command, job = self._prepare(dict(job, **limits))
+        self._stop_file = job["stop"]
+        if self._stop_requested:
+            return
+        done = subprocess.run(command, capture_output=True, text=True)
+        self._stop_file = ""
+        if done.returncode:
+            raise RuntimeError((done.stderr or done.stdout).strip()[-300:])
+        with open(job["out"], newline="") as fh:
+            rows = csv.DictReader(fh)
+            names = {n.lower(): n for n in rows.fieldnames or []}
+            if "vf" not in names or "im" not in names:
+                raise RuntimeError(f"unknown ToolkitPy data columns in {job['out']}")
+            time_name = names.get("time", names.get("t"))
+            for row in rows:
+                self._push(t=row[time_name] if time_name else None,
+                           v=float(row[names["vf"]]), i=float(row[names["im"]]))
+
+    def _request_stop(self):
+        if self._stop_file:
+            open(self._stop_file, "w").close()
+
+
+# ----------------------------------------------------------------------------
 # File-import-only instruments
 # ----------------------------------------------------------------------------
 class FileImportOnlyWrapper(EchemInstrumentWrapper):
     """Instruments whose data the toolkit reads from exported/native files only."""
 
+    # Gamry / Neware / Maccor / CHI get this class only when no address or program path is given.
     NOTES = {
-        'Gamry': "Gamry: live control (GamryCOM, Windows) is not implemented because its call "
-                 "signatures could not be verified. Run the experiment in Gamry Framework and "
-                 "import the .DTA file.",
-        'Neware': "Neware: no documented remote-control API available to the toolkit. Import "
-                  ".nda/.ndax files (read with NewareNDA).",
-        'CHI': "CH Instruments: no documented Python control interface. Export from the CHI "
-               "software and import the text/CSV file.",
-        'Maccor': "Maccor: import exported CSV/XLSX/TXT files.",
+        'Gamry': "Gamry: for live cyclic voltammetry choose Serial in the full suite and enter the path "
+                 "of Gamry's python.exe. Otherwise import the .DTA file.",
+        'Neware': "Neware: for live control choose TCP in the full suite and enter the BTS "
+                  "server address. Otherwise import .nda/.ndax files.",
+        'CHI': "CH Instruments: for live control choose Serial in the full suite and enter the "
+               "path of the CHI program. Otherwise import the text/CSV export.",
+        'Maccor': "Maccor: for live control choose TCP in the full suite and enter the MacNet "
+                  "server address. Otherwise import exported CSV/XLSX/TXT files.",
     }
 
     def __init__(self, manufacturer='Generic', **kwargs):
@@ -1240,13 +1891,13 @@ def create_instrument(manufacturer: str, **kwargs) -> Optional[EchemInstrumentWr
     if 'ivium' in mfg:
         return IviumWrapper(**kwargs)
     if 'gamry' in mfg:
-        return FileImportOnlyWrapper('Gamry')
+        return GamryWrapper(**kwargs) if kwargs.get('port') else FileImportOnlyWrapper('Gamry')
     if 'neware' in mfg:
-        return FileImportOnlyWrapper('Neware')
+        return NewareWrapper(**kwargs) if kwargs.get('ip') else FileImportOnlyWrapper('Neware')
     if 'maccor' in mfg:
-        return FileImportOnlyWrapper('Maccor')
+        return MaccorWrapper(**kwargs) if kwargs.get('ip') else FileImportOnlyWrapper('Maccor')
     if mfg.startswith('chi'):
-        return FileImportOnlyWrapper('CHI')
+        return CHIWrapper(**kwargs) if kwargs.get('port') else FileImportOnlyWrapper('CHI')
     return None
 
 
@@ -1508,7 +2159,7 @@ class ElectrochemistryUnifiedSuitePlugin:
         # Manufacturers
         self.manufacturers = [
             "PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium",      # live control
-            "Gamry", "Neware", "Maccor", "CHI"                      # file import only
+            "Gamry", "Neware", "Maccor", "CHI"      # Gamry: CV only live
         ]
 
         self._init_ui_vars()
@@ -2109,7 +2760,8 @@ class ElectrochemistryUnifiedSuitePlugin:
         messagebox.showerror("Safety Violation", f"Aborted: {reason}")
 
     def _choose_program(self):
-        """Arbin: schedule + test name; Ivium: IviumSoft .imf method file."""
+        """Arbin: schedule + test name; Ivium: .imf file; Neware: protocol XML;
+        Maccor: procedure, test name and C-rate capacity."""
         inst = self.current_instrument
         if not inst:
             messagebox.showwarning("Not Connected", "Connect first")
@@ -2132,6 +2784,32 @@ class ElectrochemistryUnifiedSuitePlugin:
             if not test:
                 return
             ok = inst.set_schedule(schedule.strip(), test.strip())
+        elif kind == 'neware':
+            from tkinter import simpledialog
+            path = filedialog.askopenfilename(
+                title="Neware BTS protocol", filetypes=[("BTS protocol XML", "*.xml"), ("All", "*.*")])
+            if not path:
+                return
+            pipeline = simpledialog.askstring(
+                "Neware", "Channel (device-subdevice-channel):", parent=self.window,
+                initialvalue=inst.default_pipeline(self.channel_var.get()))
+            if not pipeline:
+                return
+            ok = inst.set_protocol(path, self.sample_id_var.get().strip(), pipeline.strip())
+        elif kind == 'maccor':
+            from tkinter import simpledialog
+            procedure = simpledialog.askstring("Maccor", "Test procedure name (on the Maccor PC):",
+                                               parent=self.window)
+            if not procedure:
+                return
+            test = simpledialog.askstring("Maccor", "Unique test name for this run:", parent=self.window)
+            if not test:
+                return
+            capacity = simpledialog.askfloat("Maccor", "Capacity used for C-rates (Ah):",
+                                             parent=self.window)
+            if capacity is None:
+                return
+            ok = inst.set_procedure(procedure.strip(), test.strip(), capacity)
         else:
             messagebox.showinfo("Not needed", "This instrument is configured on the technique tabs.")
             return
@@ -2185,8 +2863,11 @@ class ElectrochemistryUnifiedSuitePlugin:
                 status = inst.fetch_status()
                 still_running = status.get('running', True)      # read BEFORE the final fetch
                 data = inst.fetch_data()
+                eis = inst.fetch_eis_data() if hasattr(inst, 'fetch_eis_data') else None
+                eis = eis if isinstance(eis, dict) else {}
 
-                if data and any(len(data.get(k, ())) > 0 for k in ('time_s', 'voltage_V', 'current_A')):
+                if (data and any(len(data.get(k, ())) > 0 for k in ('time_s', 'voltage_V', 'current_A'))) \
+                        or len(eis.get('frequency_Hz', ())) > 0:
                     cycle = data.get('cycle')
                     meas = EchemMeasurement(
                         timestamp=datetime.now(),
@@ -2200,6 +2881,9 @@ class ElectrochemistryUnifiedSuitePlugin:
                         current_A=data.get('current_A'),
                         capacity_Ah=data.get('capacity_Ah'),
                         temperature_C=data.get('temperature_C'),
+                        frequency_Hz=eis.get('frequency_Hz'),
+                        impedance_real_Ohm=eis.get('impedance_real_Ohm'),
+                        impedance_imag_Ohm=eis.get('impedance_imag_Ohm'),
                         cycle_number=int(cycle[0]) if cycle is not None and len(cycle) else None,
                         safety_limits=dict(inst.safety_limits),
                         safety_violation=getattr(inst, 'safety_violation', False),

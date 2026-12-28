@@ -56,15 +56,11 @@ class BatchProcessorPlugin:
         # Options
         options_frame = ttk.LabelFrame(window, text="Options", padding=10)
         options_frame.pack(pady=10, padx=20, fill="both")
-        
-        self.classify_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(options_frame, text="Auto-classify all samples",
-                       variable=self.classify_var).pack(anchor="w")
-        
+
         self.recursive_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(options_frame, text="Include subdirectories",
                        variable=self.recursive_var).pack(anchor="w")
-        
+
         # Process button
         ttk.Button(window, text="Process Files", 
                   command=lambda: self.process_batch(window)).pack(pady=20)
@@ -76,6 +72,8 @@ class BatchProcessorPlugin:
             self.selected_dir = directory
             self.dir_label.config(text=directory, foreground="black")
     
+    open_window = show          # the Advanced menu looks for open_window
+
     def process_batch(self, window):
         """Process all CSV files in directory"""
         if not hasattr(self, 'selected_dir'):
@@ -92,29 +90,22 @@ class BatchProcessorPlugin:
                 return
             
             # Process files
-            total_samples = 0
+            rows, failed = [], []
+
             for csv_file in csv_files:
                 try:
-                    with open(csv_file, 'r', encoding='utf-8') as f:
-                        reader = csv.DictReader(f)
-                        for row in reader:
-                            if row.get('Sample_ID'):
-                                self.app.samples.append(row)
-                                total_samples += 1
-                except Exception as e:
-                    print(f"Error processing {csv_file}: {e}")
-            
-            # Classify if requested
-            if self.classify_var.get() and total_samples > 0:
-                self.app.classify_all()
-            
-            # Refresh
-            self.app.refresh_tree()
-            self.app._mark_unsaved_changes()
-            
+                    with open(csv_file, 'r', encoding='utf-8-sig', newline='') as f:
+                        rows.extend([row for row in csv.DictReader(f) if row.get('Sample_ID')])
+                except (OSError, UnicodeDecodeError, csv.Error) as e:
+                    failed.append(f"{csv_file.name}: {e}")
+
+            if rows:
+                self.app.import_data_from_plugin(rows)
+
             messagebox.showinfo("Batch Processing Complete",
-                f"✅ Processed {len(csv_files)} file(s)\n"
-                f"Imported {total_samples} sample(s)")
+                f"✅ Processed {len(csv_files) - len(failed)} of {len(csv_files)} file(s)\n"
+                f"Read {len(rows)} row(s) with a Sample_ID"
+                + ("\n\nNot read:\n" + "\n".join(failed[:10]) if failed else ""))
             
             window.destroy()
             

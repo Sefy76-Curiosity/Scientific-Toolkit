@@ -172,7 +172,8 @@ class AnalysisTab:
         if hasattr(self.app, 'data_hub'):
             self.app.data_hub.register_observer(self)
 
-        self.refresh_sample_list()
+        # deferred: the subclass must finish building before a row is loaded into it
+        self.frame.after_idle(self.refresh_sample_list)
 
     def _build_base_ui(self):
         mode_frame = tk.Frame(self.frame, bg=C_LIGHT, height=30)
@@ -396,30 +397,16 @@ class BatchProcessor:
                     ai_info = cls.GS1_AI[ai]
                     i += length
 
-                    # Parse value based on format
-                    format_str = ai_info['format']
-                    if 'N' in format_str:
-                        # Numeric field
-                        max_len = int(re.search(r'N(\d+)', format_str).group(1)) if re.search(r'N(\d+)', format_str) else 0
-                        value = data[i:i+max_len]
-                        i += len(value)
-                    elif 'AN' in format_str:
-                        # Alphanumeric (variable)
-                        # Read until next AI or end
-                        value = ''
-                        while i < len(data):
-                            # Check if next chars form an AI
-                            next_ai_found = False
-                            for ai_len in [2, 3, 4]:
-                                if data[i:i+ai_len] in cls.GS1_AI:
-                                    next_ai_found = True
-                                    break
-                            if next_ai_found or data[i] == '\x1d':
-                                if data[i] == '\x1d':
-                                    i += 1
-                                break
-                            value += data[i]
-                            i += 1
+                    # Parse value based on format: 'N2+N14' is a fixed 14-digit
+                    # value, 'N2+AN..20' a variable one ended by a separator
+                    spec = ai_info['format'].split('+', 1)[1]
+                    max_len = int(re.search(r'\d+', spec).group())
+                    value = data[i:i+max_len]
+                    if '..' in spec:
+                        value = value.split('\x1d', 1)[0]
+                    i += len(value)
+                    if i < len(data) and data[i] == '\x1d':
+                        i += 1
 
                     result.append((ai, ai_info['desc'], value))
                     break
@@ -460,14 +447,12 @@ class BatchProcessor:
                 # Check start/stop asterisks
                 if barcode_data.startswith('*') and barcode_data.endswith('*'):
                     data = barcode_data[1:-1]
-                    # Optional check digit
-                    if len(data) > 1 and data[-1] in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%':
-                        check = cls.mod43_check_digit(data[:-1])
-                        is_valid = (check == data[-1])
-                        message = "Valid Code39" if is_valid else "Invalid check digit"
-                    else:
-                        is_valid = True
-                        message = "Valid Code39 (no check digit)"
+                    # The mod 43 check character is optional and cannot be told apart
+                    # from data, so only the character set is verified
+                    chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%'
+                    is_valid = bool(data) and all(c in chars for c in data)
+                    message = ("Valid Code39 characters (check digit not verified)" if is_valid
+                               else "Characters outside the Code39 set")
                 else:
                     is_valid = False
                     message = "Missing start/stop asterisks"
@@ -593,7 +578,7 @@ class BatchProcessingTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(barcodes)} barcodes")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -736,7 +721,7 @@ class BatchProcessingTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -872,15 +857,15 @@ class DuplicateDetector:
         }
 
         result = first_letter
-        prev_code = None
+        prev_code = mapping.get(first_letter)
 
         for char in word[1:]:
             if char in mapping:
                 code = mapping[char]
                 if code != prev_code:
                     result += code
-                    prev_code = code
-            else:
+                prev_code = code
+            elif char not in 'HW':   # H and W do not separate equal codes, vowels do
                 prev_code = None
 
         # Pad with zeros and truncate to 4 characters
@@ -990,7 +975,7 @@ class DuplicateDetectionTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(items)} items")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1146,7 +1131,7 @@ class DuplicateDetectionTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1195,6 +1180,9 @@ class SampleTracker:
     @classmethod
     def update_location(cls, record, new_location, user):
         """Update sample location"""
+        if not isinstance(record.get('history'), list):
+            record['history'] = []   # e.g. a CSV import
+        record.setdefault('status', 'Received')
         record['location'] = new_location
         record['modified'] = datetime.now().isoformat()
         record['history'].append({
@@ -1212,6 +1200,8 @@ class SampleTracker:
         if new_status not in cls.STATUSES:
             raise ValueError(f"Invalid status. Must be one of {cls.STATUSES}")
 
+        if not isinstance(record.get('history'), list):
+            record['history'] = []
         record['status'] = new_status
         record['modified'] = datetime.now().isoformat()
         record['history'].append({
@@ -1264,7 +1254,7 @@ class SampleTrackingTab(AnalysisTab):
     def __init__(self, parent, app, ui_queue):
         super().__init__(parent, app, ui_queue, "Sample Tracking")
         self.engine = SampleTracker
-        self.samples = []
+        self.records = []
         self.current_sample = None
         self._build_content_ui()
 
@@ -1286,13 +1276,13 @@ class SampleTrackingTab(AnalysisTab):
                 data = self.engine.load_sample_data(path)
 
                 def update():
-                    self.samples = data
+                    self.records = data
                     self.manual_label.config(text=f"✓ {Path(path).name}")
                     self._update_sample_list()
                     self.status_label.config(text=f"Loaded {len(data)} samples")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1300,7 +1290,7 @@ class SampleTrackingTab(AnalysisTab):
         sample = self.samples[idx]
         if 'Samples' in sample:
             try:
-                self.samples = json.loads(sample['Samples'])
+                self.records = json.loads(sample['Samples'])
                 self._update_sample_list()
                 self.status_label.config(text=f"Loaded samples from table")
             except:
@@ -1394,14 +1384,14 @@ class SampleTrackingTab(AnalysisTab):
 
     def _update_sample_list(self):
         self.sample_listbox.delete(0, tk.END)
-        for sample in self.samples:
+        for sample in self.records:
             display = f"{sample.get('barcode', 'N/A')} - {sample.get('status', 'Unknown')}"
             self.sample_listbox.insert(tk.END, display)
 
     def _on_sample_selected(self, event):
         selection = self.sample_listbox.curselection()
-        if selection and self.samples:
-            self.current_sample = self.samples[selection[0]]
+        if selection and self.records:
+            self.current_sample = self.records[selection[0]]
             self.update_loc.set(self.current_sample.get('location', ''))
             self.update_status.set(self.current_sample.get('status', ''))
 
@@ -1411,11 +1401,11 @@ class SampleTrackingTab(AnalysisTab):
             messagebox.showwarning("Missing Info", "Barcode is required")
             return
 
-        sample_id = f"SMP-{len(self.samples)+1:04d}"
+        sample_id = f"SMP-{len(self.records)+1:04d}"
         sample = self.engine.create_sample_record(
             sample_id, barcode, self.new_desc.get(), self.new_loc.get()
         )
-        self.samples.append(sample)
+        self.records.append(sample)
         self._update_sample_list()
         self.new_barcode.set("")
         self.status_label.config(text=f"✅ Created sample {sample_id}")
@@ -1565,29 +1555,80 @@ class LabelPrinter:
         except:
             return None
 
-    @classmethod
-    def generate_gs1_128(cls, elements, filename=None):
-        """
-        Generate GS1-128 barcode with Application Identifiers
+    # AI prefixes of predefined length (total AI + data characters): no separator
+    # is needed after them. GS1 GSCN 16-477, Figure 5.10.1-2,
+    # https://www.gs1.org/docs/barcodes/GSCN_16_477_FNC1.pdf
+    PREDEFINED_LENGTH = {'00': 20, '01': 16, '02': 16, '11': 8, '12': 8, '13': 8,
+                         '15': 8, '16': 8, '17': 8, '20': 4, '41': 16}
 
-        elements: list of (ai, value) tuples
-        """
+    @classmethod
+    def gs1_data(cls, elements):
+        """Element strings joined for python-barcode's gs1_128 (it adds the leading FNC1);
+        every element not of predefined length is followed by FNC1 unless it is last."""
+        if not elements:
+            raise ValueError("No Application Identifier lines (AI:Value)")
+        parts = []
+        for i, (ai, value) in enumerate(elements):
+            total = cls.PREDEFINED_LENGTH.get(ai[:2])
+            if total is not None and len(ai) + len(value) != total:
+                raise ValueError(f"AI {ai} needs {total - len(ai)} characters, got {len(value)}")
+            parts.append(ai + value)
+            if total is None and i < len(elements) - 1:
+                parts.append('\xf1')
+        return ''.join(parts)
+
+    @classmethod
+    def render(cls, symbology, data, width_mm=50.0, height_mm=30.0, include_text=True, dpi=300):
+        """A scannable label (PIL image) of the given size; raises with the reason otherwise."""
         if not HAS_BARCODE:
-            return None
-
-        # Build data string with FNC1
-        data = '\x1d'  # FNC1
-        for ai, value in elements:
-            data += ai + value
-
-        return cls.generate_code128(data, filename)
+            raise RuntimeError("Barcode generation needs: pip install python-barcode qrcode pillow")
+        from PIL import Image
+        if width_mm <= 0 or height_mm <= 0:
+            raise ValueError("Label size must be positive")
+        if not data:
+            raise ValueError("No data to encode")
+        if symbology == 'QR':
+            img = qrcode.make(data).get_image().convert('RGB')
+        else:
+            options = {}
+            if symbology == 'Code39':
+                options['add_checksum'] = False
+            elif symbology in ('EAN-13', 'UPC-A'):
+                n = 12 if symbology == 'EAN-13' else 11
+                if not data.isdigit() or len(data) not in (n, n + 1):
+                    raise ValueError(f"{symbology} needs {n} digits (or {n + 1} with check digit)")
+            name = {'Code128': 'code128', 'Code39': 'code39', 'EAN-13': 'ean13',
+                    'UPC-A': 'upca', 'GS1-128': 'gs1_128'}[symbology]
+            code = barcode.get_barcode_class(name)(data, writer=ImageWriter(), **options)
+            if symbology in ('EAN-13', 'UPC-A') and len(data) == n + 1:
+                full = code.get_fullcode()
+                if full != data:
+                    raise ValueError(f"Wrong check digit: expected {full}")
+            img = code.render({'dpi': dpi, 'write_text': include_text and symbology != 'GS1-128'})
+            img = img.convert('RGB')
+        w, h = int(round(width_mm / 25.4 * dpi)), int(round(height_mm / 25.4 * dpi))
+        scale = min(w / img.width, h / img.height)
+        img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))),
+                         Image.LANCZOS)
+        label = Image.new('RGB', (w, h), 'white')
+        label.paste(img, ((w - img.width) // 2, (h - img.height) // 2))
+        return label
 
     @classmethod
-    def create_label_sheet(cls, labels, rows=10, cols=4, filename="labels.pdf"):
-        """Create sheet of multiple labels"""
-        # Would generate PDF with grid of labels
-        # Simplified - would use reportlab in production
-        return filename
+    def create_label_sheet(cls, label, filename, dpi=300):
+        """A4 PDF filled with copies of one label image; returns the number of labels."""
+        from PIL import Image
+        page_w, page_h = int(210 / 25.4 * dpi), int(297 / 25.4 * dpi)
+        cols, rows = page_w // label.width, page_h // label.height
+        if cols < 1 or rows < 1:
+            raise ValueError("The label is larger than an A4 page")
+        page = Image.new('RGB', (page_w, page_h), 'white')
+        x0, y0 = (page_w - cols * label.width) // 2, (page_h - rows * label.height) // 2
+        for r in range(rows):
+            for c in range(cols):
+                page.paste(label, (x0 + c * label.width, y0 + r * label.height))
+        page.save(filename, 'PDF', resolution=dpi)
+        return rows * cols
 
     @classmethod
     def validate_gs1_elements(cls, elements):
@@ -1629,6 +1670,13 @@ class LabelPrintingTab(AnalysisTab):
 
         nb = ttk.Notebook(left)
         nb.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self.label_mode = 0
+
+        def remember_mode(_event):
+            index = nb.index(nb.select())
+            if index < 2:   # the Label Design tab keeps the last data tab
+                self.label_mode = index
+        nb.bind('<<NotebookTabChanged>>', remember_mode)
 
         # Simple barcode tab
         simple_frame = tk.Frame(nb, bg="white")
@@ -1699,53 +1747,80 @@ class LabelPrintingTab(AnalysisTab):
             self.label_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
             NavigationToolbar2Tk(self.label_canvas, right).update()
 
+    def _render_label(self):
+        """The label described by the form: the GS1-128 tab if it was chosen last, else Simple."""
+        width, height = float(self.label_width.get()), float(self.label_height.get())
+        if self.label_mode == 1:
+            elements = []
+            for line in self.gs1_text.get('1.0', tk.END).splitlines():
+                if not line.strip():
+                    continue
+                ai, sep, value = line.partition(':')
+                if not sep or not value.strip():
+                    raise ValueError(f"Not AI:Value: {line!r}")
+                elements.append((ai.strip(), value.strip()))
+            unknown = [ai for ai, _ in elements if ai not in BatchProcessor.GS1_AI]
+            if unknown:
+                raise ValueError(f"Unknown AI: {', '.join(unknown)}")
+            symbology, data = 'GS1-128', self.engine.gs1_data(elements)
+        else:
+            symbology, data = self.label_symbology.get(), self.label_data.get()
+        return self.engine.render(symbology, data, width, height, self.include_text.get())
+
+    def _label_or_error(self):
+        try:
+            return self._render_label()
+        except Exception as e:
+            messagebox.showerror("Label", str(e))
+            self.status_label.config(text="❌ Label not generated")
+            return None
+
     def _preview(self):
         """Generate preview of label"""
         if not HAS_MPL:
             messagebox.showwarning("Missing Library", "matplotlib required for preview")
             return
-
+        label = self._label_or_error()
+        if label is None:
+            return
         self.label_ax.clear()
-        self.label_ax.set_title("Label Preview (simulated)", fontsize=9, fontweight="bold")
-
-        # Draw simulated barcode
-        w, h = 5, 3
-        rect = Rectangle((0, 0), w, h, fill=False, edgecolor='black', lw=2)
-        self.label_ax.add_patch(rect)
-
-        # Draw bars
-        data = self.label_data.get() or "12345678"
-        n_bars = min(len(data) * 2, 20)
-        for i in range(n_bars):
-            x = 0.2 + i * 0.2
-            if i % 3 == 0:
-                bar = Rectangle((x, 0.2), 0.1, 2.0, fill=True, color='black')
-            else:
-                bar = Rectangle((x, 0.2), 0.1, 1.5, fill=True, color='black')
-            self.label_ax.add_patch(bar)
-
-        # Add text
-        self.label_ax.text(w/2, 0.1, data, ha='center', fontsize=8)
-
-        self.label_ax.set_xlim(0, w)
-        self.label_ax.set_ylim(0, h)
+        self.label_ax.imshow(np.asarray(label))
+        self.label_ax.set_title("Label Preview", fontsize=9, fontweight="bold")
         self.label_ax.axis('off')
         self.label_canvas.draw()
-
         self.status_label.config(text="✅ Preview generated")
 
     def _save_label(self):
         """Save label to file"""
+        label = self._label_or_error()
+        if label is None:
+            return
         filename = filedialog.asksaveasfilename(
             defaultextension=".png",
             filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"), ("All files", "*.*")]
         )
         if filename:
-            self.status_label.config(text=f"✅ Saved to {Path(filename).name}")
+            try:
+                label.save(filename, resolution=300, dpi=(300, 300))
+                self.status_label.config(text=f"✅ Saved to {Path(filename).name}")
+            except Exception as e:
+                messagebox.showerror("Save Label", str(e))
 
     def _print_sheet(self):
-        """Print sheet of labels"""
-        messagebox.showinfo("Print Sheet", "Would generate sheet of labels for printing")
+        """Save an A4 sheet of the label as PDF, to be printed from a PDF viewer."""
+        label = self._label_or_error()
+        if label is None:
+            return
+        filename = filedialog.asksaveasfilename(
+            title="Save label sheet (print at 100% scale)",
+            defaultextension=".pdf", filetypes=[("PDF", "*.pdf")])
+        if filename:
+            try:
+                n = self.engine.create_label_sheet(label, filename)
+            except Exception as e:
+                messagebox.showerror("Label Sheet", str(e))
+                return
+            self.status_label.config(text=f"✅ {n} labels saved to {Path(filename).name}")
 
 
 # ============================================================================
@@ -1772,7 +1847,11 @@ class InventoryManager:
         """Check stock levels against threshold"""
         alerts = []
         for item in items:
-            if item.get('quantity', 0) <= threshold:
+            try:
+                low = float(item.get('quantity', 0)) <= threshold
+            except (TypeError, ValueError):
+                continue
+            if low:
                 alerts.append({
                     'item': item.get('name', 'Unknown'),
                     'barcode': item.get('barcode', ''),
@@ -1795,7 +1874,7 @@ class InventoryManager:
 
             try:
                 expiry = datetime.fromisoformat(expiry_str)
-                days_until = (expiry - today).days
+                days_until = (expiry.date() - today.date()).days
 
                 if days_until <= days_ahead:
                     alerts.append({
@@ -1803,7 +1882,7 @@ class InventoryManager:
                         'barcode': item.get('barcode', ''),
                         'expiry': expiry_str,
                         'days_until': days_until,
-                        'status': 'Expiring Soon' if days_until > 0 else 'Expired'
+                        'status': 'Expiring Soon' if days_until >= 0 else 'Expired'
                     })
             except:
                 pass
@@ -1813,13 +1892,16 @@ class InventoryManager:
     @classmethod
     def update_quantity(cls, item, change, user, reason=""):
         """Update item quantity (positive for add, negative for remove)"""
-        old_qty = item.get('quantity', 0)
+        try:
+            old_qty = int(float(item.get('quantity') or 0))
+        except (ValueError, OverflowError):   # blank cell read as NaN
+            old_qty = 0
         new_qty = max(0, old_qty + change)
 
         item['quantity'] = new_qty
         item['last_modified'] = datetime.now().isoformat()
 
-        if 'history' not in item:
+        if not isinstance(item.get('history'), list):
             item['history'] = []
 
         item['history'].append({
@@ -1918,7 +2000,7 @@ class InventoryTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(data)} items")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2068,11 +2150,14 @@ class AuditTrail:
         FDA Guidance for Industry - Part 11, Electronic Records
     """
 
+    HASHED = ('timestamp', 'user', 'action', 'record_type', 'record_id', 'before',
+              'after', 'reason', 'previous_hash')
+
     @classmethod
     def create_entry(cls, user, action, record_type, record_id,
-                     before=None, after=None, reason=""):
+                     before=None, after=None, reason="", previous_hash=""):
         """Create audit trail entry"""
-        return {
+        entry = {
             'timestamp': datetime.now().isoformat(),
             'user': user,
             'action': action,
@@ -2081,42 +2166,41 @@ class AuditTrail:
             'before': before,
             'after': after,
             'reason': reason,
-            'hash': cls._calculate_hash(user, action, record_id, datetime.now().isoformat())
+            'previous_hash': previous_hash,
         }
-
-    @classmethod
-    def _calculate_hash(cls, user, action, record_id, timestamp):
-        """Calculate hash for tamper detection"""
-        data = f"{user}|{action}|{record_id}|{timestamp}"
-        return hashlib.sha256(data.encode()).hexdigest()[:8]
-
-    @classmethod
-    def sign_entry(cls, entry, password):
-        """Add electronic signature"""
-        entry['signature'] = hashlib.sha256(f"{entry['hash']}|{password}".encode()).hexdigest()[:8]
-        entry['signed'] = datetime.now().isoformat()
+        entry['hash'] = cls._calculate_hash(entry)
         return entry
 
     @classmethod
-    def verify_chain(cls, entries):
-        """Verify audit trail integrity"""
-        for i, entry in enumerate(entries):
-            # Verify hash
-            expected_hash = cls._calculate_hash(
-                entry['user'], entry['action'],
-                entry['record_id'], entry['timestamp']
-            )
-            if entry['hash'] != expected_hash:
-                return False, f"Hash mismatch at entry {i}"
+    def _calculate_hash(cls, entry):
+        """SHA-256 over all stored fields (empty values as "", so a CSV round trip verifies)."""
+        values = []
+        for key in cls.HASHED:
+            v = entry.get(key)
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                v = ""
+            values.append(str(v))
+        return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
-            # Check chronological order
+    @classmethod
+    def verify_chain(cls, entries):
+        """Detect edited, removed (except at the end) or reordered entries. The hashes are
+        unkeyed: whoever can rewrite the whole file can also recompute them."""
+        previous = ""
+        for i, entry in enumerate(entries):
+            if str(entry.get('hash', '')) != cls._calculate_hash(entry):
+                return False, f"Hash mismatch at entry {i}"
+            stored = entry.get('previous_hash')
+            stored = "" if stored is None or (isinstance(stored, float) and np.isnan(stored)) else str(stored)
+            if stored != previous:
+                return False, f"Chain broken before entry {i}"
+            previous = entry['hash']
             if i > 0:
                 t1 = datetime.fromisoformat(entries[i-1]['timestamp'])
                 t2 = datetime.fromisoformat(entry['timestamp'])
                 if t2 < t1:
                     return False, f"Timestamp out of order at entry {i}"
-
-        return True, "Chain verified"
+        return True, f"Chain verified ({len(entries)} entries)"
 
     @classmethod
     def export_report(cls, entries, filename):
@@ -2169,7 +2253,7 @@ class AuditTrailTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(entries)} entries")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2194,7 +2278,7 @@ class AuditTrailTab(AnalysisTab):
 
         tk.Label(left, text="📋 AUDIT TRAIL",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="21 CFR Part 11 · FDA Guidance",
+        tk.Label(left, text="Tamper check only - not a validated 21 CFR Part 11 system",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Add entry frame
@@ -2264,7 +2348,8 @@ class AuditTrailTab(AnalysisTab):
             self.audit_user.get(),
             self.audit_action.get(),
             "Sample",
-            self.audit_record.get()
+            self.audit_record.get(),
+            previous_hash=self.entries[-1].get('hash', '') if self.entries else ""
         )
         self.entries.append(entry)
         self._update_log()
@@ -2280,7 +2365,7 @@ class AuditTrailTab(AnalysisTab):
                 entry.get('user', ''),
                 entry.get('action', ''),
                 entry.get('record_id', ''),
-                entry.get('hash', '')
+                str(entry.get('hash', ''))[:12]
             ))
 
         if HAS_MPL:
@@ -2340,18 +2425,13 @@ class ReconciliationEngine:
         Returns:
             matched, missing, unexpected, stats
         """
-        # Convert to sets for comparison
-        if isinstance(expected_list, list):
-            expected = {item[id_field] if isinstance(item, dict) else item
-                       for item in expected_list}
-        else:
-            expected = set(expected_list)
-
-        if isinstance(scanned_list, list):
-            scanned = {item[id_field] if isinstance(item, dict) else item
-                      for item in scanned_list}
-        else:
-            scanned = set(scanned_list)
+        # Convert to sets for comparison; codes are compared as text (a CSV column
+        # of numbers must match the same codes typed in the box)
+        def codes(items):
+            return {str(item[id_field] if isinstance(item, dict) else item).strip()
+                    for item in items}
+        expected = codes(expected_list)
+        scanned = codes(scanned_list)
 
         matched = expected & scanned
         missing = expected - scanned

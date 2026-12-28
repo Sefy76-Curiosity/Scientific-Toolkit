@@ -21,6 +21,10 @@ check("generic meter is usb", p.connection("Generic", "HM Digital COM-100")["kin
 # the DRIVER_KEYS table agrees with each driver's parse() source
 ok = True
 for cls_name, keys in DRIVER_KEYS.items():
+    if cls_name in ("HannaPH21xDriver", "HannaHI21Driver", "HannaHI22Driver"):
+        continue   # parse() returns one number; read() is checked in test_hw4_gamry_hanna.py
+    if "REMOVED_MESSAGE" in inspect.getsource(getattr(mod, cls_name).connect):
+        continue
     src = inspect.getsource(getattr(mod, cls_name).parse)
     for k in keys:
         if k in ("Na", "K", "Ca", "Mg", "Cl", "NO3", "NH4"):

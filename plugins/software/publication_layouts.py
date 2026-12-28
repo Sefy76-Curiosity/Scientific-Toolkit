@@ -171,7 +171,8 @@ class FigureLayout:
         'title': 10, 'label': 8, 'tick': 7, 'legend': 7
     })
 
-    # Journal presets
+    # Journal presets: approximate, not taken from the journals' current author
+    # guides - check the guide before submitting
     JOURNAL_PRESETS = {
         JournalStyle.NATURE: {
             'width': 3.5, 'height': 9.0, 'dpi': 300,
@@ -1529,6 +1530,7 @@ class PublicationLayoutsPlugin:
             return
 
         try:
+            import pandas as pd
             self.progress.start()
             self.status_var.set("Rendering figure...")
 
@@ -1570,24 +1572,38 @@ class PublicationLayoutsPlugin:
                 if panel.style.get('grid', True):
                     ax.grid(True, alpha=0.3)
 
-                # Add sample data for preview
-                if self.df is not None and panel.x_col and panel.y_col:
-                    x_data = self.df[panel.x_col]
-                    y_data = self.df[panel.y_col]
+                # Plot the chosen columns (histogram needs only X, boxplot only Y)
+                def column(name):
+                    if self.df is None or not name or name not in self.df.columns:
+                        return None
+                    raw = self.df[name].replace('', float('nan'))
+                    numbers = pd.to_numeric(raw, errors='coerce')
+                    # table cells are often text; keep true categories as they are
+                    return numbers if numbers.notna().sum() == raw.notna().sum() else raw
 
+                x_data, y_data = column(panel.x_col), column(panel.y_col)
+                if panel.plot_type in ("scatter", "line") and x_data is not None and y_data is not None:
                     if panel.plot_type == "scatter":
                         ax.scatter(x_data, y_data,
                                  alpha=panel.style.get('alpha', 0.8),
                                  s=panel.style.get('size', 20))
-                    elif panel.plot_type == "line":
+                    else:
                         ax.plot(x_data, y_data,
                               linewidth=panel.style.get('size', 1) / 10)
-                    elif panel.plot_type == "histogram":
-                        ax.hist(x_data, bins=20, alpha=0.7)
-                    elif panel.plot_type == "boxplot":
-                        ax.boxplot(y_data)
-                    elif panel.plot_type == "bar":
-                        ax.bar(range(len(x_data)), x_data)
+                    ax.set_xlabel(panel.x_col)
+                    ax.set_ylabel(panel.y_col)
+                elif panel.plot_type == "histogram" and x_data is not None:
+                    ax.hist(x_data.dropna(), bins=20, alpha=0.7)
+                    ax.set_xlabel(panel.x_col)
+                    ax.set_ylabel("Count")
+                elif panel.plot_type == "boxplot" and y_data is not None:
+                    ax.boxplot(pd.to_numeric(y_data, errors='coerce').dropna())
+                    ax.set_ylabel(panel.y_col)
+                elif panel.plot_type == "bar":
+                    values = y_data if y_data is not None else x_data
+                    if values is not None:
+                        ax.bar(range(len(values)), pd.to_numeric(values, errors='coerce'))
+                        ax.set_ylabel(panel.y_col or panel.x_col)
 
                 # Panel label
                 ax.text(-0.1, 1.05, panel.label, transform=ax.transAxes,

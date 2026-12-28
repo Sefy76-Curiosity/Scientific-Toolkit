@@ -17,6 +17,16 @@ PLUGIN_INFO = {
     'description': 'Text-based plots (no graphics libraries needed)'
 }
 
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
+
 def plot_ascii(frame, samples):
     """Draw ASCII histogram inside the given tkinter frame."""
     for widget in frame.winfo_children():
@@ -35,8 +45,8 @@ def plot_ascii(frame, samples):
     zr_nb = []
     for s in samples:
         try:
-            zr = float(s.get('Zr_ppm', 0))
-            nb = float(s.get('Nb_ppm', 1))
+            zr = _num(s, 'Zr_ppm')
+            nb = _num(s, 'Nb_ppm')
             if zr > 0 and nb > 0:
                 zr_nb.append(zr/nb)
         except Exception as e:
@@ -60,7 +70,7 @@ def plot_ascii(frame, samples):
 
     counts = [0] * bins
     for val in zr_nb:
-        bin_idx = int((val - min_val) / bin_size) if bin_size > 0 else 0
+        bin_idx = min(int((val - min_val) / bin_size), bins - 1)   # maximum goes in the last bin
         if 0 <= bin_idx < bins:
             counts[bin_idx] += 1
 
@@ -86,7 +96,7 @@ def plot_ascii(frame, samples):
 
     classifications = {}
     for s in samples:
-        cls = s.get('Auto_Classification', 'UNCLASSIFIED')
+        cls = str(s.get('Auto_Classification') or 'UNCLASSIFIED')
         classifications[cls] = classifications.get(cls, 0) + 1
 
     for cls, count in sorted(classifications.items(), key=lambda x: -x[1]):

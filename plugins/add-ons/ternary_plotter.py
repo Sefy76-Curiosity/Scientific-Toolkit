@@ -12,23 +12,23 @@ HAS_TERNARY = False
 try:
     import matplotlib
     matplotlib.use('TkAgg')
-    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-    import numpy as np
-    # Try to import python-ternary
-    import ternary
-    HAS_TERNARY = True
     HAS_MATPLOTLIB = True
 except ImportError:
-    # Fallback to matplotlib-based ternary
-    HAS_MATPLOTLIB = True
+    pass
+
+try:
+    import ternary
+    HAS_TERNARY = True
+except ImportError:
     pass
 
 PLUGIN_INFO = {
     'id': 'ternary_plotter',
         "name": "Ternary Diagram Plotter",
     "field": "Geology & Geochemistry",
-    'category': 'add-on',
+    'category': 'add-ons',
     'icon': '🔺',
     'version': '2.5',
     'requires': ['matplotlib', 'numpy'],
@@ -44,6 +44,16 @@ class TernaryPlotterPlugin:
 def register_plugin(parent_app):
     """Register this add-on and return an instance."""
     return TernaryPlotterPlugin(parent_app)
+
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
 
 def plot_ternary(frame, samples):
     """Draw ternary diagrams inside tkinter frame."""
@@ -65,118 +75,65 @@ def plot_ternary(frame, samples):
         return
 
     # Create figure with 2 ternary diagrams
-    fig = plt.figure(figsize=(12, 10))
-
-    if HAS_TERNARY:
-        # Use python-ternary library for proper ternary plots
-        fig, tax = ternary.figure(ax=fig.add_subplot(2, 2, 1, projection='ternary'))
-        tax2, ax2 = ternary.figure(ax=fig.add_subplot(2, 2, 2, projection='ternary'))
-        ax3 = fig.add_subplot(2, 2, 3)
-        ax4 = fig.add_subplot(2, 2, 4)
-    else:
-        # Fallback to 4 regular subplots
-        ax1 = fig.add_subplot(2, 2, 1)
-        ax2 = fig.add_subplot(2, 2, 2)
-        ax3 = fig.add_subplot(2, 2, 3)
-        ax4 = fig.add_subplot(2, 2, 4)
-
+    fig = Figure(figsize=(12, 10))          # not a pyplot figure: those are never freed
+    ax1 = fig.add_subplot(2, 2, 1)
+    ax2 = fig.add_subplot(2, 2, 2)
+    ax3 = fig.add_subplot(2, 2, 3)
+    ax4 = fig.add_subplot(2, 2, 4)
     fig.suptitle('Geochemical Ternary Diagrams', fontsize=14, fontweight='bold')
-    fig.tight_layout(pad=4.0)
 
     canvas = FigureCanvasTkAgg(fig, master=frame)
     canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
-    # Extract data for ternary plots
-    ternary_data = []
+    def normalised(values):
+        total = sum(values)
+        if total > 0 and all(v >= 0 for v in values):      # False for NaN (column missing)
+            return tuple(v / total * 100 for v in values)
+
+    qfl, acf = [], []
     for s in samples:
-        try:
-            # For QFL diagram (Quartz-Feldspar-Lithics) - sandstone classification
-            q = float(s.get('Quartz', s.get('SiO2', 0)))
-            f = float(s.get('Feldspar', s.get('Al2O3', 0)))
-            l = float(s.get('Lithics', s.get('MgO', 0)))
+        # QFL is a modal (point count) diagram: oxide values are not a substitute
+        point = normalised([_num(s, 'Quartz'), _num(s, 'Feldspar'), _num(s, 'Lithics')])
+        if point:
+            qfl.append(point)
+        point = normalised([_num(s, 'Al2O3'), _num(s, 'CaO'), _num(s, 'Fe2O3') + _num(s, 'MgO')])
+        if point:
+            acf.append(point)
 
-            # For ACF diagram (metamorphic)
-            a = float(s.get('Al2O3', 0))
-            c = float(s.get('CaO', 0))
-            f_meta = float(s.get('Fe2O3', 0)) + float(s.get('MgO', 0))
-
-            # Normalize to 100%
-            total1 = q + f + l
-            total2 = a + c + f_meta
-
-            if total1 > 0:
-                ternary_data.append({
-                    'Q': q/total1 * 100,
-                    'F': f/total1 * 100,
-                    'L': l/total1 * 100,
-                    'Sample': s.get('Sample_ID', 'Unknown')
-                })
-
-            if total2 > 0:
-                ternary_data.append({
-                    'A': a/total2 * 100,
-                    'C': c/total2 * 100,
-                    'F_meta': f_meta/total2 * 100,
-                    'Sample': s.get('Sample_ID', 'Unknown')
-                })
-        except Exception as e:
-            print(f"⚠️ ternary_plotter: {e}")
-            continue
-
-    if not ternary_data and HAS_TERNARY:
-        canvas.draw()
-        return
-
-    if HAS_TERNARY:
-        # Plot QFL diagram
-        tax.scatter([(d['Q'], d['F'], d['L']) for d in ternary_data if 'Q' in d],
-                   marker='o', color='blue', alpha=0.7, label='Samples')
-        tax.left_axis_label("Quartz (Q)", fontsize=10)
-        tax.right_axis_label("Feldspar (F)", fontsize=10)
-        tax.bottom_axis_label("Lithics (L)", fontsize=10)
-        tax.set_title("QFL Diagram - Sandstone Classification", fontsize=12)
-        tax.legend()
-        tax.boundary(linewidth=1.5)
-        tax.gridlines(multiple=10, color='gray', alpha=0.3)
-
-        # Plot ACF diagram
-        tax2.scatter([(d['A'], d['C'], d['F_meta']) for d in ternary_data if 'A' in d],
-                    marker='s', color='red', alpha=0.7, label='Samples')
-        tax2.left_axis_label("Al2O3 (A)", fontsize=10)
-        tax2.right_axis_label("CaO (C)", fontsize=10)
-        tax2.bottom_axis_label("Fe2O3+MgO (F)", fontsize=10)
-        tax2.set_title("ACF Diagram - Metamorphic Facies", fontsize=12)
-        tax2.legend()
-        tax2.boundary(linewidth=1.5)
-        tax2.gridlines(multiple=10, color='gray', alpha=0.3)
-    else:
-        # Fallback: 2D projections
-        q_values = [d['Q'] for d in ternary_data if 'Q' in d]
-        f_values = [d['F'] for d in ternary_data if 'F' in d]
-        if q_values and f_values:
-            ax1.scatter(q_values, f_values, alpha=0.6, s=50, c='blue')
-            ax1.set_xlabel('Quartz %')
-            ax1.set_ylabel('Feldspar %')
-            ax1.set_title('Q-F Projection')
-            ax1.grid(True, alpha=0.3)
-
-        a_values = [d['A'] for d in ternary_data if 'A' in d]
-        c_values = [d['C'] for d in ternary_data if 'C' in d]
-        if a_values and c_values:
-            ax2.scatter(a_values, c_values, alpha=0.6, s=50, c='red')
-            ax2.set_xlabel('Al2O3 %')
-            ax2.set_ylabel('CaO %')
-            ax2.set_title('A-C Projection')
-            ax2.grid(True, alpha=0.3)
+    for ax, points, names, title, color in (
+            (ax1, qfl, ('Quartz', 'Feldspar', 'Lithics'), 'QFL (modal %)', 'blue'),
+            (ax2, acf, ('Al2O3', 'CaO', 'Fe2O3+MgO'), 'Al2O3 - CaO - (Fe2O3+MgO), wt%', 'red')):
+        if not points:
+            ax.set_title(title)
+            ax.text(0.5, 0.5, "No data: needs columns\n" + ", ".join(names),
+                    ha='center', va='center', transform=ax.transAxes)
+            ax.set_axis_off()
+        elif HAS_TERNARY:
+            _, tax = ternary.figure(ax=ax, scale=100)
+            tax.boundary(linewidth=1.5)
+            tax.gridlines(multiple=10, color='gray')
+            tax.scatter(points, color=color, alpha=0.7)
+            tax.right_corner_label(names[0], fontsize=10)
+            tax.top_corner_label(names[1], fontsize=10)
+            tax.left_corner_label(names[2], fontsize=10)
+            tax.set_title(title, fontsize=12)
+            tax.clear_matplotlib_ticks()
+            ax.set_axis_off()
+        else:
+            ax.scatter([p[0] for p in points], [p[1] for p in points], alpha=0.6, s=50, c=color)
+            ax.set_xlabel(names[0] + ' %')
+            ax.set_ylabel(names[1] + ' %')
+            ax.set_title(title + ' (pip install python-ternary for a triangle)', fontsize=10)
+            ax.grid(True, alpha=0.3)
 
     # Additional plots in bottom row
     # TAS Diagram (Total Alkali vs Silica)
     tas_data = []
     for s in samples:
         try:
-            sio2 = float(s.get('SiO2', 0))
-            na2o = float(s.get('Na2O', 0))
-            k2o = float(s.get('K2O', 0))
+            sio2 = _num(s, 'SiO2')
+            na2o = _num(s, 'Na2O')
+            k2o = _num(s, 'K2O')
             if sio2 > 0:
                 tas_data.append({
                     'SiO2': sio2,
@@ -210,10 +167,10 @@ def plot_ternary(frame, samples):
     harker_data = []
     for s in samples:
         try:
-            sio2 = float(s.get('SiO2', 0))
-            tio2 = float(s.get('TiO2', 0))
-            fe2o3 = float(s.get('Fe2O3', 0))
-            mgo = float(s.get('MgO', 0))
+            sio2 = _num(s, 'SiO2')
+            tio2 = _num(s, 'TiO2')
+            fe2o3 = _num(s, 'Fe2O3')
+            mgo = _num(s, 'MgO')
             if sio2 > 0:
                 harker_data.append({
                     'SiO2': sio2,
@@ -237,6 +194,7 @@ def plot_ternary(frame, samples):
         ax4.legend()
         ax4.grid(True, alpha=0.3)
 
+    fig.tight_layout(pad=4.0)
     canvas.draw()
 
 # Expose plot types

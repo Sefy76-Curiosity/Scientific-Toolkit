@@ -72,10 +72,17 @@ except ImportError:
 
 # DRT – now a core feature, but we keep the flag for safety
 try:
-    from pyimpspec import DataSet, compute_drt
+    from pyimpspec import DataSet, calculate_drt    # pyimpspec >= 4 API
     HAS_PYIMPSPEC = True
 except ImportError:
     HAS_PYIMPSPEC = False
+
+
+def drt_tr_nnls(frequency, Z, lambda_value):
+    """(tau, gamma) by Tikhonov/NNLS; Z = Z' + jZ''. lambda_value <= 0 lets pyimpspec choose it."""
+    data = DataSet(frequencies=np.asarray(frequency, float), impedances=np.asarray(Z, complex))
+    result = calculate_drt(data, method="tr-nnls", lambda_value=float(lambda_value))
+    return result.time_constants, result.gammas
 
 # ============================================================================
 # COLOR PALETTE
@@ -89,6 +96,14 @@ C_BORDER   = "#BDC3C7"   # silver
 C_STATUS   = "#2E7D32"   # green
 C_WARN     = "#B71C1C"   # red
 PLOT_COLORS = ["#B71C1C", "#0D47A1", "#1B5E20", "#FF6F00", "#4A148C", "#006064", "#BF360C"]
+
+def _col_has(name, keys):
+    """Match a column name against keywords. One/two-letter keys (t, v, i, e...) must be
+    a whole token, so that e.g. 't' does not match 'heat_flow' or 'i' match 'time'."""
+    name = str(name).lower()
+    tokens = re.split(r'[^a-z0-9]+', name)
+    return any(k in tokens if (len(k) <= 2 and k.isalnum()) else k in name for k in keys)
+
 
 # ============================================================================
 # THREAD-SAFE UI QUEUE
@@ -310,32 +325,19 @@ class CVAnalyzer:
 
         peaks_cathodic = []
         peaks_anodic = []
+        height = 0.1 * np.max(np.abs(current_smooth))
 
+        # Cathodic (negative current) and anodic (positive current) peaks are searched
+        # over the whole cycle, so either initial scan direction works.
         if direction in ['forward', 'both']:
-            segment = len(potential) // 2
-            forward_current = current_smooth[:segment]
-            forward_pot = potential[:segment]
-            neg_peaks, props = find_peaks(-forward_current, height=0.1 * np.max(np.abs(forward_current)),
-                                          distance=10)
+            neg_peaks, _ = find_peaks(-current_smooth, height=height, distance=10)
             for p in neg_peaks:
-                peaks_cathodic.append({
-                    'potential': forward_pot[p],
-                    'current': forward_current[p],
-                    'index': p
-                })
+                peaks_cathodic.append({'potential': potential[p], 'current': current_smooth[p], 'index': p})
 
         if direction in ['reverse', 'both']:
-            segment = len(potential) // 2
-            reverse_current = current_smooth[segment:]
-            reverse_pot = potential[segment:]
-            pos_peaks, props = find_peaks(reverse_current, height=0.1 * np.max(np.abs(reverse_current)),
-                                          distance=10)
+            pos_peaks, _ = find_peaks(current_smooth, height=height, distance=10)
             for p in pos_peaks:
-                peaks_anodic.append({
-                    'potential': reverse_pot[p],
-                    'current': reverse_current[p],
-                    'index': segment + p
-                })
+                peaks_anodic.append({'potential': potential[p], 'current': current_smooth[p], 'index': p})
 
         peaks_cathodic.sort(key=lambda x: abs(x['current']), reverse=True)
         peaks_anodic.sort(key=lambda x: abs(x['current']), reverse=True)
@@ -380,30 +382,15 @@ class CVAnalyzer:
         return slope, r2
 
     @classmethod
-    def electron_transfer_rate(cls, ΔEp, n, v, method='nicholson'):
-        if ΔEp is None:
-            return None
-        psi_values = {
-            0.060: 20, 0.065: 7, 0.070: 4, 0.075: 2.5, 0.080: 1.8,
-            0.085: 1.4, 0.090: 1.1, 0.095: 0.9, 0.100: 0.75, 0.110: 0.55,
-            0.120: 0.42, 0.130: 0.33, 0.140: 0.26, 0.150: 0.21, 0.160: 0.17,
-            0.170: 0.14, 0.180: 0.11, 0.190: 0.09, 0.200: 0.07
-        }
-        ΔEp_values = np.array(list(psi_values.keys()))
-        idx = np.argmin(np.abs(ΔEp_values - ΔEp))
-        psi = psi_values[ΔEp_values[idx]]
-        return psi
-
-    @classmethod
     def load_cv_data(cls, path):
         df = pd.read_csv(path)
         potential_col = None
         current_col = None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['potential', 'voltage', 'e', 'v']):
+            if _col_has(col_lower, ['potential', 'voltage', 'e', 'v']):
                 potential_col = col
-            if any(x in col_lower for x in ['current', 'i', 'a']):
+            if _col_has(col_lower, ['current', 'i', 'a']):
                 current_col = col
         if potential_col is None:
             potential_col = df.columns[0]
@@ -413,7 +400,7 @@ class CVAnalyzer:
         current = df[current_col].values
         scan_rate = 0.1
         for col in df.columns:
-            if 'scan rate' in col.lower() or 'v' in col.lower():
+            if 'scan' in col.lower():
                 try:
                     scan_rate = float(df[col].iloc[0])
                 except:
@@ -457,12 +444,13 @@ class CVAnalysisTab(AnalysisTab):
                     self.potential = data["potential"]
                     self.current = data["current"]
                     self.scan_rate = data["scan_rate"]
+                    self.cv_rate.set(f"{self.scan_rate:g}")
                     self.manual_label.config(text=f"✓ {Path(path).name}")
                     self._plot_cv()
                     self.status_label.config(text=f"Loaded CV data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -473,6 +461,7 @@ class CVAnalysisTab(AnalysisTab):
                 self.current = np.array([float(x) for x in sample['Current'].split(',')])
                 if 'Scan_Rate' in sample:
                     self.scan_rate = float(sample['Scan_Rate'])
+                    self.cv_rate.set(f"{self.scan_rate:g}")
                 self._plot_cv()
                 self.status_label.config(text=f"Loaded CV data from table")
             except Exception as e:
@@ -512,6 +501,12 @@ class CVAnalysisTab(AnalysisTab):
         tk.Label(row3, text="n (electrons):", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
         self.cv_n = tk.StringVar(value="1")
         ttk.Entry(row3, textvariable=self.cv_n, width=8).pack(side=tk.LEFT, padx=2)
+
+        row4 = tk.Frame(param_frame, bg="white")
+        row4.pack(fill=tk.X, pady=2)
+        tk.Label(row4, text="Scan rate (V/s):", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
+        self.cv_rate = tk.StringVar(value="0.1")
+        ttk.Entry(row4, textvariable=self.cv_rate, width=8).pack(side=tk.LEFT, padx=2)
 
         ttk.Button(left, text="📊 FIND PEAKS", command=self._find_peaks).pack(fill=tk.X, padx=4, pady=4)
 
@@ -590,7 +585,7 @@ class CVAnalysisTab(AnalysisTab):
                     n = int(self.cv_n.get())
                     A = float(self.cv_area.get())
                     C = float(self.cv_conc.get()) * 1e-3
-                    D = self.engine.randles_sevcik(ipc_abs, n, A, C, self.scan_rate)
+                    D = self.engine.randles_sevcik(ipc_abs, n, A, C, float(self.cv_rate.get()))
                 def update():
                     self.cv_results["ipc"].set(f"{abs(peaks.get('ipc', 0))*1e6:.2f}" if peaks.get('ipc') else "—")
                     self.cv_results["Epc"].set(f"{peaks.get('Epc', 0):.3f}" if peaks.get('Epc') else "—")
@@ -617,7 +612,7 @@ class CVAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Peak analysis complete")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -717,15 +712,16 @@ class EISAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['freq', 'frequency', 'hz']):
+            if _col_has(col_lower, ['freq', 'frequency', 'hz']):
                 freq_col = col
-            if any(x in col_lower for x in ['z\'', 'zreal', 'real']):
-                z_real_col = col
-            if any(x in col_lower for x in ['z\'\'', 'zimag', 'imag']):
+            # imaginary first: "z''" also contains "z'"
+            if _col_has(col_lower, ['z\'\'', 'z"', 'zimag', 'z_imag', 'imag']):
                 z_imag_col = col
-            if any(x in col_lower for x in ['|z|', 'mod', 'magnitude']):
+            elif _col_has(col_lower, ['z\'', 'zreal', 'z_real', 'real']):
+                z_real_col = col
+            if _col_has(col_lower, ['|z|', 'mod', 'magnitude']):
                 z_mod_col = col
-            if any(x in col_lower for x in ['phase', 'angle']):
+            if _col_has(col_lower, ['phase', 'angle']):
                 phase_col = col
 
         if freq_col is None:
@@ -735,12 +731,18 @@ class EISAnalyzer:
 
         if z_real_col is not None and z_imag_col is not None:
             result["Z_real"] = df[z_real_col].values
-            result["Z_imag"] = -df[z_imag_col].values
+            # Stored as Z'' (negative when capacitive). Files give either Z'' or -Z''.
+            zi = np.asarray(df[z_imag_col].values, float)
+            if z_imag_col.strip().startswith('-') or np.median(zi) > 0:
+                zi = -zi
+            result["Z_imag"] = zi
         elif z_mod_col is not None and phase_col is not None:
             Z_mod = df[z_mod_col].values
             phase = np.radians(df[phase_col].values)
+            if phase_col.strip().startswith('-') or np.median(phase) > 0:
+                phase = -phase  # column reports -phase
             result["Z_real"] = Z_mod * np.cos(phase)
-            result["Z_imag"] = -Z_mod * np.sin(phase)
+            result["Z_imag"] = Z_mod * np.sin(phase)
         return result
 
 
@@ -791,7 +793,7 @@ class EISAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded EIS data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -1041,7 +1043,7 @@ class EISAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ Fit complete (χ²={result['chi2']:.2e})")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _compute_drt(self):
@@ -1065,10 +1067,7 @@ class EISAnalysisTab(AnalysisTab):
         def worker():
             try:
                 Z = self.Z_real + 1j * self.Z_imag
-                data = DataSet(frequency=self.frequency, impedance=Z)
-                drt_result = compute_drt(data, lambda_value=lambda_val, method="trf")
-                tau = drt_result.tau
-                gamma = drt_result.gamma
+                tau, gamma = drt_tr_nnls(self.frequency, Z, lambda_val)
 
                 def update_ui():
                     self.drt_tau = tau
@@ -1094,8 +1093,10 @@ class EISAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
+                message = str(e)
+
                 def error_ui():
-                    messagebox.showerror("DRT Error", str(e))
+                    messagebox.showerror("DRT Error", message)
                     self.status_label.config(text="❌ DRT failed")
                     self.drt_button.config(state='normal')
                 self.ui_queue.schedule(error_ui)
@@ -1141,10 +1142,10 @@ class EISAnalysisTab(AnalysisTab):
         self.send_to_uncertainty_button.config(state='disabled')
 
         # Show progress window for long runs
-        progress_win = tk.Toplevel(self.window)
+        progress_win = tk.Toplevel(self.frame)
         progress_win.title("🎲 Monte Carlo Progress")
         progress_win.geometry("300x100")
-        progress_win.transient(self.window)
+        progress_win.transient(self.frame.winfo_toplevel())
         tk.Label(progress_win, text=f"Running {n_iter} DRT perturbations...",
                 font=("Arial", 9)).pack(pady=10)
         progress_bar = ttk.Progressbar(progress_win, length=250, mode='determinate')
@@ -1175,10 +1176,7 @@ class EISAnalysisTab(AnalysisTab):
 
                     # Compute DRT on perturbed data
                     Z_pert = Z_real_pert + 1j * Z_imag_pert
-                    data_pert = DataSet(frequency=freq, impedance=Z_pert)
-                    drt_result = compute_drt(data_pert, lambda_value=lambda_val, method="trf")
-                    tau_pert = drt_result.tau
-                    gamma_pert = drt_result.gamma
+                    tau_pert, gamma_pert = drt_tr_nnls(freq, Z_pert, lambda_val)
 
                     # Store gamma (we'll interpolate to common grid later)
                     all_gamma.append((tau_pert, gamma_pert))
@@ -1250,8 +1248,10 @@ class EISAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
+                message = str(e)
+
                 def error_ui():
-                    messagebox.showerror("MC DRT Error", str(e))
+                    messagebox.showerror("MC DRT Error", message)
                     self.status_label.config(text="❌ MC DRT failed")
                     self.mc_button.config(state='normal')
                     progress_win.destroy()
@@ -1442,9 +1442,9 @@ class TafelAnalyzer:
         current_col = None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['potential', 'voltage', 'e']):
+            if _col_has(col_lower, ['potential', 'voltage', 'e']):
                 potential_col = col
-            if any(x in col_lower for x in ['current', 'i', 'a']):
+            if _col_has(col_lower, ['current', 'i', 'a']):
                 current_col = col
         if potential_col is None:
             potential_col = df.columns[0]
@@ -1493,7 +1493,7 @@ class TafelAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded polarization data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -1676,7 +1676,7 @@ class TafelAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Tafel analysis complete")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -1767,15 +1767,15 @@ class BatteryAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['cycle', 'cyc']):
+            if _col_has(col_lower, ['cycle', 'cyc']):
                 cycle_col = col
-            if any(x in col_lower for x in ['voltage', 'v', 'potential']):
+            if _col_has(col_lower, ['voltage', 'v', 'potential']):
                 voltage_col = col
-            if any(x in col_lower for x in ['current', 'i']):
+            if _col_has(col_lower, ['current', 'i']):
                 current_col = col
-            if any(x in col_lower for x in ['capacity', 'q', 'mah']):
+            if _col_has(col_lower, ['capacity', 'q', 'mah']):
                 capacity_col = col
-            if any(x in col_lower for x in ['time', 't', 's']):
+            if _col_has(col_lower, ['time', 't', 's']):
                 time_col = col
 
         result = {"metadata": {"file": Path(path).name}}
@@ -1837,7 +1837,7 @@ class BatteryAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded battery data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -1850,6 +1850,7 @@ class BatteryAnalysisTab(AnalysisTab):
                     self.time = np.array([float(x) for x in sample['Time'].split(',')])
                 if 'Active_Mass' in sample:
                     self.active_mass = float(sample['Active_Mass'])
+                    self.batt_mass.set(f"{self.active_mass:g}")
                 self._plot_data()
                 self.status_label.config(text=f"Loaded battery data from table")
             except Exception as e:
@@ -1969,7 +1970,7 @@ class BatteryAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ Capacity = {Q_final:.2f} mAh/g")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _calc_dqdv(self):
@@ -1999,7 +2000,7 @@ class BatteryAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ dQ/dV analysis complete ({len(peaks)} peaks)")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2027,9 +2028,9 @@ class ChronoamperometryAnalyzer:
         current_col = None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['time', 't', 's']):
+            if _col_has(col_lower, ['time', 't', 's']):
                 time_col = col
-            if any(x in col_lower for x in ['current', 'i', 'a']):
+            if _col_has(col_lower, ['current', 'i', 'a']):
                 current_col = col
         if time_col is None:
             time_col = df.columns[0]
@@ -2077,7 +2078,7 @@ class CAAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded CA data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -2223,7 +2224,7 @@ class CAAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ Cottrell fit complete (D={result['D']:.2e} cm²/s)")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2251,9 +2252,9 @@ class ChronopotentiometryAnalyzer:
         potential_col = None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['time', 't', 's']):
+            if _col_has(col_lower, ['time', 't', 's']):
                 time_col = col
-            if any(x in col_lower for x in ['potential', 'voltage', 'v']):
+            if _col_has(col_lower, ['potential', 'voltage', 'v']):
                 potential_col = col
         if time_col is None:
             time_col = df.columns[0]
@@ -2302,7 +2303,7 @@ class CPAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded CP data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -2313,6 +2314,7 @@ class CPAnalysisTab(AnalysisTab):
                 self.potential = np.array([float(x) for x in sample['Potential'].split(',')])
                 if 'Current' in sample:
                     self.current = float(sample['Current'])
+                    self.cp_current.set(f"{self.current * 1e3:g}")  # table value in A, entry in mA
                 self._plot_cp()
                 self.status_label.config(text=f"Loaded CP data from table")
             except Exception as e:
@@ -2445,7 +2447,7 @@ class CPAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ τ = {tau:.3f} s, D = {D:.2e} cm²/s")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2489,9 +2491,9 @@ class RDEAnalyzer:
         current_col = None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['omega', 'rpm', 'rotation', 'speed']):
+            if _col_has(col_lower, ['omega', 'rpm', 'rotation', 'speed']):
                 omega_col = col
-            if any(x in col_lower for x in ['current', 'i', 'a']):
+            if _col_has(col_lower, ['current', 'i', 'a']):
                 current_col = col
         if omega_col is None:
             omega_col = df.columns[0]
@@ -2499,8 +2501,10 @@ class RDEAnalyzer:
             current_col = df.columns[1]
         omega = df[omega_col].values
         current = df[current_col].values
-        if omega[0] < 1000:
-            omega = omega * 2 * np.pi / 60
+        name = str(omega_col).lower()
+        if 'rpm' in name or not ('rad' in name or 'omega' in name):
+            omega = omega * 2 * np.pi / 60  # rpm -> rad/s
+
         return {
             "omega": omega,
             "current": current,
@@ -2541,14 +2545,15 @@ class RDEAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded RDE data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
         sample = self.samples[idx]
         if 'Rotation' in sample and 'Current' in sample:
             try:
-                self.omega = np.array([float(x) for x in sample['Rotation'].split(',')])
+                # 'Rotation' table values are taken as rpm, as in the file loader
+                self.omega = np.array([float(x) for x in sample['Rotation'].split(',')]) * 2 * np.pi / 60
                 self.current = np.array([float(x) for x in sample['Current'].split(',')])
                 self._plot_rde()
                 self.status_label.config(text=f"Loaded RDE data from table")
@@ -2693,7 +2698,7 @@ class RDEAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ Levich fit complete (R²={result['r2']:.4f})")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _kl_plot(self):
@@ -2714,16 +2719,17 @@ class RDEAnalysisTab(AnalysisTab):
                                            color=C_ACCENT2, markersize=6, label="Data")
                         inv_i_fit = result['slope'] * inv_sqrt_omega + result['intercept']
                         self.rde_ax_kl.plot(inv_sqrt_omega, inv_i_fit, '-',
-                                           color=C_WARN, lw=2, label=f"i_k={result['i_k']*1e3:.2f} mA")
+                                           color=C_WARN, lw=2, label=f"i_k={result['i_k']*1e3:.2f} mA" if result['i_k'] else "K-L fit")
                         self.rde_ax_kl.set_xlabel("1/√ω (s/rad)¹/²", fontsize=8)
                         self.rde_ax_kl.set_ylabel("1/i (1/A)", fontsize=8)
                         self.rde_ax_kl.legend(fontsize=7)
                         self.rde_ax_kl.grid(True, alpha=0.3)
                         self.rde_canvas.draw()
-                    self.status_label.config(text=f"✅ K-L fit complete (i_k={result['i_k']*1e3:.2f} mA)")
+                    self.status_label.config(text=f"✅ K-L fit complete (i_k={result['i_k']*1e3:.2f} mA)" if result['i_k']
+                                             else "K-L intercept is zero: no kinetic current")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 

@@ -1202,7 +1202,7 @@ class BETAnalyzer:
             return None
         sl, ic, r, *_ = linregress(tl, vl)
         S_ext = 15.47 * sl
-        V_mic = ic * 0.001
+        V_mic = ic * (34.7 / 22414.0)        # t-plot intercept, cm3(STP)/g -> cm3 liquid N2/g
         return {"t": t, "v_ads": v,
                 "t_lin": tl, "v_lin": vl,
                 "slope": sl, "intercept": ic,
@@ -4759,11 +4759,11 @@ class PorosityTab(AnalysisTab):
                 x = np.log10(1.0 / (p[mask] + 1e-30))**2
                 y = np.log10(v[mask] + 1e-30)
                 slope, intercept, r_value, _, _ = linregress(x, y)
-                V0 = 10**intercept
+                V0 = 10**intercept * (34.7 / 22414.0)   # cm3(STP)/g -> cm3 liquid N2/g
                 D = -slope
                 R = 8.314
                 T = 77.4
-                E0 = (1.0 / np.sqrt(D + 1e-30)) * R * T * np.log(10) / 1000
+                E0 = R * T * np.sqrt(np.log(10) / (D + 1e-30)) / 1000   # from ln V = ln V0 - (RT/E)^2 ln^2(P0/P)
                 def update():
                     self.rv["DR_V0"].set(f"{V0:.4f}")
                     self.rv["DR_E0"].set(f"{E0:.2f}")

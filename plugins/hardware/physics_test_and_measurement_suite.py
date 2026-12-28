@@ -108,16 +108,7 @@ else:
     pyvisa = None
     rm = None
 
-if DEPS['pymeasure']:
-    from pymeasure.instruments import Instrument
-    from pymeasure.instruments.keithley import Keithley2400, Keithley2450, Keithley2000
-    from pymeasure.instruments.rigol import RigolDS1000Z
-    from pymeasure.instruments.agilent import Agilent34410A
-    from pymeasure.instruments.keysight import Keysight34461A
-    from pymeasure.instruments.tektronix import TektronixTBS2000
-    HAS_PYMEASURE = True
-else:
-    HAS_PYMEASURE = False
+HAS_PYMEASURE = DEPS['pymeasure']
 
 if DEPS['matplotlib']:
     import matplotlib.pyplot as plt
@@ -307,11 +298,15 @@ class VisaInstrumentWrapper:
         return []
 
     def check_errors(self):
-        """Poll error queue until empty."""
+        """Poll the error queue until it reports code 0 (at most 20 entries)."""
         errors = []
-        while True:
+        for _ in range(20):
             err = self.query(':SYST:ERR?')
-            if err.startswith('0,"No error"'):
+            try:
+                if not err or int(err.split(',')[0]) == 0:
+                    break
+            except ValueError:
+                errors.append(err)
                 break
             errors.append(err)
         return errors
@@ -319,54 +314,31 @@ class VisaInstrumentWrapper:
 # ============================================================================
 # Manufacturer-specific wrappers with enhanced functionality
 # ============================================================================
+# RIGOL "Programming Guide DS1000Z Series Digital Oscilloscope": :AUToscale, :RUN, :STOP, :SINGle;
+# :WAVeform:SOURce/MODE/FORMat/DATA?/PREamble? (10 values); volts = (byte - YORigin - YREFerence) * YINCrement.
+# https://beyondmeasure.rigoltech.com/acton/attachment/1579/f-0386/1/-/-/-/-/DS1000Z_Programming%20Guide_EN.pdf
 class RigolDS1000ZWrapper(VisaInstrumentWrapper):
     def auto_scale(self):
         self.write(':AUToscale')
 
     def get_waveform(self, channel=1, mode='NORM', points=None):
-        """
-        Fetch waveform from specified channel.
-        Returns (x_data, y_data) in seconds and volts.
-        """
+        """Screen waveform of one channel as (seconds, volts); (None, None) if it cannot be read."""
         try:
-            # Set source
-            self.write(f':WAV:SOUR CHAN{channel}')
-            # Set mode (RAW = normal acquisition, NORM = memory)
+            self.write(f':WAV:SOUR CHAN{int(channel)}')
             self.write(f':WAV:MODE {mode}')
-            # Optionally set points (MAX for all available)
-            if points is None:
-                self.write(':WAV:POIN MAX')
-            else:
-                self.write(f':WAV:POIN {points}')
-
-            # Query preamble to get scaling
-            preamble = self.query(':WAV:PRE?').strip()
-            # Format: format, type, points, count, xincrement, xorigin, xreference, yincrement, yorigin, yreference
-            parts = preamble.split(',')
-            if len(parts) >= 10:
-                points = int(parts[2])
-                xinc = float(parts[4])
-                xorig = float(parts[5])
-                yinc = float(parts[7])
-                yorig = float(parts[8])
-                yref = float(parts[9])
-            else:
-                # fallback
-                xinc = 1e-6
-                xorig = 0
-                yinc = 1
-                yorig = 0
-                yref = 0
-
-            # Fetch data in binary WORD format (2 bytes per point) for speed
-            self.write(':WAV:FORM WORD')
-            raw = self.query_binary_values(':WAV:DATA?', datatype='h', is_big_endian=False)
-            # Convert to volts using preamble info
+            self.write(':WAV:FORM BYTE')
+            parts = self.query(':WAV:PRE?').split(',')
+            if len(parts) < 10:
+                return None, None      # no axes without the preamble
+            xinc, xorig, xref = float(parts[4]), float(parts[5]), float(parts[6])
+            yinc, yorig, yref = float(parts[7]), float(parts[8]), float(parts[9])
+            raw = self.query_binary_values(':WAV:DATA?', datatype='B')
+            if not len(raw):
+                return None, None
             y_data = [(val - yorig - yref) * yinc for val in raw]
-            # Generate x-axis (time)
-            x_data = [xorig + i * xinc for i in range(len(y_data))]
+            x_data = [xorig + (i - xref) * xinc for i in range(len(y_data))]
             return x_data, y_data
-        except Exception as e:
+        except Exception:
             return None, None
 
     def run(self):
@@ -376,49 +348,114 @@ class RigolDS1000ZWrapper(VisaInstrumentWrapper):
         self.write(':STOP')
 
     def single(self):
-        self.write(':SINGLE')
+        self.write(':SINGle')
 
+# Rigol DG800: official source of PyMeasure, pymeasure/instruments/rigol/rigol_dg800.py
+# (:SOURn:APPL:SIN/SQU/RAMP/PULS freq,ampl,offset,phase; :APPL:NOIS ampl,offset; :OUTPn ON)
+# https://github.com/pymeasure/pymeasure
 class RigolDG800Wrapper(VisaInstrumentWrapper):
     def set_waveform(self, channel=1, wave='SIN', freq=1000, amp=1, offset=0):
-        wave_map = {'SIN': 'SIN', 'SQU': 'SQU', 'RAMP': 'RAMP', 'PULS': 'PULS', 'NOISE': 'NOISE'}
-        w = wave_map.get(wave, 'SIN')
-        self.write(f':SOUR{channel}:FUNC {w}')
-        self.write(f':SOUR{channel}:FREQ {freq}')
-        self.write(f':SOUR{channel}:VOLT {amp}')
-        self.write(f':SOUR{channel}:VOLT:OFFS {offset}')
+        if wave == 'NOISE':
+            self.write(f':SOUR{channel}:APPL:NOIS {amp:f},{offset:f}')
+        else:
+            if wave not in ('SIN', 'SQU', 'RAMP', 'PULS'):
+                raise ValueError(f"Rigol DG800: unknown waveform {wave}")
+            self.write(f':SOUR{channel}:APPL:{wave} {freq:f},{amp:f},{offset:f},{0:f}')
         self.write(f':OUTP{channel} ON')
 
+# Keithley 2400 / 2000 commands: official source of the maintained library PyMeasure,
+# pymeasure/instruments/keithley/keithley2400.py and keithley2000.py
+# https://github.com/pymeasure/pymeasure/tree/master/pymeasure/instruments/keithley
 class Keithley2400Wrapper(VisaInstrumentWrapper):
     def set_voltage(self, volts):
+        if not -210 <= volts <= 210:
+            raise ValueError("Keithley 2400 source voltage must be within -210 to 210 V")
+        self.write(':SOURCE:FUNCTION VOLT')
         self.write(f':SOUR:VOLT {volts}')
     def set_current_compliance(self, amps):
+        if not -1.05 <= amps <= 1.05:
+            raise ValueError("Keithley 2400 compliance current must be within -1.05 to 1.05 A")
         self.write(f':SENS:CURR:PROT {amps}')
     def output_on(self):
         self.write(':OUTP ON')
     def output_off(self):
         self.write(':OUTP OFF')
+    def _measure(self, cmd, index):
+        # the reply lists voltage, current, resistance, ... (PyMeasure takes v[0], v[1], v[2])
+        parts = self.query(cmd).split(',')
+        return float(parts[index] if len(parts) > index else parts[0] if len(parts) == 1 else '')
     def measure_voltage(self):
-        return float(self.query(':MEAS:VOLT?'))
+        return self._measure(':MEAS:VOLT?', 0)
     def measure_current(self):
-        return float(self.query(':MEAS:CURR?'))
+        return self._measure(':MEAS:CURR?', 1)
     def measure_resistance(self):
-        return float(self.query(':MEAS:RES?'))
+        return self._measure(':MEAS:RES?', 2)
 
+class Keithley2000Wrapper(VisaInstrumentWrapper):
+    FUNCTIONS = {'DCV': 'VOLT:DC', 'ACV': 'VOLT:AC', 'DCI': 'CURR:DC', 'ACI': 'CURR:AC',
+                 '2WΩ': 'RES', '4WΩ': 'FRES', 'Freq': 'FREQ'}
+
+    def configure_function(self, func):
+        if func not in self.FUNCTIONS:
+            raise ValueError(f"Keithley 2000: unknown function {func}")
+        self.write(f':CONF:{self.FUNCTIONS[func]}')
+
+    def read(self):
+        return float(self.query(':READ?'))
+
+# Keysight/Agilent/HP E3631A commands: official sources of maintained libraries
+#   PyMeasure pymeasure/instruments/keysight/keysightE3631A.py (INST:NSEL, VOLT, CURR, MEAS, OUTPut, ranges)
+#   https://github.com/pymeasure/pymeasure
+#   InstrumentKit src/instruments/hp/hpe3631a.py (SYST:REM remote mode)
+#   https://github.com/instrumentkit/InstrumentKit
 class KeysightE3631Wrapper(VisaInstrumentWrapper):
+    VOLT_RANGE = {1: (0, 6), 2: (0, 25), 3: (-25, 0)}
+    CURR_RANGE = {1: (0, 5), 2: (0, 1), 3: (0, 1)}
+
     def __init__(self, resource):
         super().__init__(resource)
         self.channel_map = {'1': 'P6V', '2': 'P25V', '3': 'N25V'}
 
+    def connect(self):
+        ok, msg = super().connect()
+        if ok:
+            if 'E3631' not in self.idn.upper():
+                self.disconnect()
+                return False, f"Not an E3631A: {msg}"
+            self.write('SYST:REM')
+        return ok, msg
+
+    def _number(self, channel):
+        """'1'/'2'/'3' or 'P6V'/'P25V'/'N25V' -> output number. Never falls back to another output."""
+        ch = str(channel).strip().upper()
+        for num, name in self.channel_map.items():
+            if ch in (num, name):
+                return int(num)
+        raise ValueError(f"Unknown E3631A output: {channel}")
+
+    def _select_and_set(self, channel, keyword, value, ranges, unit):
+        n = self._number(channel)
+        lo, hi = ranges[n]
+        if not lo <= value <= hi:
+            raise ValueError(f"E3631A {self.channel_map[str(n)]}: {value} {unit} is outside {lo} to {hi} {unit}")
+        self.write(f'INST:NSEL {n}')
+        self.write(f'{keyword} {value:g}')
+
     def set_voltage(self, volts, channel='1'):
-        ch = self.channel_map.get(str(channel), 'P6V')
-        self.write(f'APPL {ch}, {volts}, 1')
+        self._select_and_set(channel, 'VOLT', volts, self.VOLT_RANGE, 'V')
+    def set_current_limit(self, amps, channel='1'):
+        self._select_and_set(channel, 'CURR', amps, self.CURR_RANGE, 'A')
     def output_on(self):
-        self.write('OUTP ON')
+        self.write('OUTPut 1')
     def output_off(self):
-        self.write('OUTP OFF')
+        self.write('OUTPut 0')
+    def _read_output(self, channel, cmd):
+        self.write(f'INST:NSEL {self._number(channel)}')
+        return float(self.query(cmd))
     def measure(self, channel='1'):
-        ch = self.channel_map.get(str(channel), 'P6V')
-        return float(self.query(f'MEAS:VOLT? {ch}'))
+        return self._read_output(channel, 'MEAS:VOLT?')
+    def measure_current(self, channel='1'):
+        return self._read_output(channel, 'MEAS:CURR?')
 
 class Keysight34461AWrapper(VisaInstrumentWrapper):
     def configure_dcv(self, nplc=1, auto_range=True):
@@ -431,6 +468,9 @@ class Keysight34461AWrapper(VisaInstrumentWrapper):
     def fetch(self):
         return float(self.query(':FETC?'))
 
+# Tektronix "TBS2000 Series Digital Oscilloscopes Programmer" 077-1149-02 (AUTOSet EXECute, DATa:SOUrce,
+# DATa:ENCdg RIBinary, DATa:WIDth, WFMOutpre:YMUlt?/YZEro?/YOFf?/XINcr?/XZEro?, CURVe?;
+# value = ((curve - YOFf) * YMUlt) + YZEro). https://download.tek.com/manual/TBS2000-Programmer-077114902.pdf
 class TektronixTBS2000Wrapper(VisaInstrumentWrapper):
     def auto_set(self):
         self.write('AUTOSet EXECute')
@@ -457,7 +497,7 @@ class TektronixTBS2000Wrapper(VisaInstrumentWrapper):
 # Factory to create appropriate wrapper (now using PyMeasure when available)
 # ============================================================================
 def create_instrument_wrapper(resource):
-    """Try to identify instrument type and return appropriate wrapper or PyMeasure class."""
+    """Identify the instrument from *IDN? and return the matching wrapper."""
     # First, open resource temporarily to get IDN
     try:
         resource.open()
@@ -469,27 +509,6 @@ def create_instrument_wrapper(resource):
 
     idn_lower = idn.lower()
 
-    # Try PyMeasure first if available
-    if HAS_PYMEASURE:
-        try:
-            if 'rigol' in idn_lower and 'ds' in idn_lower and ('1000' in idn_lower or '1054' in idn_lower):
-                return RigolDS1000Z(resource)
-            elif 'keithley' in idn_lower:
-                if '2400' in idn_lower:
-                    return Keithley2400(resource)
-                elif '2450' in idn_lower:
-                    # Keithley2450 exists in pymeasure? Not in base; fallback to manual
-                    pass
-            elif 'keysight' in idn_lower or 'agilent' in idn_lower:
-                if '34461' in idn_lower:
-                    return Keysight34461A(resource)
-                elif '34410' in idn_lower:
-                    return Agilent34410A(resource)
-            elif 'tektronix' in idn_lower and 'tbs' in idn_lower:
-                return TektronixTBS2000(resource)
-        except:
-            pass  # fallback to manual wrappers
-
     # Manual wrappers
     if 'rigol' in idn_lower:
         if 'ds' in idn_lower:
@@ -497,13 +516,15 @@ def create_instrument_wrapper(resource):
         elif 'dg' in idn_lower:
             return RigolDG800Wrapper(resource)
     elif 'keithley' in idn_lower:
-        if '2400' in idn_lower:
+        if 'model 2400' in idn_lower:
             return Keithley2400Wrapper(resource)
+        elif 'model 2000' in idn_lower:
+            return Keithley2000Wrapper(resource)
+    elif 'e3631' in idn_lower:
+        return KeysightE3631Wrapper(resource)
     elif 'keysight' in idn_lower or 'agilent' in idn_lower:
         if '34461' in idn_lower or '34460' in idn_lower:
             return Keysight34461AWrapper(resource)
-        elif 'e3631' in idn_lower:
-            return KeysightE3631Wrapper(resource)
     elif 'tektronix' in idn_lower and 'tbs' in idn_lower:
         return TektronixTBS2000Wrapper(resource)
 
@@ -801,7 +822,7 @@ class PhysicsTestMeasurementSuitePlugin:
                         messagebox.showerror("Waveform Error", "Failed to acquire waveform")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
                 self.ui_queue.schedule(lambda: self.waveform_progress.stop())
                 self.ui_queue.schedule(lambda: self.waveform_progress.grid_remove())
 
@@ -882,7 +903,9 @@ class PhysicsTestMeasurementSuitePlugin:
         try:
             # Try to configure based on function
             func = self.dmm_func_var.get()
-            if func == "DCV":
+            if hasattr(inst, 'configure_function'):
+                inst.configure_function(func)
+            elif func == "DCV":
                 if hasattr(inst, 'configure_dcv'):
                     inst.configure_dcv(nplc=self.dmm_nplc_var.get())
             # Read
@@ -901,7 +924,7 @@ class PhysicsTestMeasurementSuitePlugin:
                 resource=self.resource_combo.get(),
                 measurement_type=func,
                 value=val,
-                unit="V" if "V" in func else "A" if "A" in func else "Ω"
+                unit="Hz" if func == "Freq" else "V" if func.endswith("V") else "A" if func.endswith("I") else "Ω"
             )
             self.measurements.append(meas)
             self._add_to_log(meas)
@@ -968,17 +991,20 @@ class PhysicsTestMeasurementSuitePlugin:
         try:
             v = float(self.ps_voltage_var.get())
             channel = self.ps_channel_var.get()
-            # Use appropriate method
-            if hasattr(inst, 'set_voltage'):
-                # For Keithley 2400, single channel
-                inst.set_voltage(v)
-            elif hasattr(inst, 'set_voltage') and hasattr(inst, 'channel_map'):
-                # Keysight E3631 style
+            current = self.ps_current_var.get().strip()
+            c = float(current) if current else None
+            # current limit goes first, so the new voltage is never applied with an old limit
+            if hasattr(inst, 'channel_map'):
+                if c is not None:
+                    inst.set_current_limit(c, channel)
                 inst.set_voltage(v, channel)
-            # Set current compliance if supported
-            if hasattr(inst, 'set_current_compliance') and self.ps_current_var.get():
-                c = float(self.ps_current_var.get())
-                inst.set_current_compliance(c)
+            elif hasattr(inst, 'set_voltage'):
+                if c is not None and hasattr(inst, 'set_current_compliance'):
+                    inst.set_current_compliance(c)
+                inst.set_voltage(v)
+            else:
+                self.status_var.set("This instrument has no power-supply control in this suite")
+                return
             self.status_var.set("Output parameters set")
         except Exception as e:
             messagebox.showerror("Error", str(e))
@@ -1009,22 +1035,14 @@ class PhysicsTestMeasurementSuitePlugin:
             elif hasattr(inst, 'measure') and hasattr(inst, 'channel_map'):
                 # Keysight E3631
                 v = inst.measure(channel)
-                # E3631 often can't measure current directly
-                try:
-                    i = float(inst.query(f'MEAS:CURR? {inst.channel_map.get(channel, "P6V")}'))
-                except:
-                    i = None
-                    # Show note once per session
-                    if not self._current_warning_shown and 'E3631' in self._get_instrument_name(inst):
-                        self._current_warning_shown = True
-                        self.status_var.set("Note: Current readback not available on Keysight E3631")
+                i = inst.measure_current(channel)
             else:
                 # Generic query
                 v = float(inst.query('MEAS:VOLT?'))
                 i = float(inst.query('MEAS:CURR?'))
 
             if v is not None:
-                self.ps_read_label.config(text=f"V={v:.4f} V, I={i:.4f} A" if i else f"V={v:.4f} V")
+                self.ps_read_label.config(text=f"V={v:.4f} V, I={i:.4f} A" if i is not None else f"V={v:.4f} V")
                 # Log
                 meas = Measurement(
                     timestamp=datetime.now(),

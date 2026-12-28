@@ -1,5 +1,5 @@
 """
-Demo Data Generator Plugin - Adds a toolbar button to generate Tel Hazor data.
+Demo Data Generator Plugin - Adds a toolbar button to generate clearly-labelled synthetic demo data.
 Category: software (appears as a button on the toolbar)
 """
 
@@ -16,7 +16,7 @@ PLUGIN_INFO = {
     'icon': '🧪',
     'requires': [],
     'version': '2.0',
-    'description': 'Robust Geochemical Data Generator for Tel Hazor',
+    'description': 'Synthetic basalt-like demo data (not measurements)',
     'author': 'Sefy Levy'
 }
 
@@ -24,10 +24,10 @@ def generate_robust_samples():
     """Generates 8 samples with pure floats and oxides needed for classification"""
     samples = []
     specs = [
-        ("HAZ-Haddadin", 49.2, 2.8, 0.9, 100, 10.0, 265, 45, 130, 95),
-        ("HAZ-Alkaline", 45.1, 3.8, 1.6, 295, 14.5, 450, 58, 155, 90),
-        ("HAZ-Sinai", 51.8, 1.7, 0.4, 212, 7.8, 118, 18, 220, 105),
-        ("HAZ-Local", 49.8, 2.9, 1.1, 115, 11.5, 172, 14, 190, 65)
+        ("DEMO-Haddadin", 49.2, 2.8, 0.9, 100, 10.0, 265, 45, 130, 95),
+        ("DEMO-Alkaline", 45.1, 3.8, 1.6, 295, 14.5, 450, 58, 155, 90),
+        ("DEMO-Sinai", 51.8, 1.7, 0.4, 212, 7.8, 118, 18, 220, 105),
+        ("DEMO-Local", 49.8, 2.9, 1.1, 115, 11.5, 172, 14, 190, 65)
     ]
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -45,11 +45,11 @@ def generate_robust_samples():
                 "Rb_ppm": rb + random.randint(-3, 3),
                 "Cr_ppm": cr + random.randint(-10, 10),
                 "Ni_ppm": ni + random.randint(-5, 5),
-                "Museum_Code": f"REF-{prefix}-{i+1:02d}",
-                "Context": "Tel Hazor Strata",
+                "Museum_Code": f"SYN-{prefix}-{i+1:02d}",
+                "Context": "SYNTHETIC DEMO DATA",
                 "Timestamp": timestamp,
                 "Plugin": PLUGIN_INFO['name'],
-                "Notes": f"Tel Hazor sample from {prefix} context"
+                "Notes": "Synthetic demo values, not measurements of any object"
             })
     return samples
 
@@ -78,7 +78,7 @@ class DemoDataGeneratorPlugin:
                         pass
                 messagebox.showinfo(
                     "Success",
-                    f"✅ Generated {len(demo_data)} Tel Hazor samples!\n"
+                    f"✅ Generated {len(demo_data)} synthetic demo samples!\n"
                     f"Classification engine triggered."
                 )
             else:
@@ -111,7 +111,7 @@ class DemoDataGeneratorPlugin:
             self.app._mark_unsaved_changes()
         messagebox.showinfo(
             "Success",
-            f"✅ Generated {len(demo_data)} Tel Hazor samples!\n"
+            f"✅ Generated {len(demo_data)} synthetic demo samples!\n"
             f"Classification engine triggered."
         )
 

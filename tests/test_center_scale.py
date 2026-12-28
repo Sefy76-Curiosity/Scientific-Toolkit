@@ -11,6 +11,7 @@ Scale + equivalence tests for the cached view index of the main data table
 
 Run:  python3 -I tests/test_center_scale.py        (prints ALL OK; ~1-2 min)
 """
+import gc
 import json
 import math
 import os
@@ -392,6 +393,9 @@ def status_kb(key):
 
 
 def timed(fn):
+    # Pay off garbage-collector debt left by EARLIER steps first: with 1M row dicts alive, a pending collection
+    # (e.g. of the list a sort just built) takes ~40 ms and would be charged to whichever tiny step allocates next.
+    gc.collect()
     t = time.perf_counter()
     r = fn()
     return (time.perf_counter() - t) * 1000.0, r

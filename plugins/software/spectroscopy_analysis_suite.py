@@ -16,7 +16,6 @@ TAB 3: Baseline Correction       - Asymmetric least squares, rubberband (Eilers 
 TAB 4: Peak Fitting              - Voigt, Pseudo-Voigt, Thompson-Cox-Hastings (ASTM E386; TCH 1987)
 TAB 5: Mixture Analysis (MCR-ALS) - Alternating least squares, constraints (Tauler 1995; MCR-ALS)
 TAB 6: Spectral Preprocessing    - SNV, MSC, derivatives, Savitzky-Golay (Barnes 1989; SavGol 1964)
-TAB 7: Intensity Correction      - NIST SRM-based radiometric calibration (NIST SRM 2241-2243)
 TAB 8: QC Pass/Fail              - Compare against reference, pass/fail decision (NEW)
 TAB 9: System Validation         - SNR, peak positions vs NIST specs (NEW)
 TAB 10: Contaminant ID           - Iterative subtraction library search (NEW)
@@ -501,6 +500,38 @@ class MultiSelectAnalysisTab(AnalysisTab):
     def _on_samples_loaded(self):
         """Override in subclass to handle the loaded data."""
         pass
+
+    def _switch_import_mode(self):
+        """Keep the listbox visible; manual mode adds the file button above it."""
+        if self.import_mode_var.get() == "auto":
+            self.manual_frame.pack_forget()
+            self._refresh_multi_list()
+        else:
+            self.manual_frame.pack(fill=tk.X, padx=5, pady=5, before=self.status_label)
+
+    def _manual_import(self):
+        paths = filedialog.askopenfilenames(
+            title="Load spectra (CSV)", filetypes=[("CSV", "*.csv *.txt"), ("All files", "*.*")])
+        if not paths:
+            return
+        loaded, failed = [], []
+        for i, path in enumerate(paths):
+            try:
+                d = BaselineEngine.load_spectrum(path)
+                loaded.append({'wavelength': np.array(d['wavelength'], dtype=float),
+                               'intensity': np.array(d['intensity'], dtype=float),
+                               'sample_id': Path(path).stem, 'index': i})
+            except Exception as e:
+                failed.append(f"{Path(path).name}: {e}")
+        self.selected_data = loaded
+        self.manual_label.config(text=f"✓ {len(loaded)} file(s)")
+        self.status_label.config(text=f"Loaded {len(loaded)} spectra")
+        if failed:
+            messagebox.showwarning("Not loaded", "\n".join(failed[:10]))
+        self._on_samples_loaded()
+
+    def _sample_has_data(self, sample):
+        return self._sample_has_ftir_data(sample)
 
 
 # ============================================================================
@@ -993,7 +1024,8 @@ class NISTWebbookEngine:
             print("⚠️ nistchempy not installed, using cache only")
             use_cache_only = True
 
-        import nistchempy
+        if HAS_NIST:
+            import nistchempy
         from scipy.interpolate import interp1d
         from scipy.spatial.distance import cosine
 
@@ -1390,7 +1422,7 @@ class LibrarySearchTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(self.query_wl)} points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1468,7 +1500,7 @@ class LibrarySearchTab(AnalysisTab):
         tk.Label(metric_row, text="Similarity Metric:", font=("Arial", 8),
                 bg="white", width=15, anchor=tk.W).pack(side=tk.LEFT)
         self.search_metric = ttk.Combobox(metric_row,
-                                         values=["Dot Product", "Euclidean", "Mahalanobis",
+                                         values=["Dot Product", "Euclidean",
                                                 "Pearson Correlation", "Contrast Angle"],
                                          width=20, state="readonly")
         self.search_metric.pack(side=tk.RIGHT)
@@ -1482,22 +1514,11 @@ class LibrarySearchTab(AnalysisTab):
         type_row.pack(fill=tk.X, pady=3)
         tk.Label(type_row, text="Spectrum Type:", font=("Arial", 8),
                 bg="white", width=15, anchor=tk.W).pack(side=tk.LEFT)
-        self.nist_type = ttk.Combobox(type_row, values=["IR", "UV-Vis", "MS"],
+        self.nist_type = ttk.Combobox(type_row, values=["IR"],
                                      width=10, state="readonly")
         self.nist_type.pack(side=tk.RIGHT)
         self.nist_type.set("IR")
         self.nist_type.bind('<<ComboboxSelected>>', lambda e: self._update_cache_count())
-
-        # NIST Similarity Metric
-        metric_row2 = tk.Frame(self.nist_options_frame, bg="white")
-        metric_row2.pack(fill=tk.X, pady=3)
-        tk.Label(metric_row2, text="Match Metric:", font=("Arial", 8),
-                bg="white", width=15, anchor=tk.W).pack(side=tk.LEFT)
-        self.nist_metric = ttk.Combobox(metric_row2,
-                                       values=["Cosine", "Pearson", "Euclidean"],
-                                       width=10, state="readonly")
-        self.nist_metric.pack(side=tk.RIGHT)
-        self.nist_metric.set("Cosine")
 
         # Cache info
         cache_frame = tk.Frame(search_frame, bg="#e8f4f8", relief=tk.SUNKEN, bd=1)
@@ -1544,7 +1565,7 @@ class LibrarySearchTab(AnalysisTab):
 
         self.search_tree.heading("Rank", text="Rank")
         self.search_tree.heading("Compound", text="Compound")
-        self.search_tree.heading("Similarity", text="Similarity")
+        self.search_tree.heading("Similarity", text="Score (0-100)")
         self.search_tree.heading("Source", text="Source")
 
         self.search_tree.column("Rank", width=50, anchor=tk.CENTER)
@@ -1667,7 +1688,6 @@ class LibrarySearchTab(AnalysisTab):
                 metric_map = {
                     "Dot Product": "dot_product",
                     "Euclidean": "euclidean",
-                    "Mahalanobis": "mahalanobis",
                     "Pearson Correlation": "pearson",
                     "Contrast Angle": "contrast_angle"
                 }
@@ -1716,7 +1736,7 @@ class LibrarySearchTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1724,6 +1744,10 @@ class LibrarySearchTab(AnalysisTab):
         """Name-free spectral matching against NIST with progress updates"""
         if self.query_wl is None:
             messagebox.showwarning("No Data", "Load query spectrum first")
+            return
+
+        if not HAS_NIST and not self.nist_engine._load_cached_spectra():
+            messagebox.showerror("NIST Unavailable", "nistchempy is not installed and the local cache is empty.")
             return
 
         self.status_label.config(text="🔍 Matching spectrum against NIST...")
@@ -2282,10 +2306,18 @@ class CalibrationTab(AnalysisTab):
         def worker():
             try:
                 df = pd.read_csv(path)
-                # Assume first column is wavelength, last column is concentration
-                self.wavelengths = df.iloc[:, 0].values
-                self.X = df.iloc[:, 1:-1].values.T  # samples × wavelengths
-                self.y = df.iloc[:, -1].values
+                # One row per sample: columns = wavelengths (headers), last column = concentration.
+                # A leading text column (sample names) is ignored.
+                if df.iloc[:, 0].dtype.kind not in "if":
+                    df = df.iloc[:, 1:]
+                names = df.columns[:-1]
+                try:
+                    self.wavelengths = np.array([float(h) for h in names])
+                except ValueError:
+                    raise ValueError("Calibration CSV: the column headers must be wavelengths "
+                                     "(one row per sample, last column = concentration).")
+                self.X = df.iloc[:, :-1].to_numpy(float)
+                self.y = df.iloc[:, -1].to_numpy(float)
 
                 def update():
                     self.manual_label.config(text=f"✓ {Path(path).name}")
@@ -2293,7 +2325,7 @@ class CalibrationTab(AnalysisTab):
                     self._plot_spectra()
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2458,7 +2490,7 @@ class CalibrationTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2517,24 +2549,16 @@ class BaselineEngine:
 
     @classmethod
     def rubberband_baseline(cls, y):
-        """Rubberband (convex hull) baseline"""
+        """Rubber-band baseline: the lower convex hull of the spectrum, linearly interpolated."""
+        y = np.asarray(y, dtype=float)
         x = np.arange(len(y))
-
-        # Find convex hull of (x, -y) to get lower envelope
-        from scipy.spatial import ConvexHull
-        points = np.column_stack([x, -y])
-        hull = ConvexHull(points)
-
-        # Get lower envelope points
-        lower_indices = hull.vertices[np.argsort(hull.vertices)]
-        baseline_points = np.array([(x[i], y[i]) for i in lower_indices])
-
-        # Interpolate baseline
-        f = interp1d(baseline_points[:, 0], baseline_points[:, 1],
-                     kind='linear', bounds_error=False, fill_value='extrapolate')
-        baseline = f(x)
-
-        return baseline
+        hull = []
+        for i in x:  # monotone chain, lower side only
+            while len(hull) >= 2 and ((hull[-1] - hull[-2]) * (y[i] - y[hull[-2]])
+                                      - (y[hull[-1]] - y[hull[-2]]) * (i - hull[-2])) <= 0:
+                hull.pop()
+            hull.append(i)
+        return np.interp(x, hull, y[hull])
 
     @classmethod
     def polynomial_baseline(cls, y, degree=3, regions=None):
@@ -2673,7 +2697,7 @@ class BaselineTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded spectrum")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3086,7 +3110,7 @@ class PeakFittingTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded spectrum")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3327,7 +3351,7 @@ class PeakFittingTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3558,7 +3582,7 @@ class MCRALSTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {self.D.shape[0]} mixtures")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3675,7 +3699,7 @@ class MCRALSTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {self.D.shape[0]} spectra from hyphenated data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _plot_mixtures(self):
@@ -3741,7 +3765,7 @@ class MCRALSTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3891,7 +3915,7 @@ class PreprocessingTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded spectrum")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4049,261 +4073,7 @@ class PreprocessingTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-
-# ============================================================================
-# ENGINE 7 — INTENSITY CORRECTION (NIST SRM 2241-2243)
-# ============================================================================
-class IntensityCorrectionEngine:
-    """
-    Radiometric intensity correction using NIST Standard Reference Materials.
-
-    NIST SRM 2241-2243: Wavelength/Relative Intensity Correction Standards
-        - SRM 2241: 450-635 nm (glass filters)
-        - SRM 2242: 635-900 nm (glass filters)
-        - SRM 2243: 900-1100 nm (glass filters)
-
-    Correction methods:
-    - Correction curve from certified SRM
-    - Relative intensity correction
-    - Wavelength calibration
-    - Detector response correction
-    """
-
-    # NIST SRM correction data (simplified - would load from file in production)
-    SRM_DATA = {
-        'SRM2241': {
-            'wavelength': np.linspace(450, 635, 50),
-            'correction_factor': np.exp(-np.linspace(0, 0.5, 50))  # example
-        },
-        'SRM2242': {
-            'wavelength': np.linspace(635, 900, 50),
-            'correction_factor': np.exp(-np.linspace(0.3, 0.8, 50))
-        },
-        'SRM2243': {
-            'wavelength': np.linspace(900, 1100, 50),
-            'correction_factor': np.exp(-np.linspace(0.6, 1.2, 50))
-        }
-    }
-
-    @classmethod
-    def load_srm_correction(cls, srm_id='SRM2241'):
-        """Load NIST SRM correction curve"""
-        if srm_id in cls.SRM_DATA:
-            return cls.SRM_DATA[srm_id]
-        return None
-
-    @classmethod
-    def interpolate_correction(cls, wl, srm_data):
-        """Interpolate correction factor to measurement wavelengths"""
-        f = interp1d(srm_data['wavelength'], srm_data['correction_factor'],
-                    kind='linear', bounds_error=False, fill_value=1.0)
-        return f(wl)
-
-    @classmethod
-    def correct_intensity(cls, wavelength, intensity, srm_id='SRM2241'):
-        """Apply intensity correction using SRM"""
-        srm_data = cls.load_srm_correction(srm_id)
-        if srm_data is None:
-            return intensity
-
-        correction = cls.interpolate_correction(wavelength, srm_data)
-        corrected = intensity / correction
-        return corrected
-
-    @classmethod
-    def correct_dark_current(cls, intensity, dark_current):
-        """Subtract dark current"""
-        return intensity - dark_current
-
-    @classmethod
-    def correct_linearity(cls, intensity, coeffs):
-        """Apply linearity correction polynomial"""
-        # intensity_corrected = a0 + a1*I + a2*I^2 + ...
-        poly = np.poly1d(coeffs[::-1])
-        return poly(intensity)
-
-    @classmethod
-    def wavelength_calibrate(cls, measured_wl, reference_peaks):
-        """Apply wavelength calibration using known peak positions"""
-        # reference_peaks: list of (measured, actual) peak positions
-        if len(reference_peaks) < 2:
-            return measured_wl
-
-        measured = [p[0] for p in reference_peaks]
-        actual = [p[1] for p in reference_peaks]
-
-        # Fit polynomial correction
-        coeffs = np.polyfit(measured, actual, min(len(reference_peaks)-1, 3))
-        poly = np.poly1d(coeffs)
-        return poly(measured_wl)
-
-    @classmethod
-    def load_spectrum(cls, path):
-        """Load spectrum for intensity correction"""
-        return BaselineEngine.load_spectrum(path)
-
-
-# ============================================================================
-# TAB 7: INTENSITY CORRECTION
-# ============================================================================
-class IntensityCorrectionTab(AnalysisTab):
-    def __init__(self, parent, app, ui_queue):
-        super().__init__(parent, app, ui_queue, "Intensity")
-        self.engine = IntensityCorrectionEngine
-        self.wavelength = None
-        self.intensity = None
-        self.corrected = None
-        self._build_content_ui()
-
-    def _sample_has_data(self, sample):
-        return self._sample_has_ftir_data(sample) or \
-               any(col in sample and sample[col] for col in ['Spectrum_File'])
-
-    def _manual_import(self):
-        path = filedialog.askopenfilename(
-            title="Load Spectrum for Intensity Correction",
-            filetypes=[("CSV", "*.csv"), ("TXT", "*.txt"), ("All files", "*.*")])
-        if not path:
-            return
-
-        self.status_label.config(text="🔄 Loading spectrum...")
-
-        def worker():
-            try:
-                data = BaselineEngine.load_spectrum(path)
-
-                def update():
-                    self.wavelength = data['wavelength']
-                    self.intensity = data['intensity']
-                    self.manual_label.config(text=f"✓ {Path(path).name}")
-                    self._plot_original()
-                    self.status_label.config(text=f"Loaded spectrum")
-                self.ui_queue.schedule(update)
-            except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _load_sample_data(self, idx):
-        sample = self.samples[idx]
-        x_col, y_col, xv, yv = self._ftir_cols(sample)
-        if x_col:
-            try:
-                self.wavelength = np.array(xv, dtype=float)
-                self.intensity  = np.array(yv, dtype=float)
-
-                # Only plot if canvas/axes exist
-                if hasattr(self, 'corr_canvas'):
-                    self._plot_original()
-
-                self.status_label.config(
-                    text=f"Loaded spectrum from table  [{x_col}  vs  {y_col}]")
-            except Exception as e:
-                self.status_label.config(text=f"Error loading sample: {e}")
-
-    def _build_content_ui(self):
-        main_pane = ttk.PanedWindow(self.content_frame, orient=tk.HORIZONTAL)
-        main_pane.pack(fill=tk.BOTH, expand=True)
-
-        left = tk.Frame(main_pane, bg="white", width=300)
-        main_pane.add(left, weight=1)
-        right = tk.Frame(main_pane, bg="white")
-        main_pane.add(right, weight=2)
-
-        tk.Label(left, text="☀️ INTENSITY CORRECTION",
-                font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="NIST SRM 2241-2243",
-                font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
-
-        param_frame = tk.LabelFrame(left, text="Correction", bg="white",
-                                   font=("Arial", 8, "bold"), fg=C_HEADER)
-        param_frame.pack(fill=tk.X, padx=4, pady=4)
-
-        tk.Label(param_frame, text="NIST SRM:", font=("Arial", 8),
-                bg="white").pack(anchor=tk.W, padx=4)
-        self.corr_srm = tk.StringVar(value="SRM2241")
-        ttk.Combobox(param_frame, textvariable=self.corr_srm,
-                     values=["SRM2241", "SRM2242", "SRM2243"],
-                     width=12, state="readonly").pack(fill=tk.X, padx=4, pady=2)
-
-        self.corr_dark = tk.BooleanVar(value=False)
-        tk.Checkbutton(param_frame, text="Subtract dark current",
-                      variable=self.corr_dark, bg="white").pack(anchor=tk.W, padx=4)
-
-        self.corr_wl = tk.BooleanVar(value=False)
-        tk.Checkbutton(param_frame, text="Wavelength calibration",
-                      variable=self.corr_wl, bg="white").pack(anchor=tk.W, padx=4)
-
-        ttk.Button(left, text="✨ APPLY CORRECTION",
-                  command=self._correct).pack(fill=tk.X, padx=4, pady=4)
-
-        if HAS_MPL:
-            self.corr_fig = Figure(figsize=(8, 6), dpi=100, facecolor="white")
-            gs = GridSpec(2, 1, figure=self.corr_fig, hspace=0.3)
-            self.corr_ax_orig = self.corr_fig.add_subplot(gs[0])
-            self.corr_ax_corr = self.corr_fig.add_subplot(gs[1])
-
-            self.corr_ax_orig.set_title("Original Spectrum", fontsize=9, fontweight="bold")
-            self.corr_ax_corr.set_title("Corrected Spectrum", fontsize=9, fontweight="bold")
-
-            self.corr_canvas = FigureCanvasTkAgg(self.corr_fig, right)
-            self.corr_canvas.draw()
-            self.corr_canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-            NavigationToolbar2Tk(self.corr_canvas, right).update()
-
-    def _plot_original(self):
-        if not HAS_MPL or self.wavelength is None:
-            return
-        self.corr_ax_orig.clear()
-        self.corr_ax_orig.plot(self.wavelength, self.intensity,
-                             color='b', lw=1.5)
-        self.corr_ax_orig.set_xlabel("Wavelength (nm)", fontsize=8)
-        self.corr_ax_orig.set_ylabel("Intensity", fontsize=8)
-        self.corr_ax_orig.grid(True, alpha=0.3)
-        self.corr_canvas.draw()
-
-    def _correct(self):
-        if self.wavelength is None:
-            messagebox.showwarning("No Data", "Load spectrum first")
-            return
-
-        self.status_label.config(text="🔄 Applying intensity correction...")
-
-        def worker():
-            try:
-                srm = self.corr_srm.get()
-                corrected = self.engine.correct_intensity(self.wavelength,
-                                                          self.intensity, srm)
-
-                if self.corr_dark.get():
-                    # Assume dark current is 0 for demo
-                    pass
-
-                if self.corr_wl.get():
-                    # Dummy wavelength calibration
-                    pass
-
-                self.corrected = corrected
-
-                def update_ui():
-                    if HAS_MPL:
-                        self.corr_ax_corr.clear()
-                        self.corr_ax_corr.plot(self.wavelength, corrected,
-                                             color=C_ACCENT2, lw=1.5)
-                        self.corr_ax_corr.set_xlabel("Wavelength (nm)", fontsize=8)
-                        self.corr_ax_corr.set_ylabel("Corrected Intensity", fontsize=8)
-                        self.corr_ax_corr.grid(True, alpha=0.3)
-                        self.corr_canvas.draw()
-
-                    self.status_label.config(text=f"✅ Correction applied using {srm}")
-
-                self.ui_queue.schedule(update_ui)
-            except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4354,7 +4124,7 @@ class QCPassFailTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {'sample' if is_sample else 'reference'}")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -4515,10 +4285,10 @@ class QCPassFailTab(AnalysisTab):
 
 
 # ============================================================================
-# NEW FEATURE: TAB 9 — SYSTEM VALIDATION (SNR, peak positions)
+# NEW FEATURE: TAB 9 — SYSTEM VALIDATION (peak positions)
 # ============================================================================
 class SystemValidationTab(AnalysisTab):
-    """Validates system performance against known reference (e.g., polystyrene)."""
+    """Checks measured peak positions against an expected list."""
 
     def __init__(self, parent, app, ui_queue):
         super().__init__(parent, app, ui_queue, "System Validation")
@@ -4561,7 +4331,7 @@ class SystemValidationTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {'sample' if is_sample else 'reference'}")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -4605,7 +4375,7 @@ class SystemValidationTab(AnalysisTab):
         ttk.Button(ref_frame, text="Load Reference", command=lambda: self._manual_import_ref()).pack(pady=2)
 
         # Expected peaks (NIST specs)
-        peak_frame = tk.LabelFrame(left, text="Expected Peaks (NIST)", bg="white",
+        peak_frame = tk.LabelFrame(left, text="Expected peaks (example polystyrene, not certified)", bg="white",
                                    font=("Arial", 8, "bold"))
         peak_frame.pack(fill=tk.X, padx=4, pady=4)
 
@@ -4631,9 +4401,7 @@ class SystemValidationTab(AnalysisTab):
                                      font=("Arial", 8, "bold"))
         result_frame.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
-        self.snr_var = tk.StringVar(value="SNR: —")
         self.peak_status_var = tk.StringVar(value="Peak positions: —")
-        tk.Label(result_frame, textvariable=self.snr_var, bg="white", anchor=tk.W).pack(fill=tk.X, padx=4, pady=2)
         tk.Label(result_frame, textvariable=self.peak_status_var, bg="white", anchor=tk.W).pack(fill=tk.X, padx=4, pady=2)
 
         if HAS_MPL:
@@ -4661,7 +4429,7 @@ class SystemValidationTab(AnalysisTab):
             return
         # Find peaks in reference
         from scipy.signal import find_peaks
-        peaks, _ = find_peaks(self.ref_int, prominence=0.05)
+        peaks, _ = find_peaks(self.ref_int, prominence=0.05 * np.ptp(self.ref_int))
         peak_positions = self.ref_wl[peaks]
         # Take the most prominent ones (simplified)
         self.expected_peaks = peak_positions[:10].tolist()
@@ -4673,7 +4441,7 @@ class SystemValidationTab(AnalysisTab):
         if self.sample_wl is None:
             return
         from scipy.signal import find_peaks
-        peaks, _ = find_peaks(self.sample_int, prominence=0.05)
+        peaks, _ = find_peaks(self.sample_int, prominence=0.05 * np.ptp(self.sample_int))
         self.sample_peak_positions = self.sample_wl[peaks]
         if HAS_MPL and hasattr(self, 'val_ax'):
             self._plot_spectrum()
@@ -4700,12 +4468,6 @@ class SystemValidationTab(AnalysisTab):
         if self.sample_wl is None:
             messagebox.showwarning("No Data", "Load a sample spectrum.")
             return
-
-        # Compute SNR
-        signal_region = self.sample_int
-        noise_region = self.sample_int[-100:]  # assume last 100 points are noise
-        snr = np.mean(signal_region) / np.std(noise_region) if np.std(noise_region) > 0 else 0
-        self.snr_var.set(f"SNR: {snr:.2f}")
 
         # Peak validation
         try:
@@ -4757,12 +4519,13 @@ class SystemValidationTab(AnalysisTab):
                 self.val_ax.plot(self.ref_wl, self.ref_int, 'g--', lw=1, alpha=0.7, label="Reference")
             self.val_ax.set_xlabel("Wavenumber (cm⁻¹)", fontsize=8)
             self.val_ax.set_ylabel("Intensity", fontsize=8)
-            self.val_ax.set_title(f"Validation: SNR={snr:.1f}")
+            self.val_ax.set_title("Peak position check")
             self.val_ax.grid(True, alpha=0.3)
             self.val_ax.legend()
             self.val_canvas.draw()
 
-        self.status_label.config(text=f"Validation complete. SNR={snr:.2f}")
+        found = sum(1 for m in matches if m[1] is not None)
+        self.status_label.config(text=f"Validation complete: {found}/{len(matches)} expected peaks found")
 # ============================================================================
 # NEW FEATURE: TAB 10 — CONTAMINANT ID (Iterative subtraction)
 # ============================================================================
@@ -4801,7 +4564,7 @@ class ContaminantIDTab(AnalysisTab):
                     self._update_plot()
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -4920,6 +4683,9 @@ class ContaminantIDTab(AnalysisTab):
             return
         if not self.library:
             self._load_library()  # ensure library is loaded
+        if not self.library:
+            messagebox.showwarning("No Library", "Load reference spectra first.")
+            return
         try:
             max_comp = int(self.max_comp_var.get())
             threshold = float(self.thresh_var.get())
@@ -5134,11 +4900,10 @@ class StatisticsTab(MultiSelectAnalysisTab):
         # Repack the multi_selector_frame into the left pane
         self.multi_selector_frame.pack(in_=left, fill=tk.BOTH, expand=True)
 
-        # Add extra buttons to the left pane (already inside multi_selector_frame, but ensure they exist)
-        # The base class already created a btn_frame with "Compute Statistics" and "Export CSV".
-        # If not, we can add them here. But they should already be present.
-        # To be safe, we can create a new button frame if needed.
-        # For now, we assume the base class provided them.
+        actions = tk.Frame(left, bg="white")
+        actions.pack(fill=tk.X, padx=5, pady=5)
+        ttk.Button(actions, text="Compute Statistics", command=self._compute_stats).pack(side=tk.LEFT, padx=2)
+        ttk.Button(actions, text="Export CSV", command=self._export_csv).pack(side=tk.LEFT, padx=2)
 
         # Right pane – plot
         right = tk.Frame(paned, bg="white")
@@ -5259,7 +5024,7 @@ class SpectroscopyAnalysisSuite:
                 bg=C_HEADER, fg="white").pack(side=tk.LEFT, padx=10)
         tk.Label(header, text="SPECTROSCOPY ANALYSIS SUITE",
                 font=("Arial", 14, "bold"), bg=C_HEADER, fg="white").pack(side=tk.LEFT)
-        tk.Label(header, text="v1.0 · ASTM/NIST Compliant + Advanced Features",
+        tk.Label(header, text="v1.0",
                 font=("Arial", 9), bg=C_HEADER, fg=C_ACCENT).pack(side=tk.LEFT, padx=10)
 
         self.status_var = tk.StringVar(value="Ready")

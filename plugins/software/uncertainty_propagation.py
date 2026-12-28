@@ -382,7 +382,11 @@ class IsotopeUncertaintyPro:
         for entry in entries:
             score = 0
             # Skip entries without numeric data
-            if not entry.get('Δ13C_mean') or not entry.get('Δ15N_mean'):
+            if entry.get('Δ13C_mean') is None or entry.get('Δ15N_mean') is None:
+                continue
+            # a spread is needed for both isotopes (SD, or SE with its n); none is invented
+            if not all(entry.get(f'{d}_sd') or (entry.get(f'{d}_se') and entry.get('n'))
+                       for d in ('Δ13C', 'Δ15N')):
                 continue
 
             # Match taxon (highest weight)
@@ -431,54 +435,31 @@ class IsotopeUncertaintyPro:
                 matches.append((score, entry))
 
         if not matches:
-            # Try summary statistics as fallback
-            stats = self.tdf_db.get('summary_statistics', {})
-            if taxon and 'by_taxon' in stats:
-                taxon_stats = stats['by_taxon'].get(taxon.lower())
-                if taxon_stats:
-                    return {
-                        'Δ13C_mean': taxon_stats.get('Δ13C_mean'),
-                        'Δ13C_sd': (taxon_stats['Δ13C_range'][1] - taxon_stats['Δ13C_range'][0]) / 4,
-                        'Δ15N_mean': taxon_stats.get('Δ15N_mean'),
-                        'Δ15N_sd': (taxon_stats['Δ15N_range'][1] - taxon_stats['Δ15N_range'][0]) / 4,
-                        'source': f"summary_stats_{taxon}",
-                        'n': taxon_stats.get('n_entries', 1)
-                    }
             return None
 
         # Sort by score and take best match
         matches.sort(key=lambda x: x[0], reverse=True)
         best = matches[0][1]
 
-        # Convert SE to SD if needed
-        c13_sd = best.get('Δ13C_sd')
-        if not c13_sd and best.get('Δ13C_se'):
-            n = best.get('n')
+        # Convert SE to SD if needed (SD = SE * sqrt(n)); entries without one were skipped above
+        def _sd(delta, key):
+            if best.get(f'{delta}_sd'):
+                return best[f'{delta}_sd']
+            n = best['n']
             if isinstance(n, dict):
-                n_c = n.get('C', 30)
-            else:
-                n_c = n or 30
-            c13_sd = best['Δ13C_se'] * np.sqrt(n_c)
-        elif not c13_sd:
-            c13_sd = best['Δ13C_mean'] * 0.2  # Fallback: 20% of mean
+                n = n.get(key)
+            return best[f'{delta}_se'] * np.sqrt(n) if n else None
 
-        n15_sd = best.get('Δ15N_sd')
-        if not n15_sd and best.get('Δ15N_se'):
-            n = best.get('n')
-            if isinstance(n, dict):
-                n_n = n.get('N', 30)
-            else:
-                n_n = n or 30
-            n15_sd = best['Δ15N_se'] * np.sqrt(n_n)
-        elif not n15_sd:
-            n15_sd = best['Δ15N_mean'] * 0.2  # Fallback: 20% of mean
+        c13_sd, n15_sd = _sd('Δ13C', 'C'), _sd('Δ15N', 'N')
+        if c13_sd is None or n15_sd is None:
+            return None
 
         return {
             'Δ13C_mean': best['Δ13C_mean'],
             'Δ13C_sd': c13_sd,
             'Δ15N_mean': best['Δ15N_mean'],
             'Δ15N_sd': n15_sd,
-            'source': best.get('source', 'tdf_database'),
+            'source': best.get('source', 'tdf_database') + (" (config database)" if best.get('verified') else " (config database, unverified)"),
             'citation': best.get('notes', ''),
             'n': best.get('n', 'unknown')
         }
@@ -634,9 +615,13 @@ class IsotopeUncertaintyPro:
 
         self._create_interface()
 
+        # Without data sent by another plugin, work on the main table
+        if not self.external_context and getattr(self.app, 'samples', None):
+            self.current_data = self.app.samples
+        self._populate_column_choices()
+
         # If we have context, update UI
         if self.external_context and self.external_context.get('type') == 'isotope_mixing':
-            self._populate_column_choices()
             self._update_ui_for_isotope_context()
 
         self.window.lift()
@@ -941,6 +926,9 @@ class IsotopeUncertaintyPro:
         text_widget.insert(tk.END, "📚 TROPHIC DISCRIMINATION FACTOR DATABASE\n")
         text_widget.insert(tk.END, "═" * 70 + "\n\n")
 
+        text_widget.insert(tk.END, "⚠️ UNVERIFIED: the values and citations in this database file have not been\n"
+                                  "checked against the publications. Check them before relying on a TDF.\n\n")
+
         # Metadata
         meta = self.tdf_db.get('metadata', {})
         text_widget.insert(tk.END, f"Database: {meta.get('name', 'TDF Database')}\n")
@@ -1141,6 +1129,7 @@ class IsotopeUncertaintyPro:
         self.group_results = {}
         self.sample_results = {}
         self.proportion_results = {}
+        self.missing_errors = 0
 
         # ============ MAIN LOOP ============
         try:
@@ -1248,6 +1237,7 @@ class IsotopeUncertaintyPro:
                                f"{group_name}_{i}"))
 
                     self.sample_results[sample_id] = {
+                        'sample': s['sample'],
                         'x_mean': s['x'],
                         'x_err': s['x_err'],
                         'y_mean': s['y'],
@@ -1322,8 +1312,9 @@ class IsotopeUncertaintyPro:
                 except (ValueError, TypeError):
                     continue
 
-        # Fallback: 2% of value for isotopes (typical analytical precision)
-        return abs(value) * 0.02 if value != 0 else 0.1
+        # no uncertainty column: nothing is assumed (counted and reported in the results)
+        self.missing_errors += 1
+        return 0.0
 
     # ============ VISUALIZATION ============
 
@@ -1383,7 +1374,7 @@ class IsotopeUncertaintyPro:
 
                 # Add proportion text if available
                 if ellipse.get('prop_mean') is not None:
-                    ax.annotate(f"f={ellipse['prop_mean']:.2f}±{ellipse['prop_std']:.2f}",
+                    ax.annotate(f"f={ellipse['prop_mean']:.2f}±{(ellipse['prop_std'] or 0):.2f}",
                                xy=ellipse['center'], xytext=(5, 5),
                                textcoords='offset points', fontsize=8,
                                bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8))
@@ -1401,16 +1392,11 @@ class IsotopeUncertaintyPro:
             ax.legend(loc='best', fontsize=8)
             ax.grid(True, alpha=0.2, linestyle='--')
 
-            # Auto-adjust limits
-            all_x = [ell['center'][0] for ell in self.group_results.values()]
-            all_y = [ell['center'][1] for ell in self.group_results.values()]
-            x_range = max(all_x) - min(all_x) if len(all_x) > 1 else 2
-            y_range = max(all_y) - min(all_y) if len(all_y) > 1 else 2
-
-            ax.set_xlim(min(all_x) - 0.3*x_range, max(all_x) + 0.3*x_range)
-            ax.set_ylim(min(all_y) - 0.3*y_range, max(all_y) + 0.3*y_range)
+            ax.autoscale_view()  # includes the whole of every ellipse
+            ax.margins(0.1)
 
             plt.tight_layout()
+            plt.close(fig)  # drop pyplot's reference; the Tk canvas keeps the figure
 
             canvas = FigureCanvasTkAgg(fig, self.ellipse_canvas_frame)
             canvas.draw()
@@ -1444,6 +1430,13 @@ class IsotopeUncertaintyPro:
                 self.results_text.insert(tk.END, "✗ TDF uncertainty NOT included\n")
         self.results_text.insert(tk.END, "\n")
 
+        if getattr(self, 'missing_errors', 0):
+            self.results_text.insert(tk.END,
+                f"⚠️ {self.missing_errors} value(s) have no uncertainty column (e.g. <name>_error or "
+                f"<name>_sd): treated as exact (0).\n\n")
+        if self.mixing_model_func is not None and not getattr(self, 'tdf_info', None):
+            self.results_text.insert(tk.END, "⚠️ No TDF available: proportions use Δ13C = Δ15N = 0.\n\n")
+
         for name, ellipse in self.group_results.items():
             self.results_text.insert(tk.END, f"Group: {name}\n")
             self.results_text.insert(tk.END, f"  Samples: {ellipse['n_samples']}\n")
@@ -1455,7 +1448,7 @@ class IsotopeUncertaintyPro:
                                             f"{ellipse['angle']:.1f}°\n")
             if ellipse.get('prop_mean') is not None:
                 self.results_text.insert(tk.END, f"  Mixing proportion: f={ellipse['prop_mean']:.3f} "
-                                                f"± {ellipse['prop_std']:.3f}\n")
+                                                f"± {(ellipse['prop_std'] or 0):.3f}\n")
             self.results_text.insert(tk.END, "\n")
 
         self.results_text.config(state=tk.DISABLED)
@@ -1661,84 +1654,62 @@ class IsotopeUncertaintyPro:
             msg += "• Group_Ellipse_Center_X, Group_Ellipse_Center_Y\n"
             msg += "• Group_Ellipse_Width, Group_Ellipse_Height, Group_Ellipse_Angle\n\n"
 
-        msg += "Existing data will NOT be overwritten. Proceed?"
+        msg += "Columns with these names from an earlier run are replaced. Proceed?"
 
         if not messagebox.askyesno("Append to Main Table", msg):
             return
 
-        # Map results to samples
+        hub = getattr(self.app, 'data_hub', None)
+        rows = hub.get_all() if hub is not None else self.app.samples
+        by_object = {id(res['sample']): sid for sid, res in self.sample_results.items()}
         updated_count = 0
         prop_count = 0
 
-        # We need to match samples - try multiple strategies
-        for idx, sample in enumerate(self.app.samples):
-            # Try different ID strategies
-            matched = False
-            sample_id = None
+        for idx, sample in enumerate(rows):
+            # the same row object, else the same Sample_ID / id
+            sample_id = by_object.get(id(sample))
+            if sample_id is None:
+                sample_id = next((sample[k] for k in ('Sample_ID', 'id')
+                                  if sample.get(k) in self.sample_results), None)
+            if sample_id is None:
+                continue
+            res = self.sample_results[sample_id]
+            new = {f'{self.x_var.get()}_CI_lower': res['x_ci'][0],
+                   f'{self.x_var.get()}_CI_upper': res['x_ci'][1],
+                   f'{self.y_var.get()}_CI_lower': res['y_ci'][0],
+                   f'{self.y_var.get()}_CI_upper': res['y_ci'][1],
+                   'Group_Name': res.get('group', '')}
+            updated_count += 1
 
-            # Strategy 1: Sample_ID field
-            if 'Sample_ID' in sample and sample['Sample_ID'] in self.sample_results:
-                sample_id = sample['Sample_ID']
-                matched = True
-
-            # Strategy 2: id field
-            elif 'id' in sample and sample['id'] in self.sample_results:
-                sample_id = sample['id']
-                matched = True
-
-            # Strategy 3: index-based (if data order preserved)
-            elif not matched and idx < len(self.current_data):
-                # Check if it's the same object or has same content
-                if self.current_data[idx] is sample:
-                    # Find by position in our stored results
-                    for sid in self.sample_results.keys():
-                        if str(idx) in sid or sid.endswith(f"_{idx}"):
-                            sample_id = sid
-                            matched = True
-                            break
-
-            if matched and sample_id in self.sample_results:
-                res = self.sample_results[sample_id]
-                # Add isotope CIs
-                sample[f'{self.x_var.get()}_CI_lower'] = res['x_ci'][0]
-                sample[f'{self.x_var.get()}_CI_upper'] = res['x_ci'][1]
-                sample[f'{self.y_var.get()}_CI_lower'] = res['y_ci'][0]
-                sample[f'{self.y_var.get()}_CI_upper'] = res['y_ci'][1]
-                sample['Group_Name'] = res.get('group', '')
-                updated_count += 1
-
-            # Add proportion results if available
-            if matched and sample_id in self.proportion_results:
+            if sample_id in self.proportion_results:
                 prop = self.proportion_results[sample_id]
                 col_base = self.proportion_col_name.get()
-                sample[f'{col_base}_mean'] = prop['mean']
-                sample[f'{col_base}_std'] = prop['std']
-                sample[f'{col_base}_CI_lower'] = prop['ci_lower']
-                sample[f'{col_base}_CI_upper'] = prop['ci_upper']
+                for key in ('mean', 'std', 'CI_lower', 'CI_upper'):
+                    new[f'{col_base}_{key}'] = prop[key.lower()]
                 prop_count += 1
 
-        # Add group ellipse parameters to all samples (based on group name)
-        for sample in self.app.samples:
-            group_name = sample.get('Group_Name', '')
-            if group_name and group_name in self.group_results:
-                ell = self.group_results[group_name]
-                sample['Group_Ellipse_Center_X'] = ell['x_mean']
-                sample['Group_Ellipse_Center_Y'] = ell['y_mean']
-                sample['Group_Ellipse_Width'] = ell['width']
-                sample['Group_Ellipse_Height'] = ell['height']
-                sample['Group_Ellipse_Angle'] = ell['angle']
+            ell = self.group_results.get(res.get('group'))
+            if ell:
+                new.update(Group_Ellipse_Center_X=ell['x_mean'], Group_Ellipse_Center_Y=ell['y_mean'],
+                           Group_Ellipse_Width=ell['width'], Group_Ellipse_Height=ell['height'],
+                           Group_Ellipse_Angle=ell['angle'])
+
+            if hub is not None:
+                hub.update_row(idx, new)
+            else:
+                sample.update(new)
 
         # Refresh main app display
-        if hasattr(self.app, 'refresh_table'):
+        if hub is not None:
+            self.app.samples = hub.get_all()
+        elif hasattr(self.app, 'refresh_table'):
             self.app.refresh_table()
-        elif hasattr(self.app, 'update_table_display'):
-            self.app.update_table_display()
 
         # Show summary
         summary = f"Added isotope CIs to {updated_count} samples.\n"
         if prop_count:
             summary += f"Added proportion CIs to {prop_count} samples.\n"
-        summary += "Group ellipse parameters added to all samples."
+        summary += "Group ellipse parameters added to the same samples."
 
         messagebox.showinfo("Append Complete", summary)
 

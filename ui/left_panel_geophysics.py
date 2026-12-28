@@ -45,7 +45,7 @@ KINDS = {
                       ("Coil_Spacing_m", "coil_spacing_m", "number", "m"), ("Frequency_Hz", "frequency_hz", "number", "Hz"),
                       LAT, LON]),
     "mt": ("MTData", [("Frequencies", "n_frequencies", "int", ""), SRC]),
-    "magnetics": ("MagneticData", [("Total_Field_nT", "total_field_nt", "number", "nT"), ("X_nT", "x_nt", "number", "nT"),
+    "magnetics": ("MagneticData", [("Total_Field_nT", "total_field_nt", "number", "nT"), ("Gradient_nT", "gradient_nt", "number", "nT"), ("X_nT", "x_nt", "number", "nT"),
                                    ("Y_nT", "y_nt", "number", "nT"), ("Z_nT", "z_nt", "number", "nT"), LAT, LON,
                                    ("Altitude_m", "altitude_m", "number", "m"), SRC]),
     "gravity": ("GravityData", [("Gravity_mGal", "gravity_mgal", "number", "mGal"),
@@ -59,6 +59,8 @@ KINDS = {
                         ("Mag_Z_nT", "mag_z_nt", "number", "nT"), ("Temperature_C", "temperature_c", "number", "C")]),
     "gnss": ("GNSSPosition", [LAT, LON, ("Altitude_m", "altitude_m", "number", "m"), ("Fix_Type", "fix_type", "text", ""),
                               ("Satellites", "satellites", "int", ""), ("HDOP", "hdop", "number", "")]),
+    "totalstation": ("GNSSPosition", [("Easting_m", "easting_m", "number", "m"), ("Northing_m", "northing_m", "number", "m"),
+                                      ("Altitude_m", "altitude_m", "number", "m"), ("Fix_Type", "fix_type", "text", "")]),
     "environmental": ("EnvironmentalData", [("Temperature_C", "temperature_c", "number", "C"),
                                             ("Pressure_hPa", "pressure_hpa", "number", "hPa"),
                                             ("Humidity_pct", "humidity_pct", "number", "%"),
@@ -71,7 +73,7 @@ SERIAL = {"kind": "serial", "label": "Port"}
 NONE = {"kind": "none", "label": ""}
 # the suite's OpenADMS driver takes a host for TCP; the base panel only knows serial/camera/ble/usb/none, 'ble' is just
 # "a text address, nothing to scan" there
-HOST = {"kind": "ble", "label": "Host (TCP)"}
+HOST = {"kind": "ble", "label": "Host (TCP) host:port"}
 
 # category -> [model dict]. driver = class name in the suite, args = constructor arguments, read = method that reads.
 CATALOG = {
@@ -112,14 +114,14 @@ CATALOG = {
     ],
     "GNSS & Total Station": [
         {"model": "GNSS receiver (NMEA)", "kind": "gnss", "driver": "GNSSDriver", "read": "get_position", "conn": SERIAL},
-        {"model": "OpenADMS Total Station (serial)", "kind": "gnss", "driver": "OpenADMSTotalStationDriver",
+        {"model": "OpenADMS Total Station (serial)", "kind": "totalstation", "driver": "OpenADMSTotalStationDriver",
          "args": {"connection_type": "serial"}, "read": "read_position", "conn": SERIAL, "param": "port"},
-        {"model": "OpenADMS Total Station (TCP)", "kind": "gnss", "driver": "OpenADMSTotalStationDriver",
+        {"model": "OpenADMS Total Station (TCP)", "kind": "totalstation", "driver": "OpenADMSTotalStationDriver",
          "args": {"connection_type": "tcp"}, "read": "read_position", "conn": HOST, "param": "host"},
     ],
     "Environmental": [
         {"model": "Campbell CR datalogger", "kind": "environmental", "driver": "CampbellCRDriver", "read": "get_data",
-         "conn": SERIAL},
+         "conn": {"kind": "ble", "label": "Host/Table"}},
     ],
 }
 
@@ -194,7 +196,7 @@ class Panel(SuitePanelBase):
             if not param:
                 raise ValueError("Enter the host name or IP address of the total station.")
             kw["host"] = param
-        elif e.get("param") == "port" or e["conn"]["kind"] == "serial":
+        elif e.get("param") == "port" or e["conn"]["kind"] == "serial" or e["driver"] == "CampbellCRDriver":
             kw["port"] = param or None           # None: the driver looks for the device itself
         driver = getattr(self.suite, e["driver"])(**kw)
         ok, msg = driver.connect()
@@ -257,6 +259,8 @@ class Panel(SuitePanelBase):
             live = f"a=({f(g('accel_x_ms2'), '.1f')}, {f(g('accel_y_ms2'), '.1f')}, {f(g('accel_z_ms2'), '.1f')}) m/s2"
         elif kind == "gnss":
             live = f"{f(g('latitude'), '.5f')}, {f(g('longitude'), '.5f')} [{g('fix_type')}]"
+        elif kind == "totalstation":
+            live = f"E {f(g('easting_m'), '.3f')}, N {f(g('northing_m'), '.3f')} m"
         elif kind == "environmental":
             live = f"{f(g('temperature_c'), '.1f')} C, {f(g('pressure_hpa'), '.1f')} hPa"
         elif kind == "geophone":
@@ -272,7 +276,7 @@ class Panel(SuitePanelBase):
         # the file types of the suite's own unified import (_import_files, line ~3590)
         return [("Seismic SAC/SACD", "*.sac *.SACD*"), ("MiniSEED", "*.mseed *.miniseed"), ("GPR DZT", "*.dzt"),
                 ("GPR DT1", "*.dt1"), ("ERT data", "*.dat *.data *.Data"), ("MT EDI", "*.edi"),
-                ("Magnetics CSV (Bartington)", "*.csv"), ("Text (Scintrex CG, Geometrics G-858)", "*.txt")]
+                ("Grad601 XYZ / G-858 .stn", "*.xyz *.stn *.dat *.csv"), ("Scintrex CG-5 / CG-6", "*.txt *.dat")]
 
     def _parse(self, path):
         """-> (kind, [records], source) with the suite's own parsers."""
@@ -291,6 +295,12 @@ class Panel(SuitePanelBase):
         if ext == ".dt1":
             g = s.SensorsSoftwareDT1Parser.parse(path)
             return "gpr", [g] if g else [], "Sensors & Software DT1 (needs the .hd file beside it)"
+        found = s.detect_survey_export(path)     # .dat / .txt / .csv are shared, so look inside
+        if found:
+            kind, parser = found
+            return kind, parser.parse(path), parser.__name__.replace("Parser", "")
+        if ext in (".csv", ".txt", ".xyz", ".stn"):
+            raise ValueError("Not a Grad601 XYZ export, a G-858 .stn file or a Scintrex CG-5 / CG-6 export.")
         if ext in (".dat", ".data"):
             # the ERTLab reader uses no state of the tab (suite line ~2331); the same call the suite's own import makes
             a, b, m, n, rhoa, err = s.ElectricalMethodsTab._parse_ertlab_file(None, path)
@@ -301,12 +311,6 @@ class Panel(SuitePanelBase):
         if ext == ".edi":
             mt = s.EDIParser.parse(path)
             return "mt", [mt] if mt else [], "EDI"
-        if ext == ".csv":
-            return "magnetics", s.BartingtonGrad601Parser.parse(path), "Bartington Grad601"
-        if ext == ".txt":
-            if s.ScintrexCGParser.can_parse(path):
-                return "gravity", s.ScintrexCGParser.parse(path), "Scintrex CG"
-            return "magnetics", s.GeometricsG858Parser.parse(path), "Geometrics G-858"
         raise ValueError(f"The extension {ext or '(none)'} is not supported here. Use Open Full Suite.")
 
     def import_file(self, path):

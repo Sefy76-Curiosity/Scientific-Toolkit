@@ -8,7 +8,7 @@ EnvironmentalMeasurement, so a row made here has exactly the columns that "Send 
 Driven live (the suite has a driver for these, the same name matching as the suite's _connect_device, suite lines ~1927-1985):
   Davis            serial port                 (needs pywws)
   Ambient Weather  cloud API keys              (needs ambient-api; enter "API key:App key" or set AMBIENT_* env vars)
-  Ecowitt          host / IP of the console    (needs pyecowitt)
+  Ecowitt          host / IP of the console    (local TCP API)
   Fine Offset      serial port or HID          (HID needs hid)
   Oregon Scientific serial port
   WeatherFlow      UDP port (default 50222)

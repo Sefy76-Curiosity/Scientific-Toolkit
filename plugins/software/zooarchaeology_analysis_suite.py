@@ -245,6 +245,16 @@ def taxon_genera(raw, known_genera=()):
     return out
 
 
+def _specimen_count(sample):
+    """Specimens a row stands for: its count/Count column, 1 if blank or not a number."""
+    value = sample.get('count', sample.get('Count'))
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return max(number, 0)
+
+
 def _norm_side(raw):
     """Map a recorded side ('right', 'R', 'dx', 'sin', 'midline', empty ...) to Left / Right /
     Axial / Unknown, the only keys the MNI tallies know. Anything unrecognised is Unknown."""
@@ -785,7 +795,7 @@ class AssemblageTab(AnalysisTab):
             sample = self.samples[i]
             taxon = sample.get('taxon') or sample.get('species') or 'Unknown'
             taxon = cmap.get(TX.clean(taxon), taxon) if TX else taxon
-            count = int(float(sample.get('count', 1))) if sample.get('count') else 1
+            count = _specimen_count(sample)
             nisp[taxon] += count
 
             # Track elements with sides and portions for MNI
@@ -795,7 +805,7 @@ class AssemblageTab(AnalysisTab):
 
             if element:
                 key = (element, side, portion)
-                elements[key] = elements.get(key, 0) + 1
+                elements[key] = elements.get(key, 0) + count
 
         # Update basic stats
         self.stats_text.delete(1.0, tk.END)
@@ -894,7 +904,7 @@ class AssemblageTab(AnalysisTab):
                 continue
 
             key = (taxon, element, side, portion)
-            mni_data[key] = mni_data.get(key, 0) + 1
+            mni_data[key] = mni_data.get(key, 0) + _specimen_count(sample)
 
         # Organise for MNI and MNE
         mni_by_taxon = {}
@@ -950,12 +960,12 @@ class AssemblageTab(AnalysisTab):
                 unknown = sides.get('Unknown', 0)
 
                 if self.mni_method.get() == "Paired elements":
-                    # Conservative: treat unknowns as additional paired specimens
+                    # Unsided specimens are all added to the larger side (upper estimate)
                     element_mni = max(left, right) + axial + unknown
 
                 elif self.mni_method.get() == "White's method":
-                    # White (1953): split unknowns conservatively between sides,
-                    # then take the higher side; axial specimens are counted separately.
+                    # Higher side after sharing unsided specimens evenly between sides
+                    # (the sharing rule is this tool's choice); axial counted separately.
                     half_unknown = unknown // 2
                     element_mni = max(left + half_unknown, right + half_unknown) + axial
 
@@ -999,7 +1009,8 @@ class AssemblageTab(AnalysisTab):
             sample = self.samples[i]
             taxon = sample.get('taxon') or sample.get('species')
             if taxon:
-                taxa.append(TX.canonical(taxon, cmap) if TX else taxon)
+                name = TX.canonical(taxon, cmap) if TX else taxon
+                taxa.extend([name] * _specimen_count(sample))
 
         if not taxa:
             return
@@ -1009,15 +1020,13 @@ class AssemblageTab(AnalysisTab):
 
         richness = []
         stds = []
-        subsample_sizes = list(range(5, min(len(taxa), 200), 5))
+        step = max(1, len(taxa) // 40)
+        subsample_sizes = sorted(set(range(1, len(taxa) + 1, step)) | {len(taxa)})
+        iterations = min(max(n_samples, 10), 1000)   # random draws per subsample size
 
         for size in subsample_sizes:
-            if size > len(taxa):
-                break
-
-            # Multiple iterations
             rich_vals = []
-            for _ in range(20):
+            for _ in range(iterations):
                 subsample = sample(taxa, size)
                 rich_vals.append(len(set(subsample)))
             richness.append(np.mean(rich_vals))
@@ -1246,42 +1255,6 @@ print("Analysis complete. Check nisp_results.csv")
 # ============================================================================
 
 class IndividualTab(AnalysisTab):
-    # Grant's mandibular wear stages with absolute ages (Greenfield & Arnold 2008, Table 6)
-    GRANT_MWS_AGES = {
-        1:  (0, 2,   "No wear", "A"), 2:  (0, 2,   "Minimal wear", "A"),
-        3:  (2, 5,   "Early wear", "B1"), 4:  (2, 5,   "Light wear", "B1"),
-        5:  (2, 5,   "Light-moderate wear", "B1"), 6:  (2, 5,   "Moderate wear", "B1"),
-        7:  (2, 5,   "Moderate wear", "B1"), 8:  (2, 5,   "Moderate wear", "B1"),
-        9:  (5, 6,   "Moderate wear", "B2"), 10: (5, 6,   "Moderate wear", "B2"),
-        11: (5, 6,   "Moderate-heavy wear", "B2"), 12: (5, 6,   "Heavy wear", "B2"),
-        13: (6, 12,  "Heavy wear", "C"), 14: (6, 12,  "Heavy wear", "C"),
-        15: (6, 12,  "Heavy wear", "C"), 16: (6, 12,  "Heavy wear", "C"),
-        17: (6, 12,  "Heavy wear", "C"), 18: (6, 12,  "Heavy wear", "C"),
-        19: (12, 15, "Very heavy wear", "D1"), 20: (12, 15, "Very heavy wear", "D1"),
-        21: (16, 22, "Extreme wear", "D2"), 22: (16, 22, "Extreme wear", "D2"),
-        23: (16, 22, "Extreme wear", "D2"), 24: (16, 22, "Extreme wear", "D2"),
-        25: (16, 22, "Extreme wear", "D2"), 26: (16, 22, "Extreme wear", "D2"),
-        27: (22, 24, "Severe wear", "D3"), 28: (22, 24, "Severe wear", "D3"),
-        29: (24, 36, "Severe wear", "E"), 30: (24, 36, "Severe wear", "E"),
-        31: (24, 36, "Severe wear", "E"), 32: (24, 36, "Severe wear", "E"),
-        33: (24, 36, "Severe wear", "E"), 34: (36, 48, "Severe wear", "F"),
-        35: (36, 48, "Severe wear", "F"), 36: (36, 48, "Severe wear", "F"),
-        37: (36, 48, "Severe wear", "F"), 38: (48, 72, "Severe wear", "G"),
-        39: (48, 72, "Severe wear", "G"), 40: (48, 72, "Severe wear", "G"),
-        41: (48, 72, "Severe wear", "G"), 42: (72, 96, "Severe wear", "H"),
-        43: (72, 96, "Severe wear", "H"), 44: (72, 96, "Severe wear", "H"),
-        45: (96, 120, "Severe wear", "I"),
-    }
-
-    # Payne stages for reference/conversion (Greenfield & Arnold 2008, Table 1)
-    PAYNE_STAGES = {
-        'A': (0, 2, "Infant - Neonate"), 'B': (2, 6, "Infant - Old"),
-        'C': (6, 12, "Juvenile"), 'D': (12, 24, "Subadult - Young"),
-        'E': (24, 36, "Subadult - Old"), 'F': (36, 48, "Adult - Young"),
-        'G': (48, 72, "Adult - Young"), 'H': (72, 96, "Adult - Middle"),
-        'I': (96, 120, "Adult - Old/Senile"),
-    }
-
     # Epiphyseal fusion ages (months) by taxon (Silver 1969) - fallback if JSON missing
     FUSION_AGES = {
         'Cattle': {'humerus_distal': 15, 'radius_proximal': 15, 'scapula_distal': 8,
@@ -1314,18 +1287,6 @@ class IndividualTab(AnalysisTab):
         'M2':  ['—'] + list('abcdefghijklmnop'),
         'M3':  ['—'] + list('abcdefghijklmnop'),
     }
-    _MWS_PAYNE = [
-        (1,   2,  'A',   0,   2),
-        (3,  12,  'B',   2,   6),
-        (13,  18,  'C',   6,  12),
-        (19,  28,  'D',  12,  24),
-        (29,  33,  'E',  24,  36),
-        (34,  37,  'F',  36,  48),
-        (38,  41,  'G',  48,  72),
-        (42,  44,  'H',  72,  96),
-        (45, 999,  'I',  96, 144),
-    ]
-
     # ── New Age Tab constants ──────────────────────────────────────────────
     _TAXON_GROUPS = {
         'Cattle': 'artiodactyl', 'Sheep': 'artiodactyl', 'Goat': 'artiodactyl',
@@ -1454,19 +1415,19 @@ class IndividualTab(AnalysisTab):
     ]
 
     # ── Taphonomy constants ────────────────────────────────────────────────
-    _BEHRENSMEYER = {
-        0: ("Stage 0", "No cracking or flaking. Bone grease still present. Fresh surface.", "#2e7d32"),
-        1: ("Stage 1", "Longitudinal cracking, no flaking. Surface may be greasy or slightly bleached.", "#558b2f"),
-        2: ("Stage 2", "Mosaic cracking, flaking parallel to fibrous structure begins.", "#f9a825"),
-        3: ("Stage 3", "Rough, homogeneous texture. Fibrous structure visible. Large cracks present.", "#e65100"),
-        4: ("Stage 4", "Coarsely splintered. Bone falling apart. Only dense portions remain.", "#b71c1c"),
-        5: ("Stage 5", "Bone structurally fragile. May crumble when touched. Extreme weathering.", "#7b1fa2"),
+    _BEHRENSMEYER = {   # paraphrased from Behrensmeyer 1978, Paleobiology 4:150-162
+        0: ("Stage 0", "No cracking or flaking due to weathering.", "#2e7d32"),
+        1: ("Stage 1", "Cracking, normally parallel to the fibre structure; articular surfaces may show mosaic cracking.", "#558b2f"),
+        2: ("Stage 2", "Outermost concentric thin layers flake, usually with cracks.", "#f9a825"),
+        3: ("Stage 3", "Patches of rough, homogeneously weathered compact bone with a fibrous texture.", "#e65100"),
+        4: ("Stage 4", "Coarsely fibrous, rough surface; loose splinters; weathering reaches inner cavities.", "#b71c1c"),
+        5: ("Stage 5", "Bone falling apart in situ, large splinters; fragile.", "#7b1fa2"),
     }
     _BURNING = {
-        'none':       ("None",       "No evidence of burning",                              "#9e9e9e"),
-        'scorched':   ("Scorched",   "Brown/black discolouration, partial charring, <300°C","#795548"),
-        'carbonised': ("Carbonised", "Black throughout, fully charred, 300–600°C",          "#212121"),
-        'calcined':   ("Calcined",   "White/grey/blue, fully oxidised, >600°C",             "#90caf9"),
+        'none':       ("None",       "No evidence of burning",                          "#9e9e9e"),
+        'scorched':   ("Scorched",   "Partial brown/black discolouration",              "#795548"),
+        'carbonised': ("Carbonised", "Black, charred",                                  "#212121"),
+        'calcined':   ("Calcined",   "White (to grey); typically heated above ~500 °C", "#90caf9"),
     }
     _SURF_QUAL = {
         1: ("1 — Poor",      "Heavy erosion, surface largely destroyed, no fine detail",  "#b71c1c"),
@@ -1950,7 +1911,7 @@ class IndividualTab(AnalysisTab):
 
         # ── Section 1 — Dental Eruption ────────────────────────────────────────
         s1_lf = ttk.LabelFrame(left_col,
-            text='1.  Dental Eruption & Replacement  (Silver 1969)', padding=5)
+            text='1.  Dental Eruption & Replacement  (Silver 1969, unverified)', padding=5)
         s1_lf.pack(fill=tk.X, pady=(0, 5))
         self._s1_inner  = ttk.Frame(s1_lf)
         self._s1_inner.pack(fill=tk.BOTH)
@@ -1960,7 +1921,7 @@ class IndividualTab(AnalysisTab):
 
         # ── Section 3 — Epiphyseal Fusion ──────────────────────────────────────
         s3_lf = ttk.LabelFrame(left_col,
-            text='3.  Epiphyseal Fusion  (Silver 1969)', padding=5)
+            text='3.  Epiphyseal Fusion  (Silver 1969, unverified)', padding=5)
         s3_lf.pack(fill=tk.X, pady=(0, 5))
         self._s3_inner  = ttk.Frame(s3_lf)
         self._s3_inner.pack(fill=tk.BOTH)
@@ -2102,6 +2063,11 @@ class IndividualTab(AnalysisTab):
         ttk.Label(r1, text='rings',
                   font=('Arial', 7), foreground='gray').pack(side=tk.LEFT, padx=4)
 
+        re_ = ttk.Frame(parent); re_.pack(fill=tk.X, pady=1)
+        ttk.Label(re_, text='Eruption (yr):', width=12).pack(side=tk.LEFT)
+        self._cement_erupt_var = tk.StringVar()
+        ttk.Entry(re_, textvariable=self._cement_erupt_var, width=6).pack(side=tk.LEFT)
+
         r2 = ttk.Frame(parent); r2.pack(fill=tk.X, pady=1)
         ttk.Label(r2, text='Season of death:', width=12).pack(side=tk.LEFT)
         self._cement_season_var = tk.StringVar(value='')
@@ -2113,7 +2079,7 @@ class IndividualTab(AnalysisTab):
             font=('Arial', 8, 'bold'), foreground='#1a5276', wraplength=280)
         self._s4_result.pack(fill=tk.X, padx=2, pady=(4, 0))
 
-        for v in [self._cement_rings_var, self._cement_season_var]:
+        for v in [self._cement_rings_var, self._cement_season_var, self._cement_erupt_var]:
             v.trace_add('write', lambda *_: self._calculate_age_live())
 
     def _build_gross_morph_section(self, parent):
@@ -2234,7 +2200,7 @@ class IndividualTab(AnalysisTab):
             self._erupt_interp[tooth] = interp_lbl
 
         ttk.Label(self._s1_inner,
-            text='Ref: Silver 1969 / species-specific literature',
+            text='Ref: Silver 1969 — table UNVERIFIED (source not checked)',
             font=('Arial', 7, 'italic'), foreground='gray').pack(anchor='w', padx=2, pady=(4, 0))
 
     def _on_eruption_changed(self, event=None):
@@ -2274,8 +2240,8 @@ class IndividualTab(AnalysisTab):
             return None, None
         lo = max(r[0] for r in ranges)
         hi = min(r[1] for r in ranges)
-        if hi < lo:
-            hi = lo
+        if hi < lo:          # the observations contradict each other
+            return None, None
         return lo, hi
 
     # ── Section 2: Dental Wear ────────────────────────────────────────────────
@@ -2312,7 +2278,7 @@ class IndividualTab(AnalysisTab):
 
     def _build_pig_wear_ui(self):
         ttk.Label(self._s2_inner,
-            text='Bull & Payne (1982) — mandibular wear stages',
+            text='Bull & Payne (1982) — mandibular wear stages (ages UNVERIFIED)',
             font=('Arial', 7, 'italic'), foreground='gray').pack(anchor='w', pady=(0, 4))
 
         self._pig_wear_var = tk.StringVar(value='')
@@ -2340,7 +2306,7 @@ class IndividualTab(AnalysisTab):
                 if taxon in {'Sheep', 'Goat', 'Cattle'} else
                 'Red Deer: score each tooth present; absent → leave as —')
         ttk.Label(self._s2_inner,
-                  text=f'Grant (1982) / Payne (1973) MWS   |   {note}',
+                  text=f'Grant (1982) wear score only, no age   |   {note}',
                   font=('Arial', 7, 'italic'), foreground='gray',
                   wraplength=290).pack(anchor='w', pady=(0, 4))
 
@@ -2364,7 +2330,7 @@ class IndividualTab(AnalysisTab):
 
     def _build_horse_dental_ui(self):
         self._horse_vars = {}
-        ttk.Label(self._s2_inner, text='Levine (1982) — check all indicators present:',
+        ttk.Label(self._s2_inner, text='Levine (1982), ages UNVERIFIED — tick indicators present:',
                   font=('Arial', 8, 'bold')).pack(anchor='w', pady=(2, 4))
         for key, label in [
             ('m1_erupted',     'M1 erupted  (≥ 1 yr)'),
@@ -2385,7 +2351,7 @@ class IndividualTab(AnalysisTab):
     def _build_dog_dental_ui(self):
         self._dog_wear_var = tk.StringVar(value='— not recorded')
         ttk.Label(self._s2_inner,
-                  text='König & Liebich (2004) — overall wear stage:',
+                  text='König & Liebich (2004), UNVERIFIED — wear stage:',
                   font=('Arial', 8, 'bold')).pack(anchor='w', pady=(2, 4))
         for stage in ['— not recorded',
                       'Deciduous teeth  (< 7 mo)',
@@ -2508,7 +2474,7 @@ class IndividualTab(AnalysisTab):
         if rng:
             lo, hi = rng
             if state_code == 'uf':
-                self.fusion_desc.config(text=f'Unfused → younger than {lo}–{hi} mo')
+                self.fusion_desc.config(text=f'Unfused → younger than {hi} mo')
                 self.fusion_age.config(text=f'{element} fuses at {lo}–{hi} mo')
             elif state_code == 'fu':
                 self.fusion_desc.config(text=f'Fusing → approximately {lo}–{hi} mo')
@@ -2517,7 +2483,7 @@ class IndividualTab(AnalysisTab):
                 self.fusion_desc.config(text=f'Fused → older than {lo} mo')
                 self.fusion_age.config(text=f'{element} fusion age: {lo}–{hi} mo')
             self.fusion_source_label.config(
-                text='Ref: Silver 1969 / morphological_keys.json')
+                text='Ref: Silver 1969 / morphological_keys.json — UNVERIFIED')
         else:
             self.fusion_desc.config(text=f'State: {state_txt}')
             self.fusion_age.config(text='Age data not available for this element')
@@ -2543,10 +2509,12 @@ class IndividualTab(AnalysisTab):
             if lo is not None:
                 def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m} mo'
                 txt = f'{_fmt(lo)} – {_fmt(hi)}'
-                results['eruption'] = (lo, hi, txt, 'Silver 1969', 'medium')
+                results['eruption'] = (lo, hi, txt, 'Silver 1969, unverified', 'medium')
                 self._s1_result.config(text=f'→ {txt}')
             else:
-                self._s1_result.config(text='')
+                recorded = any(v.get() in self._ERUPT_STATE_KEY for v in self._eruption_vars.values())
+                self._s1_result.config(
+                    text='Recorded teeth give contradictory ages — no estimate' if recorded else '')
         else:
             if hasattr(self, '_s1_result'):
                 self._s1_result.config(text='')
@@ -2577,18 +2545,12 @@ class IndividualTab(AnalysisTab):
                         mws_sum += num
                         n_teeth += 1
             if n_teeth > 0:
-                mws_total = mws_sum
-                self.mws_score_label.config(text=str(mws_total))
-                for mws_lo_b, mws_hi_b, stage, age_lo, age_hi in self._MWS_PAYNE:
-                    if mws_lo_b <= mws_total <= mws_hi_b:
-                        wear_lo, wear_hi = age_lo, age_hi
-                        def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m} mo'
-                        wear_txt = f'MWS {mws_total} → Stage {stage}: {_fmt(age_lo)}–{_fmt(age_hi)}'
-                        self.payne_stage_label.config(text=stage)
-                        desc = self._get_payne_stage_description(stage)
-                        self.payne_desc_label.config(text=desc or f'Payne stage {stage}')
-                        self._s2_result.config(text=f'→ {wear_txt}')
-                        break
+                self.mws_score_label.config(text=str(mws_sum))
+                self.payne_stage_label.config(text='—')
+                self.payne_desc_label.config(
+                    text=f'MWS = sum of the {n_teeth} entered tooth stage(s). No age is derived: this '
+                         'tool has no verified score-to-age table.')
+                self._s2_result.config(text='')
             else:
                 self.mws_score_label.config(text='—')
                 self.payne_stage_label.config(text='—')
@@ -2616,10 +2578,9 @@ class IndividualTab(AnalysisTab):
             self.payne_stage_label.config(text='—')
 
         if wear_lo is not None:
-            ref2 = ('Bull & Payne 1982' if taxon == 'Pig' else
-                    'Levine 1982' if group == 'perissodactyl' else
-                    'König & Liebich 2004' if group == 'carnivore' else
-                    'Grant 1982 / Payne 1973')
+            ref2 = ('Bull & Payne 1982, unverified' if taxon == 'Pig' else
+                    'Levine 1982, unverified' if group == 'perissodactyl' else
+                    'König & Liebich 2004, unverified')
             results['wear'] = (wear_lo, wear_hi, wear_txt, ref2, 'high')
 
         # ── Method 3: Epiphyseal Fusion ───────────────────────────────────────
@@ -2632,52 +2593,51 @@ class IndividualTab(AnalysisTab):
                 if rng:
                     lo, hi = rng
                     if state_code == 'uf':
-                        fusion_lo, fusion_hi = 0, lo
+                        fusion_lo, fusion_hi = 0, hi
                     elif state_code == 'fu':
                         fusion_lo, fusion_hi = lo, hi
                     else:
-                        fusion_lo, fusion_hi = hi, 999
+                        fusion_lo, fusion_hi = lo, 999
                     def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m} mo'
                     if state_code == 'uf':
-                        fus_txt = f'Unfused → < {_fmt(lo)}'
+                        fus_txt = f'Unfused → < {_fmt(hi)}'
                     elif state_code == 'fu':
                         fus_txt = f'Fusing → ~{_fmt(lo)}–{_fmt(hi)}'
                     else:
                         fus_txt = f'Fused → > {_fmt(lo)}'
                     self._s3_result.config(text=f'→ {fus_txt}')
-                    results['fusion'] = (fusion_lo, fusion_hi, fus_txt, 'Silver 1969', 'medium')
+                    results['fusion'] = (fusion_lo, fusion_hi, fus_txt, 'Silver 1969, unverified', 'medium')
                 else:
                     self._s3_result.config(text='')
             else:
                 if hasattr(self, '_s3_result'):
                     self._s3_result.config(text='')
-        elif group == 'bird' and hasattr(self, '_bird_pneum_var'):
-            state = self._bird_pneum_var.get()
-            if state == 'Full (adult)':
-                results['fusion'] = (12, 999, 'Fully pneumatized (adult)', 'Serjeantson 2009', 'low')
-
         # ── Method 4: Cementum Annuli ──────────────────────────────────────────
         if hasattr(self, '_cement_rings_var'):
             rings_raw = self._cement_rings_var.get().strip()
-            season    = self._cement_season_var.get()
-            if rings_raw:
-                try:
-                    rings = int(rings_raw)
-                    season_frac = {'Spring': 0.25, 'Summer': 0.5,
-                                   'Autumn': 0.75, 'Winter': 0.0}.get(season, 0.0)
-                    age_yr  = rings + season_frac
-                    lo_mo   = int((age_yr - 0.5) * 12)
-                    hi_mo   = int((age_yr + 0.5) * 12)
-                    cement_lo, cement_hi = max(0, lo_mo), hi_mo
-                    label4  = 'Otolith/vertebral' if group == 'fish' else 'Cementum'
-                    season_txt = f' ({season})' if season and season != 'Unknown' else ''
-                    c_txt = f'{label4}: {rings} rings{season_txt} ≈ {age_yr:.1f} yr'
-                    self._s4_result.config(text=f'→ {c_txt}')
-                    results['cementum'] = (cement_lo, cement_hi, c_txt, 'Hillson 2005', 'high')
-                except ValueError:
-                    self._s4_result.config(text='')
+            erupt_raw = self._cement_erupt_var.get().strip()
+            label4 = 'Otolith/vertebral' if group == 'fish' else 'Cementum'
+            try:
+                rings = int(rings_raw)
+                erupt = float(erupt_raw) if erupt_raw else None
+                if rings < 0 or (erupt is not None and not 0 <= erupt < 100):
+                    raise ValueError
+            except ValueError:
+                self._s4_result.config(text='' if not rings_raw else 'Enter whole rings and years')
             else:
-                self._s4_result.config(text='')
+                if group == 'fish':
+                    erupt = 0.0          # otolith/vertebral rings: no tooth-eruption offset
+                if erupt is None:
+                    self._s4_result.config(
+                        text=f'{rings} annuli = years since the tooth erupted; add the eruption age '
+                             'to get age at death')
+                else:
+                    age_yr = erupt + rings
+                    c_txt = f'{label4}: {rings} rings ≈ {age_yr:.1f} yr'
+                    self._s4_result.config(text=f'→ {c_txt}')
+                    results['cementum'] = (age_yr * 12, age_yr * 12, c_txt,
+                                           'annuli + eruption age' if group != 'fish'
+                                           else 'ring count', 'point')
 
         # ── Method 5: Bone Histology ──────────────────────────────────────────
         if hasattr(self, '_histo_age_var'):
@@ -2685,11 +2645,9 @@ class IndividualTab(AnalysisTab):
             if histo_raw:
                 try:
                     histo_yr = float(histo_raw)
-                    h_lo = max(0, int((histo_yr - 1) * 12))
-                    h_hi = int((histo_yr + 1) * 12)
                     h_txt = f'Lab estimate: {histo_yr:.1f} yr'
                     method = self._histo_method_var.get() or 'Histology'
-                    results['histology'] = (h_lo, h_hi, h_txt, method, 'high')
+                    results['histology'] = (histo_yr * 12, histo_yr * 12, h_txt, method, 'point')
                 except ValueError:
                     pass
 
@@ -2707,19 +2665,41 @@ class IndividualTab(AnalysisTab):
                 else:
                     g_txt += f' (≥ {_fmt(lo_mo)})'
                 self._s6_result.config(text=f'→ {g_txt}')
-                results['morphology'] = (lo_mo, hi_mo, g_txt, 'Gross observation', 'low')
+                results['morphology'] = (lo_mo, hi_mo, g_txt, 'observer class, month bins unverified', 'low')
             else:
                 if hasattr(self, '_s6_result'):
                     self._s6_result.config(text='')
 
         self._update_age_summary(results)
 
+    @staticmethod
+    def _combine_age_ranges(results):
+        """(text, note) from {method: (lo_mo, hi_mo, text, ref, kind)}. 999 = no upper bound.
+        Ranges are intersected; single-value ('point') results are only used when alone."""
+        def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m:g} mo'
+        use = ([v for v in results.values() if v[4] in ('high', 'medium')]
+               or [v for v in results.values() if v[4] == 'low'])
+        if not use:
+            points = [v[0] for v in results.values()]
+            if len(points) == 1:
+                return f'≈ {_fmt(points[0])}', '(single lab value)'
+            return '—', '(several single values — compare above)'
+        lo = max(v[0] for v in use)
+        uppers = [v[1] for v in use if v[1] < 999]
+        n = f'{len(use)} range method{"s" if len(use) > 1 else ""}'
+        if not uppers:
+            return f'≥ {_fmt(lo)}', f'({n}, minimum only)'
+        hi = min(uppers)
+        if hi < lo:
+            return '—', '(methods contradict each other — see above)'
+        return f'{_fmt(lo)} – {_fmt(hi)}', f'({n})'
+
     def _update_age_summary(self, results):
         """Rebuild the summary Text widget and combined estimate from all method results."""
         METHOD_NAMES = {
-            'eruption':  '1. Dental Eruption  (Silver 1969)',
+            'eruption':  '1. Dental Eruption',
             'wear':      '2. Dental Wear',
-            'fusion':    '3. Epiphyseal Fusion  (Silver 1969)',
+            'fusion':    '3. Epiphyseal Fusion',
             'cementum':  '4. Cementum / Annuli',
             'histology': '5. Bone Histology',
             'morphology':'6. Gross Morphology',
@@ -2733,9 +2713,9 @@ class IndividualTab(AnalysisTab):
             name = METHOD_NAMES[key]
             if key in results:
                 lo, hi, txt, ref, conf = results[key]
-                conf_icon = {'high': '●', 'medium': '◑', 'low': '○'}.get(conf, '◑')
+                conf_icon = {'high': '●', 'medium': '◑', 'low': '○', 'point': '●'}.get(conf, '◑')
                 line = f'{conf_icon} {name:<42}  {txt}  [{ref}]'
-                tag  = 'good' if conf == 'high' else 'res'
+                tag  = 'good' if conf in ('high', 'point') else 'res'
                 self.age_summary_text.insert(tk.END, line + '\n', tag)
             else:
                 self.age_summary_text.insert(tk.END,
@@ -2743,40 +2723,10 @@ class IndividualTab(AnalysisTab):
 
         if results:
             self.age_summary_text.insert(tk.END, '─' * 78 + '\n', 'na')
-            hm = {k: v for k, v in results.items() if v[4] in ('high', 'medium')}
-            if not hm:
-                hm = results
-            if hm:
-                all_lo = [v[0] for v in hm.values() if v[0] is not None]
-                all_hi = [v[1] for v in hm.values() if v[1] is not None and v[1] < 999]
-                if all_lo and all_hi:
-                    best_lo = max(all_lo)
-                    best_hi = min(all_hi)
-                    def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m} mo'
-                    if best_hi >= best_lo:
-                        combined_txt = f'{_fmt(best_lo)} – {_fmt(best_hi)}'
-                        note = f'({len(hm)} method{"s" if len(hm)>1 else ""} consistent)'
-                    else:
-                        combined_txt = f'~{_fmt(best_lo)}'
-                        note = '(methods suggest slightly different ages — see above)'
-                    self.age_estimate.config(text=combined_txt)
-                    self.grant_age_label.config(text=note)
-                    self.age_summary_text.insert(tk.END,
-                        f'  Combined:  {combined_txt}   {note}\n', 'comb')
-                elif all_lo:
-                    lo_only = max(all_lo)
-                    def _fmt(m): return f'{m/12:.1f} yr' if m >= 24 else f'{m} mo'
-                    combined_txt = f'≥ {_fmt(lo_only)}'
-                    self.age_estimate.config(text=combined_txt)
-                    self.grant_age_label.config(text='(minimum age from fusion/morphology)')
-                    self.age_summary_text.insert(tk.END,
-                        f'  Combined:  {combined_txt}\n', 'comb')
-                else:
-                    self.age_estimate.config(text='—')
-                    self.grant_age_label.config(text='')
-            else:
-                self.age_estimate.config(text='—')
-                self.grant_age_label.config(text='')
+            combined_txt, note = self._combine_age_ranges(results)
+            self.age_estimate.config(text=combined_txt)
+            self.grant_age_label.config(text=note)
+            self.age_summary_text.insert(tk.END, f'  Combined:  {combined_txt}   {note}\n', 'comb')
         else:
             self.age_estimate.config(text='—')
             self.grant_age_label.config(text='')
@@ -2895,21 +2845,6 @@ class IndividualTab(AnalysisTab):
                     elements[elem] = age_range
 
         return dict(sorted(elements.items(), key=lambda x: x[1][0]))
-
-    def _get_payne_stage_description(self, stage):
-        import re as _re
-        text = (self.morph_keys
-                .get('Caprine mandibular wear stages (Payne 1973, 1987)', {})
-                .get('text', ''))
-        if not text or not stage or stage == '—':
-            return ''
-        pattern = r'STAGE ' + _re.escape(stage) + r'\s*\([^)]+\):\s*(.*?)(?=\nSTAGE [A-I]|\Z)'
-        m = _re.search(pattern, text, _re.DOTALL)
-        if not m:
-            return ''
-        lines = [l.strip().lstrip('\u2022').strip()
-                 for l in m.group(1).splitlines() if l.strip()]
-        return '  \u00b7  '.join(lines[:4])
 
     # ============================================================================
     # UNIFIED DATABASE LOADER
@@ -4006,7 +3941,7 @@ class IndividualTab(AnalysisTab):
             if not vals:
                 return f"{axis}: — (n=0)"
             mean = sum(vals) / len(vals)
-            sd   = (sum((v - mean)**2 for v in vals) / len(vals))**0.5 if len(vals) > 1 else 0.0
+            sd   = (sum((v - mean)**2 for v in vals) / (len(vals) - 1))**0.5 if len(vals) > 1 else 0.0
             return f"{axis}: mean={mean:+.4f}  SD={sd:.4f}  n={len(vals)}"
 
         summary = (
@@ -4150,24 +4085,23 @@ class IndividualTab(AnalysisTab):
 
         w = sample.get('weathering', sample.get('Weathering', sample.get('weathering_stage', -1)))
         try:
-            w = int(w)
+            w = float(w)
+            w = int(w) if w == int(w) else -1
             if w not in range(6):
                 w = -1
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             w = -1
         self.weather_var.set(w)
 
         burning = sample.get('burning_stage', '')
         if not burning:
-            legacy = sample.get('burning', False)
-            if _truthy(legacy) and str(legacy).lower() not in ('carbonised','carbonized','charred','calcined','white','burnt'):
-                burning = 'scorched'
-            elif str(legacy).lower() in ('true','1','yes','scorched'):
-                burning = 'scorched'
-            elif str(legacy).lower() in ('carbonised','carbonized','charred'):
+            legacy = str(sample.get('burning', '')).strip().lower()
+            if legacy in ('carbonised', 'carbonized', 'charred'):
                 burning = 'carbonised'
-            elif str(legacy).lower() in ('calcined','white','burnt'):
+            elif legacy in ('calcined', 'white'):
                 burning = 'calcined'
+            elif legacy in ('burnt', 'burned') or _truthy(legacy):
+                burning = 'scorched'      # burnt, degree not recorded
             else:
                 burning = 'none'
         if burning not in self._BURNING:
@@ -4417,6 +4351,7 @@ class IndividualTab(AnalysisTab):
         if hasattr(self, '_cement_rings_var'):
             self._cement_rings_var.set(str(sample.get('cement_rings', '')))
             self._cement_season_var.set(sample.get('cement_season', ''))
+            self._cement_erupt_var.set(str(sample.get('cement_eruption_age_yr', '')))
 
         # Histology
         if hasattr(self, '_histo_age_var'):
@@ -4549,6 +4484,7 @@ class IndividualTab(AnalysisTab):
                 except ValueError:
                     pass
             updated['cement_season'] = self._cement_season_var.get()
+            updated['cement_eruption_age_yr'] = self._cement_erupt_var.get().strip()
 
         # Histology
         if hasattr(self, '_histo_age_var'):
@@ -4647,6 +4583,7 @@ class IndividualTab(AnalysisTab):
         if hasattr(self, '_cement_rings_var'):
             self._cement_rings_var.set('')
             self._cement_season_var.set('')
+            self._cement_erupt_var.set('')
 
         if hasattr(self, '_histo_age_var'):
             self._histo_age_var.set('')
@@ -5881,7 +5818,7 @@ class EcologyTab(AnalysisTab):
         base_frame = ttk.Frame(iso_frame)
         base_frame.pack(fill=tk.X, pady=1)
         ttk.Label(base_frame, text="Baseline δ¹⁵N:", width=10).pack(side=tk.LEFT)
-        self.baseline_var = tk.StringVar(value="3.0")
+        self.baseline_var = tk.StringVar()
         ttk.Entry(base_frame, textvariable=self.baseline_var, width=10).pack(side=tk.LEFT, padx=2)
 
         # C:N Ratio
@@ -5890,7 +5827,7 @@ class EcologyTab(AnalysisTab):
         ttk.Label(cn_frame, text="C:N ratio:", width=10).pack(side=tk.LEFT)
         self.cn_var = tk.StringVar()
         ttk.Entry(cn_frame, textvariable=self.cn_var, width=10).pack(side=tk.LEFT, padx=2)
-        ttk.Label(cn_frame, text="(3.1-3.3 good)", font=("Arial", 6)).pack(side=tk.LEFT)
+        ttk.Label(cn_frame, text="(2.9-3.6 ok)", font=("Arial", 6)).pack(side=tk.LEFT)
 
         # === TDF SELECTION ===
         tdf_frame = ttk.LabelFrame(left, text="Trophic Discrimination Factor", padding=5)
@@ -5976,6 +5913,8 @@ class EcologyTab(AnalysisTab):
         tdf_info_frame.pack(fill=tk.X, padx=5, pady=2)
 
         tdf_summary = self.tdf.get_summary()
+        ttk.Label(tdf_info_frame, text="Values NOT verified against the cited sources.",
+                  font=("Arial", 8, "italic")).pack(anchor='w', padx=5)
         ttk.Label(tdf_info_frame, text=tdf_summary, font=("Arial", 8), justify=tk.LEFT).pack(anchor='w', padx=5, pady=2)
 
     def _update_ui(self):
@@ -5983,11 +5922,11 @@ class EcologyTab(AnalysisTab):
         specimens = []
         indices = self.selected_indices if self.selected_indices else range(len(self.samples))
 
-        for i in sorted(indices)[:50]:
+        for i in sorted(indices):
             if i >= len(self.samples):
                 continue
             sample = self.samples[i]
-            label = f"{i}: {sample.get('Sample_ID', '')[:10]} - {sample.get('taxon', '?')}"
+            label = f"{i}: {str(sample.get('Sample_ID', ''))[:10]} - {sample.get('taxon', '?')}"
             specimens.append(label)
 
         self.eco_specimen_list['values'] = specimens
@@ -6060,12 +5999,12 @@ class EcologyTab(AnalysisTab):
             d13c = entry.get('Δ13C_mean')
             d13c_sd = entry.get('Δ13C_sd')
 
-            if d15n:
+            if d15n is not None:
                 self.tdf_value_label.config(text=f"{d15n:.2f} ± {d15n_sd:.2f}" if d15n_sd else f"{d15n:.2f}")
             else:
                 self.tdf_value_label.config(text="—")
 
-            if d13c:
+            if d13c is not None:
                 self.tdf_c13_label.config(text=f"{d13c:.2f} ± {d13c_sd:.2f}" if d13c_sd else f"{d13c:.2f}")
             else:
                 self.tdf_c13_label.config(text="—")
@@ -6089,15 +6028,12 @@ class EcologyTab(AnalysisTab):
 
         entry = self.tdf.get_best_match(taxon, tissue, level)
 
-        if entry:
-            tdf_val = entry.get('Δ15N_mean')
-            tdf_sd = entry.get('Δ15N_sd', 0)
-            source = f"{entry.get('source', 'TDF database')}"
+        if entry and entry.get('Δ15N_mean'):
+            tdf_val = entry['Δ15N_mean']
+            source = entry.get('source', 'TDF database') + ("" if entry.get('verified') else ", unverified")
         else:
-            # Use default
-            tdf_val = 3.4
-            tdf_sd = 1.0
-            source = "Post 2002 (default)"
+            tdf_val = 3.4                    # Post 2002 mean, 3.4 ± 1.0 ‰
+            source = "Post 2002 default"
 
         # Calculate trophic position
         tp = 1 + (d15n - baseline) / tdf_val
@@ -6113,17 +6049,19 @@ class EcologyTab(AnalysisTab):
         self.eco_results.insert(tk.END, f"Δ¹⁵N (TDF): {tdf_val:.2f}‰ (from {source})\n\n")
 
         self.eco_results.insert(tk.END, f"Trophic Position = 1 + ({d15n} - {baseline}) / {tdf_val}\n")
-        self.eco_results.insert(tk.END, f"Trophic Position = {tp:.2f}\n\n")
+        self.eco_results.insert(tk.END, f"Trophic Position = {tp:.2f}\n")
+        self.eco_results.insert(tk.END, "(assumes the baseline is a primary producer, level 1; "
+                                        "add 1 if it is a primary consumer)\n\n")
 
         # Interpret
         if tp < 1.5:
-            diet = "Primary producer (herbivore)"
+            diet = "near level 1 (primary producer)"
         elif tp < 2.5:
-            diet = "Primary consumer (herbivore/omnivore)"
+            diet = "near level 2 (primary consumer)"
         elif tp < 3.5:
-            diet = "Secondary consumer (carnivore)"
+            diet = "near level 3 (secondary consumer)"
         else:
-            diet = "Tertiary consumer (top carnivore)"
+            diet = "level 4 or higher (tertiary consumer)"
 
         self.eco_results.insert(tk.END, f"Interpretation: {diet}\n")
 
@@ -6131,10 +6069,10 @@ class EcologyTab(AnalysisTab):
         if self.cn_var.get():
             try:
                 cn = float(self.cn_var.get())
-                if 3.1 <= cn <= 3.3:
-                    self.eco_results.insert(tk.END, "✓ C:N ratio indicates good collagen preservation\n")
+                if 2.9 <= cn <= 3.6:      # DeNiro 1985; atomic ratio
+                    self.eco_results.insert(tk.END, "✓ C:N within 2.9–3.6 (accepted collagen range)\n")
                 else:
-                    self.eco_results.insert(tk.END, "⚠ C:N ratio outside ideal range - results may be unreliable\n")
+                    self.eco_results.insert(tk.END, "⚠ C:N outside 2.9–3.6 - results may be unreliable\n")
             except:
                 pass
 
@@ -6150,18 +6088,8 @@ class EcologyTab(AnalysisTab):
                 ci = float(self.ci_var.get())
                 self.eco_results.insert(tk.END, f"Crystallinity Index: {ci:.2f}\n")
 
-                if ci < 3.0:
-                    self.eco_results.insert(tk.END, "→ Well preserved, minimal diagenesis\n")
-                    self.eco_results.insert(tk.END, "→ Suitable for isotopic analysis\n")
-                elif ci < 3.5:
-                    self.eco_results.insert(tk.END, "→ Slightly altered, some diagenesis\n")
-                    self.eco_results.insert(tk.END, "→ Caution for isotopic analysis\n")
-                elif ci < 4.0:
-                    self.eco_results.insert(tk.END, "→ Moderately altered, significant diagenesis\n")
-                    self.eco_results.insert(tk.END, "→ Not suitable for isotopic analysis\n")
-                else:
-                    self.eco_results.insert(tk.END, "→ Highly altered, severe diagenesis or burning\n")
-                    self.eco_results.insert(tk.END, "→ Unsuitable for most analyses\n")
+                self.eco_results.insert(tk.END, "  (no verified preservation thresholds in this tool; "
+                                                "compare with your lab's fresh-bone reference)\n")
             except:
                 pass
 
@@ -6169,12 +6097,7 @@ class EcologyTab(AnalysisTab):
             try:
                 cp = float(self.cp_var.get())
                 self.eco_results.insert(tk.END, f"\nCarbonate/Phosphate ratio: {cp:.3f}\n")
-                if cp > 0.15:
-                    self.eco_results.insert(tk.END, "→ Well-preserved carbonate\n")
-                elif cp > 0.1:
-                    self.eco_results.insert(tk.END, "→ Moderate carbonate preservation\n")
-                else:
-                    self.eco_results.insert(tk.END, "→ Significant carbonate loss\n")
+                self.eco_results.insert(tk.END, "  (no verified preservation thresholds in this tool)\n")
             except:
                 pass
 

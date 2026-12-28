@@ -38,7 +38,8 @@ PLUGIN_INFO = {
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "pyserial"],
     "optional": [
         "fcsparser", "flowio", "h5py", "openpyxl", "xlrd", "lxml",
-        "glucometerutils", "hidapi", "pyvisa-py"
+        "glucometerutils @ git+https://github.com/glucometers-tech/glucometerutils.git",  # not on PyPI
+        "construct", "freestyle-hid", "hidapi", "pyvisa-py", "seabreeze"
     ],
     "window_size": "1200x800"
 }
@@ -130,6 +131,18 @@ try:
     HAS_H5PY = True
 except ImportError:
     HAS_H5PY = False
+
+# ============================================================================
+# Ocean Insight spectrometers (python-seabreeze)
+# ============================================================================
+try:
+    import seabreeze.spectrometers as sb
+    HAS_SEABREEZE = True
+except ImportError:
+    HAS_SEABREEZE = False
+
+# Plain message for every instrument that has no verified way to talk to it.
+NOT_IMPLEMENTED = "live reading is not implemented yet - no verified protocol"
 
 # ============================================================================
 # CROSS-PLATFORM CHECK
@@ -335,7 +348,9 @@ class ClinicalChemistryResult:
     file_source: str = ""
 
     def check_flags(self):
-        if self.reference_range_low is not None and self.result_value < self.reference_range_low:
+        if self.reference_range_low is None and self.reference_range_high is None:
+            self.flag = ""                       # no reference range: no verdict
+        elif self.reference_range_low is not None and self.result_value < self.reference_range_low:
             self.flag = "LOW"
         elif self.reference_range_high is not None and self.result_value > self.reference_range_high:
             self.flag = "HIGH"
@@ -666,6 +681,8 @@ class AgilentAriaMxParser:
 
 class FluidigmBiomarkParser:
     """Fluidigm Biomark HD digital PCR parser (YOUR ORIGINAL)"""
+    NOT_READABLE = "Fluidigm Biomark: reading .h5 results is not implemented yet - no verified file layout"
+
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
@@ -675,21 +692,9 @@ class FluidigmBiomarkParser:
 
     @staticmethod
     def parse(filepath: str) -> List[DigitalPCRResult]:
-        results = []
-        if not HAS_H5PY:
-            return results
-        try:
-            import h5py
-            with h5py.File(filepath, 'r') as f:
-                results.append(DigitalPCRResult(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    sample_id=Path(filepath).stem,
-                    instrument="Biomark HD",
-                    file_source=filepath
-                ))
-        except Exception as e:
-            print(f"Fluidigm parse error: {e}")
-        return results
+        """No verified layout: never counts a file as imported."""
+        print(FluidigmBiomarkParser.NOT_READABLE)
+        return []
 
 class BioRadQX200Parser:
     """Bio-Rad QX200 Droplet Digital PCR parser (YOUR ORIGINAL)"""
@@ -716,7 +721,9 @@ class BioRadQX200Parser:
                     total = len(amplitudes)
                     if total > 0 and negatives > 0:
                         lambda_est = -np.log(negatives / total)
-                        conc = lambda_est * 20000
+                        # copies per µL of reaction = lambda / droplet volume; QuantaSoft uses 0.85 nL
+                        # (Corbisier et al. 2015, doi:10.1007/s00216-015-8458-z)
+                        conc = lambda_est / 0.00085
                         result = DigitalPCRResult(
                             timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
                             sample_id=Path(filepath).stem,
@@ -1046,8 +1053,16 @@ class CepheidGeneXpertParser:
 # YOUR ORIGINAL HARDWARE DRIVERS (Blood Gas, HemoCue)
 # ============================================================================
 
+# Live control for Radiometer blood gas analyzers was AI-fabricated (invented commands) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md.
+REMOVED_SUPPORT = ("Radiometer Blood Gas Analyzer",)
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
+
 class RadiometerBloodGasDriver:
-    """Radiometer blood gas analyzer serial driver (YOUR ORIGINAL)"""
+    """Radiometer blood gas analyzer: no manufacturer interface protocol document was available."""
+
     def __init__(self, port: str = None, baudrate: int = 9600):
         self.port = port
         self.baudrate = baudrate
@@ -1056,71 +1071,111 @@ class RadiometerBloodGasDriver:
         self.model = ""
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            import serial
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if any(x in p.description.lower() for x in ['radiometer', 'abl', 'blood gas']):
-                        self.port = p.device
-                        break
-            if not self.port:
-                return False, "No Radiometer device found"
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.baudrate,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=2
-            )
-            self.model = "Radiometer Blood Gas Analyzer"
-            self.connected = True
-            return True, f"Connected to {self.model} on {self.port}"
-        except Exception as e:
-            return False, str(e)
+        return False, f"Radiometer blood gas: {NOT_IMPLEMENTED}. {REMOVED_MESSAGE}"
 
     def disconnect(self):
+        self.connected = False
+
+    def read_result(self) -> Optional[BloodGasResult]:
+        return None
+
+    def start_measurement(self) -> bool:
+        return False
+
+
+class HemoCueHbA1cDriver:
+    """HemoCue HbA1c 501: read-only download of the stored results.
+
+    The analyzer has no command protocol. It sends what it would print: connect a null-modem
+    cable to its printer port, 9600 8N1, and on the analyzer hold MODE 3 s, then Data,
+    PRINTER, ALL. Format as handled by HemoDownloader (Hansen et al., PLOS ONE 2020,
+    doi:10.1371/journal.pone.0242087; github.com/martinrunehassanhansen/HemoDownloader).
+    Written here from the format, no code copied. Not tested on an analyzer.
+    """
+    HEADERS = ('HEMOCUE HbA1c 501', 'HEMOCUE HbA1c501')
+    END = b'\x1bd\x03'
+
+    def __init__(self, port: str = None):
+        self.port = port
+        self.serial = None
+        self.connected = False
+        self.model = "HbA1c 501"
+        self.last_error = ""
+        self._data = b""
+        self._run = False
+        self._thread = None
+
+    def _collect(self):
+        """Gather the transfer in the background so the program stays responsive."""
+        while self._run:
+            try:
+                chunk = self.serial.read(self.serial.in_waiting or 1)
+            except Exception as e:
+                self.last_error = str(e)
+                return
+            self._data += chunk
+
+    def connect(self) -> Tuple[bool, str]:
+        try:
+            import serial
+            self.serial = serial.Serial(self.port, 9600, bytesize=8, parity='N', stopbits=1, timeout=1)
+        except Exception as e:
+            return False, f"HemoCue HbA1c 501: {e}"
+        self.connected = True
+        self._data, self._run = b"", True
+        self._thread = threading.Thread(target=self._collect, daemon=True)
+        self._thread.start()
+        return True, ("Port open (the analyzer cannot be queried). On the analyzer: hold MODE 3 s, "
+                      "Data, PRINTER, ALL, then press Read when it has finished")
+
+    def disconnect(self):
+        self._run = False
+        if self._thread:
+            self._thread.join(timeout=2)
         if self.serial and self.serial.is_open:
             self.serial.close()
         self.connected = False
 
-    def read_result(self) -> Optional[BloodGasResult]:
-        if not self.connected:
-            return None
-        try:
-            self.serial.write(b"RQ\r\n")
-            response = self.serial.readline().decode().strip()
-            parts = response.split(',')
-            result = BloodGasResult(
-                timestamp=datetime.now(),
-                sample_id=f"BG_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument=self.model
-            )
-            if len(parts) >= 7:
-                result.ph = float(parts[0])
-                result.pco2_mmHg = float(parts[1])
-                result.po2_mmHg = float(parts[2])
-                result.hco3_mmol_L = float(parts[3])
-                result.be_mmol_L = float(parts[4])
-                result.so2_pct = float(parts[5])
-                result.lactate_mmol_L = float(parts[6])
-            return result
-        except Exception as e:
-            print(f"Blood gas read error: {e}")
-        return None
+    @classmethod
+    def parse(cls, data: bytes) -> list:
+        text = data.replace(b'\xff', b'').decode('latin-1').replace('\x00', '')
+        if not any(h in text for h in cls.HEADERS):
+            raise ValueError("this is not a HemoCue HbA1c 501 transfer")
+        rows = []
+        for record in text.split('Data No.: ')[1:]:
+            cells = [c.strip() for c in record.split('\r\n') if not c.startswith('\x1dh0\x1dw\x03\x1b$')]
+            for i in (3, 4):
+                if len(cells) > i and not cells[i]:
+                    del cells[i]
+            value = next((c for c in cells if '%' in c and 'mmol' in c), "")
+            m = re.match(r'(?:HbA1c)?\s*([<>]?\s*[\d.]+)\s*%\s*([<>]?\s*[\d.]+)', value)
+            if not m:
+                continue
+            rows.append({
+                "number": cells[0],
+                "date": cells[1] if len(cells) > 1 else "",
+                "time": re.sub(r'Time ?:', '', cells[2]).strip() if len(cells) > 2 else "",
+                "percent": m.group(1).replace(' ', ''), "mmol_mol": m.group(2).replace(' ', ''),
+                "operator": cells[5] if len(cells) > 5 else "",
+                "patient": cells[7] if len(cells) > 7 else ""})
+        return rows
 
-    def start_measurement(self) -> bool:
+    def read_all(self) -> list:
+        self.last_error = ""
         if not self.connected:
-            return False
+            return []
+        data = self._data
+        if not data.rstrip(b'\r\n \xff').endswith(self.END):
+            self.last_error = "transfer not complete yet" if data else "nothing received yet"
+            return []
         try:
-            self.serial.write(b"START\r\n")
-            return True
-        except:
-            return False
+            rows = self.parse(data)
+            self._data = self._data[len(data):]
+            return rows
+        except Exception as e:
+            self.last_error = str(e)
+            return []
+
 
 class HemoCueDriver:
     """HemoCue hemoglobin analyzer serial driver (YOUR ORIGINAL)"""
@@ -1131,32 +1186,8 @@ class HemoCueDriver:
         self.model = ""
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            import serial
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'hemocue' in p.description.lower():
-                        self.port = p.device
-                        break
-            if not self.port:
-                return False, "No HemoCue device found"
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=19200,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=2
-            )
-            self.model = "HemoCue"
-            self.connected = True
-            return True, f"Connected to HemoCue on {self.port}"
-        except Exception as e:
-            return False, str(e)
+        # Opening a serial port proves nothing about what is on it, and there is no verified handshake.
+        return False, f"HemoCue: {NOT_IMPLEMENTED}"
 
     def disconnect(self):
         if self.serial and self.serial.is_open:
@@ -1192,128 +1223,157 @@ class HemoCueDriver:
 # NEW V2.0 DEVICE 1: CONTOUR NEXT GLUCOMETER
 # ============================================================================
 class ContourNextGlucometer:
-    """Contour Next USB glucometer - via glucometerutils"""
+    """Contour USB / Contour Next glucometers - via glucometerutils (MIT).
+
+    Source: glucometerutils/support/contourusb.py and drivers/contourusb.py,
+    https://github.com/glucometers-tech/glucometerutils (protocol published by Ascensia,
+    http://protocols.ascensia.com/Programming-Guide.aspx, as cited there).
+    USB product IDs: Tidepool uploader, lib/core/driverManifests.js (bayerContourNext),
+    https://github.com/tidepool-org/uploader
+    """
+    VENDOR_ID = 0x1A79
+    PRODUCT_IDS = (0x6002, 0x7350, 0x7410, 0x7800, 0x7900)
+    last_error = ""
+
     def __init__(self):
         self.connected = False
         self.model = "Contour Next"
         self.device = None
-        self._has_lib = False
-        try:
-            import glucometerutils.drivers.contour_next
-            self._has_lib = True
-        except ImportError:
-            pass
 
     def connect(self) -> Tuple[bool, str]:
-        if not self._has_lib:
-            return False, "glucometerutils not installed (pip install glucometerutils)"
+        self.connected = False
         try:
-            from glucometerutils.drivers.contour_next import Device
-            self.device = Device()
-            self.device.connect()
+            from glucometerutils.support import hiddevice
+            from glucometerutils.drivers import contourusb
+        except ImportError:
+            return False, ("glucometerutils not installed (pip install "
+                           "git+https://github.com/glucometers-tech/glucometerutils.git construct hidapi)")
+        errors = []
+        for pid in self.PRODUCT_IDS:
+            try:
+                session = hiddevice.HidSession((self.VENDOR_ID, pid), None, timeout_ms=5000)
+            except Exception as e:
+                errors.append(str(e))
+                continue
+            try:
+                # The library's Device class fixes product ID 0x6002; hand it the opened session instead.
+                device = contourusb.Device.__new__(contourusb.Device)
+                device._hid_session = session
+                info = device.get_meter_info()  # reads the meter's header record
+            except Exception as e:
+                return False, f"Contour meter (USB product 0x{pid:04X}) did not answer as expected: {e!r}"
+            self.device = device
             self.connected = True
-            return True, "Contour Next connected"
-        except Exception as e:
-            return False, f"Connection failed: {str(e)}"
+            return True, f"Contour meter connected, serial {info.serial_number}"
+        return False, f"No Contour meter found on USB: {errors[-1] if errors else 'none'}"
 
     def disconnect(self):
         if self.device:
             try:
                 self.device.disconnect()
-            except:
+            except Exception:
                 pass
+        self.device = None
         self.connected = False
 
     def read_glucose(self) -> Optional[ClinicalChemistryResult]:
+        """Newest stored result, with the meter's own date and unit."""
         if not self.connected or not self.device:
             return None
         try:
-            readings = list(self.device.get_readings())
-            if not readings:
+            records = self.device._get_multirecord()  # each record carries its own unit
+            if not records:
+                self.last_error = "Contour: the meter returned no stored results"
                 return None
-            latest = readings[-1]
-            result = ClinicalChemistryResult(
-                timestamp=datetime.now(),
-                sample_id=f"GLU_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            latest = max(records, key=lambda r: r["datetime"])
+            when = datetime.strptime(latest["datetime"][:12], "%Y%m%d%H%M")
+            unit = latest["unit"]
+            mg = unit.lower() == "mg/dl"
+            return ClinicalChemistryResult(
+                timestamp=when,
+                sample_id=f"GLU_{when.strftime('%Y%m%d_%H%M')}",
                 instrument="Contour Next",
                 test_name="Glucose",
-                result_value=latest.value,
-                unit=latest.unit,
-                reference_range_low=70,
-                reference_range_high=180,
+                result_value=int(latest["value"]),
+                unit=unit,
+                reference_range_low=70 if mg else None,
+                reference_range_high=180 if mg else None,
                 file_source="live"
             )
-            return result
         except Exception as e:
-            print(f"Contour read error: {e}")
+            self.last_error = f"Contour read error: {e!r}"
             return None
 
 # ============================================================================
 # NEW V2.0 DEVICE 2: FREESTYLE LIBRE CGM
 # ============================================================================
 class FreestyleLibreReader:
-    """FreeStyle Libre continuous glucose monitor - HID interface"""
+    """FreeStyle Libre (first-generation reader) - via glucometerutils (MIT) and freestyle-hid (Apache-2.0).
+
+    Source: glucometerutils/drivers/fslibre.py and support/freestyle_libre.py,
+    https://github.com/glucometers-tech/glucometerutils ; protocol notes
+    https://protocols.glucometers.tech/abbott/freestyle-libre (as cited there).
+    """
     VENDOR_ID = 0x1a61
     PRODUCT_ID = 0x3650
+    last_error = ""
 
     def __init__(self):
         self.connected = False
         self.model = "FreeStyle Libre"
         self.device = None
-        self._has_hid = HAS_HID
 
     def connect(self) -> Tuple[bool, str]:
-        if not self._has_hid:
-            return False, "hidapi not installed (pip install hidapi)"
+        self.connected = False
         try:
-            import hid
-            self.device = hid.device()
-            self.device.open(self.VENDOR_ID, self.PRODUCT_ID)
-            self.device.set_nonblocking(True)
-            self.connected = True
-            return True, "FreeStyle Libre connected"
+            from glucometerutils.drivers import fslibre
+        except ImportError:
+            return False, ("glucometerutils not installed (pip install "
+                           "git+https://github.com/glucometers-tech/glucometerutils.git freestyle-hid hidapi)")
+        try:
+            device = fslibre.Device(None)
+            device.connect()
+            serial_number = device.get_serial_number()
+            if not serial_number:
+                return False, "FreeStyle Libre: the reader did not return a serial number"
         except Exception as e:
-            return False, f"Connection failed: {str(e)}"
+            return False, f"Connection failed: {e}"
+        self.device = device
+        self.connected = True
+        return True, f"FreeStyle Libre connected, serial {serial_number}"
 
     def disconnect(self):
         if self.device:
             try:
-                self.device.close()
-            except:
+                self.device.disconnect()
+            except Exception:
                 pass
+        self.device = None
         self.connected = False
 
     def read_sensor(self) -> List[ClinicalChemistryResult]:
+        """Stored glucose results (mg/dL), oldest first. Ketone records are not included."""
+        self.last_error = ""
         if not self.connected or not self.device:
+            self.last_error = "FreeStyle Libre: not connected"
             return []
-        results = []
         try:
-            cmd = [0x00] * 65
-            cmd[0] = 0x00
-            cmd[1] = 0xa1
-            self.device.write(cmd)
-            time.sleep(0.1)
-            data = self.device.read(65, timeout=1000)
-            if data and len(data) > 20:
-                for i in range(16):
-                    if i*2+2 < len(data):
-                        value = data[16 + i*2] | (data[16 + i*2 + 1] << 8)
-                        if value > 0 and value < 500:
-                            result = ClinicalChemistryResult(
-                                timestamp=datetime.now() - timedelta(minutes=15*i),
-                                sample_id=f"LIBRE_{datetime.now().strftime('%Y%m%d')}",
-                                instrument="FreeStyle Libre",
-                                test_name="Glucose",
-                                result_value=float(value),
-                                unit="mg/dL",
-                                reference_range_low=70,
-                                reference_range_high=180,
-                                file_source="live"
-                            )
-                            results.append(result)
+            from glucometerutils import common
+            readings = [r for r in self.device.get_readings() if isinstance(r, common.GlucoseReading)]
         except Exception as e:
-            print(f"Libre read error: {e}")
-        return results
+            self.last_error = f"FreeStyle Libre read error: {e}"
+            return []
+        return [ClinicalChemistryResult(
+                    timestamp=r.timestamp,
+                    sample_id=f"LIBRE_{r.timestamp.strftime('%Y%m%d_%H%M%S')}",
+                    instrument="FreeStyle Libre",
+                    test_name="Glucose",
+                    result_value=r.value,
+                    unit="mg/dL",
+                    reference_range_low=70,
+                    reference_range_high=180,
+                    file_source="live")
+                for r in sorted(readings, key=lambda r: r.timestamp)]
 
 # ============================================================================
 # NEW V2.0 DEVICE 3: CONTEC CMS50E PULSE OXIMETER
@@ -1331,32 +1391,43 @@ class ContecOximeter:
         self.data_queue = queue.Queue()
         self.latest_reading = None
 
+    # Source for the serial settings, the F6 F6 F6 "live" bytes and the 5-byte packet:
+    # OSCAR (GPL-3), oscar/SleepLib/serialoximeter.cpp and loader_plugins/cms50_loader.cpp
+    # (resetDevice, doLiveMode), https://gitlab.com/pholy/OSCAR-code
+    # It covers the CMS50D+ / E / F at 19200 baud. Firmware 3.7+ units use another protocol
+    # for which OSCAR has no live mode.
+    @staticmethod
+    def _framed(buf) -> int:
+        """Offset of three consecutive 5-byte packets (bit 7 set on each first byte), else -1."""
+        for i in range(len(buf) - 14):
+            if all(buf[i + k] & 0x80 for k in (0, 5, 10)):
+                return i
+        return -1
+
     def connect(self) -> Tuple[bool, str]:
         if not HAS_SERIAL:
             return False, "pyserial not installed"
+        if not self.port:
+            return False, "Contec CMS50E: choose a serial port"
+        self.connected = False
         try:
-            import serial
-            import serial.tools.list_ports
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if any(x in p.description.lower() for x in ['contec', 'cms50', 'usb-serial']):
-                        self.port = p.device
-                        break
-            if not self.port:
-                return False, "No Contec device found"
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=115200,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=1
-            )
-            self.connected = True
-            return True, f"Connected to Contec on {self.port}"
+            self.serial = serial.Serial(self.port, 19200, bytesize=8, parity="O", stopbits=1, timeout=0.2)
+            for _ in range(5):
+                self.serial.write(b"\xf6\xf6\xf6")
+                self.serial.flush()
+            self.serial.reset_input_buffer()
+            buf, deadline = bytearray(), time.time() + 3.0
+            while time.time() < deadline and self._framed(buf) < 0:
+                buf.extend(self.serial.read(20))
+            if self._framed(buf) < 0:
+                self.serial.close()
+                return False, f"Contec CMS50E: no live data packets on {self.port} (19200 8O1)"
         except Exception as e:
-            return False, str(e)
+            if self.serial and self.serial.is_open:
+                self.serial.close()
+            return False, f"Contec CMS50E: {e}"
+        self.connected = True
+        return True, f"Contec CMS50E: live data received on {self.port}"
 
     def disconnect(self):
         self.running = False
@@ -1383,28 +1454,35 @@ class ContecOximeter:
                 data = self.serial.read(20)
                 if data:
                     buffer.extend(data)
-                    while len(buffer) >= 6:
-                        packet = buffer[:6]
-                        buffer = buffer[6:]
-                        if packet[0] == 0xAA:
-                            spo2 = packet[2]
-                            hr = packet[3]
-                            if 0 <= spo2 <= 100 and 30 <= hr <= 250:
-                                reading = PulseOximetryReading(
-                                    timestamp=datetime.now(),
-                                    spo2=spo2,
-                                    heart_rate=hr,
-                                    pleth=packet[4] / 255.0 if len(packet) > 4 else None,
-                                    instrument=self.INSTRUMENT_NAME
-                                )
-                                self.latest_reading = reading
-                                self.data_queue.put(reading)
+                    while len(buffer) >= 5:
+                        if not buffer[0] & 0x80:
+                            del buffer[0]
+                            continue
+                        packet = bytes(buffer[:5])
+                        del buffer[:5]
+                        hr = (packet[3] & 0x7f) | ((packet[2] & 0x40) << 1)
+                        spo2 = packet[4] & 0x7f
+                        # 0 / out-of-range values mean the device has no measurement
+                        if 0 < spo2 <= 100 and 0 < hr < 255:
+                            reading = PulseOximetryReading(
+                                timestamp=datetime.now(),
+                                spo2=spo2,
+                                heart_rate=hr,
+                                pleth=(packet[1] & 0x7f) / 127.0,
+                                instrument=self.INSTRUMENT_NAME
+                            )
+                            self.latest_reading = reading
+                            self.data_queue.put(reading)
             except Exception as e:
                 print(f"Stream error: {e}")
                 time.sleep(0.1)
 
     def get_latest(self) -> Optional[PulseOximetryReading]:
-        return self.latest_reading
+        """Latest reading, or None once it is over 2 s old (finger removed, device off)."""
+        r = self.latest_reading
+        if r is None or (datetime.now() - r.timestamp).total_seconds() > 2:
+            return None
+        return r
 
 # ============================================================================
 # NEW V2.0 DEVICE 4: CHOICEMED PULSE OXIMETER
@@ -1414,31 +1492,8 @@ class ChoiceMMedOximeter(ContecOximeter):
     INSTRUMENT_NAME = "ChoiceMMed"
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            import serial
-            import serial.tools.list_ports
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if any(x in p.description.lower() for x in ['choicemed', 'md300']):
-                        self.port = p.device
-                        break
-            if not self.port:
-                return False, "No ChoiceMMed device found"
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=19200,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=1
-            )
-            self.connected = True
-            return True, f"Connected to ChoiceMMed on {self.port}"
-        except Exception as e:
-            return False, str(e)
+        # Opening a serial port proves nothing about what is on it, and there is no verified handshake.
+        return False, f"ChoiceMMed: {NOT_IMPLEMENTED}"
 
 # ============================================================================
 # NEW V2.0 DEVICE 5: SIEMENS CLINITEK URINALYSIS
@@ -1459,31 +1514,8 @@ class ClinitekAnalyzer:
         self.model = "Clinitek Status"
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            import serial
-            import serial.tools.list_ports
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'clinitek' in p.description.lower():
-                        self.port = p.device
-                        break
-            if not self.port:
-                self.port = 'COM3' if IS_WINDOWS else '/dev/ttyUSB0'
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=9600,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=3
-            )
-            self.connected = True
-            return True, f"Connected to Clinitek on {self.port}"
-        except Exception as e:
-            return False, str(e)
+        # Opening a serial port proves nothing about what is on it, and there is no verified handshake.
+        return False, f"Clinitek Status: {NOT_IMPLEMENTED}"
 
     def disconnect(self):
         if self.serial and self.serial.is_open:
@@ -1556,39 +1588,8 @@ class DiruiUrinalyzer:
         self.model = "Dirui H500"
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-        try:
-            import serial
-            import serial.tools.list_ports
-
-            # Auto-detect if no port specified
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    desc = p.description.lower()
-                    if any(x in desc for x in ['dirui', 'h500', 'h100', 'urit']):
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                # Default ports by platform
-                self.port = 'COM4' if IS_WINDOWS else '/dev/ttyUSB1'
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=9600,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=3
-            )
-
-            self.connected = True
-            return True, f"Connected to Dirui on {self.port}"
-
-        except Exception as e:
-            return False, str(e)
+        # Opening a serial port proves nothing about what is on it, and there is no verified handshake.
+        return False, f"Dirui urinalyzer: {NOT_IMPLEMENTED}"
 
     def disconnect(self):
         if self.serial and self.serial.is_open:
@@ -1672,48 +1673,35 @@ class DiruiUrinalyzer:
 # MISSING PIECE 1: OCEAN SPECTROMETER (USB2000+) - COMPLETE
 # ============================================================================
 class OceanSpectrometer:
-    """Ocean Insight USB2000+ spectrometer - pure Python USBTMC via pyvisa-py"""
+    """Ocean Insight USB2000+ spectrometer - via python-seabreeze"""
+    # python-seabreeze, "Quickstart" and "API" pages:
+    # https://python-seabreeze.readthedocs.io/en/latest/quickstart.html
+    # https://python-seabreeze.readthedocs.io/en/latest/api.html
 
     def __init__(self, model_name="USB2000+"):
         self.connected = False
         self.model = f"Ocean {model_name}"
         self.inst = None
-        self.rm = None
-        self._has_visa = HAS_VISA
+        self.last_error = ""
 
     def connect(self) -> Tuple[bool, str]:
-        if not self._has_visa:
-            return False, "pyvisa not installed (pip install pyvisa pyvisa-py)"
+        return self._open(prefer="USB2000", required=False)
 
+    def _open(self, prefer: str, required: bool) -> Tuple[bool, str]:
+        """Open a real spectrometer; `required` = only a model containing `prefer` will do."""
+        if not HAS_SEABREEZE:
+            return False, "seabreeze not installed (pip install seabreeze)"
         try:
-            import pyvisa
-            self.rm = pyvisa.ResourceManager('@py')  # Pure Python backend
-            resources = self.rm.list_resources()
-
-            # Ocean Insight USB VID = 0x2457
-            for res in resources:
-                if 'USB' in res and ('0x2457' in res or 'Ocean' in res or 'USB2000' in res):
-                    try:
-                        self.inst = self.rm.open_resource(res)
-                        self.inst.timeout = 3000
-                        self.inst.read_termination = '\n'
-                        self.inst.write_termination = '\n'
-
-                        # Try to identify
-                        try:
-                            idn = self.inst.query('*IDN?').strip()
-                            if idn:
-                                self.model = idn
-                        except:
-                            pass
-
-                        self.connected = True
-                        return True, f"Connected to {self.model} on {res}"
-                    except Exception as e:
-                        continue
-
-            return False, "No Ocean spectrometer found (looked for VID 0x2457)"
-
+            devices = sb.list_devices()
+            matching = [d for d in devices if prefer in str(d.model).upper()]
+            if not matching and not required:
+                matching = list(devices)
+            if not matching:
+                return False, f"No Ocean {prefer} spectrometer found" if required else "No Ocean spectrometer found"
+            self.inst = sb.Spectrometer(matching[0])
+            self.model = f"Ocean {self.inst.model}"
+            self.connected = True
+            return True, f"Connected to {self.model} (SN: {self.inst.serial_number})"
         except Exception as e:
             return False, f"Connection error: {str(e)}"
 
@@ -1721,34 +1709,11 @@ class OceanSpectrometer:
         if not self.connected or not self.inst:
             return None
 
+        self.last_error = ""
         try:
-            # Set integration time
-            self.inst.write(f"INTEGRATION {integration_time_ms}")
-            time.sleep(0.1)
-
-            # Request spectrum
-            self.inst.write("SPECTRUM")
-            raw = self.inst.read_raw()
-
-            # Parse binary data (2048 pixels * 4 bytes = 8192 bytes)
-            if len(raw) >= 8192:
-                intensities = np.frombuffer(raw[-8192:], dtype=np.float32)
-            else:
-                # Try ASCII format
-                try:
-                    text = raw.decode('ascii', errors='ignore')
-                    values = [float(x) for x in text.strip().split(',') if x.strip()]
-                    intensities = np.array(values)
-                except:
-                    # Fallback to zeros
-                    intensities = np.zeros(2048)
-
-            # Ensure we have reasonable data
-            if len(intensities) < 100:
-                intensities = np.zeros(2048)
-
-            # Generate wavelengths (350-1000nm typical for USB2000+)
-            wavelengths = np.linspace(350, 1000, len(intensities))
+            self.inst.integration_time_micros(integration_time_ms * 1000)
+            wavelengths = self.inst.wavelengths()
+            intensities = self.inst.intensities()
 
             return SpectrumReading(
                 timestamp=datetime.now(),
@@ -1761,6 +1726,7 @@ class OceanSpectrometer:
             )
 
         except Exception as e:
+            self.last_error = str(e)
             print(f"Ocean spectrum error: {e}")
             return None
 
@@ -1768,58 +1734,23 @@ class OceanSpectrometer:
         if self.inst:
             try:
                 self.inst.close()
-            except:
+            except Exception:
                 pass
-        if self.rm:
-            try:
-                self.rm.close()
-            except:
-                pass
+            self.inst = None
         self.connected = False
 
 # ============================================================================
 # MISSING PIECE 2: STS SPECTROMETER - COMPLETE
 # ============================================================================
 class STSSpectrometer(OceanSpectrometer):
-    """Ocean Insight STS series - same USBTMC interface as USB2000+"""
+    """Ocean Insight STS series - via python-seabreeze"""
 
     def __init__(self):
         super().__init__(model_name="STS")
 
     def connect(self) -> Tuple[bool, str]:
-        """Override to specifically identify STS devices"""
-        if not self._has_visa:
-            return False, "pyvisa not installed (pip install pyvisa pyvisa-py)"
-
-        try:
-            import pyvisa
-            self.rm = pyvisa.ResourceManager('@py')
-            resources = self.rm.list_resources()
-
-            for res in resources:
-                try:
-                    inst = self.rm.open_resource(res)
-                    inst.timeout = 2000
-                    inst.read_termination = '\n'
-                    inst.write_termination = '\n'
-
-                    # Query identification
-                    idn = inst.query('*IDN?').strip()
-                    if 'STS' in idn:
-                        self.inst = inst
-                        self.model = f"Ocean STS ({idn})"
-                        self.connected = True
-                        return True, f"Connected to {self.model} on {res}"
-                    else:
-                        inst.close()
-                except:
-                    continue
-
-            return False, "No STS spectrometer found"
-
-        except Exception as e:
-            return False, f"Connection error: {str(e)}"
-
+        """Only an STS will do"""
+        return self._open(prefer="STS", required=True)
 
 # ============================================================================
 # MISSING PIECE 3: DIRUI URINALYZER - COMPLETE
@@ -1851,43 +1782,8 @@ class DiruiUrinalyzer:
         self.model = "Dirui H500"
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_SERIAL:
-            return False, "pyserial not installed"
-
-        try:
-            import serial
-            import serial.tools.list_ports
-
-            # Auto-detect if no port specified
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    desc = p.description.lower()
-                    if any(x in desc for x in ['dirui', 'h500', 'h100', 'urit']):
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                # Default ports by platform
-                self.port = 'COM4' if IS_WINDOWS else '/dev/ttyUSB1'
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=9600,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=3
-            )
-
-            # Clear any pending data
-            self.serial.reset_input_buffer()
-
-            self.connected = True
-            return True, f"Connected to Dirui on {self.port}"
-
-        except Exception as e:
-            return False, str(e)
+        # Opening a serial port proves nothing about what is on it, and there is no verified handshake.
+        return False, f"Dirui urinalyzer: {NOT_IMPLEMENTED}"
 
     def disconnect(self):
         if self.serial and self.serial.is_open:
@@ -1968,41 +1864,13 @@ class DiruiUrinalyzer:
 # NEW V2.0 DEVICE 8: OCEAN INSIGHT STS SPECTROMETER
 # ============================================================================
 class STSSpectrometer(OceanSpectrometer):
-    """Ocean Insight STS series - same USBTMC interface as USB2000+"""
+    """Ocean Insight STS series - via python-seabreeze"""
     def __init__(self):
         super().__init__(model_name="STS")
 
     def connect(self) -> Tuple[bool, str]:
-        """Override to specifically look for STS devices"""
-        if not HAS_VISA:
-            return False, "pyvisa not installed (pip install pyvisa pyvisa-py)"
-        try:
-            import pyvisa
-            self.rm = pyvisa.ResourceManager('@py')
-            resources = self.rm.list_resources()
-            for res in resources:
-                # Try to open and identify
-                try:
-                    inst = self.rm.open_resource(res)
-                    inst.timeout = 2000
-                    inst.read_termination = '\n'
-                    inst.write_termination = '\n'
-
-                    # Send identification query
-                    idn = inst.query('*IDN?').strip()
-                    if 'STS' in idn:
-                        self.inst = inst
-                        self.model = f"Ocean STS ({idn})"
-                        self.connected = True
-                        return True, f"Connected to {self.model}"
-                    else:
-                        inst.close()
-                except:
-                    continue
-
-            return False, "No STS spectrometer found"
-        except Exception as e:
-            return False, f"Connection error: {str(e)}"
+        """Only an STS will do"""
+        return self._open(prefer="STS", required=True)
 
 # ============================================================================
 # MAIN PLUGIN CLASS - COMPLETE V2.0 WITH EVERYTHING
@@ -2684,7 +2552,9 @@ class ClinicalDiagnosticsSuitePlugin:
                     self._add_to_log(f"✅ Imported {len(results)} {data_type} items from {Path(path).name}")
                     self._update_counts()
                 else:
-                    self._add_to_log(f"❌ Failed to parse: {Path(path).name}")
+                    reason = (f" - {FluidigmBiomarkParser.NOT_READABLE}"
+                              if FluidigmBiomarkParser.can_parse(path) else "")
+                    self._add_to_log(f"❌ Failed to parse: {Path(path).name}{reason}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -2945,7 +2815,7 @@ class ClinicalDiagnosticsSuitePlugin:
                     self._update_tree()
                     self._update_counts()
                 else:
-                    self._add_to_log("❌ Contour: No reading available")
+                    self._add_to_log(f"❌ {self.contour.last_error or 'Contour: No reading available'}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -2994,7 +2864,7 @@ class ClinicalDiagnosticsSuitePlugin:
                     self._update_tree()
                     self._update_counts()
                 else:
-                    self._add_to_log("❌ Libre: No data available")
+                    self._add_to_log(f"❌ {self.libre.last_error or 'Libre: No data available'}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3056,7 +2926,8 @@ class ClinicalDiagnosticsSuitePlugin:
             self.current_spo2.config(text=f"SpO₂: {reading.spo2}%")
             self.current_hr.config(text=f"HR: {reading.heart_rate} bpm")
 
-            self.pulse_readings.append(reading)
+            if not self.pulse_readings or self.pulse_readings[-1] is not reading:
+                self.pulse_readings.append(reading)
 
             if HAS_MPL and len(self.pulse_readings) > 5:
                 recent = self.pulse_readings[-50:]
@@ -3074,6 +2945,9 @@ class ClinicalDiagnosticsSuitePlugin:
                     self.pulseox_ax.legend()
                     self.pulseox_ax.grid(True, alpha=0.3)
                     self.pulseox_canvas.draw()
+        else:
+            self.current_spo2.config(text="SpO₂: --%")
+            self.current_hr.config(text="HR: -- bpm")
 
         self.pulse_update_id = self.window.after(100, self._update_pulse_display)
 
@@ -3246,7 +3120,7 @@ class ClinicalDiagnosticsSuitePlugin:
                                          'b-', linewidth=1.5)
                         self.spec_ax.set_xlabel("Wavelength (nm)")
                         self.spec_ax.set_ylabel("Intensity")
-                        self.spec_ax.set_title(f"USB2000+ - {spectrum.timestamp.strftime('%H:%M:%S')}")
+                        self.spec_ax.set_title(f"{spectrum.instrument} - {spectrum.timestamp.strftime('%H:%M:%S')}")
                         self.spec_ax.grid(True, alpha=0.3)
 
                         peak_idx = np.argmax(spectrum.intensities)
@@ -3261,7 +3135,7 @@ class ClinicalDiagnosticsSuitePlugin:
                     self._add_to_log(f"✅ Ocean: Spectrum read ({len(spectrum.intensities)} points)")
                     self._update_counts()
                 else:
-                    self._add_to_log("❌ Ocean: Failed to read spectrum")
+                    self._add_to_log(f"❌ Ocean: Failed to read spectrum {self.ocean.last_error}".rstrip())
 
             self.ui_queue.schedule(update_ui)
 
@@ -3325,7 +3199,7 @@ class ClinicalDiagnosticsSuitePlugin:
                     self._add_to_log(f"✅ STS: Spectrum read ({len(spectrum.intensities)} points)")
                     self._update_counts()
                 else:
-                    self._add_to_log("❌ STS: Failed to read spectrum")
+                    self._add_to_log(f"❌ STS: Failed to read spectrum {self.sts.last_error}".rstrip())
 
             self.ui_queue.schedule(update_ui)
 

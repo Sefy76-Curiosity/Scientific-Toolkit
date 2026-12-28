@@ -130,6 +130,11 @@ pynmea2>=1.15.0              # GPS NMEA sentence parsing (Emlid Reach, GNSS)
 pyrolite>=0.3.0              # Geochemical data utilities
 trimesh>=3.9.0               # 3D mesh handling (virtual microscopy)
 pygimli>=1.6.0               # Geophysical inversion (ERT, gravimetry)
+simpeg>=0.26.0               # Joint ERT + gravity inversion
+discretize                   # Meshes for SimPEG
+pyimpspec>=5.3               # DRT (electrochemistry suite)
+colour-science               # Munsell renotation (archaeometry suite)
+ppigrf>=2.0.0                # IGRF magnetic field (geophysics)
 petthermotools>=1.3.0        # Petrogenetic thermobarometry
 nistchempy>=2.0.0            # NIST chemistry database (spectroscopy)
 pyvista>=0.43.0              # 3D visualization (GIS 3D viewer, geophysics)

@@ -214,7 +214,8 @@ class IsotopeMixingModelsPlugin:
                      'Gd': 1.6, 'Dy': 1.7, 'Er': 1.5, 'Yb': 1.3, 'Lu': 1.2}
     }
 
-    # Predefined end-member reservoirs (after Zindler & Hart, 1986; Hofmann, 1997)
+    # Predefined end-member reservoirs: rounded illustrative values, NOT verified against a publication
+    # (the names EM1, EM2, HIMU follow Zindler & Hart 1986). Replace with your own end-members for real work.
     END_MEMBERS = {
         'MORB': {
             'name': 'MORB',
@@ -225,7 +226,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 38.0,
             'εNd': 10,
             'color': '#3498db',  # Blue
-            'reference': 'Depleted MORB mantle (Salters & Stracke, 2004)'
+            'reference': 'Depleted MORB mantle: rounded illustrative values, not verified'
         },
         'OIB': {
             'name': 'OIB',
@@ -236,7 +237,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 39.0,
             'εNd': 5,
             'color': '#e74c3c',  # Red
-            'reference': 'Average OIB (Hofmann, 1997)'
+            'reference': 'Average OIB: rounded illustrative values, not verified'
         },
         'EM1': {
             'name': 'EM1',
@@ -247,7 +248,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 38.5,
             'εNd': -5,
             'color': '#c0392b',  # Dark red
-            'reference': 'Enriched Mantle 1 (Zindler & Hart, 1986)'
+            'reference': 'Enriched Mantle 1: rounded illustrative values, not verified'
         },
         'EM2': {
             'name': 'EM2',
@@ -258,7 +259,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 39.5,
             'εNd': -8,
             'color': '#d35400',  # Brown
-            'reference': 'Enriched Mantle 2 (Zindler & Hart, 1986)'
+            'reference': 'Enriched Mantle 2: rounded illustrative values, not verified'
         },
         'HIMU': {
             'name': 'HIMU',
@@ -269,7 +270,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 40.5,
             'εNd': 4,
             'color': '#16a085',  # Teal
-            'reference': 'High μ (Zindler & Hart, 1986)'
+            'reference': 'High μ: rounded illustrative values, not verified'
         },
         'UPPER_CRUST': {
             'name': 'Upper Crust',
@@ -280,7 +281,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 39.5,
             'εNd': -15,
             'color': '#f39c12',  # Orange
-            'reference': 'Upper continental crust (Rudnick & Gao, 2003)'
+            'reference': 'Upper continental crust: rounded illustrative values, not verified'
         },
         'LOWER_CRUST': {
             'name': 'Lower Crust',
@@ -291,7 +292,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 38.0,
             'εNd': -25,
             'color': '#27ae60',  # Green
-            'reference': 'Lower continental crust (Rudnick & Gao, 2003)'
+            'reference': 'Lower continental crust: rounded illustrative values, not verified'
         },
         'BSE': {
             'name': 'BSE',
@@ -302,7 +303,7 @@ class IsotopeMixingModelsPlugin:
             '208Pb/204Pb': 38.3,
             'εNd': 0,
             'color': '#7f8c8d',  # Gray
-            'reference': 'Bulk Silicate Earth (McDonough & Sun, 1995)'
+            'reference': 'Bulk Silicate Earth: rounded illustrative values, not verified'
         }
     }
 
@@ -571,7 +572,7 @@ class IsotopeMixingModelsPlugin:
         self.z_var.set("None")
 
         # ============ END-MEMBER SELECTION ============
-        em_frame = tk.LabelFrame(left_panel, text="🏭 2. END-MEMBERS",
+        em_frame = tk.LabelFrame(left_panel, text="🏭 2. END-MEMBERS (built-in values UNVERIFIED)",
                                 font=("Arial", 8, "bold"),
                                 bg="white", padx=5, pady=3)
         em_frame.pack(fill=tk.X, padx=5, pady=3)

@@ -9,7 +9,7 @@ HAS_MATPLOTLIB = False
 try:
     import matplotlib
     matplotlib.use('TkAgg')
-    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     HAS_MATPLOTLIB = True
 except ImportError:
@@ -26,6 +26,16 @@ PLUGIN_INFO = {
     'description': 'High-quality scientific plots with matplotlib'
 }
 
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
+
 def plot_matplotlib(frame, samples):
     """Draw matplotlib dashboard inside the given tkinter frame."""
     if not HAS_MATPLOTLIB:
@@ -40,8 +50,8 @@ def plot_matplotlib(frame, samples):
         widget.destroy()
 
     # Create figure
-    fig, axes = plt.subplots(2, 2, figsize=(10, 8))
-    fig.tight_layout(pad=3.0)
+    fig = Figure(figsize=(10, 8))          # not a pyplot figure: those are never freed
+    fig.subplots(2, 2)
 
     canvas = FigureCanvasTkAgg(fig, master=frame)
     canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
@@ -54,24 +64,18 @@ def plot_matplotlib(frame, samples):
     zr_nb = []
     cr_ni = []
     ba_rb = []
+    paired = []          # (Zr/Nb, Cr/Ni) of one and the same sample
 
     for s in samples:
-        try:
-            zr = float(s.get('Zr_ppm', 0))
-            nb = float(s.get('Nb_ppm', 1))
-            cr = float(s.get('Cr_ppm', 0))
-            ni = float(s.get('Ni_ppm', 1))
-            ba = float(s.get('Ba_ppm', 0))
-            rb = float(s.get('Rb_ppm', 1))
-
-            if zr > 0 and nb > 0:
-                zr_nb.append(zr/nb)
-            if cr > 0 and ni > 0:
-                cr_ni.append(cr/ni)
-            if ba > 0 and rb > 0:
-                ba_rb.append(ba/rb)
-        except Exception as e:
-            pass
+        ratios = []
+        for top, bottom, out in (('Zr_ppm', 'Nb_ppm', zr_nb), ('Cr_ppm', 'Ni_ppm', cr_ni),
+                                 ('Ba_ppm', 'Rb_ppm', ba_rb)):
+            x, y = _num(s, top), _num(s, bottom)
+            ratios.append(x / y if x > 0 and y > 0 else None)
+            if ratios[-1] is not None:
+                out.append(ratios[-1])
+        if ratios[0] is not None and ratios[1] is not None:
+            paired.append(ratios[:2])
 
     ax_list = fig.axes
 
@@ -89,8 +93,8 @@ def plot_matplotlib(frame, samples):
         ax_list[1].set_title('Cr/Ni Distribution')
         ax_list[1].grid(True, alpha=0.3)
 
-    if zr_nb and cr_ni and len(zr_nb) == len(cr_ni):
-        ax_list[2].scatter(zr_nb, cr_ni, alpha=0.6, s=50, c='green', edgecolors='black')
+    if paired:
+        ax_list[2].scatter(*zip(*paired), alpha=0.6, s=50, c='green', edgecolors='black')
         ax_list[2].set_xlabel('Zr/Nb Ratio')
         ax_list[2].set_ylabel('Cr/Ni Ratio')
         ax_list[2].set_title('Provenance Discrimination')
@@ -103,6 +107,7 @@ def plot_matplotlib(frame, samples):
         ax_list[3].set_title('Ba/Rb Distribution')
         ax_list[3].grid(True, alpha=0.3)
 
+    fig.tight_layout(pad=3.0)
     canvas.draw()
 
 class MatplotlibPlotterPlugin:

@@ -2,7 +2,7 @@
 GeoPlot Pro v2.5 - Complete Geochemical Graphics Suite
 IUGS-IMA Standards + Mineral Plots + Thermobarometry + AFC Modeling
 
-Author: Sefy Levy & Claude
+Author: Sefy Levy & DeepSeek
 Category: add-ons (provides PLOT_TYPES)
 Version: 2.0 (February 17, 2026) - ENHANCED PLOTTER EDITION
 """
@@ -28,6 +28,7 @@ import json
 import csv
 from pathlib import Path
 import datetime
+import re
 import threading
 import warnings
 import matplotlib.font_manager as fm
@@ -132,8 +133,8 @@ JOURNAL_SIZES = {
 REE_NORMALIZATION = {
     "Chondrite (Sun & McDonough 1989)": {
         "La": 0.237, "Ce": 0.612, "Pr": 0.095, "Nd": 0.467, "Sm": 0.153,
-        "Eu": 0.058, "Gd": 0.205, "Tb": 0.037, "Dy": 0.254, "Ho": 0.056,
-        "Er": 0.165, "Tm": 0.025, "Yb": 0.170, "Lu": 0.025
+        "Eu": 0.058, "Gd": 0.2055, "Tb": 0.0374, "Dy": 0.254, "Ho": 0.0566,
+        "Er": 0.1655, "Tm": 0.0255, "Yb": 0.170, "Lu": 0.0254
     },
     "Chondrite (Boynton 1984)": {
         "La": 0.310, "Ce": 0.808, "Pr": 0.122, "Nd": 0.600, "Sm": 0.195,
@@ -146,9 +147,9 @@ REE_NORMALIZATION = {
         "Er": 0.160, "Tm": 0.0247, "Yb": 0.161, "Lu": 0.0246
     },
     "N-MORB (Sun & McDonough 1989)": {
-        "La": 2.5, "Ce": 7.5, "Pr": 1.1, "Nd": 7.3, "Sm": 2.6,
-        "Eu": 0.95, "Gd": 3.4, "Tb": 0.64, "Dy": 4.2, "Ho": 0.64,
-        "Er": 2.3, "Tm": 0.42, "Yb": 2.1, "Lu": 0.42
+        "La": 2.5, "Ce": 7.5, "Pr": 1.32, "Nd": 7.3, "Sm": 2.63,
+        "Eu": 1.02, "Gd": 3.68, "Tb": 0.67, "Dy": 4.55, "Ho": 1.01,
+        "Er": 2.97, "Tm": 0.456, "Yb": 3.05, "Lu": 0.455
     },
     "Primitive Mantle (McDonough & Sun 1995)": {
         "La": 0.648, "Ce": 1.675, "Pr": 0.254, "Nd": 1.25, "Sm": 0.406,
@@ -209,87 +210,49 @@ AFC_DEFAULTS = {
     "Co": 50         # initial concentration
 }
 
-# ============ NEW: Discrimination Diagram Fields ============
-
-# Th/Yb vs Ta/Yb (Pearce, 1983)
-TH_YB_TA_YB_FIELDS = {
-    "MORB": {"Th_Yb": [0.01, 0.1], "Ta_Yb": [0.01, 0.1], "color": "#87CEEB"},
-    "VAB": {"Th_Yb": [0.1, 1.0], "Ta_Yb": [0.01, 0.1], "color": "#F4A460"},
-    "WPB": {"Th_Yb": [0.1, 10], "Ta_Yb": [0.1, 10], "color": "#FFB6C1"},
-    "SHO": {"Th_Yb": [1.0, 10], "Ta_Yb": [0.1, 1.0], "color": "#98FB98"}
-}
-
-# La/Yb vs Th/Yb for crustal contamination
-LA_YB_TH_YB_FIELDS = {
-    "Mantle Array": {"La_Yb": [0.5, 2], "Th_Yb": [0.1, 0.5], "color": "#87CEEB"},
-    "Lower Crust": {"La_Yb": [2, 5], "Th_Yb": [0.5, 2], "color": "#F4A460"},
-    "Upper Crust": {"La_Yb": [5, 20], "Th_Yb": [2, 10], "color": "#B22222"}
-}
-
-# S'CK Diagram for granitoids (SiO₂'–CaO/(CaO + K₂O))
-SCK_FIELDS = {
-    "I-type": {"SiO2_prime": [50, 77], "CaO_CaO_K2O": [0.4, 1.0], "color": "#87CEEB"},
-    "S-type": {"SiO2_prime": [50, 77], "CaO_CaO_K2O": [0.1, 0.4], "color": "#F4A460"},
-    "A-type": {"SiO2_prime": [50, 77], "CaO_CaO_K2O": [0.0, 0.1], "color": "#FFB6C1"}
-}
-
-# Additional trace element normalization for N-MORB (PRESERVED)
+# N-MORB of Sun & McDonough (1989), ppm (CRAN georefdatar, NMORB__Sun_McDounough__1989)
 NMORB_NORM = {
-    "Rb": 0.56, "Ba": 6.3, "Th": 0.085, "U": 0.032,
+    "Rb": 0.56, "Ba": 6.3, "Th": 0.12, "U": 0.047,
     "Nb": 2.33, "Ta": 0.132, "La": 2.5, "Ce": 7.5,
-    "Pb": 0.3, "Pr": 0.95, "Sr": 90, "Nd": 7.3,
+    "Pb": 0.3, "Pr": 1.32, "Sr": 90, "Nd": 7.3,
     "Sm": 2.63, "Zr": 74, "Hf": 2.05, "Eu": 1.02,
-    "Gd": 3.68, "Tb": 0.67, "Dy": 4.55, "Y": 22,
-    "Er": 3.0, "Tm": 0.48, "Yb": 3.05, "Lu": 0.46,
-    "Sc": 32, "V": 240, "Cr": 285, "Co": 49, "Ni": 105
+    "Gd": 3.68, "Tb": 0.67, "Dy": 4.55, "Y": 28,
+    "Ho": 1.01, "Er": 2.97, "Tm": 0.456, "Yb": 3.05, "Lu": 0.455
 }
 
-# ============ IUGS TAS FIELDS (PRESERVED) ============
+# TAS fields (Le Maitre et al. 2002), (SiO2, Na2O+K2O) vertices from pyrolite:
+# https://github.com/morganjwilliams/pyrolite/blob/main/pyrolite/data/models/TAS/config_lemaitre.json
 TAS_FIELDS = {
-    # Basic volcanic rocks
-    "Basalt": {"SiO2": [45, 52], "alkali": [0, 5], "color": "#6497b1", "type": "volcanic"},
-    "Basaltic Andesite": {"SiO2": [52, 57], "alkali": [0, 5.9], "color": "#005b96", "type": "volcanic"},
-    "Andesite": {"SiO2": [57, 63], "alkali": [0, 5.9], "color": "#03396c", "type": "volcanic"},
-    "Dacite": {"SiO2": [63, 69], "alkali": [0, 7.3], "color": "#011f4b", "type": "volcanic"},
-    "Rhyolite": {"SiO2": [69, 80], "alkali": [0, 12], "color": "#b22222", "type": "volcanic"},
-
-    # Alkaline volcanic
-    "Trachybasalt": {"SiO2": [45, 52], "alkali": [5, 9.4], "color": "#b88b4a", "type": "volcanic"},
-    "Trachyandesite": {"SiO2": [52, 57], "alkali": [5.9, 9.4], "color": "#d2b48c", "type": "volcanic"},
-    "Trachyte": {"SiO2": [57, 69], "alkali": [9.4, 14], "color": "#4b2e83", "type": "volcanic"},
-    "Phonolite": {"SiO2": [45, 57], "alkali": [9.4, 17], "color": "#b88b4a", "type": "volcanic"},
-
-    # Plutonic equivalents
-    "Gabbro": {"SiO2": [45, 52], "alkali": [0, 5], "color": "#6497b1", "type": "plutonic"},
-    "Diorite": {"SiO2": [52, 63], "alkali": [0, 5.9], "color": "#03396c", "type": "plutonic"},
-    "Granodiorite": {"SiO2": [63, 69], "alkali": [0, 7.3], "color": "#011f4b", "type": "plutonic"},
-    "Granite": {"SiO2": [69, 80], "alkali": [0, 12], "color": "#b22222", "type": "plutonic"},
-    "Syenite": {"SiO2": [52, 69], "alkali": [9.4, 14], "color": "#4b2e83", "type": "plutonic"}
+    'Alkalic Basalt': [(45, 5), (52, 5), (45, 2)],
+    'Subalkalic Basalt': [(45, 2), (52, 5), (52, 0), (45, 0)],
+    'Foidite': [(35, 9), (37, 14), (52.5, 18), (52.5, 14), (48.4, 11.5), (45, 9.4), (41, 7), (41, 3), (37, 3)],
+    'Basaltic Andesite': [(52, 0), (52, 5), (57, 5.9), (57, 0)],
+    'Andesite': [(57, 0), (57, 5.9), (63, 7), (63, 0)],
+    'Dacite': [(63, 0), (63, 7), (69, 8), (77.3, 0)],
+    'Picrite': [(41, 3), (45, 3), (45, 2), (45, 0), (41, 0)],
+    'Phonolite': [(52.5, 14), (52.5, 18), (57, 18), (63, 16.2), (61, 13.5), (57.6, 11.7)],
+    'Rhyolite': [(69, 8), (69, 13), (85.9, 6.8), (87.5, 4.7), (77.3, 0)],
+    'Trachybasalt': [(45, 5), (49.4, 7.3), (52, 5)],
+    'Basaltic Trachyandesite': [(49.4, 7.3), (53, 9.3), (57, 5.9), (52, 5)],
+    'Trachyandesite': [(53, 9.3), (57.6, 11.7), (61, 8.6), (63, 7), (57, 5.9)],
+    'Trachyte': [(57.6, 11.7), (61, 13.5), (63, 16.2), (69, 13), (61, 8.6)],
+    'Trachydacite': [(61, 8.6), (69, 13), (69, 8), (63, 7)],
+    'Tephrite': [(41, 3), (41, 7), (45, 9.4), (49.4, 7.3), (45, 5), (45, 3)],
+    'Phonotephrite': [(45, 9.4), (48.4, 11.5), (53, 9.3), (49.4, 7.3)],
+    'Tephriphonolite': [(48.4, 11.5), (52.5, 14), (57.6, 11.7), (53, 9.3)],
 }
 
-# AFM boundary points (PRESERVED)
-AFM_BOUNDARY = [(18, 0), (22, 5), (30, 15), (40, 30), (55, 55), (70, 80), (85, 100)]
+# Irvine & Baragar (1971) AFM divide as (F, A, M):
+# https://github.com/pvermees/GeoplotR/blob/main/inst/AFM.json
+AFM_BOUNDARY = [
+    (35.0, 60.0, 5.0), (37.9, 55.0, 7.1), (40.8, 50.0, 9.2), (43.8, 45.0, 11.2),
+    (46.7, 40.0, 13.3), (49.6, 35.0, 15.4), (52.5, 30.0, 17.5), (54.1, 26.4, 19.5),
+    (54.5, 23.0, 22.5), (53.5, 20.5, 26.0), (51.0, 19.1, 29.9), (46.9, 18.1, 35.0),
+    (42.8, 17.1, 40.1), (38.6, 16.2, 45.2), (34.5, 15.2, 50.3)]
 
 # Multi-element spider order (PRESERVED)
 MULTI_ELEMENTS = ['Rb', 'Ba', 'Th', 'U', 'Nb', 'Ta', 'La', 'Ce', 'Sr', 'Nd',
                   'Sm', 'Zr', 'Hf', 'Eu', 'Gd', 'Dy', 'Y', 'Er', 'Yb', 'Lu']
-
-# Meschede Zr/Y-Nb/Y fields (PRESERVED)
-MESCHEDE_FIELDS = {
-    "N-MORB": {"Zr_Y": [0, 4], "Nb_Y": [0, 0.1], "color": "#B0C4DE", "name": "N-MORB"},
-    "E-MORB": {"Zr_Y": [4, 10], "Nb_Y": [0, 0.1], "color": "#98FB98", "name": "E-MORB"},
-    "WPA": {"Zr_Y": [0, 10], "Nb_Y": [0.6, 2.0], "color": "#FFB6C1", "name": "Within-Plate Alkaline"},
-    "WPT": {"Zr_Y": [2, 10], "Nb_Y": [0.1, 0.6], "color": "#87CEEB", "name": "Within-Plate Tholeiitic"},
-    "VAB": {"Zr_Y": [0, 4], "Nb_Y": [0, 0.4], "color": "#F4A460", "name": "Volcanic Arc Basalt"},
-}
-
-# Shervais V-Ti diagram (PRESERVED)
-SHERVAIS_FIELDS = {
-    "MORB": {"V": [200, 500], "Ti": [8000, 20000], "Ti_V": [20, 50], "color": "#87CEEB"},
-    "IAT": {"V": [250, 450], "Ti": [3000, 8000], "Ti_V": [10, 20], "color": "#F4A460"},
-    "BAB": {"V": [250, 400], "Ti": [2000, 6000], "Ti_V": [8, 15], "color": "#98FB98"},
-    "OIB": {"V": [150, 300], "Ti": [15000, 30000], "Ti_V": [50, 100], "color": "#FFB6C1"}
-}
 
 # ============================================================================
 # GEOCHEMICAL DATA MANAGER (COMPLETELY PRESERVED - NO CHANGES)
@@ -382,57 +345,60 @@ class GeochemicalDataManager:
 
         df = self.df.copy()
 
-        # Extract major elements using mappings
-        major_data = {}
+        # Extract major elements using mappings (unmapped or blank values stay NaN, never 0)
+        nothing = pd.Series(np.nan, index=df.index)
+        major_data, mapped = {}, set()
         for element in self.IUGS_MAJOR.keys():
-            if element in self.major_mappings:
-                col = self.major_mappings[element].get().strip()
-                if col and col in df.columns:
-                    major_data[element] = df[col].fillna(0)
-                else:
-                    major_data[element] = pd.Series(0, index=df.index)
+            col = self.major_mappings[element].get().strip() if element in self.major_mappings else ""
+            if col and col in df.columns:
+                major_data[element] = pd.to_numeric(df[col], errors='coerce')
+                mapped.add(element)
             else:
-                major_data[element] = pd.Series(0, index=df.index)
+                major_data[element] = nothing
 
         # Calculate FeO_total if not directly mapped
-        if 'FeO_total' not in [k for k, v in self.major_mappings.items() if v.get()]:
-            feo = major_data.get('FeO', pd.Series(0, index=df.index))
-            fe2o3 = major_data.get('Fe2O3', pd.Series(0, index=df.index))
-            major_data['FeO_total'] = feo + fe2o3 * 0.8998
+        if 'FeO_total' not in mapped:
+            major_data['FeO_total'] = major_data.get('FeO', nothing).add(
+                major_data.get('Fe2O3', nothing) * 0.8998, fill_value=0)
+
+        def analysis_total(leave_out=()):
+            """Sum of the mapped oxides, iron counted once."""
+            skip = set(leave_out)
+            if mapped & {'FeO', 'Fe2O3'}:
+                skip.add('FeO_total')
+            parts = [v for k, v in major_data.items() if k not in skip]
+            return pd.concat(parts, axis=1).sum(axis=1, min_count=1).replace(0, np.nan)
 
         # Apply LOI correction
         if self.loi_correction != "None" and 'LOI' in major_data:
             if "LOI-free" in self.loi_correction:
-                total = sum(major_data.values()) - major_data['LOI']
-                total = total.replace(0, np.nan)
+                total = analysis_total(leave_out=('LOI',))
                 for element in major_data:
                     if element != 'LOI':
-                        major_data[element] = (major_data[element] / total * 100).fillna(0)
+                        major_data[element] = major_data[element] / total * 100
                 major_data['LOI'] = pd.Series(0, index=major_data['LOI'].index)
             elif "Subtract" in self.loi_correction:
-                total = sum(major_data.values())
-                total = total.replace(0, np.nan)
+                total = analysis_total()
                 for element in major_data:
-                    major_data[element] = (major_data[element] / total * 100).fillna(0)
+                    major_data[element] = major_data[element] / total * 100
 
         # Apply anhydrous normalization
         if self.anhydrous:
-            elements_to_sum = [v for k, v in major_data.items() if k != 'LOI']
-            total = sum(elements_to_sum)
-            total = total.replace(0, np.nan)
+            total = analysis_total(leave_out=('LOI',))
             for element in major_data:
                 if element != 'LOI':
-                    major_data[element] = (major_data[element] / total * 100).fillna(0)
+                    major_data[element] = major_data[element] / total * 100
             if 'LOI' in major_data:
                 major_data['LOI'] = pd.Series(0, index=major_data['LOI'].index)
 
-        # Calculate FeO* for AFM
-        if "FeO + 0.9*Fe2O3" in self.fe_ratio:
-            major_data["FeO_star"] = major_data["FeO"] + 0.9 * major_data["Fe2O3"]
+        # Calculate FeO* for AFM (a directly mapped total iron column wins)
+        fe2o3_factor = 0.9 if "FeO + 0.9*Fe2O3" in self.fe_ratio else 0.8998
+        if 'FeO_total' in mapped:
+            major_data["FeO_star"] = major_data["FeO_total"]
         elif "Fe2O3*0.8998" in self.fe_ratio:
             major_data["FeO_star"] = major_data["Fe2O3"] * 0.8998
         else:
-            major_data["FeO_star"] = major_data["FeO"] + major_data["Fe2O3"] * 0.8998
+            major_data["FeO_star"] = major_data["FeO"].add(major_data["Fe2O3"] * fe2o3_factor, fill_value=0)
 
         # Add to dataframe
         for element, series in major_data.items():
@@ -447,23 +413,19 @@ class GeochemicalDataManager:
         na_molar = major_data["Na2O"] / 61.98
         k_molar = major_data["K2O"] / 94.20
         denominator = (ca_molar + na_molar + k_molar).replace(0, np.nan)
-        df['ASI'] = al_molar / denominator
-        df['ASI'] = df['ASI'].replace([np.inf, -np.inf], np.nan).fillna(0)
+        df['ASI'] = (al_molar / denominator).replace([np.inf, -np.inf], np.nan)
 
-        # ASI Classification
-        conditions = [
-            df['ASI'] > 1.0,
-            df['ASI'] < 1.0
-        ]
-        choices = ['Peraluminous', 'Metaluminous']
-        df['ASI_Class'] = np.select(conditions, choices, default='Peralkaline')
+        # ASI Classification (A/CNK > 1 peraluminous; A/NK < 1 peralkaline; otherwise metaluminous)
+        a_nk = al_molar / (na_molar + k_molar).replace(0, np.nan)
+        df['ASI_Class'] = np.select(
+            [df['ASI'] > 1.0, a_nk < 1.0, df['ASI'].notna()],
+            ['Peraluminous', 'Peralkaline', 'Metaluminous'], default='')
 
         # Mg#
         mg_molar = major_data["MgO"] / 40.30
         fe_molar = major_data["FeO_star"] / 71.84
         denominator = (mg_molar + fe_molar).replace(0, np.nan)
-        df['Mg#'] = (mg_molar / denominator * 100).fillna(0)
-        df['Mg#_Class'] = np.where(df['Mg#'] > 65, 'Primitive', 'Differentiated')
+        df['Mg#'] = mg_molar / denominator * 100
 
         # MALI (Modified Alkali-Lime Index)
         df['MALI'] = major_data["Na2O"] + major_data["K2O"] - major_data["CaO"]
@@ -473,8 +435,8 @@ class GeochemicalDataManager:
             if ree in self.ree_mappings:
                 col = self.ree_mappings[ree].get().strip()
                 if col and col in df.columns:
-                    values = df[col].fillna(0).values - self.blank
-                    values[values < 0] = 0
+                    values = pd.to_numeric(df[col], errors='coerce').values - self.blank
+                    values[values < 0] = 0      # NaN (not measured) stays NaN
                     df[f"{ree}_ppm"] = values
 
         # Chondrite normalization using pyrolite if available
@@ -494,47 +456,47 @@ class GeochemicalDataManager:
                     if ree in norm_dict and f"{ree}_ppm" in df.columns:
                         with np.errstate(divide='ignore', invalid='ignore'):
                             df[f"{ree}_N"] = df[f"{ree}_ppm"] / norm_dict[ree]
-                            df[f"{ree}_N"] = df[f"{ree}_N"].replace([np.inf, -np.inf], np.nan).fillna(0)
+                            df[f"{ree}_N"] = df[f"{ree}_N"].replace([np.inf, -np.inf], np.nan)
         else:
             norm_dict = REE_NORMALIZATION.get("Chondrite (Sun & McDonough 1989)", {})
             for ree in REE_ORDER + ['Y']:
                 if ree in norm_dict and f"{ree}_ppm" in df.columns:
                     with np.errstate(divide='ignore', invalid='ignore'):
                         df[f"{ree}_N"] = df[f"{ree}_ppm"] / norm_dict[ree]
-                        df[f"{ree}_N"] = df[f"{ree}_N"].replace([np.inf, -np.inf], np.nan).fillna(0)
+                        df[f"{ree}_N"] = df[f"{ree}_N"].replace([np.inf, -np.inf], np.nan)
 
         # Eu anomaly
         if all(e in df.columns for e in ['Eu_N', 'Sm_N', 'Gd_N']):
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Eu_Eu*'] = df['Eu_N'] / np.sqrt(df['Sm_N'] * df['Gd_N'])
-                df['Eu_Eu*'] = df['Eu_Eu*'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Eu_Eu*'] = df['Eu_Eu*'].replace([np.inf, -np.inf], np.nan)
 
             conditions = [
                 df['Eu_Eu*'] < 0.85,
                 df['Eu_Eu*'] > 1.15
             ]
             choices = ['Negative', 'Positive']
-            df['Eu_Anomaly'] = np.select(conditions, choices, default='None')
+            df['Eu_Anomaly'] = np.where(df['Eu_Eu*'].notna(), np.select(conditions, choices, default='None'), '')
 
         # Ce anomaly
         if all(e in df.columns for e in ['Ce_N', 'La_N', 'Pr_N']):
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Ce_Ce*'] = df['Ce_N'] / np.sqrt(df['La_N'] * df['Pr_N'])
-                df['Ce_Ce*'] = df['Ce_Ce*'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Ce_Ce*'] = df['Ce_Ce*'].replace([np.inf, -np.inf], np.nan)
 
         # La/Yb ratio
         if all(e in df.columns for e in ['La_N', 'Yb_N']):
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['LaN_YbN'] = df['La_N'] / df['Yb_N'].replace(0, np.nan)
-                df['LaN_YbN'] = df['LaN_YbN'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['LaN_YbN'] = df['LaN_YbN'].replace([np.inf, -np.inf], np.nan)
 
         # Trace elements with blank correction
         for trace in MULTI_ELEMENTS:
             if trace in self.trace_mappings:
                 col = self.trace_mappings[trace].get().strip()
                 if col and col in df.columns:
-                    values = df[col].fillna(0).values - self.blank
-                    values[values < 0] = 0
+                    values = pd.to_numeric(df[col], errors='coerce').values - self.blank
+                    values[values < 0] = 0      # NaN (not measured) stays NaN
                     df[f"{trace}_ppm"] = values
 
         # N-MORB normalization
@@ -542,27 +504,26 @@ class GeochemicalDataManager:
             if trace in NMORB_NORM and f"{trace}_ppm" in df.columns:
                 with np.errstate(divide='ignore', invalid='ignore'):
                     df[f"{trace}_N-MORB"] = df[f"{trace}_ppm"] / NMORB_NORM[trace]
-                    df[f"{trace}_N-MORB"] = df[f"{trace}_N-MORB"].replace([np.inf, -np.inf], np.nan).fillna(0)
+                    df[f"{trace}_N-MORB"] = df[f"{trace}_N-MORB"].replace([np.inf, -np.inf], np.nan)
 
         # Pearce Nb-Y diagram
         if 'Nb_ppm' in df.columns and 'Y_ppm' in df.columns:
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Nb_Y'] = df['Nb_ppm'] / df['Y_ppm'].replace(0, np.nan)
-                df['Nb_Y'] = df['Nb_Y'].replace([np.inf, -np.inf], np.nan).fillna(0)
-            df['NbY_Tectonic'] = np.where(df['Nb_Y'] > 0.1, 'WPG', 'VAG+COLG+ORG')
+                df['Nb_Y'] = df['Nb_Y'].replace([np.inf, -np.inf], np.nan)
 
         # Ta-Yb diagram
         if 'Ta_ppm' in df.columns and 'Yb_ppm' in df.columns:
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Ta_Yb'] = df['Ta_ppm'] / df['Yb_ppm'].replace(0, np.nan)
-                df['Ta_Yb'] = df['Ta_Yb'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Ta_Yb'] = df['Ta_Yb'].replace([np.inf, -np.inf], np.nan)
 
         # Rb-Y+Nb diagram
         if all(e in df.columns for e in ['Rb_ppm', 'Y_ppm', 'Nb_ppm']):
             with np.errstate(divide='ignore', invalid='ignore'):
                 y_nb = (df['Y_ppm'] + df['Nb_ppm']).replace(0, np.nan)
                 df['Rb_Y+Nb'] = df['Rb_ppm'] / y_nb
-                df['Rb_Y+Nb'] = df['Rb_Y+Nb'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Rb_Y+Nb'] = df['Rb_Y+Nb'].replace([np.inf, -np.inf], np.nan)
 
         # Whalen A-type discrimination
         if all(e in df.columns for e in ['Zr_ppm', 'Nb_ppm', 'Ce_ppm', 'Y_ppm']):
@@ -570,27 +531,21 @@ class GeochemicalDataManager:
             if 'FeO_star_wt' in df.columns and 'MgO_wt' in df.columns:
                 with np.errstate(divide='ignore', invalid='ignore'):
                     df['FeO_MgO'] = df['FeO_star_wt'] / df['MgO_wt'].replace(0, np.nan)
-                    df['FeO_MgO'] = df['FeO_MgO'].replace([np.inf, -np.inf], np.nan).fillna(0)
-
-                conditions = [
-                    (df['Zr+Nb+Ce+Y'] > 350) & (df['FeO_MgO'] > 10),
-                    (df['Zr+Nb+Ce+Y'] <= 350) | (df['FeO_MgO'] <= 10)
-                ]
-                df['Granite_Type'] = np.select(conditions, ['A-type', 'I-S-type'], default='Unknown')
+                    df['FeO_MgO'] = df['FeO_MgO'].replace([np.inf, -np.inf], np.nan)
 
         # Meschede Zr/Y vs Nb/Y
         if 'Zr_ppm' in df.columns and 'Y_ppm' in df.columns and 'Nb_ppm' in df.columns:
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Zr_Y'] = df['Zr_ppm'] / df['Y_ppm'].replace(0, np.nan)
-                df['Zr_Y'] = df['Zr_Y'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Zr_Y'] = df['Zr_Y'].replace([np.inf, -np.inf], np.nan)
                 df['Nb_Y_meschede'] = df['Nb_ppm'] / df['Y_ppm'].replace(0, np.nan)
-                df['Nb_Y_meschede'] = df['Nb_Y_meschede'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Nb_Y_meschede'] = df['Nb_Y_meschede'].replace([np.inf, -np.inf], np.nan)
 
         # Shervais V-Ti
         if 'V_ppm' in df.columns and 'Ti_ppm' in df.columns:
             with np.errstate(divide='ignore', invalid='ignore'):
                 df['Ti_V'] = df['Ti_ppm'] / df['V_ppm'].replace(0, np.nan)
-                df['Ti_V'] = df['Ti_V'].replace([np.inf, -np.inf], np.nan).fillna(0)
+                df['Ti_V'] = df['Ti_V'].replace([np.inf, -np.inf], np.nan)
 
         # CIPW Norm Calculation
         df = self.calculate_cipw_norm(df, major_data)
@@ -599,26 +554,37 @@ class GeochemicalDataManager:
         if all(k in df.columns for k in ['SiO2_wt', 'Al2O3_wt', 'Na2O_wt', 'K2O_wt', 'CaO_wt', 'Zr_ppm']):
             df['T_zircon_C'] = df.apply(self.calculate_zircon_temperature, axis=1)
 
-        df['Analysis_Date'] = datetime.now().strftime('%Y-%m-%d')
+        df['Analysis_Date'] = datetime.datetime.now().strftime('%Y-%m-%d')
         return df
 
     def calculate_cipw_norm(self, df, major_data):
-        if not HAS_PYROLITE:
-            df['CIPW_Q'] = 0
-            df['CIPW_Or'] = major_data['K2O'] * 5.0
-            df['CIPW_Ab'] = major_data['Na2O'] * 8.0
-            df['CIPW_An'] = major_data['CaO'] * 4.5
-            df['CIPW_Di'] = 0
-            df['CIPW_Hy'] = 0
-            df['CIPW_Ol'] = 0
-            df['CIPW_Mt'] = major_data['FeO_star'] * 2.0
-            df['CIPW_Ilm'] = major_data['TiO2'] * 2.0
-            df['CIPW_Ap'] = major_data['P2O5'] * 2.5
-        else:
-            try:
-                pass
-            except Exception as e:
-                pass
+        """CIPW norm (wt %) from advanced_normative_calculations.py; NaN rows where oxides are missing."""
+        path = Path(__file__).resolve().parent.parent / "software" / "advanced_normative_calculations.py"
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("advanced_normative_calculations", path)
+            nr = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(nr)
+        except Exception as e:
+            print(f"⚠️ geoplot_pro: CIPW engine not available: {e}")
+            return df
+
+        norms = []
+        for i in range(len(df)):
+            oxides = {o: major_data[o].iloc[i] for o in nr.OXIDES if o in major_data}
+            oxides = {o: float(v) for o, v in oxides.items() if pd.notna(v)}
+            if 'FeO' not in oxides and 'Fe2O3' not in oxides and pd.notna(major_data['FeO_star'].iloc[i]):
+                oxides['FeO'] = float(major_data['FeO_star'].iloc[i])
+            needed = ('SiO2', 'Al2O3', 'MgO', 'CaO', 'Na2O', 'K2O')
+            if (any(o not in oxides for o in needed) or not ({'FeO', 'Fe2O3'} & set(oxides))
+                    or sum(oxides.values()) < 90):
+                norms.append({})
+                continue
+            moles = nr.CIPWEngine().calculate({o: oxides.get(o, 0.0) for o in nr.OXIDES})
+            norms.append({m: n * nr.MineralDatabase.MINERALS[m].mw for m, n in moles.items()})
+
+        for mineral in dict.fromkeys(m for row in norms for m in row):
+            df[f"CIPW_{mineral}"] = [row.get(mineral, 0.0) if row else np.nan for row in norms]
         return df
 
     def calculate_zircon_temperature(self, row):
@@ -678,9 +644,7 @@ class GeochemicalMappingDialog(tk.Toplevel):
         self._create_ui()
         self._update_preview()
 
-        # Auto-detect using config if available
-        if self.elements_config:
-            self.auto_detect_from_config()
+        self.auto_detect_from_config()
 
     def _create_ui(self):
         main = ttk.Frame(self, padding=10)
@@ -1001,70 +965,45 @@ class GeochemicalMappingDialog(tk.Toplevel):
                 self.indices_text.insert(tk.END, line + "\n")
 
     def auto_detect_from_config(self):
-        """Auto-detect column mappings using chemical_elements.json config"""
-        if not self.elements_config:
+        """Fill the still-empty mappings when the dialog opens."""
+        self.auto_detect_all(only_empty=True)
+
+    @staticmethod
+    def _column_key(name):
+        """Column name without unit decoration: 'SiO2 (wt%)', 'SiO2_wt' -> 'sio2'."""
+        key = str(name).strip().lower().translate(str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789"))
+        key = re.sub(r"[\(\[].*?[\)\]]", "", key).strip(" _-")
+        return re.sub(r"[ _\-]*(wt\.?%|wt|ppm|ppb|pct|%)$", "", key).strip(" _-")
+
+    def _match_column(self, mapping, element, keywords, only_empty):
+        """Map by whole column name only: 'la' must not match 'Lab_ID'."""
+        if element not in mapping or (only_empty and mapping[element].get()):
             return
+        wanted = {self._column_key(k) for k in keywords}
+        for col in self.columns:
+            if self._column_key(col) in wanted:
+                mapping[element].set(col)
+                return
 
-        # Map major elements
-        if 'major' in self.elements_config:
-            for element, config in self.elements_config['major'].items():
-                if element in self.data_manager.major_mappings:
-                    for col in self.columns:
-                        col_lower = col.lower()
-                        # Check against aliases in config
-                        aliases = config.get('aliases', [])
-                        if any(alias.lower() in col_lower for alias in aliases):
-                            self.data_manager.major_mappings[element].set(col)
-                            break
-
-        # Map REE elements
-        if 'ree' in self.elements_config:
-            for element, config in self.elements_config['ree'].items():
-                if element in self.data_manager.ree_mappings:
-                    for col in self.columns:
-                        col_lower = col.lower()
-                        aliases = config.get('aliases', [])
-                        if any(alias.lower() in col_lower for alias in aliases):
-                            self.data_manager.ree_mappings[element].set(col)
-                            break
-
-        # Map trace elements
-        if 'trace' in self.elements_config:
-            for element, config in self.elements_config['trace'].items():
-                if element in self.data_manager.trace_mappings:
-                    for col in self.columns:
-                        col_lower = col.lower()
-                        aliases = config.get('aliases', [])
-                        if any(alias.lower() in col_lower for alias in aliases):
-                            self.data_manager.trace_mappings[element].set(col)
-                            break
-
-        self._update_preview()
-
-    def auto_detect_all(self):
+    def auto_detect_all(self, only_empty=False):
         major_keywords = {
-            "SiO2": ["sio2", "si", "silica", "sio₂", "sio2_wt"],
-            "TiO2": ["tio2", "ti", "titanium", "tio₂", "tio2_wt"],
-            "Al2O3": ["al2o3", "al", "alumina", "al₂o₃", "al2o3_wt"],
-            "Fe2O3": ["fe2o3", "fe₂o₃", "ferric", "fe2o3_wt"],
-            "FeO": ["feo", "ferrous", "feo_wt"],
-            "FeO_total": ["feo_total", "feot", "total_fe", "feo*"],
-            "MnO": ["mno", "mn", "manganese", "mno_wt"],
-            "MgO": ["mgo", "mg", "magnesium", "mgo_wt"],
-            "CaO": ["cao", "ca", "calcium", "cao_wt"],
-            "Na2O": ["na2o", "na", "sodium", "na₂o", "na2o_wt"],
-            "K2O": ["k2o", "k", "potassium", "k₂o", "k2o_wt"],
-            "P2O5": ["p2o5", "p", "phosphorus", "p₂o₅", "p2o5_wt"],
-            "LOI": ["loi", "loss"]
+            "SiO2": ["sio2", "silica"],
+            "TiO2": ["tio2"],
+            "Al2O3": ["al2o3", "alumina"],
+            "Fe2O3": ["fe2o3"],
+            "FeO": ["feo"],
+            "FeO_total": ["feo_total", "feot", "feo*"],
+            "MnO": ["mno"],
+            "MgO": ["mgo", "magnesia"],
+            "CaO": ["cao"],
+            "Na2O": ["na2o"],
+            "K2O": ["k2o"],
+            "P2O5": ["p2o5"],
+            "LOI": ["loi"]
         }
 
         for element, keywords in major_keywords.items():
-            if element in self.data_manager.major_mappings:
-                for col in self.columns:
-                    col_lower = col.lower()
-                    if any(kw in col_lower for kw in keywords):
-                        self.data_manager.major_mappings[element].set(col)
-                        break
+            self._match_column(self.data_manager.major_mappings, element, keywords, only_empty)
 
         ree_variations = {
             "La": ["la", "lanthanum"],
@@ -1085,12 +1024,7 @@ class GeochemicalMappingDialog(tk.Toplevel):
         }
 
         for element, keywords in ree_variations.items():
-            if element in self.data_manager.ree_mappings:
-                for col in self.columns:
-                    col_lower = col.lower()
-                    if any(kw in col_lower for kw in keywords):
-                        self.data_manager.ree_mappings[element].set(col)
-                        break
+            self._match_column(self.data_manager.ree_mappings, element, keywords, only_empty)
 
         trace_keywords = {
             "Zr": ["zr", "zirconium"],
@@ -1110,12 +1044,10 @@ class GeochemicalMappingDialog(tk.Toplevel):
         }
 
         for element, keywords in trace_keywords.items():
-            if element in self.data_manager.trace_mappings:
-                for col in self.columns:
-                    col_lower = col.lower()
-                    if any(kw in col_lower for kw in keywords):
-                        self.data_manager.trace_mappings[element].set(col)
-                        break
+            self._match_column(self.data_manager.trace_mappings, element, keywords, only_empty)
+        for element in list(self.data_manager.trace_mappings):
+            if element not in trace_keywords:    # REE, Hf, ... on the multi-element list
+                self._match_column(self.data_manager.trace_mappings, element, [element], only_empty)
 
         self._update_preview()
         messagebox.showinfo("Auto-Detect", "Auto-detection complete. Review mappings in preview.")
@@ -1732,9 +1664,9 @@ class MineralPlots:
             return
 
         # Check for pyroxene end-members
-        wo_cols = [c for c in df.columns if 'Wo' in c or 'Wollastonite' in c]
-        en_cols = [c for c in df.columns if 'En' in c or 'Enstatite' in c]
-        fs_cols = [c for c in df.columns if 'Fs' in c or 'Ferrosilite' in c]
+        wo_cols = [c for c in df.columns if c in ('Wo', 'Wollastonite')]
+        en_cols = [c for c in df.columns if c in ('En', 'Enstatite')]
+        fs_cols = [c for c in df.columns if c in ('Fs', 'Ferrosilite')]
 
         if not (wo_cols and en_cols and fs_cols):
             # Calculate from major elements if available
@@ -1764,28 +1696,12 @@ class MineralPlots:
             en = df[en_cols[0]].values
             fs = df[fs_cols[0]].values
 
-        # Draw quadrilateral
-        # Clinopyroxene field
-        cpx_x = [0, 20, 45, 45, 20, 0]
-        cpx_y = [100, 80, 55, 45, 20, 0]
-        ax.fill(cpx_x, cpx_y, alpha=0.1, color='#87CEEB', label='Clinopyroxene')
-
-        # Orthopyroxene field
-        opx_x = [0, 50, 50, 0]
-        opx_y = [0, 0, 50, 50]
-        ax.fill(opx_x, opx_y, alpha=0.1, color='#F4A460', label='Orthopyroxene')
-
-        # Pigeonite field
-        pig_x = [30, 50, 50, 30]
-        pig_y = [70, 50, 30, 50]
-        ax.fill(pig_x, pig_y, alpha=0.1, color='#98FB98', label='Pigeonite')
-
         # Plot data
         ax.scatter(en, wo, c='red', s=30, alpha=0.7, edgecolors='black', linewidth=0.5, zorder=5)
 
         # Add sample labels
         for i, (e, w) in enumerate(zip(en, wo)):
-            if i < 10:  # Label first 10 samples
+            if i < 10 and np.isfinite(e) and np.isfinite(w):  # Label first 10 samples
                 sample_id = df.iloc[i].get('Sample_ID', f'S{i}')
                 ax.annotate(str(sample_id)[:4], (e, w), fontsize=6,
                           xytext=(2,2), textcoords='offset points')
@@ -1795,17 +1711,7 @@ class MineralPlots:
         ax.set_xlabel('Enstatite (En)', fontsize=8)
         ax.set_ylabel('Wollastonite (Wo)', fontsize=8)
 
-        # Add diagonal line for Diopside-Hedenbergite join
-        ax.plot([0, 0], [0, 100], 'k--', alpha=0.3, linewidth=0.5)
-        ax.plot([100, 0], [0, 100], 'k--', alpha=0.3, linewidth=0.5)
-
-        ax.text(10, 90, 'Di', fontsize=6, ha='center')
-        ax.text(90, 10, 'Hd', fontsize=6, ha='center')
-        ax.text(50, 10, 'En', fontsize=6, ha='center')
-        ax.text(10, 10, 'Fs', fontsize=6, ha='center')
-
-        ax.set_title('Pyroxene Quadrilateral', fontsize=10, fontweight='bold')
-        ax.legend(loc='upper right', fontsize=6)
+        ax.set_title('Pyroxene Quadrilateral (Ca-Mg-Fe cation %)', fontsize=10, fontweight='bold')
         ax.grid(True, alpha=0.2)
 
     @staticmethod
@@ -1816,9 +1722,9 @@ class MineralPlots:
             return
 
         # Check for feldspar end-members
-        an_cols = [c for c in df.columns if 'An' in c or 'Anorthite' in c]
-        ab_cols = [c for c in df.columns if 'Ab' in c or 'Albite' in c]
-        or_cols = [c for c in df.columns if 'Or' in c or 'Orthoclase' in c]
+        an_cols = [c for c in df.columns if c in ('An', 'Anorthite')]
+        ab_cols = [c for c in df.columns if c in ('Ab', 'Albite')]
+        or_cols = [c for c in df.columns if c in ('Or', 'Orthoclase')]
 
         if not (an_cols and ab_cols and or_cols):
             # Calculate from major elements
@@ -1828,7 +1734,7 @@ class MineralPlots:
                 k2o = df['K2O_wt'].values
 
                 # Convert to molecular proportions
-                an = (cao / 56.08) * 2
+                an = cao / 56.08               # one Ca per formula unit (CaAl2Si2O8)
                 ab = (na2o / 61.98) * 2
                 or_ = (k2o / 94.20) * 2
 
@@ -1845,37 +1751,29 @@ class MineralPlots:
             ab = df[ab_cols[0]].values
             or_ = df[or_cols[0]].values
 
-        # Draw ternary diagram
-        # Convert to ternary coordinates
-        x = 0.5 * (2*ab + or_) / (an + ab + or_ + 1e-10)
-        y = np.sqrt(3)/2 * or_ / (an + ab + or_ + 1e-10)
+        # Corners: An lower left, Ab lower right, Or top
+        total = an + ab + or_
+        x = (ab + 0.5 * or_) / total
+        y = np.sqrt(3)/2 * or_ / total
 
         # Draw ternary frame
         ax.plot([0, 1], [0, 0], 'k-', linewidth=1)
         ax.plot([0, 0.5], [0, np.sqrt(3)/2], 'k-', linewidth=1)
         ax.plot([1, 0.5], [0, np.sqrt(3)/2], 'k-', linewidth=1)
 
-        # Add field boundaries
-        # Alkali feldspar
-        ax.fill([0, 0.2, 0.3, 0.1], [0, 0.1, 0.26, 0.17], alpha=0.1, color='#FFB6C1', label='Alkali Feldspar')
-
-        # Plagioclase
-        ax.fill([0.2, 0.8, 0.7, 0.3], [0.1, 0.1, 0.26, 0.26], alpha=0.1, color='#87CEEB', label='Plagioclase')
-
         # Plot data
         ax.scatter(x, y, c='red', s=30, alpha=0.7, edgecolors='black', linewidth=0.5, zorder=5)
 
         # Labels
-        ax.text(0.5, -0.08, 'Albite (Ab)', ha='center', fontsize=8)
-        ax.text(-0.08, 0, 'Anorthite (An)', ha='right', va='center', fontsize=8)
-        ax.text(1.08, 0, 'Orthoclase (Or)', ha='left', va='center', fontsize=8)
+        ax.text(0, -0.08, 'Anorthite (An)', ha='center', fontsize=8)
+        ax.text(1, -0.08, 'Albite (Ab)', ha='center', fontsize=8)
+        ax.text(0.5, np.sqrt(3)/2 + 0.03, 'Orthoclase (Or)', ha='center', fontsize=8)
 
         ax.set_xlim(-0.1, 1.1)
         ax.set_ylim(-0.1, np.sqrt(3)/2 + 0.1)
         ax.set_aspect('equal')
         ax.axis('off')
         ax.set_title('Feldspar Ternary (An-Ab-Or)', fontsize=10, fontweight='bold')
-        ax.legend(loc='upper right', fontsize=6)
 
     @staticmethod
     def plot_amphibole_classification(ax, samples, df):
@@ -1892,13 +1790,6 @@ class MineralPlots:
         si = df['Si_apfu'].values
         mg_number = df['Mg#'].values
 
-        # Draw classification fields
-        # Tremolite - Actinolite - Hornblende
-        ax.axvspan(7.5, 8.0, 0.5, 1.0, alpha=0.1, color='#87CEEB', label='Tremolite')
-        ax.axvspan(7.0, 7.5, 0.5, 1.0, alpha=0.1, color='#F4A460', label='Actinolite')
-        ax.axvspan(6.0, 7.0, 0.5, 1.0, alpha=0.1, color='#FFB6C1', label='Hornblende')
-        ax.axvspan(5.0, 6.0, 0.5, 1.0, alpha=0.1, color='#98FB98', label='Cummingtonite')
-
         # Plot data
         ax.scatter(si, mg_number, c='red', s=30, alpha=0.7, edgecolors='black', linewidth=0.5, zorder=5)
 
@@ -1906,8 +1797,7 @@ class MineralPlots:
         ax.set_ylim(0, 100)
         ax.set_xlabel('Si (apfu)', fontsize=8)
         ax.set_ylabel('Mg#', fontsize=8)
-        ax.set_title('Amphibole Classification', fontsize=10, fontweight='bold')
-        ax.legend(loc='upper left', fontsize=6)
+        ax.set_title('Amphibole: Mg# against Si', fontsize=10, fontweight='bold')
         ax.grid(True, alpha=0.2)
 
     @staticmethod
@@ -1920,8 +1810,10 @@ class MineralPlots:
         from sklearn.decomposition import PCA
 
         # Get compositional data
-        comp_data = df[elements].fillna(0).values
-        comp_data = comp_data[comp_data.sum(axis=1) > 0]
+        elements = [e for e in (c if c in df.columns else f'{c}_ppm' for c in elements)
+                    if e in df.columns and df[e].notna().any()]
+        comp_data = df[elements].values.astype(float)
+        comp_data = comp_data[(comp_data > 0).all(axis=1)]   # log-ratios need every part
 
         if len(comp_data) < 2:
             ax.text(0.5, 0.5, "Insufficient data", ha='center', va='center')
@@ -1974,13 +1866,14 @@ class AFCModel:
         self.compatible = False
 
     def afc_equation(self, F, r, D, C0, Ca):
-        """AFC equation after DePaolo (1981)"""
+        """AFC equation after DePaolo (1981):
+        C = C0 F^-z + r/(r-1) Ca/z (1 - F^-z),  z = (r + D - 1)/(r - 1)"""
         if abs(r - 1.0) < 1e-6:
-            # Special case r = 1
-            return C0 * F ** (-D) + Ca * (1 - F ** (-D))
-        else:
-            z = (r + D - 1) / (r - 1)
-            return C0 * F ** (-z) + (Ca / (r * z)) * (1 - F ** z)
+            raise ValueError("r = 1 (magma mass constant) is not defined in terms of F")
+        z = (r + D - 1) / (r - 1)
+        if abs(z) < 1e-9:                      # limit z -> 0
+            return C0 - r / (r - 1) * Ca * np.log(F)
+        return C0 * F ** (-z) + r / (r - 1) * Ca / z * (1 - F ** (-z))
 
     def plot_afc_curve(self, ax, F_range=(0.1, 1.0)):
         """Plot AFC curve"""
@@ -2055,7 +1948,7 @@ class AFCModel:
 
         for D in D_values:
             C_C0 = F ** (D - 1)
-            label = f'D={D}' if D != 1 else 'D=1 (compatible)' if D < 1 else f'D={D} (incompatible)'
+            label = f"D={D} ({'incompatible' if D < 1 else 'compatible' if D > 1 else 'unchanged'})"
             ax.plot(F, C_C0, linewidth=1.5, label=label)
 
         ax.set_xlabel('F (melt fraction)', fontsize=8)
@@ -2257,8 +2150,15 @@ class MLVisualization:
             ax.text(0.5, 0.5, "Need at least 2 numeric columns", ha='center', va='center')
             return
 
-        # Prepare data
-        X = df[numeric_cols].fillna(0).values
+        # Prepare data: measured values only (no zeros for blanks)
+        data = df[numeric_cols].dropna(axis=1, how='all')
+        data = data.dropna(axis=1, thresh=max(2, int(0.8 * len(data)))).dropna()
+        numeric_cols = data.columns
+        if len(numeric_cols) < 2 or len(data) < n_clusters or x_col not in numeric_cols or y_col not in numeric_cols:
+            ax.text(0.5, 0.5, "Not enough complete rows", ha='center', va='center')
+            return
+        df = df.loc[data.index]
+        X = data.values
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(X)
 
@@ -2306,8 +2206,14 @@ class MLVisualization:
             ax.text(0.5, 0.5, "Need at least 2 numeric columns", ha='center', va='center')
             return
 
-        # Prepare data
-        X = df[numeric_cols].fillna(0).values
+        # Prepare data: measured values only (no zeros for blanks)
+        data = df[numeric_cols].dropna(axis=1, how='all')
+        data = data.dropna(axis=1, thresh=max(2, int(0.8 * len(data)))).dropna()
+        numeric_cols = data.columns
+        if len(numeric_cols) < 2 or len(data) < 2:
+            ax.text(0.5, 0.5, "Not enough complete rows", ha='center', va='center')
+            return
+        X = data.values
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(X)
 
@@ -2357,8 +2263,10 @@ class CoDAVisualization:
 
         try:
             # Get compositional data
-            comp_data = df[elements].fillna(0).values
-            comp_data = comp_data[comp_data.sum(axis=1) > 0]  # Remove zero rows
+            elements = [e for e in (c if c in df.columns else f'{c}_ppm' for c in elements)
+                        if e in df.columns and df[e].notna().any()]
+            comp_data = df[elements].values.astype(float)
+            comp_data = comp_data[(comp_data > 0).all(axis=1)]   # log-ratios need every part
 
             if len(comp_data) < 2:
                 ax.text(0.5, 0.5, "Insufficient data", ha='center', va='center')
@@ -2374,7 +2282,7 @@ class CoDAVisualization:
                 clr = np.nan_to_num(clr, nan=0, posinf=0, neginf=0)
 
             # Hierarchical clustering
-            Z = linkage(clr, method='ward')
+            Z = linkage(clr.T, method='ward')
 
             # Plot dendrogram
             dendrogram(Z, ax=ax, labels=elements, leaf_rotation=90, leaf_font_size=6)
@@ -2396,8 +2304,10 @@ class CoDAVisualization:
         from sklearn.decomposition import PCA
 
         # Get compositional data
-        comp_data = df[elements].fillna(0).values
-        comp_data = comp_data[comp_data.sum(axis=1) > 0]
+        elements = [e for e in (c if c in df.columns else f'{c}_ppm' for c in elements)
+                    if e in df.columns and df[e].notna().any()]
+        comp_data = df[elements].values.astype(float)
+        comp_data = comp_data[(comp_data > 0).all(axis=1)]   # log-ratios need every part
 
         if len(comp_data) < 2:
             ax.text(0.5, 0.5, "Insufficient data", ha='center', va='center')
@@ -2819,9 +2729,21 @@ class BatchProcessor(tk.Toplevel):
         self.start_btn.config(state='disabled')
         self.log(f"Starting batch processing of {len(files)} files")
 
-        thread = threading.Thread(target=self._process_batch, args=(files,))
-        thread.daemon = True
-        thread.start()
+        steps = self._process_batch(files)
+
+        def step():
+            try:
+                next(steps)
+            except StopIteration:
+                return
+            except Exception as e:
+                self.log(f"Batch stopped: {e}")
+                self.running = False
+                self.start_btn.config(state='normal')
+                return
+            self.after(10, step)
+
+        self.after(10, step)
 
     def _process_batch(self, files):
         """Process multiple files using current plotter settings"""
@@ -2838,6 +2760,7 @@ class BatchProcessor(tk.Toplevel):
         failed = []
 
         for i, file_path in enumerate(files):
+            yield
             try:
                 self.status_label.config(text=f"Processing {i+1}/{total}: {Path(file_path).name}")
                 self.progress['value'] = (i / total) * 100
@@ -4119,23 +4042,11 @@ class UltimatePlotter:
             ax.text(0.5, 0.5, "Map major elements first", ha='center', va='center')
             return
 
-        for field_name, field in TAS_FIELDS.items():
-            if field['type'] == 'volcanic':
-                x1, x2 = field['SiO2']
-                y1, y2 = field['alkali']
-                polygon = Polygon([(x1, y1), (x2, y1), (x2, y2), (x1, y2)],
-                                alpha=0.1, color=field['color'], linewidth=0)
-                ax.add_patch(polygon)
-
-                x_center = (x1 + x2) / 2
-                y_center = (y1 + y2) / 2
-                if y_center < 15:
-                    ax.text(x_center, y_center, field_name, fontsize=5,
-                           ha='center', va='center', alpha=0.6)
-
-        x_line = np.linspace(45, 80, 50)
-        y_line = 0.371 * x_line - 14.5
-        ax.plot(x_line, y_line, 'k--', linewidth=0.8, label='Irvine', alpha=0.5)
+        for field_name, vertices in TAS_FIELDS.items():
+            ax.add_patch(Polygon(vertices, closed=True, fill=False, edgecolor='gray', linewidth=0.5))
+            x_center, y_center = np.mean(vertices, axis=0)
+            if y_center < 17:
+                ax.text(x_center, y_center, field_name, fontsize=4, ha='center', va='center', alpha=0.6)
 
         ax.scatter(df['SiO2_wt'], df['Alkali'],
                   c='red', s=15, alpha=0.7, edgecolors='black', linewidth=0.2, zorder=5)
@@ -4148,8 +4059,8 @@ class UltimatePlotter:
         ax.tick_params(labelsize=6)
 
         if len(df) < 20 and 'Sample_ID' in df.columns:
-            for idx, row in df.iterrows():
-                ax.annotate(row['Sample_ID'][:4], (row['SiO2_wt'], row['Alkali']),
+            for idx, row in df.dropna(subset=['SiO2_wt', 'Alkali']).iterrows():
+                ax.annotate(str(row.get('Sample_ID', ''))[:4], (row['SiO2_wt'], row['Alkali']),
                            fontsize=4, xytext=(2,2), textcoords='offset points')
 
     def generate_afm_diagram(self, ax):
@@ -4169,18 +4080,21 @@ class UltimatePlotter:
         M = df['MgO_wt']
         total = A + F + M
 
-        ax.scatter(F/total*100, M/total*100, c='blue', s=15, alpha=0.7,
-                  edgecolors='black', linewidth=0.2, zorder=5)
+        def xy(f, a, m):          # F top, A lower left, M lower right
+            t = f + a + m
+            return (m + 0.5 * f) / t, np.sqrt(3) / 2 * f / t
 
-        bx, by = zip(*AFM_BOUNDARY)
-        ax.plot(bx, by, 'k--', linewidth=0.8, label='Tholeiitic - Calc-alkaline', alpha=0.5)
-
-        ax.set_xlim(0, 100)
-        ax.set_ylim(0, 100)
-        ax.set_xlabel('F (FeO*)', fontsize=7)
-        ax.set_ylabel('M (MgO)', fontsize=7)
-        ax.grid(True, alpha=0.2)
-        ax.tick_params(labelsize=6)
+        ax.plot([0, 1, 0.5, 0], [0, 0, np.sqrt(3) / 2, 0], 'k-', linewidth=1)
+        line = np.array([xy(*p) for p in AFM_BOUNDARY])
+        ax.plot(line[:, 0], line[:, 1], 'k--', linewidth=0.8, alpha=0.6,
+                label='Irvine & Baragar (1971): tholeiitic above')
+        sx, sy = xy(F, A, M)
+        ax.scatter(sx, sy, c='blue', s=15, alpha=0.7, edgecolors='black', linewidth=0.2, zorder=5)
+        for label, corner in (('F (FeO*)', (1, 0, 0)), ('A (Na2O+K2O)', (0, 1, 0)), ('M (MgO)', (0, 0, 1))):
+            ax.annotate(label, xy(*corner), ha='center', fontsize=7)
+        ax.set_aspect('equal')
+        ax.axis('off')
+        ax.legend(fontsize=5, loc='upper right')
 
     def generate_ree_spider(self, ax):
         if self.geo_manager.df.empty:
@@ -4212,7 +4126,7 @@ class UltimatePlotter:
             if np.sum(~np.isnan(values)) > 5:
                 sample_id = df.iloc[idx].get('Sample_ID', f'S{idx}')
                 ax.semilogy(x, values, 'o-', color=colors[idx],
-                           markersize=2, linewidth=0.5, alpha=0.7, label=sample_id[:6])
+                           markersize=2, linewidth=0.5, alpha=0.7, label=str(sample_id)[:6])
                 has_data = True
 
         if has_data:
@@ -4258,7 +4172,7 @@ class UltimatePlotter:
             if np.sum(~np.isnan(values)) > 5:
                 sample_id = df.iloc[idx].get('Sample_ID', f'S{idx}')
                 ax.semilogy(x, values, 'o-', color=colors[idx],
-                           markersize=2, linewidth=0.5, alpha=0.7, label=sample_id[:6])
+                           markersize=2, linewidth=0.5, alpha=0.7, label=str(sample_id)[:6])
 
         ax.set_xticks(x)
         ax.set_xticklabels(available, rotation=90, fontsize=4)
@@ -4266,141 +4180,6 @@ class UltimatePlotter:
         ax.axhline(y=1, color='gray', linestyle='--', linewidth=0.3, alpha=0.5)
         ax.grid(True, alpha=0.2, which='both')
         ax.tick_params(labelsize=5)
-
-    def generate_pearce_nb_y(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if 'Nb_ppm' in df.columns and 'Y_ppm' in df.columns:
-            nb = df['Nb_ppm']
-            y = df['Y_ppm']
-            mask = (y > 0) & (nb > 0) & (~pd.isna(y)) & (~pd.isna(nb))
-
-            if mask.sum() > 0:
-                ax.axvspan(0, 65, 0, 1, alpha=0.15, color='#87CEEB', label='VAG+COLG')
-                ax.axvspan(65, 1000, 0, 1, alpha=0.15, color='#FFB6C1', label='WPG')
-
-                ax.scatter(y[mask], nb[mask], c='red', s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('Y (ppm)', fontsize=7)
-                ax.set_ylabel('Nb (ppm)', fontsize=7)
-                ax.set_xlim(0.5, 200)
-                ax.set_ylim(0.1, 1000)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='lower right', fontsize=5)
-
-                ax.text(10, 0.5, 'VAG+COLG', fontsize=5, alpha=0.5)
-                ax.text(100, 100, 'WPG', fontsize=5, alpha=0.5)
-        else:
-            ax.text(0.5, 0.5, "Map Nb and Y first", ha='center', va='center')
-
-    def generate_pearce_ta_yb(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if 'Ta_ppm' in df.columns and 'Yb_ppm' in df.columns:
-            ta = df['Ta_ppm']
-            yb = df['Yb_ppm']
-            mask = (yb > 0) & (ta > 0) & (~pd.isna(yb)) & (~pd.isna(ta))
-
-            if mask.sum() > 0:
-                ax.axvspan(0, 2.5, 0, 1, alpha=0.15, color='#87CEEB', label='VAG+COLG')
-                ax.axvspan(2.5, 100, 0, 1, alpha=0.15, color='#FFB6C1', label='WPG')
-
-                ax.scatter(yb[mask], ta[mask], c='blue', s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('Yb (ppm)', fontsize=7)
-                ax.set_ylabel('Ta (ppm)', fontsize=7)
-                ax.set_xlim(0.1, 50)
-                ax.set_ylim(0.01, 10)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='lower right', fontsize=5)
-        else:
-            ax.text(0.5, 0.5, "Map Ta and Yb first", ha='center', va='center')
-
-    def generate_pearce_rb_y_nb(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if all(e in df.columns for e in ['Rb_ppm', 'Y_ppm', 'Nb_ppm']):
-            rb = df['Rb_ppm']
-            y_nb = df['Y_ppm'] + df['Nb_ppm']
-            mask = (y_nb > 0) & (rb > 0) & (~pd.isna(y_nb)) & (~pd.isna(rb))
-
-            if mask.sum() > 0:
-                ax.axvspan(0, 55, 0, 550, alpha=0.15, color='#87CEEB', label='VAG')
-                ax.axvspan(55, 550, 0, 550, alpha=0.15, color='#F4A460', label='syn-COLG')
-                ax.axvspan(550, 2000, 0, 550, alpha=0.15, color='#FFB6C1', label='WPG')
-
-                ax.scatter(y_nb[mask], rb[mask], c='green', s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('Y+Nb (ppm)', fontsize=7)
-                ax.set_ylabel('Rb (ppm)', fontsize=7)
-                ax.set_xlim(1, 2000)
-                ax.set_ylim(1, 1000)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='lower right', fontsize=5)
-        else:
-            ax.text(0.5, 0.5, "Map Rb, Y, Nb first", ha='center', va='center')
-
-    def generate_whalen_diagram(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if 'Zr+Nb+Ce+Y' in df.columns and 'FeO_MgO' in df.columns:
-            z = df['Zr+Nb+Ce+Y']
-            f = df['FeO_MgO']
-            mask = (z > 0) & (f > 0) & (~pd.isna(z)) & (~pd.isna(f))
-
-            if mask.sum() > 0:
-                ax.axvspan(0, 350, 0, 10, alpha=0.15, color='#B0C4DE', label='I&S-type')
-                ax.axvspan(350, 2000, 10, 100, alpha=0.15, color='#FFA07A', label='A-type')
-                ax.axhline(y=10, color='black', linestyle='--', linewidth=0.5, alpha=0.3)
-                ax.axvline(x=350, color='black', linestyle='--', linewidth=0.5, alpha=0.3)
-
-                if 'Granite_Type' in df.columns:
-                    colors = np.where(df['Granite_Type'] == 'A-type', '#FFA07A', '#B0C4DE')
-                else:
-                    colors = ['#B0C4DE'] * len(z)
-
-                ax.scatter(z[mask], f[mask], c=colors[mask], s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('Zr+Nb+Ce+Y (ppm)', fontsize=7)
-                ax.set_ylabel('FeO*/MgO', fontsize=7)
-                ax.set_xlim(10, 2000)
-                ax.set_ylim(0.1, 100)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='upper left', fontsize=5)
-        else:
-            ax.text(0.5, 0.5, "Insufficient trace elements", ha='center', va='center')
 
     def generate_harker_diagram(self, ax):
         if self.geo_manager.df.empty:
@@ -4430,97 +4209,6 @@ class UltimatePlotter:
                 ax.tick_params(labelsize=6)
         else:
             ax.text(0.5, 0.5, "Map SiO2 and MgO first", ha='center', va='center')
-
-    def generate_meschede_diagram(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if all(e in df.columns for e in ['Zr_Y', 'Nb_Y_meschede']):
-            zr_y = df['Zr_Y']
-            nb_y = df['Nb_Y_meschede']
-            mask = (zr_y > 0) & (nb_y > 0) & (~pd.isna(zr_y)) & (~pd.isna(nb_y))
-
-            if mask.sum() > 0:
-                for field_name, field in MESCHEDE_FIELDS.items():
-                    if field_name == "WPA":
-                        x = [0, 10, 10, 0.6/0.1*10, 0]
-                        y = [0.6, 0.6, 2.0, 2.0, 0.6]
-                    elif field_name == "WPT":
-                        x = [2, 10, 10, 0.6/0.1*2, 2]
-                        y = [0.1, 0.1, 0.6, 0.6, 0.1]
-                    elif field_name == "VAB":
-                        x = [0, 4, 4, 0, 0]
-                        y = [0, 0, 0.4, 0.4, 0]
-                    elif field_name == "N-MORB":
-                        x = [0, 4, 4, 0, 0]
-                        y = [0, 0, 0.1, 0.1, 0]
-                    elif field_name == "E-MORB":
-                        x = [4, 10, 10, 4, 4]
-                        y = [0, 0, 0.1, 0.1, 0]
-
-                    polygon = Polygon(list(zip(x, y)), alpha=0.15,
-                                    color=field['color'], label=field['name'])
-                    ax.add_patch(polygon)
-
-                ax.scatter(zr_y[mask], nb_y[mask], c='red', s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('Zr/Y', fontsize=7)
-                ax.set_ylabel('Nb/Y', fontsize=7)
-                ax.set_xlim(0.1, 20)
-                ax.set_ylim(0.01, 5)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='best', fontsize=5)
-        else:
-            ax.text(0.5, 0.5, "Map Zr, Nb, Y first", ha='center', va='center')
-
-    def generate_shervais_diagram(self, ax):
-        if self.geo_manager.df.empty:
-            ax.text(0.5, 0.5, "No geochemical data", ha='center', va='center')
-            return
-
-        df = self.geo_manager.df
-
-        if all(e in df.columns for e in ['V_ppm', 'Ti_ppm']):
-            v = df['V_ppm']
-            ti = df['Ti_ppm']
-            mask = (v > 0) & (ti > 0) & (~pd.isna(v)) & (~pd.isna(ti))
-
-            if mask.sum() > 0:
-                ti_v_ratios = [10, 20, 50, 100]
-                for ratio in ti_v_ratios:
-                    x_line = np.linspace(10, 1000, 50)
-                    y_line = ratio * x_line
-                    ax.plot(x_line, y_line, 'k--', alpha=0.2, linewidth=0.3)
-                    ax.text(800, ratio*800, f'Ti/V={ratio}', fontsize=4, alpha=0.5)
-
-                for field_name, field in SHERVAIS_FIELDS.items():
-                    rect = Rectangle((field['V'][0], field['Ti'][0]),
-                                   field['V'][1] - field['V'][0],
-                                   field['Ti'][1] - field['Ti'][0],
-                                   alpha=0.1, color=field['color'], label=field_name)
-                    ax.add_patch(rect)
-
-                ax.scatter(v[mask], ti[mask], c='blue', s=15, alpha=0.7,
-                          edgecolors='black', linewidth=0.2, zorder=5)
-
-                ax.set_xscale('log')
-                ax.set_yscale('log')
-                ax.set_xlabel('V (ppm)', fontsize=7)
-                ax.set_ylabel('Ti (ppm)', fontsize=7)
-                ax.set_xlim(10, 1000)
-                ax.set_ylim(100, 100000)
-                ax.grid(True, alpha=0.2, which='both')
-                ax.tick_params(labelsize=6)
-                ax.legend(loc='best', fontsize=5)
-        else:
-            ax.text(0.5, 0.5, "Map V and Ti first", ha='center', va='center')
 
     def generate_3d_ternary(self, ax):
         """Generate 3D ternary diagram for REE"""
@@ -4596,7 +4284,7 @@ class UltimatePlotter:
 
         cipw_cols = [c for c in df.columns if c.startswith('CIPW_')]
         if not cipw_cols:
-            ax.text(0.5, 0.5, "Calculate CIPW norms first", ha='center', va='center')
+            ax.text(0.5, 0.5, "CIPW needs SiO2, Al2O3, FeO/Fe2O3, MgO, CaO, Na2O, K2O", ha='center', va='center')
             return
 
         n_samples = min(5, len(df))
@@ -4949,7 +4637,7 @@ class UltimatePlotter:
         size = JOURNAL_SIZES.get(self.journal.get(), (8, 6))
         print(f"Creating figure with size: {size} inches")  # Add this line
 
-        self.fig = plt.figure(figsize=size, dpi=100)
+        self.fig = Figure(figsize=size, dpi=100)   # not pyplot: nothing to leak
         self.export_dpi = self.dpi.get()
         return self.fig
 
@@ -5028,7 +4716,7 @@ class UltimatePlotter:
                 ax.plot(range(len(REE_ORDER)), values,
                        marker='o', linestyle='-', linewidth=1.5,
                        markersize=5, color=colors[i % len(colors)], alpha=0.7,
-                       label=sample.get('Sample_ID', f'Sample {i}')[:8],
+                       label=str(sample.get('Sample_ID', f'Sample {i}'))[:8],
                        picker=True)
 
         if len(ax.get_legend_handles_labels()[0]) > 0:
@@ -5174,16 +4862,11 @@ class UltimatePlotter:
                 y = y[sort_idx]
 
         if x is None:
-            x = np.linspace(0, 10, 200)
-            y = np.zeros_like(x)
-            centers = [2, 5, 8]
-            for i, center in enumerate(centers[:self.n_peaks.get()]):
-                amp = 5 - i
-                y += amp * np.exp(-(x - center)**2 / 0.5)
-            y += np.random.normal(0, 0.2, len(x))
-            self.status.config(text="⚠️ Using synthetic data - map X/Y columns first")
-        else:
-            self.status.config(text=f"✅ Fitting {len(x)} data points")
+            ax.text(0.5, 0.5, "Map X and Y columns first (more than 5 numeric rows)",
+                    ha='center', va='center', transform=ax.transAxes)
+            self.status.config(text="Map X/Y columns first") if getattr(self, 'status', None) else None
+            return
+        self.status.config(text=f"✅ Fitting {len(x)} data points") if getattr(self, 'status', None) else None
 
         result = self.fitter.fit_peaks(x, y, self.n_peaks.get(),
                                     self.peak_type.get(),
@@ -5211,44 +4894,15 @@ class UltimatePlotter:
 
     def generate_multipanel(self):
         gs = GridSpec(2, 2, figure=self.fig, hspace=0.3, wspace=0.3)
-
-        ax1 = self.fig.add_subplot(gs[0, 0])
-        if self.template_name.get():
-            ax1 = self.tm.apply_style(ax1, self.template_name.get())
-        self.add_panel_label(ax1, 'a')
-        ax1.plot([1,2,3,4], [1,4,2,3], 'o-')
-        ax1.set_xlabel("X1")
-        ax1.set_ylabel("Y1")
-        ax1.set_title("Panel A")
-
-        ax2 = self.fig.add_subplot(gs[0, 1])
-        if self.template_name.get():
-            ax2 = self.tm.apply_style(ax2, self.template_name.get())
-        self.add_panel_label(ax2, 'b')
-        ax2.plot([1,2,3,4], [3,2,4,1], 's-')
-        ax2.set_xlabel("X2")
-        ax2.set_ylabel("Y2")
-        ax2.set_title("Panel B")
-
-        ax3 = self.fig.add_subplot(gs[1, 0])
-        if self.template_name.get():
-            ax3 = self.tm.apply_style(ax3, self.template_name.get())
-        self.add_panel_label(ax3, 'c')
-        ax3.plot([1,2,3,4], [2,3,1,4], '^-')
-        ax3.set_xlabel("X3")
-        ax3.set_ylabel("Y3")
-        ax3.set_title("Panel C")
-
-        ax4 = self.fig.add_subplot(gs[1, 1])
-        if self.template_name.get():
-            ax4 = self.tm.apply_style(ax4, self.template_name.get())
-        self.add_panel_label(ax4, 'd')
-        ax4.plot([1,2,3,4], [4,1,3,2], 'd-')
-        ax4.set_xlabel("X4")
-        ax4.set_ylabel("Y4")
-        ax4.set_title("Panel D")
-
-        self.fig.suptitle("Multi-Panel Figure", fontsize=14, fontweight='bold', y=0.98)
+        panels = (("TAS", self.generate_tas_diagram), ("AFM", self.generate_afm_diagram),
+                  ("REE (chondrite)", self.generate_ree_spider), ("Harker", self.generate_harker_diagram))
+        for i, (title, draw) in enumerate(panels):
+            ax = self.fig.add_subplot(gs[i // 2, i % 2])
+            if self.template_name.get():
+                ax = self.tm.apply_style(ax, self.template_name.get())
+            self.add_panel_label(ax, "abcd"[i])
+            draw(ax)
+            ax.set_title(title)
 
     def import_template(self):
         new_template = self.tm.import_template()

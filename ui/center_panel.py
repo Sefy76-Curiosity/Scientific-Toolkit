@@ -141,7 +141,7 @@ class CenterPanel:
             bootstyle="light"
         ).pack(side=tk.LEFT)
 
-        self.search_var.trace("w", lambda *a: self._schedule_filter())
+        self.search_var.trace_add("write", lambda *a: self._schedule_filter())
         self.search_entry = ttk.Entry(
             filter_frame,
             textvariable=self.search_var,
@@ -891,6 +891,14 @@ class CenterPanel:
         if hasattr(self, '_refresh_after_id'):
             self.frame.after_cancel(self._refresh_after_id)
         self._refresh_after_id = self.frame.after(100, self._refresh_view)
+
+    def _flush_refresh(self):
+        """Redraw now if a redraw is still waiting: column actions read the column order from the table."""
+        pending = getattr(self, "_refresh_after_id", None)
+        if pending:
+            self.frame.after_cancel(pending)
+            del self._refresh_after_id          # _schedule_refresh cancels whatever id it finds
+            self._refresh_view()
 
     def _refresh(self):
         """Refresh table with background processing for large datasets"""
@@ -1941,6 +1949,7 @@ class CenterPanel:
 
     def _move_column(self, col, index):
         """Put `col` at position `index` of the shown columns (not counting the tick box)."""
+        self._flush_refresh()
         order = self.shown_columns()
         if col not in order:
             return
@@ -1955,6 +1964,7 @@ class CenterPanel:
         self.app.data_hub.set_column_order(self._with_hidden(order), f"Move column {col}")
 
     def _shift_column(self, col, delta):
+        self._flush_refresh()
         order = self.shown_columns()
         if col in order:
             i = order.index(col)
@@ -2117,6 +2127,7 @@ class CenterPanel:
             if new == col:
                 win.destroy()
                 return
+            self._flush_refresh()
             order = self.full_order()
             res = hub.rename_column(col, new, order=order)
             if res == "exists":
@@ -2176,6 +2187,7 @@ class CenterPanel:
                 icon="warning", default="no", parent=self.frame)
         if not ok:
             return
+        self._flush_refresh()
         shown = [c for c in self.tree["columns"] if c != "\u2610"]
         if hub.delete_column(col, order=shown) == "ok":
             if self.sort_column == col:
@@ -2186,6 +2198,7 @@ class CenterPanel:
 
     def add_columns_dialog(self, after_col=None):
         """Ask for one name, or several separated by commas, and add them as empty columns after `after_col`."""
+        self._flush_refresh()
         hub = self.app.data_hub
         if hub.row_count() == 0:
             messagebox.showinfo("Add column", "The table has no rows yet. Load or add at least one row first, "
@@ -2210,6 +2223,7 @@ class CenterPanel:
             if not names:
                 msg.configure(text="Type at least one name.")
                 return
+            self._flush_refresh()
             shown = self.full_order()
             from engines.column_names import similar_columns
             keep = []

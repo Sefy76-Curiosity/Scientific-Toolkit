@@ -49,9 +49,9 @@ def factory(arrays=None, **fk):
     return create
 
 check("two categories", p.categories() == ["Live control", "File import only"])
-check("live models", p.models("Live control") == ["PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium"])
-check("file-only models", p.models("File import only") == ["Gamry", "Neware", "Maccor", "CHI"])
-check("live models all have drivers in the suite", all(not isinstance(mod.create_instrument(m), mod.FileImportOnlyWrapper) for m in p.models("Live control")))
+check("live models", p.models("Live control") == ["PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium", "Gamry", "Neware", "Maccor", "CHI"])
+check("file-only models", p.models("File import only") == ["Gamry"])
+check("live models all have drivers in the suite", all(not isinstance(mod.create_instrument(m, ip="10.0.0.1", port="x"), mod.FileImportOnlyWrapper) for m in p.models("Live control")))
 check("file-only models are FileImportOnlyWrapper", all(isinstance(mod.create_instrument(m), mod.FileImportOnlyWrapper) for m in p.models("File import only")))
 check("PalmSens serial", p.connection("Live control", "PalmSens")["kind"] == "serial")
 check("BioLogic / Arbin network", p.connection("Live control", "BioLogic")["kind"] == "tcp" and p.connection("Live control", "Arbin")["kind"] == "tcp")
@@ -129,13 +129,13 @@ import importlib
 mod.create_instrument = importlib.import_module("hwpanel_helper").load_suite("electrochemistry_unified_suite").create_instrument
 p.category_var.set("File import only"); p._on_category(); p.model_var.set("Gamry"); p._on_model()
 p.connect_device()
-check("Gamry says use import", p.driver is None and "import" in p.status_var.get().lower())
+check("Gamry file entry says use import", p.driver is None and "import" in p.status_var.get().lower())
 
 # file import: CSV with mA / mV units
 d = tempfile.mkdtemp(); f = os.path.join(d, "cell7.csv")
 open(f, "w").write("Time (s),Potential (mV),Current (mA)\n" + "\n".join(f"{i},{-200 + i * 100},{0.01 * i}" for i in range(11)))
 check("import formats come from the suite", any("*.dta" in pat for _, pat in p.import_formats()) and any("*.csv" in pat for _, pat in p.import_formats()))
-p.category_var.set("File import only"); p._on_category(); p.model_var.set("Maccor"); p._on_model()
+p.category_var.set("File import only"); p._on_category(); p.model_var.set("Gamry"); p._on_model()
 p.sample_id_var.set(""); p.file_path = f
 p.load_file()
 print("status:", p.status_var.get())

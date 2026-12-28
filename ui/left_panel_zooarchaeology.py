@@ -44,7 +44,11 @@ class Panel(SuitePanelBase):
     def connection(self, category, model):
         if category == "Digital Microscopes (UVC)":
             return {"kind": "camera", "label": "Camera id"}
+        if "Mitutoyo" in (model or ""):          # IT-007R / U-WAVE-R are serial
+            return {"kind": "net", "label": "COM port"}
         conns = [c.lower() for c in self._device(category, model).get("connection", [])]
+        if "bluetooth serial port" in conns:
+            return {"kind": "serial", "label": "Bluetooth COM port"}
         if any("bluetooth" in c for c in conns):
             return {"kind": "ble", "label": "Bluetooth address"}
         if "usb hid" in conns:

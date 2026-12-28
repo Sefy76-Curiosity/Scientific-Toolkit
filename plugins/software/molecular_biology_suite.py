@@ -36,6 +36,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import numpy as np
 import pandas as pd
+import inspect
 import threading
 import queue
 import os
@@ -382,8 +383,10 @@ class CellCountingEngine:
 
         # Find local maxima (cell centers)
         from skimage.feature import peak_local_max
-        local_maxi = peak_local_max(distance, min_distance=min_distance,
-                                   exclude_border=False, indices=False)
+        coords = peak_local_max(distance, min_distance=min_distance,
+                                exclude_border=False)
+        local_maxi = np.zeros(distance.shape, dtype=bool)
+        local_maxi[tuple(coords.T)] = True
 
         # Watershed segmentation
         markers = label(local_maxi)[0]
@@ -503,7 +506,7 @@ class CellCountingTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {Path(path).name}")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -588,7 +591,7 @@ class CellCountingTab(AnalysisTab):
         self.count_results = {}
         for label, key in [("Concentration:", "conc"), ("Viability:", "viability"),
                            ("Live cells:", "live"), ("Dead cells:", "dead"),
-                           ("Mean diameter (µm):", "diameter")]:
+                           ("Mean diameter:", "diameter")]:
             row = tk.Frame(results_frame, bg="white")
             row.pack(fill=tk.X, pady=1)
             tk.Label(row, text=label, font=("Arial", 7), bg="white",
@@ -677,7 +680,7 @@ class CellCountingTab(AnalysisTab):
 
                     self.count_results["conc"].set(f"{result['count']} cells/field")
                     self.count_results["live"].set(str(result['count']))
-                    self.count_results["diameter"].set(f"{result['mean_diameter']:.2f}")
+                    self.count_results["diameter"].set(f"{result['mean_diameter']:.2f} px")
 
                     if HAS_MPL:
                         self.count_ax_image.clear()
@@ -720,7 +723,7 @@ class CellCountingTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -761,7 +764,11 @@ class ColonyCounterEngine:
         binary = gray > thresh
 
         # Remove small objects
-        cleaned = morphology.remove_small_objects(binary, min_size=min_radius**2)
+        if 'max_size' in inspect.signature(morphology.remove_small_objects).parameters:
+            # scikit-image >= 0.26: removes objects <= max_size
+            cleaned = morphology.remove_small_objects(binary, max_size=min_radius**2 - 1)
+        else:
+            cleaned = morphology.remove_small_objects(binary, min_size=min_radius**2)
 
         # Label colonies
         labeled, num = label(cleaned)
@@ -781,7 +788,7 @@ class ColonyCounterEngine:
                     'label': prop.label,
                     'area': area,
                     'centroid': prop.centroid,
-                    'equivalent_diameter': prop.equivalent_diameter,
+                    'equivalent_diameter': 2 * np.sqrt(prop.area / np.pi),
                     'circularity': circ
                 })
 
@@ -865,7 +872,7 @@ class ColonyCounterTab(AnalysisTab):
                     self.status_label.config(text="Image loaded")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1018,7 +1025,7 @@ class ColonyCounterTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1221,7 +1228,7 @@ class FluorescenceTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(df)} wells")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1391,7 +1398,7 @@ class FluorescenceTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1555,7 +1562,7 @@ class LiquidHandlingTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(df)} measurements")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1863,7 +1870,7 @@ class TimeLapseTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(df)} time points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2460,7 +2467,7 @@ class AssayVariabilityTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(df)} wells")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 

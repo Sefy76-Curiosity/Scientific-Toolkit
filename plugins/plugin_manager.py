@@ -208,6 +208,7 @@ class PluginManager(tk.Toplevel):
         "contextily":             "contextily",
         "shapely":                "shapely",
         "pyproj":                 "pyproj",
+        "colour-science":         "colour",
         "descartes":              "descartes",
         "mapclassify":            "mapclassify",
         "rasterio":               "rasterio",
@@ -442,6 +443,7 @@ class PluginManager(tk.Toplevel):
             self._fetching = True
             self.remote_fetch_failed = False
 
+        self.status_var.set("📡 Checking the online store…")
         self.app.root.after(0, lambda: self.app.center.set_status(
             "📡 Fetching remote plugins...", "processing"))
 
@@ -481,6 +483,7 @@ class PluginManager(tk.Toplevel):
             if not successful_results:
                 self.remote_fetch_failed = True
                 self.after(0, lambda: self.status_var.set("🌐 Store unavailable"))
+                self.after(0, self._refresh_current_tab)
                 self.app.root.after(0, lambda: self.app.center.show_warning(
                     "plugin_fetch", "All sources failed:\n" + "\n".join(summary_lines)))
                 self.app.root.after(0, lambda: self.app.center.set_status(
@@ -508,6 +511,7 @@ class PluginManager(tk.Toplevel):
                 ]
 
             self.remote_fetched = True
+            self.after(0, lambda: self.status_var.set("⚡ Ready"))
             self.after(0, self._refresh_current_tab)
 
             self.app.root.after(0, lambda: self.app.center.show_warning(
@@ -751,15 +755,34 @@ class PluginManager(tk.Toplevel):
         merged = self._get_merged_plugins(category)
 
         if not merged:
-            ttk.Label(frame, text="✨ No plugins found",
-                      font=("Arial", 11),
-                      bootstyle=SECONDARY).pack(expand=True)
+            self._populate_empty(frame)
             return
 
         if category == "software":
             self._populate_software_grouped(frame, merged)
         else:
             self._populate_flat(frame, merged)
+
+    def _populate_empty(self, frame):
+        """An empty tab says why: still checking the store, store unreachable, or really nothing there."""
+        box = ttk.Frame(frame)
+        box.pack(expand=True)
+        if self.remote_fetch_failed:
+            ttk.Label(box, text="🌐 Could not reach the online store.\nCheck your internet connection.",
+                      font=("Arial", 11), justify="center").pack(pady=(0, 10))
+            ttk.Button(box, text="Try again", bootstyle=PRIMARY, command=self._retry_fetch).pack()
+        elif not self.remote_fetched:
+            ttk.Label(box, text="📡 Checking the online store for available plugins…\nPlease wait a moment.",
+                      font=("Arial", 11), justify="center").pack(pady=(0, 10))
+            bar = ttk.Progressbar(box, mode="indeterminate", length=260)
+            bar.pack()
+            bar.start(12)
+        else:
+            ttk.Label(box, text="✨ No plugins found", font=("Arial", 11), bootstyle=SECONDARY).pack()
+
+    def _retry_fetch(self):
+        self._fetch_remote_index()
+        self._refresh_current_tab()
 
     # ── Flat list (add-ons / hardware) ────────────────────────────────
     def _populate_flat(self, frame, merged: List[Dict]):
@@ -964,7 +987,7 @@ class PluginManager(tk.Toplevel):
         if local_info and not is_broken:
             # Enable toggle
             var = tk.BooleanVar(value=self.enabled_plugins.get(pid, False))
-            var.trace("w", lambda *_: self._update_button_state())
+            var.trace_add("write", lambda *_: self._update_button_state())
             self.plugin_vars[pid] = var
 
             ttk.Checkbutton(
@@ -1305,7 +1328,7 @@ class PluginManager(tk.Toplevel):
 
             except Exception as e:
                 self.after(0, progress.destroy)
-                self.after(0, lambda: messagebox.showerror("Installation Failed", str(e)))
+                self.after(0, lambda e=e: messagebox.showerror("Installation Failed", str(e)))
 
         threading.Thread(target=download, daemon=True).start()
 

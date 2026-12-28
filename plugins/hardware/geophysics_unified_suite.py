@@ -32,7 +32,6 @@ PLUGIN_INFO = {
         "crtomo-tools",
         "pygimli",
         "aurora",
-        "martas",
         "qzfm",
         "lsm303d",
         "pyrtklib",
@@ -41,9 +40,7 @@ PLUGIN_INFO = {
         "adafruit-circuitpython-ads1x15",
         "adafruit-circuitpython-bno055"
     ],
-    "optional": [
-        "openadms"  # Install from GitHub: pip install git+https://github.com/dabamos/openadms-node.git
-    ],
+    "optional": [],
     "compact": True,
     "window_size": "960x600"
 }
@@ -51,6 +48,9 @@ PLUGIN_INFO = {
 # FIX SCIPY IMPORT - MUST COME FIRST
 # ============================================================================
 import warnings
+import base64
+import urllib.parse
+import urllib.request
 warnings.filterwarnings('ignore')
 
 import scipy
@@ -66,7 +66,7 @@ if not hasattr(scipy.integrate, 'cumtrapz') and hasattr(scipy.integrate, 'cumula
 # STANDARD LIBRARY IMPORTS
 # ============================================================================
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 import threading
 import queue
 import serial
@@ -79,9 +79,10 @@ import platform
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Any, Tuple
 import json
+import re
 import struct
 import socket
-from datetime import datetime
+from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
@@ -197,18 +198,13 @@ try:
 except ImportError:
     HAS_BNO055 = False
 
-# MARTAS - Live geomagnetic and environmental acquisition
-try:
-    import martas
-    HAS_MARTAS = True
-except ImportError:
-    HAS_MARTAS = False
-# OpenADMS - Live total stations and geotechnical sensors
-try:
-    import openadms
-    HAS_OPENADMS = True
-except ImportError:
-    HAS_OPENADMS = False
+# The magnetometer and total station panels need only pyserial (MARTAS and OpenADMS are not used).
+HAS_MARTAS = True
+HAS_OPENADMS = True
+# LEMI live reading: the earlier code was AI-fabricated and no manufacturer data format was found.
+REMOVED_SUPPORT = ("LEMI variometer",)
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
 # ============================================================================
 # THREAD-SAFE UI QUEUE
 # ============================================================================
@@ -399,16 +395,24 @@ class MagneticData:
     altitude_m: float = 0.0
     file_source: str = ""   # the Bartington / G-858 parsers pass file_source=; without this field every import failed silently
 
+    gradient_nt: Optional[float] = None     # vertical gradient as written by a gradiometer
+    sensor2_nt: Optional[float] = None      # second sensor of a two-sensor magnetometer
+    grid_x_m: Optional[float] = None
+    grid_y_m: Optional[float] = None
+
     def to_dict(self) -> Dict:
+        extra = {k: v for k, v in (('Gradient_nT', self.gradient_nt), ('Sensor2_nT', self.sensor2_nt),
+                                   ('Grid_X_m', self.grid_x_m), ('Grid_Y_m', self.grid_y_m)) if v is not None}
         return {
+            **extra,
             'Sample_ID': f"{self.station}_{self.timestamp.strftime('%H%M%S')}",
             'Instrument': self.instrument,
             'Method': 'Magnetics',
             'Station': self.station,
-            'Total_Field_nT': round(self.total_field_nt, 1) if self.total_field_nt else None,
-            'X_nT': round(self.x_nt, 1) if self.x_nt else None,
-            'Y_nT': round(self.y_nt, 1) if self.y_nt else None,
-            'Z_nT': round(self.z_nt, 1) if self.z_nt else None,
+            'Total_Field_nT': round(self.total_field_nt, 1) if self.total_field_nt is not None else None,
+            'X_nT': round(self.x_nt, 1) if self.x_nt is not None else None,
+            'Y_nT': round(self.y_nt, 1) if self.y_nt is not None else None,
+            'Z_nT': round(self.z_nt, 1) if self.z_nt is not None else None,
             'Timestamp': self.timestamp.isoformat(),
             'Latitude': self.latitude,
             'Longitude': self.longitude,
@@ -498,10 +502,12 @@ class GNSSPosition:
     vdop: Optional[float] = None
     pdop: Optional[float] = None
     age_s: Optional[float] = None
+    easting_m: Optional[float] = None      # total station local coordinates
+    northing_m: Optional[float] = None
     raw_nmea: str = ""
 
     def to_dict(self) -> Dict:
-        return {
+        row = {
             'Sample_ID': f"{self.station}_{self.timestamp.strftime('%H%M%S')}",
             'Instrument': self.instrument,
             'Method': 'GNSS',
@@ -516,6 +522,10 @@ class GNSSPosition:
             'Auto_Classification': 'GNSS',
             'Display_Color': '#2A5A5A'
         }
+        if self.easting_m is not None:          # a total station measures E/N, not latitude/longitude
+            row.update({'Easting_m': self.easting_m, 'Northing_m': self.northing_m,
+                        'Latitude': None, 'Longitude': None})
+        return row
 
 @dataclass
 class EnvironmentalData:
@@ -719,10 +729,10 @@ class DataConverter:
             'Instrument': mag.instrument,
             'Method': 'Magnetics',
             'Station': mag.station,
-            'Total_Field_nT': round(mag.total_field_nt, 1) if mag.total_field_nt else None,
-            'X_nT': round(mag.x_nt, 1) if mag.x_nt else None,
-            'Y_nT': round(mag.y_nt, 1) if mag.y_nt else None,
-            'Z_nT': round(mag.z_nt, 1) if mag.z_nt else None,
+            'Total_Field_nT': round(mag.total_field_nt, 1) if mag.total_field_nt is not None else None,
+            'X_nT': round(mag.x_nt, 1) if mag.x_nt is not None else None,
+            'Y_nT': round(mag.y_nt, 1) if mag.y_nt is not None else None,
+            'Z_nT': round(mag.z_nt, 1) if mag.z_nt is not None else None,
             'Timestamp': mag.timestamp.isoformat(),
             'Latitude': mag.latitude,
             'Longitude': mag.longitude,
@@ -915,97 +925,101 @@ class DataHub:
 # SEISMIC PARSERS - Python 3.13 compatible
 # ============================================================================
 class SacParser:
-    """SAC file parser using pure Python (no pysacio needed)"""
+    """Binary SAC reader: 632-byte header (70 floats, 40 ints, 192 chars), float32 data
+    (https://ds.iris.edu/files/sac-manual/manual/file_format.html; byte order from
+    NVHDR as in ObsPy). SCALE is not applied to the samples (ObsPy keeps it as calib)."""
 
     @staticmethod
     def parse(filepath: str) -> List[SeismicTrace]:
         try:
             import struct
             import numpy as np
-            from datetime import datetime
+            from datetime import datetime, timedelta
 
             with open(filepath, 'rb') as f:
-                # SAC binary layout (IRIS SAC manual, file format): 158 four-byte words = 632-byte header
-                # (70 floats, 40 ints, 192 bytes of 8-char text fields), then NPTS single-precision floats.
-                raw = f.read(632)
-                if len(raw) < 632:
-                    return []
-                # byte order: NVHDR (word 76) is 6 or 7; if not in little-endian, the file is big-endian
-                endian = '<'
-                if struct.unpack('<i', raw[304:308])[0] not in (6, 7):
-                    endian = '>'
-                    if struct.unpack('>i', raw[304:308])[0] not in (6, 7):
-                        return []                       # not a SAC file
-                delta = struct.unpack(endian + 'f', raw[0:4])[0]      # word 0: sampling interval
-                npts = struct.unpack(endian + 'i', raw[316:320])[0]   # word 79
+                raw = f.read()
+            if len(raw) < 632:
+                raise ValueError("file shorter than the 632-byte SAC header")
+            for bo in '<>':
+                if 1 <= struct.unpack(bo + 'i', raw[304:308])[0] <= 20:
+                    break
+            else:
+                raise ValueError("not a binary SAC file (bad NVHDR)")
+            fl = struct.unpack(bo + '70f', raw[:280])
+            it = struct.unpack(bo + '40i', raw[280:440])
+            delta, npts, iftype, leven = fl[0], it[9], it[15], it[35]
+            if not delta > 0 or iftype not in (1, -12345) or leven == 0:
+                raise ValueError("only evenly sampled time series are supported")
+            if npts < 0 or len(raw) < 632 + 4 * npts:
+                raise ValueError("file is truncated: fewer samples than NPTS")
+            data = np.frombuffer(raw, dtype=bo + 'f4', count=npts, offset=632).astype(float)
 
-                def _k(off):
-                    txt = raw[off:off + 8].decode('ascii', errors='ignore').replace('\x00', ' ').strip()
-                    return "" if txt in ("", "-12345") else txt
+            def text(a):
+                v = raw[a:a + 8].decode('ascii', 'replace').strip(' \x00')
+                return '' if v == '-12345' else v
 
-                filename = Path(filepath).name
-                parts = filename.split('.')
-                station = _k(440)                       # KSTNM
-                channel = _k(600)                       # KCMPNM
-                network = _k(608)                       # KNETWK
-                if not station:
-                    station = parts[1] if len(parts) >= 4 else Path(filepath).stem
-                if not channel:
-                    channel = parts[3] if len(parts) >= 4 else "BHZ"
-                if not network:
-                    network = parts[0] if len(parts) >= 4 else "XX"
+            start = datetime.fromtimestamp(os.path.getmtime(filepath))
+            year, jday, hour, minute, sec, msec = it[:6]
+            if -12345 not in (year, jday, hour, minute, sec, msec):
+                b = fl[5] if fl[5] != -12345.0 else 0.0
+                start = datetime(year, 1, 1) + timedelta(days=jday - 1, hours=hour, minutes=minute,
+                                                         seconds=sec + msec / 1000 + b)
 
-                data = np.frombuffer(f.read(4 * npts if npts > 0 else -1), dtype=endian + 'f4')
-                data = data.astype(np.float32)
+            # names absent from the header: NET.STA.LOC.CHA file name, where there is one
+            parts = Path(filepath).name.split('.')
+            named = parts if len(parts) >= 5 else None
 
-                trace = SeismicTrace(
-                    timestamp=datetime.now(),
-                    station=station,
-                    channel=channel,
-                    network=network,
-                    data=data,
-                    sampling_rate=1.0/delta if delta > 0 else 1.0,
-                    start_time=datetime.now(),
-                    npts=len(data),
-                    instrument="SAC File",
-                    latitude=0.0,
-                    longitude=0.0,
-                    file_source=filepath
-                )
-                return [trace]
+            return [SeismicTrace(
+                timestamp=start,
+                station=text(440) or (named[1] if named else Path(filepath).stem),
+                channel=text(600) or (named[3] if named else ''),
+                network=text(608) or (named[0] if named else ''),
+                data=data,
+                sampling_rate=1.0 / delta,
+                start_time=start,
+                npts=npts,
+                instrument="SAC File",
+                latitude=None if fl[31] == -12345.0 else fl[31],
+                longitude=None if fl[32] == -12345.0 else fl[32],
+                file_source=filepath
+            )]
 
         except Exception as e:
             print(f"SAC parse error: {e}")
             return []
 
 class MiniSEEDParser:
-    """MiniSEED parser using cymseed3 (Python 3.13 compatible)"""
+    """MiniSEED parser using cymseed3 (https://pypi.org/project/cymseed3/)"""
 
     @staticmethod
     def parse(filepath: str) -> List[SeismicTrace]:
-        if not HAS_CYMSEED3:
-            return []
-
         try:
             import cymseed3
-            traces = []
-            records = cymseed3.read(filepath)
+            reader = cymseed3.MiniSeed()
+            reader.read(filepath)
 
-            for record in records:
-                trace = SeismicTrace(
-                    timestamp=datetime.now(),
-                    station=record.station,
-                    channel=record.channel,
-                    network=record.network,
-                    data=record.data,
-                    sampling_rate=record.sampling_rate,
-                    start_time=record.starttime.datetime if hasattr(record.starttime, 'datetime') else datetime.now(),
-                    npts=len(record.data),
+            traces = []
+            for seg in reader.segments():
+                net, sta, _loc, cha = seg.codes
+                start = datetime(1970, 1, 1) + timedelta(microseconds=seg.start_ns // 1000)
+                traces.append(SeismicTrace(
+                    timestamp=start,
+                    station=sta,
+                    channel=cha,
+                    network=net,
+                    data=np.asarray(seg.data, dtype=float),
+                    sampling_rate=seg.rate,
+                    start_time=start,
+                    npts=len(seg.data),
                     instrument="MiniSEED File",
+                    latitude=None,
+                    longitude=None,
                     file_source=filepath
-                )
-                traces.append(trace)
+                ))
             return traces
+        except ImportError:
+            print("MiniSEED files need the cymseed3 package (pip install cymseed3)")
+            return []
         except Exception as e:
             print(f"cymseed3 parse error: {e}")
             return []
@@ -1022,30 +1036,38 @@ class GSSIDZTParser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[GPRData]:
+        """Header offsets and data layout as in readgssi,
+        https://github.com/iannesbitt/readgssi/blob/master/readgssi/dzt.py
+        Returns the first channel as (traces, samples), centred on zero."""
         try:
             with open(filepath, 'rb') as f:
-                header = f.read(1024)
+                raw = f.read()
+            data_block, nsamp, bits = struct.unpack('<3h', raw[2:8])
+            time_window_ns = struct.unpack('<f', raw[26:30])[0]
+            nchan = struct.unpack('<h', raw[52:54])[0]
+            dtype = {8: '<u1', 16: '<u2', 32: '<i4'}[bits]
+            if nsamp <= 0 or nchan <= 0 or data_block <= 0:
+                raise ValueError("invalid DZT header")
+            offset = 1024 * (data_block if data_block < 1024 else nchan)
 
-                samples_per_trace = struct.unpack('<H', header[16:18])[0]
-                traces = struct.unpack('<H', header[20:22])[0]
-                time_window_ns = struct.unpack('<f', header[24:28])[0]
-                bits_per_sample = struct.unpack('<H', header[30:32])[0]
+            data = np.frombuffer(raw, dtype=dtype, offset=offset,
+                                 count=(len(raw) - offset) // (bits // 8)).astype(float)
+            scan = nsamp * nchan
+            data = data[:len(data) // scan * scan].reshape(-1, scan)[:, :nsamp].copy()
+            if bits < 32:
+                data -= 2 ** (bits - 1)
 
-                data = np.frombuffer(f.read(), dtype='<i2' if bits_per_sample == 16 else '<i4')
-                data = data.reshape(traces, samples_per_trace)
-
-                gpr = GPRData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=Path(filepath).stem,
-                    instrument="GSSI SIR",
-                    antenna_frequency_mhz=400,
-                    time_window_ns=time_window_ns,
-                    samples_per_trace=samples_per_trace,
-                    traces=traces,
-                    data=data,
-                    file_source=filepath
-                )
-                return gpr
+            return GPRData(
+                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
+                station=Path(filepath).stem,
+                instrument="GSSI SIR",
+                antenna_frequency_mhz=None,   # not stored as a number in the header
+                time_window_ns=time_window_ns,
+                samples_per_trace=nsamp,
+                traces=data.shape[0],
+                data=data,
+                file_source=filepath
+            )
         except Exception as e:
             print(f"GSSI DZT parse error: {e}")
             return None
@@ -1059,41 +1081,42 @@ class SensorsSoftwareDT1Parser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[GPRData]:
+        """Each trace is a 128-byte header followed by int16 samples; header keys as in RGPR,
+        https://github.com/emanuelhuber/RGPR/blob/master/R/readDT1.R
+        Returns data as (traces, samples)."""
         try:
-            hd_path = filepath.replace('.dt1', '.hd').replace('.DT1', '.HD')
-
-            if not os.path.exists(hd_path):
+            base = os.path.splitext(filepath)[0]
+            hd_path = next((p for p in (base + '.hd', base + '.HD') if os.path.exists(p)), None)
+            if hd_path is None:
                 return None
 
-            with open(hd_path, 'r') as f:
-                hd_lines = f.readlines()
-
             params = {}
-            for line in hd_lines:
-                if '=' in line:
-                    key, val = line.split('=', 1)
-                    params[key.strip()] = val.strip()
+            with open(hd_path, 'r', errors='replace') as f:
+                for line in f:
+                    if '=' in line:
+                        key, val = line.split('=', 1)
+                        params[key.strip().upper()] = val.strip()
 
-            samples = int(params.get('NSAMP', 512))
-            traces = int(params.get('NUMTRAC', 0))
-            time_window = float(params.get('TIMEWINDOW', 100))
-            freq = float(params.get('FREQUENCY', 100))
+            samples = int(float(params['NUMBER OF PTS/TRC']))
+            time_window = float(params['TOTAL TIME WINDOW'])
+            freq = float(params['NOMINAL FREQUENCY']) if 'NOMINAL FREQUENCY' in params else None
 
-            data = np.fromfile(filepath, dtype='<i2')
-            data = data.reshape(-1, samples)
+            record = np.dtype([('header', 'V128'), ('trace', '<i2', (samples,))])
+            if os.path.getsize(filepath) % record.itemsize:
+                raise ValueError("DT1 size does not match NUMBER OF PTS/TRC")
+            data = np.fromfile(filepath, dtype=record)['trace'].astype(float)
 
-            gpr = GPRData(
+            return GPRData(
                 timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
                 station=Path(filepath).stem,
                 instrument="Sensors & Software",
                 antenna_frequency_mhz=freq,
                 time_window_ns=time_window,
                 samples_per_trace=samples,
-                traces=len(data),
+                traces=data.shape[0],
                 data=data,
                 file_source=filepath
             )
-            return gpr
         except Exception as e:
             print(f"DT1 parse error: {e}")
             return None
@@ -1102,141 +1125,146 @@ class SensorsSoftwareDT1Parser:
 # MAGNETICS PARSERS - Your existing
 # ============================================================================
 class BartingtonGrad601Parser:
-    """Bartington Grad601 fluxgate gradiometer parser"""
+    """XYZ export of Bartington's Grad601 download software, header and data in one file
+    (operation manual OM1800 section 19.4.3, https://www.bartingtondownloads.com/wp-content/uploads/OM1800.pdf):
+    "Key = value" header lines, then X (m), Y (m), Z (gradient, nT) split by commas or tabs.
+    The spreadsheet, Z-string and two-file exports are refused: the manual does not give their
+    layout precisely enough to read them."""
+
+    HEADER_KEYS = ('grid number', 'number of sensors', 'method of collection')
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return 'Bartington' in first or 'Grad601' in first
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                first = f.read(600).lower()
+            return all(k in first for k in BartingtonGrad601Parser.HEADER_KEYS)
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[MagneticData]:
-        measurements = []
+        if not BartingtonGrad601Parser.can_parse(filepath):
+            raise ValueError("Grad601: not a single-file XYZ export (no Grid Number / Number of Sensors / "
+                             "Method of collection header). In the Grad601 download software save as XYZ, one file.")
+        header, rows = {}, []
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                if '=' in line:
+                    key, val = line.split('=', 1)
+                    header[key.strip().lower()] = val.strip(' ,\t')
+                    continue
+                parts = [v for v in re.split(r'[,\t ]+', line) if v]
+                try:
+                    x, y, z = (float(v) for v in parts)
+                except ValueError:
+                    raise ValueError(f"Grad601: line is not three numbers X Y Z: {line[:40]!r}")
+                rows.append((x, y, z))
         try:
-            df = pd.read_csv(filepath)
+            when = datetime.strptime(f"{header['date']} {header['time']}", "%d/%m/%Y %H:%M:%S")
+        except (KeyError, ValueError):
+            when = datetime.fromtimestamp(os.path.getmtime(filepath))
+        grid = header.get('grid number', '?')
+        return [MagneticData(timestamp=when, station=f"G{grid}_X{x:g}_Y{y:g}", instrument="Bartington Grad601",
+                             latitude=None, longitude=None, altitude_m=None, gradient_nt=z,
+                             grid_x_m=x, grid_y_m=y, file_source=filepath) for x, y, z in rows]
 
-            grad_col = None
-            for col in df.columns:
-                if 'grad' in col.lower():
-                    grad_col = col
-                    break
-
-            for idx, row in df.iterrows():
-                mag = MagneticData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=f"Line_{idx}",
-                    instrument="Bartington Grad601",
-                    total_field_nt=float(row[grad_col]) if grad_col and not pd.isna(row[grad_col]) else None,
-                    file_source=filepath
-                )
-                measurements.append(mag)
-        except Exception as e:
-            print(f"Bartington parse error: {e}")
-
-        return measurements
 
 class GeometricsG858Parser:
-    """Geometrics G-858 cesium magnetometer parser"""
+    """G-858 ASCII .stn file (Geometrics MagMapper manual, "ASCII File" appendix,
+    https://geometrics.com/wp-content/uploads/2018/10/858Manual_D2.pdf). Each line starts with an event
+    TYPE; only TYPE 0 is a reading: type, sensor 1, sensor 2 (nT), hh:mm:ss.ss, mm/dd/yy, status.
+    Position/mark events (types 3 and 6) are not interpolated onto the readings, so they carry no
+    position. MagMap's exported .dat/.xyz tables are not read: their columns are user-selected."""
+
+    READING = re.compile(r'^0\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d\d:\d\d:\d\d\.\d+)\s+(\d\d/\d\d/\s?\d?\d)\s+\d+$')
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return 'Geometrics' in first or 'G-858' in first
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                return any(GeometricsG858Parser.READING.match(line.strip()) for _, line in zip(range(200), f))
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[MagneticData]:
         measurements = []
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-
-            for line in lines:
-                line = line.strip()
-                if line and not line.startswith('#') and not line.startswith('*'):
-                    parts = line.split()
-
-                    if len(parts) >= 2:
-                        try:
-                            timestamp = float(parts[0])
-                            field_nt = float(parts[1])
-
-                            mag = MagneticData(
-                                timestamp=datetime.now(),
-                                station=f"Point_{timestamp}",
-                                instrument="Geometrics G-858",
-                                total_field_nt=field_nt,
-                                file_source=filepath
-                            )
-                            measurements.append(mag)
-                        except Exception as e:
-                            pass
-        except Exception as e:
-            print(f"Geometrics parse error: {e}")
-
+        with open(filepath, 'r', errors='replace') as f:
+            for line in f:
+                hit = GeometricsG858Parser.READING.match(line.strip())
+                if not hit:
+                    continue
+                s1, s2, clock, date = hit.groups()
+                when = datetime.strptime(f"{date.replace(' ', '')} {clock}", "%m/%d/%y %H:%M:%S.%f")
+                measurements.append(MagneticData(
+                    timestamp=when, station=f"R{len(measurements) + 1}", instrument="Geometrics G-858",
+                    latitude=None, longitude=None, altitude_m=None, total_field_nt=float(s1),
+                    sensor2_nt=float(s2) if float(s2) else None, file_source=filepath))
+        if not measurements:
+            raise ValueError("G-858: no TYPE 0 reading lines; this is not a MagMap .stn file")
+        measurements.sort(key=lambda r: r.timestamp)     # the file lists events last-first
+        for i, r in enumerate(measurements, 1):
+            r.station = f"R{i}"
         return measurements
 
 # ============================================================================
 # GRAVITY PARSERS - Your existing
 # ============================================================================
 class ScintrexCGParser:
-    """Scintrex CG-5/CG-6 Autograv parser"""
+    """Scintrex CG-5 text and CG-6 .dat exports, column layout as read by USGS GSadjust (CC0),
+    https://code.usgs.gov/sgp/gsadjust/-/blob/master/gsadjust/file/read.py and its test_data.
+    CG-5: LINE STATION ALT GRAV SD TILTX TILTY TEMP TIDE DUR REJ TIME DEC.TIME TERRAIN DATE.
+    CG-6: tab-separated, columns found by the names in the "/Station ... CorrGrav ..." line.
+    raw_reading is the meter's GRAV / CorrGrav value in mGal (its own corrections included)."""
 
     @staticmethod
     def can_parse(filepath: str) -> bool:
         try:
-            with open(filepath, 'r') as f:
-                first = f.read(500)
-                return any(x in first for x in ['Scintrex', 'CG-5', 'CG-6', 'Autograv'])
-        except Exception as e:
+            with open(filepath, 'r', errors='replace') as f:
+                first = f.read(600)
+            return any(x in first for x in ('CG-5 SURVEY', 'CG-6 Survey', 'CG-6 Gravity Survey', '/Station\t'))
+        except OSError:
             return False
 
     @staticmethod
     def parse(filepath: str) -> List[GravityData]:
-        measurements = []
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-
-            in_data = False
-            for line in lines:
-                line = line.strip()
-
-                if 'Line' in line and 'Station' in line:
-                    in_data = True
-                    continue
-
-                if in_data and line and len(line) > 10:
-                    parts = line.split()
-
-                    if len(parts) >= 6:
-                        try:
-                            station = parts[0]
-                            reading = float(parts[1])
-                            std_dev = float(parts[2])
-
-                            grav = GravityData(
-                                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                                station=station,
-                                instrument="Scintrex CG",
-                                raw_reading=reading,
-                                standard_deviation=std_dev,
-                                file_source=filepath
-                            )
-                            measurements.append(grav)
-                        except Exception as e:
-                            pass
-        except Exception as e:
-            print(f"Scintrex parse error: {e}")
-
-        return measurements
+        with open(filepath, 'r', errors='replace') as f:
+            lines = [line.strip() for line in f]
+        head = "\n".join(lines[:60])
+        columns = next((l.lstrip('/').split('\t') for l in lines if l.startswith('/Station\t')), None)
+        is_cg5 = 'CG-5 SURVEY' in head
+        if not is_cg5 and columns is None:
+            raise ValueError("Scintrex: not a CG-5 text export or a CG-6 .dat file with a /Station column line "
+                             "(CG-3 and CG-6 TSoft files are not read)")
+        out = []
+        for number, line in enumerate(lines, 1):
+            if not line or line.startswith('/') or line.startswith('Line'):
+                continue
+            try:
+                if columns is None:
+                    v = line.split()
+                    if len(v) != 15:
+                        raise ValueError(f"expected 15 columns, found {len(v)}")
+                    station = v[1][:-8] if v[1].endswith('.0000000') else v[1]
+                    elev, grav, sd, lat, lon = float(v[2]), float(v[3]), float(v[4]), None, None
+                    when = datetime.strptime(f"{v[14]} {v[11]}", "%Y/%m/%d %H:%M:%S")
+                else:
+                    v = dict(zip(columns, line.split('\t')))
+                    station, grav, sd = v['Station'], float(v['CorrGrav']), float(v['StdDev'])
+                    elev, lat, lon = (float(v[k]) if v.get(k) not in (None, '', '--') else None
+                                      for k in ('ElevUser', 'LatUser', 'LonUser'))
+                    when = datetime.strptime(f"{v['Date']} {v['Time']}", "%Y-%m-%d %H:%M:%S")
+            except (ValueError, KeyError, IndexError) as e:
+                raise ValueError(f"Scintrex: line {number} could not be read ({e})")
+            out.append(GravityData(timestamp=when, station=station,
+                                   instrument="Scintrex CG-5" if columns is None else "Scintrex CG-6",
+                                   latitude=lat, longitude=lon, elevation_m=elev, raw_reading=grav,
+                                   standard_deviation=sd, file_source=filepath))
+        return out
 
 # ============================================================================
 # MT PARSERS - Your existing
@@ -1250,52 +1278,62 @@ class EDIParser:
 
     @staticmethod
     def parse(filepath: str) -> Optional[MTData]:
+        """SEG MT/EMAP EDI (https://www.mtnet.info/docs/seg_mt_emap_1987.pdf).
+        impedance is (nfreq, 2, 2) in EDI field units (mV/km/nT), for which
+        rho_a = 0.2|Z|^2/f, as in MTpy. Absent or EMPTY values are NaN."""
         try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
+            with open(filepath, 'r', errors='replace') as f:
+                text = f.read()
 
-            freq = []
-            zxxr = []
-
-            in_data = False
-            section = ""
-
-            for line in lines:
-                line = line.strip()
-
+            empty, station, blocks, name = 1.0e32, Path(filepath).stem, {}, None
+            for line in text.splitlines():
+                line = re.sub(r'//\s*\d+', ' ', line).strip()     # "// n" is the data-set count, not data
                 if line.startswith('>'):
-                    section = line[1:].strip()
-                    in_data = True
+                    words = line[1:].split('//')[0].split()
+                    name = words[0].upper() if words else ''
+                    if name in blocks:          # a later data section: keep the first one
+                        name = ''
                     continue
+                if name == 'HEAD' and '=' in line:
+                    key, val = (x.strip().strip('"') for x in line.split('=', 1))
+                    if key.upper() == 'EMPTY':
+                        empty = float(val)
+                    elif key.upper() == 'DATAID' and val:
+                        station = val
+                elif name == 'FREQ' or re.fullmatch(r'Z[XY][XY][RI]|ZROT', name or ''):
+                    for p in line.split():
+                        try:
+                            blocks.setdefault(name, []).append(float(p))
+                        except ValueError:
+                            pass
 
-                if in_data and line and not line.startswith('>'):
-                    if section == 'FREQ':
-                        parts = line.split()
-                        for p in parts:
-                            try:
-                                freq.append(float(p))
-                            except Exception as e:
-                                pass
+            freq = np.array(blocks.get('FREQ', []))
+            if not len(freq):
+                return None
 
-                    elif section == 'ZXXR':
-                        parts = line.split()
-                        for p in parts:
-                            try:
-                                zxxr.append(float(p))
-                            except Exception as e:
-                                pass
+            def values(key):
+                v = np.array(blocks.get(key, [np.nan] * len(freq)), dtype=float)
+                if len(v) != len(freq):
+                    raise ValueError(f"{key}: {len(v)} values for {len(freq)} frequencies")
+                v[np.isclose(v, empty, rtol=1e-6, atol=0)] = np.nan
+                return v
 
-            if freq:
-                data = MTData(
-                    timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                    station=Path(filepath).stem,
-                    instrument="MT Instrument",
-                    frequencies=np.array(freq),
-                    impedance=np.array(zxxr) if zxxr else None,
-                    n_frequencies=len(freq),
-                    file_source=filepath
-                )
-                return data
+            Z = np.empty((len(freq), 2, 2), dtype=complex)
+            for i, a in enumerate('XY'):
+                for k, b in enumerate('XY'):
+                    Z[:, i, k] = values(f'Z{a}{b}R') + 1j * values(f'Z{a}{b}I')
+
+            return MTData(
+                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
+                station=station,
+                instrument="MT Instrument",
+                frequencies=freq,
+                impedance=Z,
+                resistivity=0.2 * np.abs(Z) ** 2 / freq[:, None, None],
+                phase=np.degrees(np.angle(Z)),
+                n_frequencies=len(freq),
+                file_source=filepath
+            )
         except Exception as e:
             print(f"EDI parse error: {e}")
             return None
@@ -1304,14 +1342,23 @@ class EDIParser:
 # HARDWARE DRIVERS - Your existing preserved
 # ============================================================================
 class GeonicsEMDriver:
-    """Geonics EM38/EM31/EM34 serial driver"""
+    """
+    Geonics EM38-MK2 RS-232 data stream.
+    Source: Geonics, "EM38-MK2 RS232 Data Protocol" (February 2008), printed in the EM38-MK2 operating manual:
+    https://www.aseg.org.au/public/200/files/EM38-MK2%20Op_%20Manual%20(Aug_%202020)%20(1).pdf
+    19200 8N1, no handshaking, about 20 records per second, nothing is sent to the instrument. 16-byte record:
+    'T', information byte, six big-endian words, FF FF. Words 1/3 are conductivity of the 0.5 m / 1 m coils,
+    0x8000 = 0, 25.6 counts per mS/m. In-phase (words 2/4) is not given in ppm there, so it is not reported.
+    EM31, EM34 and the original EM38 use other formats and are not read.
+    """
+    FRAME = 16
 
-    def __init__(self, port: str = None, baudrate: int = 9600):
+    def __init__(self, port: str = None, baudrate: int = 19200):
         self.port = port
         self.baudrate = baudrate
         self.serial = None
         self.connected = False
-        self.model = "Geonics EM Series"
+        self.model = "Geonics EM38-MK2"
 
     def connect(self) -> Tuple[bool, str]:
         try:
@@ -1325,15 +1372,12 @@ class GeonicsEMDriver:
             if not self.port:
                 return False, "No Geonics device found"
 
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.baudrate,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=2
-            )
-
+            self.serial = serial.Serial(port=self.port, baudrate=self.baudrate, bytesize=8,
+                                        parity='N', stopbits=1, timeout=2)
+            if self._frame() is None:
+                self.serial.close()
+                return False, (f"No EM38-MK2 data records on {self.port} at {self.baudrate} baud "
+                               "(EM31 / EM34 / original EM38 are not supported)")
             self.connected = True
             return True, f"Connected to {self.model} on {self.port}"
         except Exception as e:
@@ -1344,33 +1388,50 @@ class GeonicsEMDriver:
             self.serial.close()
         self.connected = False
 
+    def _frame(self) -> Optional[bytes]:
+        """The next complete record, or None."""
+        self.serial.reset_input_buffer()
+        buf = b''
+        for _ in range(20):
+            chunk = self.serial.read(self.FRAME)
+            if not chunk:
+                return None
+            buf += chunk
+            i = buf.find(b'T')
+            while 0 <= i <= len(buf) - self.FRAME:
+                frame = buf[i:i + self.FRAME]
+                if frame[14:] == b'\xff\xff':
+                    return frame
+                i = buf.find(b'T', i + 1)
+        return None
+
     def read_measurement(self) -> Optional[EMData]:
         if not self.connected:
             return None
 
         try:
-            self.serial.write(b"M\r\n")
-            response = self.serial.readline().decode().strip()
-            parts = response.split(',')
-
+            frame = self._frame()
+            if frame is None:
+                return None
+            words = [int.from_bytes(frame[i:i + 2], 'big') for i in range(2, 14, 2)]
             data = EMData(
                 timestamp=datetime.now(),
                 station=f"EM_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument=self.model
+                instrument=self.model,
+                conductivity_ms_m=(words[2] - 0x8000) / 25.6,
+                coil_spacing_m=1.0,
             )
-
-            if len(parts) >= 3:
-                data.conductivity_ms_m = float(parts[0])
-                data.inphase_ppm = float(parts[1])
-                data.quadrature_ppm = float(parts[2])
-
+            data.conductivity_05m_ms_m = (words[0] - 0x8000) / 25.6
             return data
         except Exception as e:
             print(f"Geonics read error: {e}")
             return None
 
 class GNSSDriver:
-    """GNSS/RTK receiver driver"""
+    """GNSS/RTK receiver: reads NMEA sentences with pynmea2 (https://github.com/Knio/pynmea2, MIT,
+    pynmea2/types/talker.py gives the GGA and RMC field names). Nothing is sent to the receiver."""
+
+    BAUD_CANDIDATES = (115200, 4800, 9600, 38400)
 
     def __init__(self, port: str = None, baudrate: int = 115200):
         self.port = port
@@ -1392,17 +1453,16 @@ class GNSSDriver:
             if not self.port:
                 return False, "No GNSS receiver found"
 
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.baudrate,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=1
-            )
-
-            self.connected = True
-            return True, f"Connected to {self.model} on {self.port}"
+            for baud in (self.baudrate,) + tuple(b for b in self.BAUD_CANDIDATES if b != self.baudrate):
+                self.serial = serial.Serial(port=self.port, baudrate=baud, bytesize=8, parity='N',
+                                            stopbits=1, timeout=1)
+                for _ in range(5):
+                    if re.match(r'^\$[A-Z]{5},[^*]*\*[0-9A-Fa-f]{2}$', self.serial.readline().decode('ascii', 'ignore').strip()):
+                        self.baudrate = baud
+                        self.connected = True
+                        return True, f"Connected to {self.model} on {self.port} ({baud} baud)"
+                self.serial.close()
+            return False, f"No NMEA sentences received on {self.port}"
         except Exception as e:
             return False, str(e)
 
@@ -1438,9 +1498,9 @@ class GNSSDriver:
             if isinstance(msg, pynmea2.GGA):
                 pos.latitude = msg.latitude
                 pos.longitude = msg.longitude
-                pos.altitude_m = msg.altitude
-                pos.satellites = msg.num_sats
-                pos.hdop = msg.horizontal_dop
+                pos.altitude_m = msg.altitude if msg.altitude is not None else 0.0
+                pos.satellites = int(msg.num_sats or 0)
+                pos.hdop = float(msg.horizontal_dil) if msg.horizontal_dil else None
 
                 if msg.gps_qual == 1:
                     pos.fix_type = "GPS"
@@ -1468,50 +1528,73 @@ class GNSSDriver:
             line = self.read_nmea()
             if line:
                 pos = self.parse_position(line)
-                if pos and pos.latitude != 0:
+                if pos and pos.fix_type != "none":
                     self.last_position = pos
                     return pos
-        return self.last_position
+        return None                      # never an old position as if it were new
 
 class CampbellCRDriver:
-    """Campbell Scientific CR-series datalogger driver"""
+    """
+    Campbell Scientific data loggers through their HTTP web API (Ethernet/Wi-Fi, or USB virtual Ethernet,
+    default 192.168.66.1 on a CR1000X).
+    Source: Campbell Scientific, "Data Logger Web Server API": https://help.campbellsci.com/datalogger-api/
+    (openapi.yaml): GET /?command=DataQuery&uri=dl:<table>&mode=most-recent&p1=1&format=json, HTTP Basic auth,
+    CSIJSON reply {"head": {"fields": [{"name", "units"}]}, "data": [{"time", "no", "vals"}]}, "NAN" = invalid.
 
-    def __init__(self, port: str = None, baudrate: int = 115200):
+    Port box: [user:password@]host[/Table][?temperature_c=Field&pressure_hpa=Field&humidity_pct=Field
+    &wind_speed_ms=Field&wind_direction_deg=Field&rainfall_mm=Field]. Table defaults to Public. Field names
+    are whatever the logger program uses; values are taken as they are, in the units the program records.
+    """
+    COLUMNS = ("temperature_c", "pressure_hpa", "humidity_pct", "wind_speed_ms", "wind_direction_deg", "rainfall_mm")
+
+    def __init__(self, port: str = None, baudrate: int = None):
         self.port = port
-        self.baudrate = baudrate
-        self.serial = None
         self.connected = False
         self.model = "Campbell CR"
+        self.last_error = ""
+        self.host, self.table, self.auth, self.fields = "", "Public", None, {c: c for c in self.COLUMNS}
+
+    def _parse_address(self):
+        text = (self.port or "").strip()
+        text, _, query = text.partition("?")
+        if "@" in text:
+            self.auth, _, text = text.rpartition("@")
+        text = text.replace("http://", "")
+        self.host, _, table = text.partition("/")
+        self.table = table.strip("/") or "Public"
+        for item in filter(None, query.split("&")):
+            column, _, name = item.partition("=")
+            if column not in self.COLUMNS or not name:
+                raise ValueError(f"unknown field mapping {item!r}")
+            self.fields[column] = name
+
+    def _query(self) -> Dict:
+        """The newest record of the table as {field name: value}."""
+        url = (f"http://{self.host}/?command=DataQuery&uri=dl:{urllib.parse.quote(self.table)}"
+               "&mode=most-recent&p1=1&format=json")
+        request = urllib.request.Request(url)
+        if self.auth:
+            request.add_header("Authorization", "Basic " + base64.b64encode(self.auth.encode()).decode())
+        with urllib.request.urlopen(request, timeout=10) as reply:
+            body = json.loads(reply.read().decode('utf-8', 'replace'))
+        names = [f["name"] for f in body["head"]["fields"]]
+        rows = body["data"]
+        if not rows:
+            raise RuntimeError(f"table {self.table} holds no records")
+        return dict(zip(names, rows[-1]["vals"]))
 
     def connect(self) -> Tuple[bool, str]:
         try:
-            if not self.port:
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'campbell' in p.description.lower() or 'cr' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                return False, "No Campbell datalogger found"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.baudrate,
-                bytesize=8,
-                parity='N',
-                stopbits=1,
-                timeout=2
-            )
-
-            self.connected = True
-            return True, f"Connected to {self.model} on {self.port}"
+            self._parse_address()
+            if "." not in self.host and self.host != "localhost" and ":" not in self.host:
+                return False, "Campbell: enter the data logger's IP address or host name (serial ports are not used)"
+            record = self._query()
         except Exception as e:
-            return False, str(e)
+            return False, f"Campbell: {e}"
+        self.connected = True
+        return True, f"Connected to {self.host}, table {self.table} ({len(record)} fields)"
 
     def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
         self.connected = False
 
     def get_data(self) -> Optional[EnvironmentalData]:
@@ -1519,25 +1602,27 @@ class CampbellCRDriver:
             return None
 
         try:
-            self.serial.write(b"DATA\r\n")
-            response = self.serial.readline().decode().strip()
-            parts = response.split(',')
-
-            data = EnvironmentalData(
-                timestamp=datetime.now(),
-                station=f"CR_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument=self.model
-            )
-
-            if len(parts) >= 5:
-                data.temperature_c = float(parts[0])
-                data.pressure_hpa = float(parts[1])
-                data.humidity_pct = float(parts[2])
-                data.wind_speed_ms = float(parts[3])
-                data.wind_direction_deg = float(parts[4])
-
+            record = self._query()
+            values = {}
+            for column, name in self.fields.items():
+                try:
+                    value = float(record[name])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if value == value:                        # not "NAN"
+                    values[column] = value
+            if not values:
+                self.last_error = f"no mapped field in table {self.table}; fields are: {', '.join(record)}"
+                print(f"Campbell: {self.last_error}")
+                return None
+            data = EnvironmentalData(timestamp=datetime.now(),
+                                     station=f"CR_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                                     instrument=self.model)
+            for column, value in values.items():
+                setattr(data, column, value)
             return data
         except Exception as e:
+            self.last_error = str(e)
             print(f"Campbell read error: {e}")
             return None
 
@@ -1545,48 +1630,68 @@ class CampbellCRDriver:
 # MARTAS - Live Magnetometer Driver (GEM, Geometrics, LEMI)
 # ============================================================================
 class MARTASMagnetometerDriver:
-    """Live magnetometer acquisition using MARTAS framework
-    Supports: GEM GSM19/GSM90, Geometrics G823A, LEMI variometers
     """
+    Live magnetometers over RS-232, listen only (nothing is sent). The class name is kept for the callers;
+    the MARTAS package is not used.
+
+    geometrics: Geometrics "G-822A and G-823A & B Cesium Magnetometer Operation Manual", 27597-OM Rev. B, 7.1:
+        9600 8N1, "$ 54369.127,1234" + CR LF = field in nT, signal level.
+        https://www.aseg.org.au/public/200/files/digital-library-files/G-822A%20G-823A%20G-823B%20Operation%20Manual%20(GR).pdf
+    gem: GEM Systems GSM-19 instruction manual (Overhauser), 6.2 (real-time transmission, 19200 baud or
+        faster, 8N1) and Appendix B (records: base "hhmmss.s field quality", mobile "time line station field
+        reduced quality"). The manual shows Appendix B for transferred files; real-time lines are assumed to be the
+        same, and any other line is ignored.
+        https://userpage.fu-berlin.de/geodyn/instruments/Manual_GEM_GSM-19.pdf
+    lemi: removed, no manufacturer document with the data format was found.
+    A port may carry the baud rate: "COM6@38400".
+    """
+    BAUD = {"geometrics": 9600, "gem": 19200}
+    PATTERNS = {
+        "geometrics": re.compile(r'^\$\s*(?P<field>\d{4,6}\.\d{3}),\d{4}(?:,\d{4})*$'),
+        "gem": re.compile(r'^\d{6}\.\d\s+(?:\S+[NSEW]\s+\S+[NSEW]\s+(?P<mobile>\d+\.\d+)\s+\d+\.\d+'
+                          r'|(?P<field>\d+\.\d+))\s+\d{2}$'),
+    }
 
     def __init__(self, instrument_type="gem", port=None):
         self.instrument_type = instrument_type  # 'gem', 'geometrics', 'lemi'
-        self.port = port
+        self.port, _, baud = (port or "").partition("@")
+        self.baudrate = int(baud) if baud.isdigit() else self.BAUD.get(instrument_type)
         self.device = None
         self.connected = False
-        self.model = f"MARTAS {instrument_type.upper()}"
+        self.model = {"gem": "GEM GSM-19", "geometrics": "Geometrics G-823A"}.get(instrument_type,
+                                                                                   instrument_type.upper())
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_MARTAS:
-            return False, "MARTAS not installed"
-
+        if self.instrument_type == "lemi":
+            return False, REMOVED_MESSAGE
+        if self.instrument_type not in self.PATTERNS:
+            return False, f"Unknown instrument type: {self.instrument_type}"
+        if not self.port:
+            return False, "Select the serial port"
         try:
-            import martas
-
-            # Configure based on instrument type
-            if self.instrument_type == "gem":
-                # GEM Systems GSM19/GSM90
-                from martas.instruments import GEM
-                self.device = GEM(port=self.port)
-            elif self.instrument_type == "geometrics":
-                # Geometrics G823A
-                from martas.instruments import Geometrics
-                self.device = Geometrics(port=self.port)
-            elif self.instrument_type == "lemi":
-                # LEMI variometers
-                from martas.instruments import LEMI
-                self.device = LEMI(port=self.port)
-            else:
-                return False, f"Unknown instrument type: {self.instrument_type}"
-
-            # Initialize connection
-            self.device.initialize()
+            self.device = serial.Serial(port=self.port, baudrate=self.baudrate, bytesize=8, parity='N',
+                                        stopbits=1, timeout=2)
+            if self._field() is None:
+                self.device.close()
+                return False, f"No {self.model} readings received on {self.port} at {self.baudrate} baud"
             self.connected = True
-
             return True, f"Connected to {self.model} on {self.port}"
-
         except Exception as e:
             return False, str(e)
+
+    def _field(self) -> Optional[float]:
+        """Total field of the next complete reading, or None."""
+        self.device.reset_input_buffer()
+        for _ in range(10):
+            raw = self.device.readline()
+            if not raw:
+                return None
+            if not raw.endswith((b'\n', b'\r')):
+                continue
+            m = self.PATTERNS[self.instrument_type].match(raw.decode('ascii', 'ignore').strip())
+            if m:
+                return float(m.group('field') or m.group('mobile'))
+        return None
 
     def read_measurement(self) -> Optional[MagneticData]:
         """Read a single magnetic field measurement"""
@@ -1594,30 +1699,14 @@ class MARTASMagnetometerDriver:
             return None
 
         try:
-            # Read data using MARTAS
-            data = self.device.get_data()
-
-            # Convert to our standard format
-            mag = MagneticData(
-                timestamp=datetime.now(),
-                station=f"MAG_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument=self.model
-            )
-
-            # Different instruments return different data
-            if 'total_field' in data:
-                mag.total_field_nt = float(data['total_field'])
-            if 'x' in data:
-                mag.x_nt = float(data['x'])
-            if 'y' in data:
-                mag.y_nt = float(data['y'])
-            if 'z' in data:
-                mag.z_nt = float(data['z'])
-
-            return mag
-
+            field = self._field()
+            if field is None:
+                return None
+            return MagneticData(timestamp=datetime.now(),
+                                station=f"MAG_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                                instrument=self.model, total_field_nt=field)
         except Exception as e:
-            print(f"MARTAS read error: {e}")
+            print(f"Magnetometer read error: {e}")
             return None
 
     def disconnect(self):
@@ -1625,17 +1714,25 @@ class MARTASMagnetometerDriver:
         if self.device:
             try:
                 self.device.close()
-            except Exception as e:
+            except Exception:
                 pass
         self.connected = False
 
 # ============================================================================
-# OpenADMS - Live Total Station Driver (Leica, geotechnical sensors)
+# Live Total Station Driver (Leica GeoCOM)
 # ============================================================================
 class OpenADMSTotalStationDriver:
-    """Live total station and geotechnical sensor acquisition using OpenADMS
-    Supports: Leica total stations, geotechnical sensors, meteorological sensors
     """
+    Leica total station over GeoCOM (serial or TCP). The class name is kept for the callers; the OpenADMS
+    package is not used.
+    Source: "Leica TPS1200 GeoCOM Reference Manual" v1.10 (Leica Geosystems), ASCII protocol, TMC_DoMeasure
+    (RPC 2008) and TMC_GetCoordinate (RPC 2082: RC,E,N,H,...); default 19200 baud:
+    https://www.geometh-data.ethz.ch/student/anleitungen/leicaman/tps1200/TPS1200_GeoCOM_Manual.pdf
+    COM_NullProc ("%R1Q,0:") as in DMPACK (ISC), src/dm_geocom_api.f90: https://github.com/dabamos/dmpack
+    TCP needs "host:port" (the port is set on the instrument or its serial server).
+    Coordinates are the instrument's local E, N, H in metres, not latitude/longitude.
+    """
+    REPLY_RE = re.compile(r'%R1P,(\d+)(?:,\d+)?:(\d+)(?:,([^\r\n]*))?')
 
     def __init__(self, connection_type="serial", port=None, host=None):
         self.connection_type = connection_type  # 'serial' or 'tcp'
@@ -1643,80 +1740,120 @@ class OpenADMSTotalStationDriver:
         self.host = host
         self.device = None
         self.connected = False
-        self.model = "OpenADMS Total Station"
+        self.model = "Leica total station (GeoCOM)"
+        self.last_error = ""
+
+    def _request(self, cmd: str) -> Optional[List[str]]:
+        """Reply parameters when both return codes are 0, else None."""
+        payload = ('\n' + cmd + '\r\n').encode('ascii')
+        try:
+            if self.connection_type == "tcp":
+                self.device.sendall(payload)
+                data = b''
+                while not data.endswith(b'\n'):
+                    chunk = self.device.recv(1024)
+                    if not chunk:
+                        break
+                    data += chunk
+            else:
+                self.device.reset_input_buffer()
+                self.device.write(payload)
+                data = self.device.read_until(b'\n')
+        except Exception as e:
+            self.last_error = str(e)
+            return None
+        m = self.REPLY_RE.search(data.decode('ascii', 'ignore'))
+        if not m or m.group(1) != '0' or m.group(2) != '0':
+            self.last_error = f"GeoCOM {cmd}: " + (f"RC_COM={m.group(1)} RC={m.group(2)}" if m else "no reply")
+            return None
+        return m.group(3).split(',') if m.group(3) else []
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_OPENADMS:
-            return False, "OpenADMS not installed"
-
         try:
-            import openadms
-
-            if self.connection_type == "serial":
-                # Serial connection (RS232)
-                from openadms.instruments import TotalStation
-                self.device = TotalStation(port=self.port, baudrate=9600)
-            elif self.connection_type == "tcp":
-                # TCP/IP connection
-                from openadms.instruments import TotalStationTCP
-                self.device = TotalStationTCP(host=self.host, port=2101)
+            if self.connection_type == "tcp":
+                host, _, tcp = (self.host or "").rpartition(":")
+                if not host or not tcp.isdigit():
+                    return False, "Enter the total station as host:port"
+                self.device = socket.create_connection((host, int(tcp)), timeout=10)
+            elif self.connection_type == "serial":
+                if not self.port:
+                    return False, "Select the serial port"
+                self.device = serial.Serial(self.port, 19200, bytesize=8, parity='N', stopbits=1, timeout=10)
             else:
                 return False, f"Unknown connection type: {self.connection_type}"
-
-            # Initialize connection
-            self.device.connect()
-            self.connected = True
-
-            return True, f"Connected to {self.model} on {self.port or self.host}"
-
         except Exception as e:
             return False, str(e)
+        if self._request('%R1Q,0:') is None:                  # COM_NullProc
+            reason = self.last_error
+            self.disconnect()
+            return False, f"Total station: {reason}"
+        self.connected = True
+        return True, f"Connected to {self.model} on {self.port or self.host}"
 
     def read_position(self) -> Optional[GNSSPosition]:
-        """Read current position from total station"""
+        """Measure and return the point's local coordinates."""
         if not self.connected or not self.device:
             return None
-
-        try:
-            # Read data using OpenADMS
-            data = self.device.get_measurement()
-
-            # Convert to our standard format
-            pos = GNSSPosition(
-                timestamp=datetime.now(),
-                station=f"TS_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument=self.model
-            )
-
-            if 'latitude' in data:
-                pos.latitude = float(data['latitude'])
-            if 'longitude' in data:
-                pos.longitude = float(data['longitude'])
-            if 'altitude' in data:
-                pos.altitude_m = float(data['altitude'])
-
-            # Total stations often have very high precision
-            pos.fix_type = "Total Station"
-            pos.satellites = 0  # a total station does not use satellites
-
-            return pos
-
-        except Exception as e:
-            print(f"OpenADMS read error: {e}")
+        if self._request('%R1Q,2008:1,1') is None:           # TMC_DoMeasure(TMC_DEF_DIST, TMC_AUTO_INC)
             return None
+        p = self._request('%R1Q,2082:5000,1')                # TMC_GetCoordinate(WaitTime ms, TMC_AUTO_INC)
+        try:
+            e, n, h = (float(v) for v in p[:3])
+        except (TypeError, ValueError):
+            return None
+        pos = GNSSPosition(timestamp=datetime.now(), station=f"TS_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                           instrument=self.model, fix_type="Total Station")
+        pos.easting_m, pos.northing_m, pos.altitude_m = e, n, h
+        return pos
 
     def disconnect(self):
         """Disconnect from instrument"""
         if self.device:
             try:
-                self.device.disconnect()
-            except Exception as e:
+                self.device.close()
+            except Exception:
                 pass
         self.connected = False
 
 # ============================================================================
 # NEW HARDWARE: Geophone via ADS1115
 # ============================================================================
+class QuSpinZFMDriver:
+    """QuSpin zero-field magnetometer (QZFM) over its USB serial bridge.
+
+    "QZFM Command List": 115200 8N1, no flow control; '7' print on, '8' print off; magnetometer lines
+    start with '!'; field [pT] = (value - 8388608) * 0.01.
+    https://quspin.com/products-zf-opm/qzfm-command-list/
+    The sensor must already be started and field-zeroed; this only reads.
+    """
+
+    def __init__(self, port):
+        self.port = port
+        self.serial = None
+
+    def read_field_nt(self, samples=200, seconds=3.0) -> List[float]:
+        """Axis field readings in nT; empty if the sensor sent none."""
+        values = []
+        self.serial = serial.Serial(self.port, 115200, bytesize=8, parity='N', stopbits=1, timeout=1)
+        try:
+            self.serial.reset_input_buffer()
+            self.serial.write(b'7')
+            deadline = time.time() + seconds
+            while len(values) < samples and time.time() < deadline:
+                line = self.serial.readline()
+                if not line.endswith(b'\n'):
+                    continue
+                text = line.decode('ascii', errors='ignore').strip()
+                if text.startswith('!'):
+                    number = text[1:].strip()
+                    if number.isdigit():
+                        values.append((int(number) - 8388608) * 0.01 / 1000.0)
+            self.serial.write(b'8')
+        finally:
+            self.serial.close()
+        return values
+
+
 class GeophoneADS1115Driver:
     """Low-cost geophone using ADS1115 16-bit ADC"""
 
@@ -2026,13 +2163,14 @@ class WaveMethodsTab:
         self.gpr_ax.clear()
 
         # Plot radargram
-        extent = [0, gpr.traces * 0.1, gpr.time_window_ns, 0]
+        extent = [0, gpr.traces, gpr.time_window_ns, 0]
         vmin, vmax = np.percentile(gpr.data, [5, 95])
         self.gpr_ax.imshow(gpr.data.T, aspect='auto', cmap='gray',
                           extent=extent, vmin=vmin, vmax=vmax)
-        self.gpr_ax.set_xlabel("Distance (m)", fontsize=9)
+        self.gpr_ax.set_xlabel("Trace", fontsize=9)
         self.gpr_ax.set_ylabel("Time (ns)", fontsize=9)
-        self.gpr_ax.set_title(f"{gpr.antenna_frequency_mhz} MHz GPR Profile", fontsize=10, fontweight='bold')
+        freq = f"{gpr.antenna_frequency_mhz} MHz " if gpr.antenna_frequency_mhz else ""
+        self.gpr_ax.set_title(f"{freq}GPR Profile", fontsize=10, fontweight='bold')
 
         self.gpr_canvas.draw()
 
@@ -2125,9 +2263,57 @@ class WaveMethodsTab:
             self.app.center.set_status(f"❌ Failed to parse GPR file")
 
     def _connect_xdas(self):
-        self.app.center.set_status("Connecting to Xdas DAS...", "processing")
-        # Xdas connection would go here
-        self.app.center.show_operation_complete("Xdas", "Connected")
+        """Take one packet from an Xdas ZeroMQ stream.
+
+        xdas.processing.ZMQSubscriber(address, timeout), an iterator of DataArray chunks:
+        https://github.com/xdas-dev/xdas (xdas/processing/core.py, GPL-3)
+        """
+        address = simpledialog.askstring("Xdas DAS", "ZeroMQ address of the Xdas publisher:",
+                                         initialvalue="tcp://localhost:5555")
+        if not address:
+            return
+
+        def connect_thread():
+            try:
+                trace, msg = self.read_xdas_packet(address), None
+            except Exception as e:
+                trace, msg = None, f"Xdas DAS: {type(e).__name__}: {e}"
+
+            def update():
+                if trace:
+                    self.data_hub.add_data('seismic', trace)
+                    self.update_seismic_display(trace)
+                    self.app.center.set_status(
+                        f"✅ Xdas packet: channel {trace.channel}, {trace.npts} samples")
+                else:
+                    self.app.center.set_status(f"❌ {msg}")
+                    messagebox.showwarning("Xdas DAS", msg)
+            self.ui_queue.schedule(update)
+
+        threading.Thread(target=connect_thread, daemon=True).start()
+
+    @staticmethod
+    def read_xdas_packet(address, timeout=10.0):
+        """One received chunk as a SeismicTrace of its middle fibre channel."""
+        from xdas.processing import ZMQSubscriber
+        subscriber = ZMQSubscriber(address, timeout=timeout)
+        try:
+            chunk = next(subscriber)
+        finally:
+            subscriber.close()
+        other = [d for d in chunk.dims if d != 'time']
+        times = chunk['time'].values
+        if len(times) < 2 or len(other) != 1:
+            raise ValueError(f"expected a (time, distance) packet, got dimensions {chunk.dims}")
+        step = (times[1] - times[0]) / np.timedelta64(1, 's')
+        data = np.asarray(chunk.transpose('time', other[0]).values)
+        index = data.shape[1] // 2
+        return SeismicTrace(
+            timestamp=datetime.now(), station="XDAS",
+            channel=f"{other[0]}={chunk[other[0]].values[index]:g}",
+            data=data[:, index].astype(float), sampling_rate=1.0 / step,
+            npts=len(times), instrument="DAS via Xdas",
+        )
 
     def _connect_geophone(self):
         self.geophone = GeophoneADS1115Driver()
@@ -2166,6 +2352,91 @@ class WaveMethodsTab:
             self.ui_queue.schedule(update)
 
         threading.Thread(target=read_thread, daemon=True).start()
+
+
+def detect_survey_export(path):
+    """(kind, parser) for a magnetics or gravity export recognised by its content, else None."""
+    for kind, parser in (('gravity', ScintrexCGParser), ('magnetics', BartingtonGrad601Parser),
+                         ('magnetics', GeometricsG858Parser)):
+        if parser.can_parse(path):
+            return kind, parser
+    return None
+
+def _geometric_factor(a, b, m, n):
+    am, bm = np.linalg.norm(a - m), np.linalg.norm(b - m)
+    an, bn = np.linalg.norm(a - n), np.linalg.norm(b - n)
+    if min(am, bm, an, bn) <= 0:
+        return None
+    g = 1.0 / am - 1.0 / bm - 1.0 / an + 1.0 / bn
+    return None if abs(g) < 1e-12 else 2 * np.pi / g
+
+def parse_ertlab_file(filepath):
+    """ERTLab (DACQ) .data file -> (a, b, m, n, rhoa, err %).
+
+    Columns are those the file declares ("#data_a_cable_col= 2", ..., "#data_res_col= 11" = V/I in
+    ohm, "#data_std_res_col= 12" in ohm), counted over fields split by spaces and commas. Layout
+    checked against the DAS-1 example files of ResIPy, https://gitlab.com/hkex/resipy
+    (src/examples/parser). Apparent resistivity = R * K, K = 2*pi / (1/AM - 1/BM - 1/AN + 1/BN)
+    from the #elec_start positions. A file without positions or column declarations is refused."""
+    header, electrodes, rows, section = {}, {}, [], None
+    number = 0
+    with open(filepath, 'r', errors='replace') as f:
+        for line in f:
+            line = line.strip()
+            if line in ('#elec_start', '#data_start'):
+                section = line[1:5]
+                continue
+            if line in ('#elec_end', '#data_end'):
+                section = None
+                continue
+            if line.startswith('#data_') and '=' in line:
+                key, val = line[1:].split('=', 1)
+                try:
+                    header[key.strip()] = int(val.split()[0])
+                except (ValueError, IndexError):
+                    pass
+                continue
+            if not line or line[0] in '!#':
+                continue
+            parts = [v for v in re.split(r'[\s,]+', line) if v]
+            if section == 'elec' and len(parts) >= 7:
+                number += 1
+                try:
+                    electrodes[(int(parts[0]), int(parts[1]))] = (number, np.array(parts[2:5], float))
+                except ValueError:
+                    pass
+            elif section == 'data' and 'out of range' not in line:
+                rows.append(parts)
+
+    if len({tuple(p) for _, p in electrodes.values()}) < 2:
+        raise ValueError("ERT: no electrode positions in this file, so the electrode spacing is "
+                         "unknown - apparent resistivity was not computed")
+    needed = [f"data_{e}_{w}_col" for e in 'abmn' for w in ('cable', 'elec')] + ['data_res_col']
+    missing = [k for k in needed if header.get(k, -1) < 1]
+    if missing:
+        raise ValueError("ERT: the file does not declare its data columns (" + ", ".join(missing) + ")")
+
+    out = []
+    std_col = header.get('data_std_res_col', -1)
+    for parts in rows:
+        try:
+            quad = [electrodes[(int(parts[header[f'data_{e}_cable_col'] - 1]),
+                                int(parts[header[f'data_{e}_elec_col'] - 1]))] for e in 'abmn']
+            resistance = float(parts[header['data_res_col'] - 1])
+            std = float(parts[std_col - 1]) if std_col >= 1 else np.nan
+        except (ValueError, KeyError, IndexError):
+            continue
+        k = _geometric_factor(*[p for _, p in quad])
+        if k is None:
+            continue
+        rhoa = resistance * k
+        if 0 < rhoa < 1e8:
+            out.append([num for num, _ in quad] + [rhoa, std * 100 / abs(resistance)])
+    if not out:
+        raise ValueError("ERT: no measurement gave a positive apparent resistivity with the electrode "
+                         "positions in this file")
+    a, b, m, n = (np.array([r[i] for r in out], dtype=int) for i in range(4))
+    return a, b, m, n, np.array([r[4] for r in out], float), np.array([r[5] for r in out], float)
 
 # ============================================================================
 # TAB 2: ELECTRICAL METHODS (ERT + EM + MT)
@@ -2335,113 +2606,8 @@ class ElectricalMethodsTab:
         self.mt_info.pack(pady=5)
 
     def _parse_ertlab_file(self, filepath):
-        """
-        Parse ERTLab format .data files
-        Returns: (a, b, m, n, rhoa, err) arrays
-        """
-        import numpy as np
-        a, b, m, n = [], [], [], []
-        rhoa, err = [], []
-
-        # First, read electrode mapping
-        electrode_map = {}
-        absolute_electrode = 1
-
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-
-        # First pass: read electrode positions
-        in_electrode_section = False
-        for line in lines:
-            line = line.strip()
-
-            if line == '#elec_start':
-                in_electrode_section = True
-                continue
-            if line == '#elec_end':
-                in_electrode_section = False
-                continue
-
-            if in_electrode_section and line and not line.startswith('#'):
-                parts = line.split()
-                if len(parts) >= 6:
-                    cable_electrode = parts[0]
-                    electrode_map[cable_electrode] = absolute_electrode
-                    absolute_electrode += 1
-
-        # Second pass: read measurement data
-        in_data_section = False
-        for line in lines:
-            line = line.strip()
-
-            if line == '#data_start':
-                in_data_section = True
-                continue
-            if line == '#data_end':
-                in_data_section = False
-                continue
-
-            if not in_data_section or line.startswith('!') or line.startswith('#') or not line:
-                continue
-
-            parts = line.split()
-            if len(parts) >= 10:
-                try:
-                    a_key = parts[1]
-                    b_key = parts[2]
-                    m_key = parts[3]
-                    n_key = parts[4]
-
-                    if all(key in electrode_map for key in [a_key, b_key, m_key, n_key]):
-                        a_abs = electrode_map[a_key]
-                        b_abs = electrode_map[b_key]
-                        m_abs = electrode_map[m_key]
-                        n_abs = electrode_map[n_key]
-
-                        resistance = float(parts[5])
-                        std_dev = float(parts[6])
-
-                        # Geometry factor (simplified)
-                        spacing = 5.0
-                        current_distance = abs(a_abs - b_abs) * spacing
-                        potential_distance = abs(m_abs - n_abs) * spacing
-
-                        if current_distance > 0 and potential_distance > 0:
-                            k = 2 * np.pi * (current_distance * potential_distance) / (current_distance - potential_distance + 0.001)
-                        else:
-                            k = 2 * np.pi * spacing
-
-                        rho_apparent = resistance * k
-
-                        a.append(a_abs)
-                        b.append(b_abs)
-                        m.append(m_abs)
-                        n.append(n_abs)
-                        rhoa.append(rho_apparent)
-                        err.append(std_dev * 100 / resistance if resistance > 0 else 2.0)
-
-                except (ValueError, KeyError):
-                    continue
-
-        # Filter invalid measurements
-        a = np.array(a, dtype=int)
-        b = np.array(b, dtype=int)
-        m = np.array(m, dtype=int)
-        n = np.array(n, dtype=int)
-        rhoa = np.array(rhoa, dtype=float)
-        err = np.array(err, dtype=float)
-
-        valid_mask = (rhoa > 0) & (np.isfinite(rhoa)) & (rhoa < 1e8)
-        a = a[valid_mask]
-        b = b[valid_mask]
-        m = m[valid_mask]
-        n = n[valid_mask]
-        rhoa = rhoa[valid_mask]
-        err = err[valid_mask]
-
-        print(f"✅ Parsed {len(rhoa)} valid ERT measurements")
-        return a, b, m, n, rhoa, err
-
+        """ERTLab .data file -> (a, b, m, n, rhoa, err); see parse_ertlab_file."""
+        return parse_ertlab_file(filepath)
 
     def on_data_changed(self):
         """Called when data hub has new data - updates UI to show loaded status"""
@@ -2489,6 +2655,7 @@ class ElectricalMethodsTab:
 
         self.app.center.set_status(f"📥 Importing {len(paths)} ERT files...", "import")
 
+        failures = []
         for path in paths:
             try:
                 # Use the passed parser method
@@ -2497,7 +2664,7 @@ class ElectricalMethodsTab:
                 ert = ERTData(
                     timestamp=datetime.now(),
                     station=Path(path).stem,
-                    instrument="ABEM Terrameter",
+                    instrument="ERT",
                     apparent_rho=rhoa,
                     n_measurements=len(rhoa),
                     file_source=path
@@ -2515,6 +2682,11 @@ class ElectricalMethodsTab:
 
             except Exception as e:
                 print(f"❌ Failed to parse {Path(path).name}: {str(e)}")
+                failures.append(f"{Path(path).name}: {e}")
+
+        if failures:
+            self.app.center.set_status(f"❌ {len(failures)} ERT file(s) not imported")
+            messagebox.showerror("ERT import", "\n".join(failures[:10]))
 
         if self.data_hub.ert_data:
             self.update_ert_display(self.data_hub.ert_data[-1])
@@ -2673,9 +2845,11 @@ class ElectricalMethodsTab:
 
         # Plot apparent resistivity vs frequency
         if len(mt.frequencies) > 1:
-            self.mt_ax.loglog(mt.frequencies, np.abs(mt.impedance), 'b-', linewidth=1.5)
+            self.mt_ax.loglog(mt.frequencies, np.abs(mt.impedance[:, 0, 1]), 'b-', linewidth=1.5, label="Zxy")
+            self.mt_ax.loglog(mt.frequencies, np.abs(mt.impedance[:, 1, 0]), 'r-', linewidth=1.5, label="Zyx")
+            self.mt_ax.legend(fontsize=8)
             self.mt_ax.set_xlabel("Frequency (Hz)", fontsize=9)
-            self.mt_ax.set_ylabel("|Z| (Ω)", fontsize=9)
+            self.mt_ax.set_ylabel("|Z| (mV/km/nT)", fontsize=9)
             self.mt_ax.set_title("Impedance vs Frequency", fontsize=10, fontweight='bold')
             self.mt_ax.grid(True, alpha=0.3, which='both')
         else:
@@ -2772,7 +2946,7 @@ class PotentialFieldsTab:
                                               state='disabled')
             self.martas_read_btn.pack(fill=tk.X, pady=2)
 
-        if HAS_QZFM:
+        if True:   # the QZFM driver needs only pyserial
             ttk.Button(mag_frame, text="🔌 Connect QuSpin ZFM",
                       command=self._connect_qzfm).pack(fill=tk.X, pady=2)
 
@@ -2886,11 +3060,15 @@ class PotentialFieldsTab:
 
     def _import_bartington(self):
         path = filedialog.askopenfilename(
-            title="Import Bartington CSV",
-            filetypes=[("CSV", "*.csv"), ("All files", "*.*")]
+            title="Import Grad601 XYZ export",
+            filetypes=[("Grad601 XYZ", "*.xyz *.dat *.txt *.csv"), ("All files", "*.*")]
         )
         if path:
-            measurements = BartingtonGrad601Parser.parse(path)
+            try:
+                measurements = BartingtonGrad601Parser.parse(path)
+            except (ValueError, OSError) as e:
+                messagebox.showerror("Import failed", str(e))
+                return
             for mag in measurements:
                 self.data_hub.add_data('magnetics', mag)
             if measurements:
@@ -2899,11 +3077,15 @@ class PotentialFieldsTab:
 
     def _import_scintrex(self):
         path = filedialog.askopenfilename(
-            title="Import Scintrex CG",
-            filetypes=[("Text", "*.txt"), ("All files", "*.*")]
+            title="Import Scintrex CG-5 / CG-6",
+            filetypes=[("Scintrex export", "*.txt *.dat"), ("All files", "*.*")]
         )
         if path:
-            measurements = ScintrexCGParser.parse(path)
+            try:
+                measurements = ScintrexCGParser.parse(path)
+            except (ValueError, OSError) as e:
+                messagebox.showerror("Import failed", str(e))
+                return
             for grav in measurements:
                 self.data_hub.add_data('gravity', grav)
             if measurements:
@@ -2912,11 +3094,15 @@ class PotentialFieldsTab:
 
     def _import_geometrics(self):
         path = filedialog.askopenfilename(
-            title="Import Geometrics G-858",
-            filetypes=[("Text", "*.txt"), ("CSV", "*.csv"), ("All files", "*.*")]
+            title="Import Geometrics G-858 .stn",
+            filetypes=[("MagMap station file", "*.stn"), ("All files", "*.*")]
         )
         if path:
-            measurements = GeometricsG858Parser.parse(path)
+            try:
+                measurements = GeometricsG858Parser.parse(path)
+            except (ValueError, OSError) as e:
+                messagebox.showerror("Import failed", str(e))
+                return
             for mag in measurements:
                 self.data_hub.add_data('magnetics', mag)
             self.app.center.set_status(f"✅ Imported {len(measurements)} readings")
@@ -2991,9 +3177,33 @@ class PotentialFieldsTab:
         threading.Thread(target=read_thread, daemon=True).start()
 
     def _connect_qzfm(self):
-        self.app.center.set_status("Connecting to QuSpin ZFM...", "processing")
-        # QZFM connection would go here
-        self.app.center.show_operation_complete("QuSpin", "Connected")
+        """Read a short burst from the QZFM and report the mean axis field."""
+        port = simpledialog.askstring("QuSpin ZFM", "Serial port of the QZFM electronics:",
+                                      initialvalue="COM8" if IS_WINDOWS else "/dev/ttyUSB0")
+        if not port:
+            return
+
+        def connect_thread():
+            try:
+                values = QuSpinZFMDriver(port).read_field_nt()
+                msg = None if values else "no magnetometer data (is the sensor started?)"
+            except Exception as e:
+                values, msg = [], str(e)
+
+            def update():
+                if values:
+                    mean = sum(values) / len(values)
+                    self.data_hub.add_data('magnetics', MagneticData(
+                        timestamp=datetime.now(), station="QZFM",
+                        total_field_nt=mean, instrument="QuSpin QZFM (single-axis field)"))
+                    self.app.center.set_status(
+                        f"✅ QuSpin ZFM axis field {mean * 1000:.2f} pT (mean of {len(values)})")
+                else:
+                    self.app.center.set_status(f"❌ QuSpin ZFM: {msg}")
+                    messagebox.showwarning("QuSpin ZFM", f"QuSpin ZFM: {msg}")
+            self.ui_queue.schedule(update)
+
+        threading.Thread(target=connect_thread, daemon=True).start()
 
     def _connect_imu(self):
         self.imu = IMUBNO055Driver()
@@ -3359,7 +3569,7 @@ class AuxiliaryTab:
                         f"Altitude:  {pos.altitude_m:.2f} m\n"
                         f"Fix:       {pos.fix_type}\n"
                         f"Satellites: {'n/a' if pos.fix_type == 'Total Station' else pos.satellites}\n"
-                        f"HDOP:      {pos.hdop:.2f}"
+                        f"HDOP:      {pos.hdop if pos.hdop is not None else 'n/a'}"
                     )
 
                     self.app.center.set_status(
@@ -3472,14 +3682,14 @@ class AuxiliaryTab:
                     self.gnss_display.delete(1.0, tk.END)
                     self.gnss_display.insert(1.0,
                         f"Total Station Position:\n"
-                        f"Latitude:  {pos.latitude:.7f}\n"
-                        f"Longitude: {pos.longitude:.7f}\n"
-                        f"Altitude:  {pos.altitude_m:.3f} m\n"
+                        f"Easting:   {pos.easting_m:.3f} m\n"
+                        f"Northing:  {pos.northing_m:.3f} m\n"
+                        f"Height:    {pos.altitude_m:.3f} m\n"
                         f"Fix:       {pos.fix_type}"
                     )
 
                     self.app.center.set_status(
-                        f"✅ Total Station: {pos.latitude:.4f}, {pos.longitude:.4f}")
+                        f"✅ Total Station: E {pos.easting_m:.3f}, N {pos.northing_m:.3f}")
                 else:
                     self.app.center.set_status("❌ Failed to read total station")
             self.ui_queue.schedule(update)
@@ -3596,7 +3806,7 @@ class GeophysicsUnifiedSuitePlugin:
         """Unified file import for ALL supported formats"""
         filetypes = [
             ("All supported files",
-            "*.sac *.SACD* *.mseed *.miniseed *.dzt *.dt1 *.dat *.data *.Data *.csv *.edi *.txt"),
+            "*.sac *.SACD* *.mseed *.miniseed *.dzt *.dt1 *.dat *.data *.Data *.csv *.edi *.txt *.xyz *.stn"),
             ("Seismic SAC/SACD", "*.sac *.SACD*"),
             ("MiniSEED", "*.mseed *.miniseed"),
             ("GPR DZT", "*.dzt"),
@@ -3604,7 +3814,7 @@ class GeophysicsUnifiedSuitePlugin:
             ("ERT Data", "*.dat *.data *.Data"),
             ("MT EDI", "*.edi"),
             ("Magnetics CSV", "*.csv"),
-            ("Gravity TXT", "*.txt"),
+            ("Gravity (Scintrex)", "*.txt *.dat"),
             ("All files", "*.*")
         ]
 
@@ -3612,6 +3822,7 @@ class GeophysicsUnifiedSuitePlugin:
         if not paths:
             return
 
+        failed = []
         print(f"Selected {len(paths)} files")
         self.status_var.set(f"Importing {len(paths)} files...")
         self.window.update()
@@ -3624,19 +3835,16 @@ class GeophysicsUnifiedSuitePlugin:
             try:
                 # ===== SEISMIC (SAC/SACD) =====
                 if '.sac' in fname or '.SAC' in fname:
-                    if HAS_PYSACIO:
-                        traces = SacParser.parse(path)
-                        for trace in traces:
-                            self.data_hub.add_data('seismic', trace)
-                        print(f"  Added {len(traces)} seismic traces")
+                    traces = SacParser.parse(path)
+                    for trace in traces:
+                        self.data_hub.add_data('seismic', trace)
+                    print(f"  Added {len(traces)} seismic traces")
 
-                        # Update the seismic display with the first trace
-                        if traces and self.wave_tab:
-                            self.wave_tab.update_seismic_display(traces[0])
-                            # Switch to seismic tab in the wave methods notebook
-                            self.wave_tab.view_notebook.select(0)
-                    else:
-                        print(f"  pysacio not installed, cannot parse SAC file")
+                    # Update the seismic display with the first trace
+                    if traces and self.wave_tab:
+                        self.wave_tab.update_seismic_display(traces[0])
+                        # Switch to seismic tab in the wave methods notebook
+                        self.wave_tab.view_notebook.select(0)
 
                 # ===== SEISMIC (MiniSEED) =====
                 elif ext in ['.mseed', '.miniseed'] and HAS_CYMSEED3:
@@ -3689,33 +3897,26 @@ class GeophysicsUnifiedSuitePlugin:
                         self.data_hub.add_data('mt', mt)
                         print(f"  Added MT: {mt.n_frequencies} frequencies")
 
-                # ===== MAGNETICS =====
-                elif ext == '.csv' and ('bartington' in fname or 'grad' in fname):
-                    mags = BartingtonGrad601Parser.parse(path)
-                    for mag in mags:
-                        self.data_hub.add_data('magnetics', mag)
-                    print(f"  Added {len(mags)} magnetic readings")
-                elif ext == '.txt' and ('geometrics' in fname or 'g-858' in fname):
-                    mags = GeometricsG858Parser.parse(path)
-                    for mag in mags:
-                        self.data_hub.add_data('magnetics', mag)
-                    print(f"  Added {len(mags)} magnetic readings")
-
-                # ===== GRAVITY =====
-                elif ext == '.txt' and ('scintrex' in fname or 'cg-5' in fname):
-                    gravs = ScintrexCGParser.parse(path)
-                    for grav in gravs:
-                        self.data_hub.add_data('gravity', grav)
-                    print(f"  Added {len(gravs)} gravity stations")
+                # ===== MAGNETICS / GRAVITY (recognised by content) =====
+                elif detect_survey_export(path):
+                    kind, parser = detect_survey_export(path)
+                    records = parser.parse(path)
+                    for rec in records:
+                        self.data_hub.add_data(kind, rec)
+                    print(f"  Added {len(records)} {kind} readings")
 
                 else:
                     print(f"  Unsupported file type: {ext}")
 
             except Exception as e:
                 print(f"  Error: {e}")
+                failed.append(f"{Path(path).name}: {e}")
 
         # Update UI
-        self.status_var.set(f"✅ Imported {len(paths)} files")
+        if failed:
+            self.status_var.set(f"❌ {len(failed)} of {len(paths)} files failed - {failed[0]}")
+        else:
+            self.status_var.set(f"✅ Imported {len(paths)} files")
         self.window.update()
 
     def _poll_import_complete(self):
@@ -3743,112 +3944,8 @@ class GeophysicsUnifiedSuitePlugin:
             self.window.after(100, self._poll_import_complete)
 
     def _parse_ertlab_file(self, filepath):
-        """
-        Parse ERTLab format .data files
-        Returns: (a, b, m, n, rhoa, err) arrays
-        """
-        import numpy as np
-        a, b, m, n = [], [], [], []
-        rhoa, err = [], []
-
-        # First, read electrode mapping
-        electrode_map = {}
-        absolute_electrode = 1
-
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
-
-        # First pass: read electrode positions
-        in_electrode_section = False
-        for line in lines:
-            line = line.strip()
-
-            if line == '#elec_start':
-                in_electrode_section = True
-                continue
-            if line == '#elec_end':
-                in_electrode_section = False
-                continue
-
-            if in_electrode_section and line and not line.startswith('#'):
-                parts = line.split()
-                if len(parts) >= 6:
-                    cable_electrode = parts[0]
-                    electrode_map[cable_electrode] = absolute_electrode
-                    absolute_electrode += 1
-
-        # Second pass: read measurement data
-        in_data_section = False
-        for line in lines:
-            line = line.strip()
-
-            if line == '#data_start':
-                in_data_section = True
-                continue
-            if line == '#data_end':
-                in_data_section = False
-                continue
-
-            if not in_data_section or line.startswith('!') or line.startswith('#') or not line:
-                continue
-
-            parts = line.split()
-            if len(parts) >= 10:
-                try:
-                    a_key = parts[1]
-                    b_key = parts[2]
-                    m_key = parts[3]
-                    n_key = parts[4]
-
-                    if all(key in electrode_map for key in [a_key, b_key, m_key, n_key]):
-                        a_abs = electrode_map[a_key]
-                        b_abs = electrode_map[b_key]
-                        m_abs = electrode_map[m_key]
-                        n_abs = electrode_map[n_key]
-
-                        resistance = float(parts[5])
-                        std_dev = float(parts[6])
-
-                        # Geometry factor (simplified)
-                        spacing = 5.0
-                        current_distance = abs(a_abs - b_abs) * spacing
-                        potential_distance = abs(m_abs - n_abs) * spacing
-
-                        if current_distance > 0 and potential_distance > 0:
-                            k = 2 * np.pi * (current_distance * potential_distance) / (current_distance - potential_distance + 0.001)
-                        else:
-                            k = 2 * np.pi * spacing
-
-                        rho_apparent = resistance * k
-
-                        a.append(a_abs)
-                        b.append(b_abs)
-                        m.append(m_abs)
-                        n.append(n_abs)
-                        rhoa.append(rho_apparent)
-                        err.append(std_dev * 100 / resistance if resistance > 0 else 2.0)
-
-                except (ValueError, KeyError):
-                    continue
-
-        # Filter invalid measurements
-        a = np.array(a, dtype=int)
-        b = np.array(b, dtype=int)
-        m = np.array(m, dtype=int)
-        n = np.array(n, dtype=int)
-        rhoa = np.array(rhoa, dtype=float)
-        err = np.array(err, dtype=float)
-
-        valid_mask = (rhoa > 0) & (np.isfinite(rhoa)) & (rhoa < 1e8)
-        a = a[valid_mask]
-        b = b[valid_mask]
-        m = m[valid_mask]
-        n = n[valid_mask]
-        rhoa = rhoa[valid_mask]
-        err = err[valid_mask]
-
-        print(f"✅ Parsed {len(rhoa)} valid ERT measurements")
-        return a, b, m, n, rhoa, err
+        """ERTLab .data file -> (a, b, m, n, rhoa, err); see parse_ertlab_file."""
+        return parse_ertlab_file(filepath)
 
     def send_to_table(self):
         """Send all data to main app table (metadata + raw data for ERT)"""

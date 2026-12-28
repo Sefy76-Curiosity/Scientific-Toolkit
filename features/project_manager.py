@@ -306,7 +306,17 @@ class ProjectManager:
         self._autosave_marker = marker
         return True
 
-    def save_project(self, filepath: str = None, progress=None) -> bool:
+    def autosave_is_current(self, filepath) -> bool:
+        """True when the recovery copy at filepath holds the table as it is now (nothing changed since it was written)."""
+        try:
+            hub = self.app.data_hub
+            marker = (id(hub), getattr(hub, '_change_count', None), getattr(hub, '_last_change_time', None),
+                      len(hub.samples))
+            return marker == self._autosave_marker and Path(filepath).exists()
+        except Exception:
+            return False
+
+    def save_project(self, filepath: str = None, progress=None, quiet: bool = False) -> bool:
         """
         Save entire project state to file with transactional safety
 
@@ -379,7 +389,8 @@ class ProjectManager:
             # Clean up old backups (keep last 5)
             self._cleanup_old_backups()
 
-            messagebox.showinfo("✅ Success", f"Project saved to:\n{filepath}")
+            if not quiet:
+                messagebox.showinfo("✅ Success", f"Project saved to:\n{filepath}")
             return True
 
         except Exception as e:
@@ -390,7 +401,10 @@ class ProjectManager:
                 except:
                     pass
 
-            messagebox.showerror("❌ Save Error", f"Failed to save project:\n{e}")
+            if quiet:                                    # background save: no dialog from a worker thread
+                print(f"Auto-save to the project file failed: {e}")
+            else:
+                messagebox.showerror("❌ Save Error", f"Failed to save project:\n{e}")
             return False
 
     def load_project(self, filepath: str = None, progress=None) -> bool:

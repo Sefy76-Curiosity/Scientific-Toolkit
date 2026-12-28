@@ -476,8 +476,7 @@ class LithicMorphometricsPlugin:
             self.binary_mask = None
             self.contour = None
             self.outline_points = None
-            self.fourier_coefficients = None
-            self.edge_damage_index = None
+            self._clear_outline_results()
 
             # Display image
             self._display_image(self.original_image)
@@ -573,8 +572,15 @@ class LithicMorphometricsPlugin:
             self.binary_mask = None
             self.contour = None
             self.outline_points = None
+            self._clear_outline_results()
             self.outline_info_label.config(text="No outline detected", fg="#7f8c8d")
             self._log_result("↺ Reset to original image")
+
+    def _clear_outline_results(self):
+        """Results belong to one outline: forget them when it changes."""
+        self.fourier_coefficients = None
+        self.edge_damage_index = None
+        self.shape_classification = None
 
     # ============ OUTLINE EXTRACTION ============
 
@@ -598,6 +604,8 @@ class LithicMorphometricsPlugin:
         if not contours:
             messagebox.showwarning("No Outline", "Could not detect artifact outline. Try adjusting threshold.")
             return
+
+        self._clear_outline_results()
 
         # Get largest contour (the artifact)
         self.contour = max(contours, key=cv2.contourArea)
@@ -794,13 +802,19 @@ class LithicMorphometricsPlugin:
                                   "Need at least 3 points to create an outline!")
             return
 
-        # Ensure shape is closed
-        if np.linalg.norm(np.array(self.manual_points[0]) - np.array(self.manual_points[-1])) > 1:
-            # Close the shape if not already closed
-            self.manual_points.append(self.manual_points[0])
+        # The outline is closed implicitly by every measure below: a repeated end
+        # point would add a zero-length edge and a false corner to the edge index
+        points = list(self.manual_points)
+        if np.linalg.norm(np.array(points[0]) - np.array(points[-1])) <= 1:
+            points = points[:-1]
+        if len(points) < 3:
+            messagebox.showwarning("Not Enough Points",
+                                  "Need at least 3 distinct points to create an outline!")
+            return
 
         # Convert to numpy array
-        self.outline_points = np.array(self.manual_points)
+        self._clear_outline_results()
+        self.outline_points = np.array(points)
 
         # Create contour for compatibility
         self.contour = self.outline_points.reshape((-1, 1, 2)).astype(np.int32)
@@ -861,8 +875,12 @@ class LithicMorphometricsPlugin:
             total_power = np.sum(power)
             cumulative = np.cumsum(power) / total_power * 100
 
-            # Display reconstruction
-            self._plot_fourier_reconstruction(reconstructed, cumulative)
+            # Display reconstruction, mapped back to image pixels for the overlay
+            pts = self.outline_points
+            steps = np.diff(np.vstack([pts, pts[:1]]), axis=0)
+            in_pixels = (reconstructed * np.sum(np.hypot(steps[:, 0], steps[:, 1]))
+                         + np.mean(pts, axis=0))
+            self._plot_fourier_reconstruction(in_pixels, cumulative)
 
             # Update status
             self.fourier_status.config(text=f"✅ {n_harmonics} harmonics", fg="#27ae60")
@@ -893,59 +911,44 @@ class LithicMorphometricsPlugin:
         """
         Normalize outline for Fourier analysis:
         1. Center at origin
-        2. Scale to unit perimeter
-        3. Rotate so first harmonic phase is zero
+        2. Scale to unit perimeter (closed outline)
+        No rotation: aspect-ratio classification depends on orientation.
         """
-        # Center
-        center = np.mean(points, axis=0)
-        centered = points - center
-
-        # Scale to unit perimeter
-        perimeter = np.sum(np.sqrt(np.sum(np.diff(points, axis=0)**2, axis=1)))
-        scaled = centered / perimeter
-
-        return scaled
+        centered = points - np.mean(points, axis=0)
+        steps = np.diff(np.vstack([points, points[:1]]), axis=0)
+        return centered / np.sum(np.hypot(steps[:, 0], steps[:, 1]))
 
     def _compute_fourier_coeffs(self, points, n_harmonics=20):
         """
-        Compute Elliptical Fourier Descriptors
-        Kuhl & Giardina (1982) method
+        Elliptical Fourier Descriptors, Kuhl & Giardina (1982); formulas as in
+        pyefd elliptic_fourier_descriptors() and calculate_dc_coefficients(),
+        https://github.com/hbldh/pyefd/blob/master/pyefd.py
+        t is arc length along the CLOSED outline, T the perimeter.
         """
-        n = len(points)
-        t = np.linspace(0, 2*np.pi, n)
+        closed = np.vstack([points, points[:1]]).astype(float)
+        dxy = np.diff(closed, axis=0)
+        dt = np.hypot(dxy[:, 0], dxy[:, 1])
+        dxy, dt = dxy[dt > 0], dt[dt > 0]
+        t = np.concatenate(([0.0], np.cumsum(dt)))
+        T = t[-1]
+        phi = 2 * np.pi * t / T
 
-        # Compute differences
-        dx = np.diff(points[:, 0])
-        dy = np.diff(points[:, 1])
-        dt = np.diff(t)
+        # constant (DC) terms
+        xi = np.cumsum(dxy, axis=0) - (dxy / dt[:, None]) * t[1:, None]
+        dc = closed[0] + np.sum((dxy / (2 * dt[:, None])) * np.diff(t ** 2)[:, None]
+                                + xi * dt[:, None], axis=0) / T
 
         coeffs = []
-
         for h in range(1, n_harmonics + 1):
-            A = 0
-            B = 0
-            C = 0
-            D = 0
-
-            for i in range(n-1):
-                t1 = t[i]
-                t2 = t[i+1]
-
-                # Compute coefficients
-                A += dx[i] / dt[i] * (np.cos(h*t2) - np.cos(h*t1)) / (h**2)
-                B += dx[i] / dt[i] * (np.sin(h*t2) - np.sin(h*t1)) / (h**2)
-                C += dy[i] / dt[i] * (np.cos(h*t2) - np.cos(h*t1)) / (h**2)
-                D += dy[i] / dt[i] * (np.sin(h*t2) - np.sin(h*t1)) / (h**2)
-
-            # Normalize
-            A = A * 2 / n
-            B = B * 2 / n
-            C = C * 2 / n
-            D = D * 2 / n
-
+            const = T / (2 * h * h * np.pi * np.pi)
+            d_cos = np.diff(np.cos(h * phi))
+            d_sin = np.diff(np.sin(h * phi))
+            A, C = const * np.sum((dxy / dt[:, None]) * d_cos[:, None], axis=0)
+            B, D = const * np.sum((dxy / dt[:, None]) * d_sin[:, None], axis=0)
             coeffs.append({
                 'harmonic': h,
-                'A': A, 'B': B, 'C': C, 'D': D
+                'A': A, 'B': B, 'C': C, 'D': D,
+                'A0': dc[0], 'C0': dc[1]
             })
 
         return coeffs
@@ -953,8 +956,8 @@ class LithicMorphometricsPlugin:
     def _reconstruct_shape(self, coeffs, n_points=100):
         """Reconstruct shape from Fourier coefficients"""
         t = np.linspace(0, 2*np.pi, n_points)
-        x = np.zeros(n_points)
-        y = np.zeros(n_points)
+        x = np.full(n_points, coeffs[0].get('A0', 0.0))
+        y = np.full(n_points, coeffs[0].get('C0', 0.0))
 
         for c in coeffs:
             h = c['harmonic']
@@ -1027,12 +1030,9 @@ class LithicMorphometricsPlugin:
         self._log_result(f"🔨 Edge Damage Analysis")
         self._log_result(f"   Edge Damage Index: {self.edge_damage_index:.1f}%")
 
-        if self.edge_damage_index < 10:
-            self._log_result(f"   Interpretation: Minimal wear (ritual use?)")
-        elif self.edge_damage_index < 25:
-            self._log_result(f"   Interpretation: Moderate wear (regular use)")
-        else:
-            self._log_result(f"   Interpretation: Heavy wear (intensive use)")
+        self._log_result("   Note: unsourced heuristic, not a measure of wear or use. The index only "
+                         "counts outline points above this outline's own mean + 1 SD turning angle, "
+                         "and depends on how the outline was digitised.")
 
     def _compute_curvature(self, points):
         """Compute curvature along polygon"""
@@ -1227,15 +1227,11 @@ class LithicMorphometricsPlugin:
         height = np.sqrt(h1['C']**2 + h1['D']**2)
         aspect_ratio = width / (height + 1e-10)
 
-        # Circularity from area/perimeter
-        if self.contour is not None:
-            perimeter = cv2.arcLength(self.contour, True) if hasattr(cv2, 'arcLength') else \
-                       np.sum(np.sqrt(np.sum(np.diff(self.outline_points, axis=0)**2, axis=1)))
-            area = cv2.contourArea(self.contour) if hasattr(cv2, 'contourArea') else \
-                   self._polygon_area(self.outline_points)
-            circularity = 4 * np.pi * area / (perimeter**2 + 1e-10)
-        else:
-            circularity = 0.5
+        # Circularity 4*pi*A/P^2 of the closed outline
+        pts = np.asarray(self.outline_points, dtype=float)
+        steps = np.diff(np.vstack([pts, pts[:1]]), axis=0)
+        perimeter = np.sum(np.hypot(steps[:, 0], steps[:, 1]))
+        circularity = 4 * np.pi * self._polygon_area(pts) / (perimeter**2 + 1e-10)
 
         # Classification logic
         if aspect_ratio > 1.5:
@@ -1267,6 +1263,8 @@ class LithicMorphometricsPlugin:
         self._log_result(f"   Form: {shape_name}")
         self._log_result(f"   Aspect Ratio: {aspect_ratio:.2f}")
         self._log_result(f"   Circularity: {circularity:.3f}")
+        self._log_result("   Note: unsourced heuristic. The form names and cut-offs (1.5, 0.7, 0.8) "
+                         "have no published source.")
 
     def _polygon_area(self, points):
         """Calculate area of polygon using shoelace formula"""

@@ -11,12 +11,12 @@ is `ArchaeoMeasurement.to_dict()`, the same columns "Send to table" in the full 
   SEM / EDS       file import only (EMSAParser, SPX / CSV spectra, identify_elements)
   Micro-XRF       file import only (element table CSV / XLSX / TXT)
   Micro-CT        file import only (SkyScan LOG, Nikon XTEKCT, TIFF)
-  OSL / TL        live: Risø DA-20, Lexsyg (serial)  - Read shows the counts; age / dose / protocol are typed.
+  OSL / TL        live control removed (no public protocol); age / dose / protocol are typed.
                   file import: BIN / BINX / SEQ (parsed and counted; the suite derives no table column from them)
   GPR             file import only (GPRParser: DZT, DT1, RD3)
-  Gradiometer     live: Bartington Grad601, Sensys MXPDA (serial) -> Grad_nT, Grad_X, Grad_Y
-  Total Station   live: Leica GeoCom (serial or TCP), Trimble SDR, generic NMEA -> TS_Northing, TS_Easting, TS_Elevation, TS_PointID
-  Colorimetry     live: Konica Minolta CM, X-Rite i1Pro (serial) -> Color_L, Color_a, Color_b, Munsell
+  Gradiometer     live: Bartington Grad601 (serial; Sensys MXPDA removed) -> Grad_nT, Grad_X, Grad_Y
+  Total Station   live: Leica GeoCom (serial or TCP), generic NMEA (Trimble SDR removed) -> TS_Northing, TS_Easting, TS_Elevation, TS_PointID
+  Colorimetry     live: X-Rite i1Pro (ArgyllCMS) (Konica Minolta CM removed) -> Color_L, Color_a, Color_b, Munsell
 
 Not covered here (leave it to Open Full Suite): plots and radargrams, the "Test" button of each driver, the OSL
 glow-curve picture, the micro-XRF map view.
@@ -93,6 +93,8 @@ class Panel(SuitePanelBase):
             return {"kind": "serial", "label": "Port"}
         if category == "OSL / TL" and model and "File" in model:
             return {"kind": "none", "label": ""}
+        if category == "Colorimetry" and model and "i1Pro" in model:
+            return {"kind": "none", "label": ""}            # read through ArgyllCMS spotread
         if category in ("OSL / TL", "Gradiometer", "Colorimetry"):
             return {"kind": "serial", "label": "Port"}
         return {"kind": "none", "label": ""}
@@ -102,7 +104,7 @@ class Panel(SuitePanelBase):
         if category not in LIVE or (category == "OSL / TL" and "File" in (model or "")):
             raise RuntimeError(f"{category} instruments are file based in this suite (no live driver). "
                                "Use File import, or Open Full Suite.")
-        if not param:
+        if not param and "i1Pro" not in (model or ""):
             raise RuntimeError("Choose a host first." if category == "Total Station" and "TCP" in model
                                else "Choose a serial port first (press Scan).")
         # driver choice by name, as the suite's connect callbacks do (_osl_connect ~l.3011, _grad_connect ~l.3207,
@@ -188,8 +190,11 @@ class Panel(SuitePanelBase):
             return {"OSL_Instrument": data.get("instrument") or model}, f"{cts:.1f} cts"
         if category == "Gradiometer":
             nt = data.get("nT", 0.0)
-            return ({"Grad_nT": f"{nt:.2f}", "Grad_X": f"{_flt(data.get('x')) or 0:.2f}",
-                     "Grad_Y": f"{_flt(data.get('y')) or 0:.2f}"}, f"{nt:.2f} nT")
+            out = {"Grad_nT": f"{nt:.2f}"}
+            for key, name in (("x", "Grad_X"), ("y", "Grad_Y")):      # only what the logger reported
+                if _flt(data.get(key)) is not None:
+                    out[name] = f"{_flt(data.get(key)):.2f}"
+            return out, f"{nt:.2f} nT"
         if category == "Total Station":
             if "northing" not in data:
                 return {}, "no coordinates"

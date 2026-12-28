@@ -127,6 +127,12 @@ def scan_plugin_imports(plugin_dir, enabled=None):
         'zahner_potentiostat': 'zahner-potentiostat',
         'pyctiarbin': 'pycti-arbin',
         'pyvium': 'pyvium',
+        'thales_remote': 'thales-remote',
+        'aurora_neware': 'aurora-neware',
+        'pymacnet': 'pymacnet',
+        'hardpotato': 'hardpotato',
+        'nmrglue': 'nmrglue',
+        'OptiHPLCHandler': 'opti-hplc-handler',
         'gamry_parser': 'gamry-parser',
         'galvani': 'galvani',
         'NewareNDA': 'NewareNDA',
@@ -976,6 +982,28 @@ class ScientificToolkit:
     def _on_closing(self):
         """Handle application closing"""
         print("🛑 Application closing...")
+
+        # Ask first, before anything is stopped: stopping plugins can touch the table, and a "Cancel" must leave
+        # the program exactly as it was (auto-save still running, plugins still alive).
+        unsaved = hasattr(self, 'data_hub') and self.data_hub.has_unsaved_changes()
+        if unsaved and getattr(self, 'auto_save', None):
+            # Auto-save is on: do one last save now (to the open project file, else the recovery copy), no questions.
+            try:
+                self.auto_save._perform_auto_save()
+            except Exception as e:
+                print(f"Final auto-save failed: {e}")
+            unsaved = self.data_hub.has_unsaved_changes()
+        if unsaved:
+            response = messagebox.askyesnocancel(
+                "Save your work?",
+                "Your latest changes have not been saved"
+                + (" and the automatic save did not work.\n\n" if getattr(self, 'auto_save', None) else " (auto-save is off).\n\n")
+                + "Yes: Save now\nNo: Close without saving\nCancel: Stay open")
+            if response is None:  # Cancel: stay open, nothing stopped
+                return
+            elif response and not self.project_manager.save_project():
+                return
+
         self._is_closing = True
 
         # Stop all plugins first
@@ -1003,20 +1031,6 @@ class ScientificToolkit:
 
         # Cancel ALL pending after callbacks
         self._cancel_all_tk_callbacks()
-
-        # Check for unsaved changes
-        if hasattr(self, 'data_hub') and self.data_hub.has_unsaved_changes():
-            response = messagebox.askyesnocancel(
-                "Unsaved Changes",
-                "You have unsaved changes.\n\nYes: Save now\nNo: Exit without saving\nCancel: Stay"
-            )
-            if response is None:  # Cancel
-                self._is_closing = False
-                return
-            elif response:  # Yes
-                if not self.project_manager.save_project():
-                    self._is_closing = False
-                    return
 
         # Final callback cleanup
         self._cancel_all_tk_callbacks()

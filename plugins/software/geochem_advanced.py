@@ -51,6 +51,7 @@ import functools
 import json
 import math
 import platform
+import queue
 import re
 import shutil
 import sys
@@ -1025,6 +1026,7 @@ class GeochemAdvancedPlugin:
         self._map_canvas = None
         self._temp_dirs = []
         self._getter = functools.partial(api_get_json, trace=self._trace)
+        self._ui_queue = queue.Queue()
 
     # ------------------------------------------------------------------ UI
     def open_window(self):
@@ -1035,6 +1037,8 @@ class GeochemAdvancedPlugin:
         self.window.title(f"{PLUGIN_INFO['icon']} {PLUGIN_INFO['name']} v{PLUGIN_INFO['version']}")
         self.window.geometry("1320x840")
         self._create_ui()
+        self._ui_queue = queue.Queue()  # fresh: drops messages meant for a closed window
+        self._pump_ui(self.window)
         self._log_environment()
 
     def _create_ui(self):
@@ -1343,11 +1347,23 @@ class GeochemAdvancedPlugin:
             self._set_status(f"Log saved to {path}", "green")
 
     def _ui(self, fn):
-        """Run fn in the Tk thread; ignore it if the window was closed meanwhile."""
+        """Run fn in the Tk thread. Safe from worker threads: they only queue it;
+        _pump_ui (Tk thread) runs it."""
+        self._ui_queue.put(fn)
+
+    def _pump_ui(self, window):
+        if window is not self.window or not window.winfo_exists():
+            return
         try:
-            self.window.after(0, fn)
-        except (tk.TclError, RuntimeError, AttributeError):
+            while True:
+                fn = self._ui_queue.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    traceback.print_exc()
+        except queue.Empty:
             pass
+        self.app.root.after(50, self._pump_ui, window)
 
     def _set_status(self, text, color="#7f8c8d"):
         self.status_label.config(text=text, fg=color)

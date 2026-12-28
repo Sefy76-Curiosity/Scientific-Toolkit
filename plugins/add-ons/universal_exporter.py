@@ -22,6 +22,11 @@ except ImportError:
     PANDAS_AVAILABLE = False
 
 try:
+    import numpy as np
+except ImportError:
+    np = None
+
+try:
     import openpyxl
     OPENPYXL_AVAILABLE = True
 except ImportError:
@@ -182,7 +187,7 @@ class UniversalExporterPlugin:
         self.format_note_label.grid(row=17, column=0, columnspan=3, sticky="w", pady=2)
 
         # Update the note when format changes
-        self.format_var.trace('w', self.update_format_note)
+        self.format_var.trace_add('write', self.update_format_note)
         self.update_format_note()  # initial update
 
         # ---------- Buttons ----------
@@ -195,7 +200,7 @@ class UniversalExporterPlugin:
         """Update the format-specific note based on the selected format."""
         fmt = self.format_var.get()
         notes = {
-            'netcdf': "Note: In NetCDF export, numeric missing values are replaced with 0, strings with empty string.",
+            'netcdf': "Note: In NetCDF export, numeric missing values are stored as NaN, strings as empty text.",
             'hdf5': "Note: Columns with mixed data types will be stored as strings. A warning will appear if detected.",
             'geotiff': "Note: GeoTIFF exports the first numeric column as a raster grid.",
         }
@@ -204,6 +209,8 @@ class UniversalExporterPlugin:
     # ----------------------------------------------------------------------
     # Core export logic
     # ----------------------------------------------------------------------
+    open_window = show          # the Advanced menu looks for open_window
+
     def do_export(self):
         what = self.export_var.get()
         fmt = self.format_var.get()
@@ -258,6 +265,8 @@ class UniversalExporterPlugin:
                 self._export_kml(filename, what)
             elif fmt == "shp":
                 self._export_shapefile(filename, what)
+            elif fmt == "geotiff":
+                self._export_geotiff(filename, what)
             elif fmt == "tiff":
                 self._export_image(filename, "tiff")
             elif fmt == "hdf5":
@@ -285,72 +294,91 @@ class UniversalExporterPlugin:
         }
         return extensions.get(fmt)
 
+    def _classification_rows(self):
+        """Rows of {Sample_ID, Classification, Confidence} from the classification panel's results."""
+        results = getattr(getattr(self.app, 'right', None), 'classification_results', None) or []
+        rows = []
+        for sample, result in zip(self.app.samples, results):
+            if isinstance(result, dict) and result.get('classification'):
+                rows.append({'Sample_ID': sample.get('Sample_ID'),
+                             'Classification': result.get('classification'),
+                             'Confidence': result.get('confidence')})
+        return rows
+
     def _get_data_export(self, what):
-        """Return list of dicts for samples/classification/both."""
+        """Get the data to export based on selection. Every row gets every column (None when blank)."""
         samples = self.app.samples
+
         if what == "samples":
-            return samples
+            data = samples
+        elif what == "classification":
+            data = self._classification_rows()
+        else:
+            class_dict = {r['Sample_ID']: r for r in self._classification_rows()}
+            data = [{**s, **class_dict.get(s.get('Sample_ID'), {})} for s in samples]
 
-        classification_data = []
-        if hasattr(self.app, 'classification_results') and self.app.classification_results:
-            classification_data = self.app.classification_results
-        elif hasattr(self.app, 'results') and self.app.results:
-            classification_data = self.app.results
+        columns = dict.fromkeys(k for row in data for k in row)
+        return [{k: row.get(k) for k in columns} for row in data]
 
-        if what == "classification":
-            return classification_data if classification_data else []
-
-        if what == "both":
-            if not classification_data:
-                return samples
-            class_dict = {item.get('Sample_ID'): item for item in classification_data if 'Sample_ID' in item}
-            merged = []
-            for s in samples:
-                merged_row = s.copy()
-                sid = s.get('Sample_ID')
-                if sid in class_dict:
-                    merged_row.update(class_dict[sid])
-                merged.append(merged_row)
-            return merged
-        return []
-
-    def _has_plot(self):
-        return (hasattr(self.app, 'plot_canvas') and self.app.plot_canvas) or \
-               (hasattr(self.app, 'figure') and self.app.figure) or \
-               (hasattr(self.app, 'ax') and self.app.ax)
-
-    def _get_figure(self):
-        if hasattr(self.app, 'figure') and self.app.figure:
-            return self.app.figure
-        if hasattr(self.app, 'plot_canvas') and hasattr(self.app.plot_canvas, 'figure'):
-            return self.app.plot_canvas.figure
-        if hasattr(self.app, 'ax') and hasattr(self.app.ax, 'figure'):
-            return self.app.ax.figure
+    def _find_figure(self):
+        """The matplotlib figure shown in the plot tab, if any."""
+        area = getattr(getattr(self.app, 'center', None), 'plot_area', None)
+        if area is None:
+            return None
+        try:
+            import gc
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        except ImportError:
+            return None
+        prefix = str(area) + "."
+        for obj in gc.get_objects():
+            if issubclass(type(obj), FigureCanvasTkAgg):
+                widget = obj.get_tk_widget()
+                try:
+                    if str(widget).startswith(prefix) and widget.winfo_exists():
+                        return obj.figure
+                except tk.TclError:
+                    pass
         return None
 
+    def _has_plot(self):
+        """Check if there is a current plot to export."""
+        return self._get_figure() is not None
+
+    def _get_figure(self):
+        """Retrieve the current matplotlib figure from the app."""
+        return self._find_figure()
+
     def _has_coordinates(self):
-        """Check if the first sample has latitude/longitude or x/y columns."""
-        if not self.app.samples:
-            return False
-        sample = self.app.samples[0]
-        keys = [k.lower() for k in sample.keys()]
-        return ('latitude' in keys and 'longitude' in keys) or ('x' in keys and 'y' in keys)
+        """Check if samples contain coordinate columns."""
+        return self._get_coordinate_columns()[0] is not None
 
     def _get_coordinate_columns(self):
-        """Return the names of the columns to use for longitude/X and latitude/Y."""
-        if not self.app.samples:
-            return None, None
-        sample = self.app.samples[0]
-        keys_lower = {k.lower(): k for k in sample.keys()}
+        """Return names of x and y columns if present."""
+        keys_lower = {str(k).lower(): k for s in self.app.samples or [] for k in s}
         if 'latitude' in keys_lower and 'longitude' in keys_lower:
             return keys_lower['longitude'], keys_lower['latitude']  # (lon, lat)
         if 'x' in keys_lower and 'y' in keys_lower:
             return keys_lower['x'], keys_lower['y']
         return None, None
 
-    # ----------------------------------------------------------------------
-    # Existing export methods (CSV, Excel, PDF, PNG, SVG)
-    # ----------------------------------------------------------------------
+    def _located_rows(self, what):
+        """(rows that have usable coordinates, lon column, lat column)"""
+        lon_col, lat_col = self._get_coordinate_columns()
+        samples = {s.get('Sample_ID'): s for s in self.app.samples}
+        rows = []
+        for row in self._get_data_export(what):
+            source = row if lon_col in row else samples.get(row.get('Sample_ID'), {})
+            try:
+                x, y = float(source[lon_col]), float(source[lat_col])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if -180 <= x <= 180 and -90 <= y <= 90:        # also drops NaN and projected metres
+                rows.append({**row, lon_col: x, lat_col: y})
+        if not rows:
+            raise ValueError("No rows with latitude/longitude in degrees.")
+        return rows, lon_col, lat_col
+
     def _export_csv(self, filename, what):
         data = self._get_data_export(what)
         if not data:
@@ -371,7 +399,7 @@ class UniversalExporterPlugin:
             raise ValueError("No data to export.")
         if PANDAS_AVAILABLE:
             df = pd.DataFrame(data)
-            df.to_excel(filename, index=False, engine='openpyxl')
+            df.to_excel(filename, index=False, engine='openpyxl', header=self.include_headers_var.get())
         elif OPENPYXL_AVAILABLE:
             wb = openpyxl.Workbook()
             ws = wb.active
@@ -393,7 +421,7 @@ class UniversalExporterPlugin:
         if self.include_headers_var.get():
             table_data.append(list(data[0].keys()))
         for row in data:
-            table_data.append([str(v) for v in row.values()])
+            table_data.append(['' if v is None else str(v) for v in row.values()])
 
         doc = SimpleDocTemplate(filename, pagesize=landscape(A4))
         elements = []
@@ -424,19 +452,8 @@ class UniversalExporterPlugin:
         if fig is None:
             raise ValueError("No matplotlib figure found.")
         # fmt can be 'png', 'svg', 'tiff'
-        if fmt == 'tiff':
-            # Use PIL to save as TIFF; matplotlib may not have native TIFF support
-            fig.savefig(filename, format='png', dpi=300, bbox_inches='tight')  # save as PNG first
-            # Convert to TIFF using PIL
-            img = PIL.Image.open(filename)
-            img.save(filename.replace('.png', '.tif'), format='TIFF')
-            os.remove(filename)  # remove temporary PNG
-        else:
-            fig.savefig(filename, format=fmt, dpi=300, bbox_inches='tight')
+        fig.savefig(filename, format=fmt, dpi=300, bbox_inches='tight')   # Agg writes TIFF itself (needs pillow)
 
-    # ----------------------------------------------------------------------
-    # New export methods
-    # ----------------------------------------------------------------------
     def _export_json(self, filename, what):
         data = self._get_data_export(what)
         if not data:
@@ -444,56 +461,34 @@ class UniversalExporterPlugin:
         with open(filename, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
 
-    def _export_geojson(self, filename, what):
+    def _geo_frame(self, what):
         if not GEOPANDAS_AVAILABLE:
             raise ImportError("geopandas not available.")
-        data = self._get_data_export(what)
-        if not data:
-            raise ValueError("No data to export.")
-        lon_col, lat_col = self._get_coordinate_columns()
-        # Create a GeoDataFrame
-        df = pd.DataFrame(data)
+        rows, lon_col, lat_col = self._located_rows(what)
+        df = pd.DataFrame(rows)
         geometry = [Point(x, y) for x, y in zip(df[lon_col], df[lat_col])]
-        gdf = gpd.GeoDataFrame(df, geometry=geometry, crs="EPSG:4326")
-        # Drop the original coordinate columns if desired? Keep them.
-        gdf.to_file(filename, driver='GeoJSON')
+        return gpd.GeoDataFrame(df, geometry=geometry, crs="EPSG:4326")
+
+    def _export_geojson(self, filename, what):
+        self._geo_frame(what).to_file(filename, driver='GeoJSON')
 
     def _export_kml(self, filename, what):
-        # Try using geopandas (with KML driver) or simplekml
-        data = self._get_data_export(what)
-        if not data:
-            raise ValueError("No data to export.")
-        lon_col, lat_col = self._get_coordinate_columns()
-
-        if GEOPANDAS_AVAILABLE:
-            df = pd.DataFrame(data)
-            geometry = [Point(x, y) for x, y in zip(df[lon_col], df[lat_col])]
-            gdf = gpd.GeoDataFrame(df, geometry=geometry, crs="EPSG:4326")
-            gdf.to_file(filename, driver='KML')
-        elif SIMPLEKML_AVAILABLE:
+        if SIMPLEKML_AVAILABLE:
+            rows, lon_col, lat_col = self._located_rows(what)
             kml = simplekml.Kml()
-            for row in data:
-                pnt = kml.newpoint(name=row.get('Sample_ID', ''),
-                                   coords=[(float(row[lon_col]), float(row[lat_col]))])
-                # Add all other fields as description or extended data
-                desc = "\n".join(f"{k}: {v}" for k, v in row.items() if k not in (lon_col, lat_col))
-                pnt.description = desc
+            for row in rows:
+                pnt = kml.newpoint(name=str(row.get('Sample_ID') or ''),
+                                   coords=[(row[lon_col], row[lat_col])])
+                pnt.description = "\n".join(f"{k}: {v}" for k, v in row.items()
+                                            if k not in (lon_col, lat_col) and v is not None)
             kml.save(filename)
+        elif GEOPANDAS_AVAILABLE:
+            self._geo_frame(what).to_file(filename, driver='KML')
         else:
             raise ImportError("No library available for KML export (geopandas or simplekml).")
 
     def _export_shapefile(self, filename, what):
-        if not GEOPANDAS_AVAILABLE:
-            raise ImportError("geopandas not available.")
-        data = self._get_data_export(what)
-        if not data:
-            raise ValueError("No data to export.")
-        lon_col, lat_col = self._get_coordinate_columns()
-        df = pd.DataFrame(data)
-        geometry = [Point(x, y) for x, y in zip(df[lon_col], df[lat_col])]
-        gdf = gpd.GeoDataFrame(df, geometry=geometry, crs="EPSG:4326")
-        # Shapefile is actually a set of files; we'll save with .shp base
-        gdf.to_file(filename, driver='ESRI Shapefile')
+        self._geo_frame(what).to_file(filename, driver='ESRI Shapefile')
 
     def _detect_mixed_types(self, df):
         """Return list of column names that have mixed numeric/string data."""
@@ -531,15 +526,19 @@ class UniversalExporterPlugin:
                 f"{', '.join(mixed)}\n\nConsider cleaning the data for better numeric storage.")
 
         # Create a structured array
-        dtype = []
+        # Structured array: numbers as float64 (blank = NaN), everything else as text
+        columns = {}
         for col in df.columns:
-            # Try to infer type from first non-null value
-            sample_val = df[col].dropna().iloc[0] if not df[col].dropna().empty else ''
-            if isinstance(sample_val, (int, float)):
-                dtype.append((col, 'f8'))
+            series = df[col]
+            if pd.api.types.is_numeric_dtype(series):
+                columns[str(col)] = ('f8', series.astype(float).to_numpy())
             else:
-                dtype.append((col, h5py.string_dtype(encoding='utf-8')))
-        arr = df.to_records(index=False)
+                columns[str(col)] = (h5py.string_dtype(encoding='utf-8'),
+                                     ['' if pd.isna(v) is True else str(v) for v in series])
+        arr = np.empty(len(df), dtype=[(name, kind) for name, (kind, _) in columns.items()])
+        for name, (_, values) in columns.items():
+            arr[name] = values
+
         with h5py.File(filename, 'w') as f:
             f.create_dataset('data', data=arr)
 
@@ -552,24 +551,18 @@ class UniversalExporterPlugin:
         df = pd.DataFrame(data)
         # Create NetCDF file with a group for the table
         root = nc.Dataset(filename, 'w', format='NETCDF4')
-        # Create a dimension for rows
-        root.createDimension('row', len(df))
-        # For each column, create a variable
-        for col in df.columns:
-            # Determine type
-            sample_val = df[col].dropna().iloc[0] if not df[col].dropna().empty else ''
-            if isinstance(sample_val, (int, float)):
-                var = root.createVariable(col, 'f8', ('row',))
-                # Replace NaN with 0
-                data_vals = df[col].fillna(0).values
-                var[:] = data_vals
-            else:
-                # String variable
-                var = root.createVariable(col, str, ('row',))
-                # Replace NaN with empty string
-                data_vals = df[col].astype(str).fillna('').values
-                var[:] = data_vals
-        root.close()
+        try:
+            root.createDimension('row', len(df))
+            for col in df.columns:
+                name = str(col).replace('/', '_')       # netCDF names cannot contain '/'
+                if pd.api.types.is_numeric_dtype(df[col]):
+                    var = root.createVariable(name, 'f8', ('row',))
+                    var[:] = df[col].astype(float).to_numpy()     # blanks stay NaN
+                else:
+                    var = root.createVariable(name, str, ('row',))
+                    var[:] = np.array(['' if pd.isna(v) is True else str(v) for v in df[col]], dtype=object)
+        finally:
+            root.close()
 
     def _export_latex(self, filename, what):
         data = self._get_data_export(what)
@@ -582,14 +575,16 @@ class UniversalExporterPlugin:
             f.write("l" * num_cols)  # left-align all columns
             f.write("}\n")
             f.write("\\hline\n")
+            def tex(value):
+                special = {'\\': r'\textbackslash{}', '~': r'\textasciitilde{}', '^': r'\textasciicircum{}'}
+                return ''.join(special.get(c, '\\' + c if c in '&%$#_{}' else c)
+                               for c in ('' if value is None else str(value)))
+
             if self.include_headers_var.get():
-                headers = list(data[0].keys())
-                f.write(" & ".join(headers) + " \\\\\n")
+                f.write(" & ".join(tex(k) for k in data[0]) + " \\\\\n")
                 f.write("\\hline\n")
             for row in data:
-                # Escape underscores and other LaTeX specials
-                escaped = [str(v).replace('_', '\\_') for v in row.values()]
-                f.write(" & ".join(escaped) + " \\\\\n")
+                f.write(" & ".join(tex(v) for v in row.values()) + " \\\\\n")
             f.write("\\hline\n")
             f.write("\\end{tabular}\n")
 
@@ -603,15 +598,11 @@ class UniversalExporterPlugin:
             raise ValueError("No data to export.")
 
         # Check for coordinates
-        lon_col, lat_col = self._get_coordinate_columns()
-        if not lon_col or not lat_col:
-            raise ValueError("GeoTIFF export requires Latitude/Longitude columns.")
+        rows, lon_col, lat_col = self._located_rows(what)
 
-        # Convert to DataFrame
-        df = pd.DataFrame(data)
-
-        # We need a value column to rasterize - ask user which one
-        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+        # For simplicity, take first numeric column as value
+        df = pd.DataFrame(rows)
+        numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c not in (lon_col, lat_col)]
         if not numeric_cols:
             raise ValueError("No numeric columns found to rasterize.")
 
@@ -624,6 +615,10 @@ class UniversalExporterPlugin:
         # Get points and values
         points = df[[lon_col, lat_col]].values
         values = df[value_col].values
+        keep = np.isfinite(values)
+        points, values = points[keep], values[keep]
+        if len(values) < 4:
+            raise ValueError(f"GeoTIFF needs at least 4 located values in {value_col}.")
 
         # Create grid
         lon_min, lon_max = points[:, 0].min(), points[:, 0].max()
@@ -634,7 +629,7 @@ class UniversalExporterPlugin:
         lat_pad = (lat_max - lat_min) * 0.05
 
         lon_grid = np.linspace(lon_min - lon_pad, lon_max + lon_pad, 100)
-        lat_grid = np.linspace(lat_min - lat_pad, lat_max + lat_pad, 100)
+        lat_grid = np.linspace(lat_max + lat_pad, lat_min - lat_pad, 100)     # first raster row is north
         lon_mesh, lat_mesh = np.meshgrid(lon_grid, lat_grid)
 
         # Interpolate

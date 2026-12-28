@@ -15,7 +15,7 @@ TAB 1: Time-series Gap Filling - Linear, Spline, EM, MICE, Random Forest + Confi
 TAB 2: Air Quality Index        - EPA AQI, WHO guidelines, pollutant aggregation
 TAB 3: Wind Rose + Pollution    - Directional frequency + pollutant concentration roses
 TAB 4: Solar Radiation          - pvlib integration, tilted surfaces, PV performance
-TAB 5: Microclimate Interpolation - Kriging, IDW, Spline with uncertainty
+TAB 5: Microclimate Interpolation - IDW, RBF, cubic
 TAB 6: Climate Normals           - 30-year averages, percentiles, WMO standards
 TAB 7: Evapotranspiration        - Penman-Monteith, Priestley-Taylor, Hargreaves
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -29,7 +29,7 @@ PLUGIN_INFO = {
     "icon": "🌦️",
     "version": "2.0.0",
     "author": "Sefy Levy & Claude",
-    "description": "QC · Gap filling · AQI · Wind/Pollution Rose · Solar · Kriging · Normals · ET — WMO/EPA/FAO compliant",
+    "description": "QC · Gap filling · AQI · Wind/Pollution Rose · Solar · Interpolation · Normals · ET",
     "requires": ["numpy", "pandas", "scipy", "matplotlib", "netCDF4"],
     "optional": ["sklearn", "pykrige", "metpy", "pvlib", "rasterio"],
     "window_size": "1200x800"
@@ -245,8 +245,8 @@ class AnalysisTab:
         if hasattr(self.app, 'data_hub'):
             self.app.data_hub.register_observer(self)
 
-        # Initial refresh
-        self.refresh_sample_list()
+        # deferred: the subclass must finish building before a row is loaded into it
+        self.frame.after_idle(self.refresh_sample_list)
 
     def _build_base_ui(self):
         """Build the base UI with import controls"""
@@ -419,9 +419,8 @@ class AnalysisTab:
 # ============================================================================
 class QCAnalyzer:
     """
-    Quality Control for meteorological data per WMO standards.
-
-    WMO-No. 8: Guide to Meteorological Instruments and Methods of Observation
+    Screening quality control for meteorological data. The limits below are this tool's
+    own screening values; they have not been checked against a WMO document.
 
     Checks:
     - Range checks (physical limits)
@@ -432,7 +431,7 @@ class QCAnalyzer:
     - Homogeneity
     """
 
-    # WMO physical limits for meteorological variables
+    # Screening limits (unverified)
     PHYSICAL_LIMITS = {
         "temperature_c": (-90, 60),           # °C
         "relative_humidity_pct": (0, 100),    # %
@@ -447,7 +446,7 @@ class QCAnalyzer:
         "co2_ppm": (300, 1000),                 # ppm
     }
 
-    # WMO step limits (max change per hour)
+    # Screening step limits, max change per record (unverified)
     STEP_LIMITS = {
         "temperature_c": 10,        # °C per hour
         "pressure_hpa": 10,         # hPa per hour
@@ -472,7 +471,7 @@ class QCAnalyzer:
 
         diffs = np.abs(np.diff(values))
         step_mask = np.ones(len(values), dtype=bool)
-        step_mask[1:] = diffs <= max_step
+        step_mask[1:] = ~(diffs > max_step)   # a gap is not a step
         return step_mask
 
     @classmethod
@@ -558,7 +557,7 @@ class QCAnalyzer:
 
         # Point is inhomogeneous if outside 3 sigma of rolling stats
         z_scores = np.abs(data - rolling_mean) / (rolling_std + 1e-10)
-        return z_scores <= 3
+        return ~(z_scores > 3)    # window edges are not tested, not failed
 
 
 # ============================================================================
@@ -611,7 +610,7 @@ class QCTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -622,8 +621,13 @@ class QCTab(AnalysisTab):
         if 'Weather_Data' in sample and sample['Weather_Data']:
             try:
                 data = json.loads(sample['Weather_Data'])
-                self.data = pd.DataFrame(data.get('values', {}))
-                if 'dates' in data:
+                self.data = pd.DataFrame(data if isinstance(data, list) else data.get('values', {}))
+                if isinstance(data, list):
+                    time_col = next((c for c in self.data.columns
+                                     if 'date' in c.lower() or 'time' in c.lower()), None)
+                    if time_col:
+                        self.data.index = pd.to_datetime(self.data.pop(time_col))
+                elif 'dates' in data:
                     self.data.index = pd.to_datetime(data['dates'])
                 self._update_variable_list()
                 self._plot_data()
@@ -650,7 +654,7 @@ class QCTab(AnalysisTab):
         tk.Label(left, text="✅ QUALITY CONTROL",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="WMO-No. 8 · Guide to Meteorological Instruments",
+        tk.Label(left, text="Screening limits (not WMO-verified)",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Variable selector
@@ -904,8 +908,8 @@ class QCTab(AnalysisTab):
                     all_passed = np.all(np.array(check_results), axis=0)
                     flags[~all_passed] = 2  # Probably bad
 
-                    # NaN values are missing
-                    flags[np.isnan(values)] = 4  # Missing
+                # NaN values are missing
+                flags[np.isnan(values)] = 4
 
                 # Store results
                 self.qc_results[variable] = {
@@ -947,7 +951,7 @@ class QCTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -972,7 +976,6 @@ class QCTab(AnalysisTab):
                     'Sample_ID': f"T{i}",
                     'Time': i,
                     'Value': float(row[variable]),
-                    'Error': 0.05 * float(row[variable]),  # 5% error estimate
                     'QC_Flag': int(self.qc_results.get(variable, {}).get('flags', [0])[i]) if i < len(self.qc_results.get(variable, {}).get('flags', [])) else 0
                 })
 
@@ -983,7 +986,7 @@ class QCTab(AnalysisTab):
             'qc_failures': int(self.qc_results.get(variable, {}).get('failed', 0))
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -1039,17 +1042,11 @@ class GapFillingAnalyzer:
                     if end < n - 1:
                         right_val = data[end + 1]
 
-                    if left_val is not None and right_val is not None:
+                    if left_val is not None and right_val is not None:   # no extrapolation at the ends
                         # Linear interpolation
                         for j in range(start, end + 1):
                             t = (j - start + 1) / (gap_len + 1)
                             filled[j] = left_val * (1 - t) + right_val * t
-                    elif left_val is not None:
-                        # Fill with last value
-                        filled[start:end+1] = left_val
-                    elif right_val is not None:
-                        # Fill with next value
-                        filled[start:end+1] = right_val
             else:
                 i += 1
 
@@ -1073,6 +1070,9 @@ class GapFillingAnalyzer:
         if len(valid_idx) < 4:
             return cls.linear_interpolation(data, max_gap)
 
+        # only gaps no longer than max_gap (same rule as linear)
+        short = ~np.isnan(cls.linear_interpolation(data, max_gap))
+
         # Create spline
         try:
             from scipy.interpolate import CubicSpline
@@ -1082,7 +1082,7 @@ class GapFillingAnalyzer:
             for i in range(n):
                 if np.isnan(data[i]):
                     # Check if within range of spline
-                    if i > valid_idx[0] and i < valid_idx[-1]:
+                    if i > valid_idx[0] and i < valid_idx[-1] and short[i]:
                         filled[i] = cs(i)
         except:
             return cls.linear_interpolation(data, max_gap)
@@ -1135,6 +1135,8 @@ class GapFillingAnalyzer:
             return data_matrix
 
         n_obs, n_vars = data_matrix.shape
+        if n_vars < 2:
+            raise ValueError("EM/MICE need at least two numeric variables")
 
         # Initial estimates: column means
         filled = data_matrix.copy()
@@ -1147,6 +1149,7 @@ class GapFillingAnalyzer:
         for iteration in range(max_iter):
             # Calculate covariance matrix
             cov = np.cov(filled, rowvar=False)
+            col_means = filled.mean(axis=0)
 
             # E-step: estimate missing values using regression
             new_filled = filled.copy()
@@ -1270,7 +1273,7 @@ class GapFillingTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1540,7 +1543,7 @@ class GapFillingTab(AnalysisTab):
                     filled_matrix = self.engine.em_imputation(matrix)
                     var_idx = var_list.index(self.current_variable)
                     filled = filled_matrix[:, var_idx]
-                    stats["method"] = "EM"
+                    stats["method"] = "EM-style regression"
 
                 elif "MICE" in method:
                     var_list = list(self.data.keys())
@@ -1548,7 +1551,7 @@ class GapFillingTab(AnalysisTab):
                     filled_matrix = self.engine.mice_imputation(matrix)
                     var_idx = var_list.index(self.current_variable)
                     filled = filled_matrix[:, var_idx]
-                    stats["method"] = "MICE"
+                    stats["method"] = "MICE (single)"
 
                 if filled is not None:
                     # Initialize filled_data dict if needed
@@ -1569,31 +1572,26 @@ class GapFillingTab(AnalysisTab):
                     self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
 
 # ============================================================================
-# ENGINE 2 — AIR QUALITY INDEX (EPA-454/B-18-007; WHO)
+# ENGINE 2 — AIR QUALITY INDEX (US EPA)
 # ============================================================================
 class AQIAnalyzer:
     """
-    Air Quality Index calculation per EPA and WHO guidelines.
+    US EPA Air Quality Index.
 
     EPA AQI (NowCast):
         - O3, PM2.5, PM10, CO, SO2, NO2
         - Breakpoints for each pollutant
         - Sub-index calculation and max aggregation
 
-    WHO guidelines:
-        - Air Quality Guidelines (2021)
-        - Interim targets
-
     References:
-        EPA-454/B-18-007: Technical Assistance Document for the Reporting
-            of Daily Air Quality
-        WHO Global Air Quality Guidelines (2021)
+        EPA-403/B-26-003 (May 2026): Technical Assistance Document for the
+            Reporting of Daily Air Quality
     """
 
     # EPA breakpoints: [low, high] concentration, [low, high] AQI
@@ -1676,7 +1674,8 @@ class AQIAnalyzer:
 
         The concentration is first truncated (not rounded) to the digits above, and the result is rounded half up
         to an integer. 8-hour ozone has no sub-index above 200 ppb (use the 1-hour value, "O3_1hr"): None is returned.
-        Above the top breakpoint of the other pollutants the AQI is capped at 500.
+        Above the top (AQI 500) breakpoint the last segment's slope is continued (TAD Table 6, note 4).
+        Negative (missing-code) values give None.
         """
         if pollutant not in cls.EPA_BREAKPOINTS:
             return None
@@ -1684,6 +1683,8 @@ class AQIAnalyzer:
         f = 10 ** nd
         c = np.floor(float(concentration) * f + 1e-9) / f
         breakpoints = cls.EPA_BREAKPOINTS[pollutant]
+        if c < 0:
+            return None
 
         def rnd(x):
             return int(np.floor(x + 0.5 + 1e-9))
@@ -1697,8 +1698,9 @@ class AQIAnalyzer:
         if c > breakpoints[-1][0][1]:
             if pollutant == "O3":
                 return None
-            return 500
-        return 0 if c < breakpoints[0][0][0] or pollutant != "O3_1hr" else None
+            (c_low, c_high), (i_low, i_high) = breakpoints[-1]
+            return rnd((i_high - i_low) / (c_high - c_low) * (c - c_low) + i_low)
+        return None
 
     @classmethod
     def calculate_aqi(cls, concentrations):
@@ -1724,7 +1726,7 @@ class AQIAnalyzer:
         # Get category
         category = "Unknown"
         for cat_name, low, high, color in cls.CATEGORIES:
-            if low <= aqi <= high:
+            if low <= aqi and (aqi <= high or cat_name == "Hazardous"):
                 category = cat_name
                 break
 
@@ -1750,27 +1752,6 @@ class AQIAnalyzer:
         w = min(1.0, max(0.5, w))
         k = np.arange(len(v))
         return float(np.sum((w ** k[ok]) * v[ok]) / np.sum(w ** k[ok]))
-
-    @classmethod
-    def who_category(cls, concentration, pollutant):
-        """
-        Classify according to WHO Air Quality Guidelines
-        """
-        # WHO 2021 AQG levels
-        who_guidelines = {
-            "PM2.5": {"annual": 5, "24h": 15},
-            "PM10": {"annual": 15, "24h": 45},
-            "O3": {"peak": 100, "8h": 60},
-            "NO2": {"annual": 10, "1h": 25},
-            "SO2": {"24h": 40},
-            "CO": {"24h": 4}
-        }
-
-        if pollutant in who_guidelines:
-            # Would return interim target levels
-            pass
-
-        return "Not classified"
 
     @classmethod
     def load_pollutant_data(cls, path):
@@ -1819,7 +1800,7 @@ class AQITab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1884,7 +1865,7 @@ class AQITab(AnalysisTab):
         tk.Label(left, text="🌫️ AIR QUALITY INDEX",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="EPA-454/B-18-007 · WHO Guidelines",
+        tk.Label(left, text="EPA-403/B-26-003 · inputs must already be averaged\n(PM 24 h; O3, CO 8 h; SO2, NO2 1 h; O3, NO2, SO2 ppb; CO ppm)",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Pollutant checkboxes
@@ -2041,7 +2022,10 @@ class AQITab(AnalysisTab):
                 }
 
                 # Get latest AQI
-                latest_idx = -1 if not np.isnan(aqi_values[-1]) else -2
+                valid_rows = [i for i, v in enumerate(aqi_values) if not np.isnan(v)]
+                if not valid_rows:
+                    raise ValueError("No row has a usable pollutant value")
+                latest_idx = valid_rows[-1]
                 latest_aqi = aqi_values[latest_idx]
                 latest_cat = categories[latest_idx]
                 latest_primary = primary_pollutants[latest_idx]
@@ -2123,7 +2107,7 @@ class AQITab(AnalysisTab):
                             pollutants = list(primary_counts.keys())
                             counts = list(primary_counts.values())
                             self.aqi_ax_bar.bar(pollutants, counts, color=PLOT_COLORS[:len(pollutants)])
-                            self.aqi_ax_bar.set_ylabel("Days as primary", fontsize=8)
+                            self.aqi_ax_bar.set_ylabel("Records as primary", fontsize=8)
                             self.aqi_ax_bar.tick_params(axis='x', rotation=45, labelsize=7)
 
                         add_plot_watermark(self.aqi_fig)
@@ -2134,7 +2118,7 @@ class AQITab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2151,7 +2135,6 @@ class AQITab(AnalysisTab):
             for p in ["PM2.5", "PM10", "O3", "CO", "SO2", "NO2"]:
                 if p in row and not pd.isna(row[p]):
                     sample_data[p] = float(row[p])
-                    sample_data[f"{p}_Error"] = 0.05 * float(row[p])  # 5% error
             if len(sample_data) > 1:  # Has at least one pollutant
                 data.append(sample_data)
 
@@ -2162,7 +2145,7 @@ class AQITab(AnalysisTab):
                           if p in self.data.columns]
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -2442,7 +2425,7 @@ class WindRoseTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2622,7 +2605,7 @@ class WindRoseTab(AnalysisTab):
                         if not speed_edges:
                             speed_edges.append(float(low))
                         speed_edges.append(float(high))
-                speed_edges.append(np.inf)
+                speed_edges = sorted(set(speed_edges)) + [np.inf]
 
                 # Generate rose
                 wind_data = self.engine.wind_rose(
@@ -2661,7 +2644,7 @@ class WindRoseTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2680,7 +2663,6 @@ class WindRoseTab(AnalysisTab):
                     'Wind_Direction': float(dir_val),
                     'Wind_Speed': float(speed_val),
                     'Error_Direction': 5.0,  # 5° error estimate
-                    'Error_Speed': 0.1 * float(speed_val)  # 10% error
                 })
 
         context = {
@@ -2688,7 +2670,7 @@ class WindRoseTab(AnalysisTab):
             'n_points': len(data)
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -3008,7 +2990,7 @@ class SolarRadiationTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3281,7 +3263,6 @@ class SolarRadiationTab(AnalysisTab):
             sample_data = {'Sample_ID': sample_id}
             if self.rad_col and self.rad_col in row:
                 sample_data['Solar_Radiation'] = float(row[self.rad_col])
-                sample_data['Error'] = 0.05 * float(row[self.rad_col])  # 5% error
                 data.append(sample_data)
 
         context = {
@@ -3290,7 +3271,7 @@ class SolarRadiationTab(AnalysisTab):
             'n_points': len(data)
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -3301,15 +3282,12 @@ class InterpolationAnalyzer:
     Spatial interpolation methods for microclimate data.
 
     Methods:
-    - Inverse Distance Weighting (IDW): Shepard 1968
-    - Ordinary Kriging: Matheron 1963; Oliver & Webster 1990
-    - Radial Basis Functions (RBF): Hardy 1971
-    - Spline interpolation
+    - Inverse Distance Weighting (IDW), 10 nearest stations
+    - Radial basis function, thin-plate spline (scipy RBFInterpolator)
+    - Piecewise cubic (scipy griddata)
+    Distances are planar in degrees of longitude/latitude. Kriging is not offered here
+    (use the Spatial Kriging plugin).
 
-    References:
-        Matheron, G. (1963) "Principles of geostatistics"
-        Oliver, M.A. & Webster, R. (1990) "Kriging: a method of interpolation
-            for geographical information systems"
     """
 
     @classmethod
@@ -3350,48 +3328,15 @@ class InterpolationAnalyzer:
         return interpolated
 
     @classmethod
-    def ordinary_kriging(cls, points, values, grid_points, variogram_model="spherical"):
-        """
-        Ordinary kriging interpolation
-
-        Simplified implementation - in production would use pykrige
-        """
-        if not HAS_SCIPY:
-            return cls.idw_interpolation(points, values, grid_points)
-
-        n = len(points)
-        n_grid = len(grid_points)
-
-        # Calculate distance matrix
-        dist_matrix = np.zeros((n, n))
-        for i in range(n):
-            for j in range(n):
-                dist_matrix[i, j] = np.sqrt(np.sum((points[i] - points[j])**2))
-
-        # Simple variogram model (exponential)
-        # gamma(h) = c0 + c * (1 - exp(-h/a))
-        # Simplified: use empirical variogram
-        max_dist = np.max(dist_matrix)
-
-        # Kriging weights would be solved here
-        # For demo, return IDW result
-        return cls.idw_interpolation(points, values, grid_points)
-
-    @classmethod
-    def rbf_interpolation(cls, points, values, grid_points, function='multiquadric'):
+    def rbf_interpolation(cls, points, values, grid_points, function='thin_plate_spline'):
         """
         Radial Basis Function interpolation
 
         Uses scipy's RBFInterpolator if available
         """
-        if HAS_SCIPY:
-            try:
-                rbf = RBFInterpolator(points, values.reshape(-1, 1), kernel=function)
-                return rbf(grid_points).flatten()
-            except:
-                return cls.idw_interpolation(points, values, grid_points)
-        else:
-            return cls.idw_interpolation(points, values, grid_points)
+        if not HAS_SCIPY:
+            raise ValueError("RBF interpolation needs scipy")
+        return RBFInterpolator(points, values.reshape(-1, 1), kernel=function)(grid_points).flatten()
 
     @classmethod
     def griddata_interpolation(cls, points, values, grid_x, grid_y, method='cubic'):
@@ -3431,14 +3376,18 @@ class InterpolationAnalyzer:
                 pred = cls.idw_interpolation(train_points, train_values, test_points)
             elif method == 'rbf':
                 pred = cls.rbf_interpolation(train_points, train_values, test_points)
-            else:
-                pred = cls.ordinary_kriging(train_points, train_values, test_points)
+            else:           # cubic: NaN outside the training hull
+                pred = griddata(train_points, train_values, test_points, method='cubic')
 
             predictions.extend(pred)
             actuals.extend(test_values)
 
         predictions = np.array(predictions)
         actuals = np.array(actuals)
+        inside = np.isfinite(predictions)
+        if not inside.any():
+            raise ValueError("No held-out station lies inside the others: cannot cross-validate")
+        predictions, actuals = predictions[inside], actuals[inside]
 
         rmse = np.sqrt(np.mean((predictions - actuals)**2))
         mae = np.mean(np.abs(predictions - actuals))
@@ -3501,7 +3450,7 @@ class InterpolationTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3582,7 +3531,7 @@ class InterpolationTab(AnalysisTab):
                 bg="white").pack(anchor=tk.W, padx=4, pady=(4, 0))
         self.interp_method = tk.StringVar(value="IDW")
         ttk.Combobox(left, textvariable=self.interp_method,
-                     values=["IDW", "RBF (Multiquadric)", "Ordinary Kriging", "Cubic Spline"],
+                     values=["IDW", "RBF (thin-plate spline)", "Cubic (griddata)"],
                      width=20, state="readonly").pack(fill=tk.X, padx=4)
 
         # Grid parameters
@@ -3780,9 +3729,8 @@ class InterpolationTab(AnalysisTab):
                         points, values, grid_points
                     )
                 else:
-                    grid_values = self.engine.idw_interpolation(
-                        points, values, grid_points, power=power
-                    )
+                    grid_values = self.engine.griddata_interpolation(
+                        points, values, lon_mesh, lat_mesh)   # blank outside the stations
 
                 grid_values = grid_values.reshape(ny, nx)
 
@@ -3810,7 +3758,7 @@ class InterpolationTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3852,7 +3800,7 @@ class InterpolationTab(AnalysisTab):
                 elif "RBF" in method:
                     cv_method = 'rbf'
                 else:
-                    cv_method = 'idw'
+                    cv_method = 'cubic'
 
                 cv_results = self.engine.cross_validate(points, values, method=cv_method, k=5)
 
@@ -3865,7 +3813,7 @@ class InterpolationTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3896,7 +3844,6 @@ class InterpolationTab(AnalysisTab):
                 'Latitude': float(row[lat_col]),
                 'Longitude': float(row[lon_col]),
                 'Value': float(row[var]),
-                'Error': 0.05 * float(row[var])  # 5% error estimate
             })
 
         context = {
@@ -3906,7 +3853,7 @@ class InterpolationTab(AnalysisTab):
             'n_points': len(data)
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -4106,7 +4053,7 @@ class ClimateNormalsTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4323,6 +4270,7 @@ class ClimateNormalsTab(AnalysisTab):
 
                 def update_ui():
                     # Update summary
+                    self.normals = monthly
                     self.norm_summary["annual"].set(f"{annual['mean']:.2f}")
                     self.norm_summary["std"].set(f"{annual['std']:.2f}")
                     self.norm_summary["warmest"].set(f"{calendar.month_abbr[warmest_idx+1]}: {monthly.loc[warmest_idx, 'mean']:.1f}")
@@ -4355,7 +4303,7 @@ class ClimateNormalsTab(AnalysisTab):
 
                         # Box plot of yearly values
                         self.norm_ax_box.clear()
-                        data['year'] = pd.DatetimeIndex(self.data['date']).year
+                        self.data['year'] = pd.DatetimeIndex(self.data['date']).year
                         yearly_means = self.data[self.data['year'].isin(years)].groupby('year')[var].mean()
 
                         self.norm_ax_box.boxplot(yearly_means.values, vert=False)
@@ -4370,7 +4318,7 @@ class ClimateNormalsTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4413,7 +4361,6 @@ class ClimateNormalsTab(AnalysisTab):
                     'Sample_ID': f"D{idx}",
                     'Date': str(row.get('date', idx)),
                     'Value': float(row[var]),
-                    'Error': 0.05 * float(row[var])  # 5% error estimate
                 })
 
         context = {
@@ -4424,7 +4371,7 @@ class ClimateNormalsTab(AnalysisTab):
             'end_year': self.norm_end.get()
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -4636,6 +4583,31 @@ class ETAnalyzer:
         return ETo * Kc
 
     @classmethod
+    def find_columns(cls, names):
+        """Map table column names to ET inputs (date, tmin, tmax, tmean, rh, rhmin, rhmax, u2, rs)."""
+        found = {}
+        for col in names:
+            n = str(col).lower().replace(' ', '_')
+            key = None
+            if 'date' in n:
+                key = 'date'
+            elif n.startswith('rh') or 'humid' in n:
+                key = 'rhmax' if 'max' in n else 'rhmin' if 'min' in n else 'rh'
+            elif n.startswith('tmin') or (n.startswith('temp') and 'min' in n):
+                key = 'tmin'
+            elif n.startswith('tmax') or (n.startswith('temp') and 'max' in n):
+                key = 'tmax'
+            elif n.startswith(('tmean', 'tavg', 'temp')) and 'dew' not in n:
+                key = 'tmean'
+            elif n == 'u2' or ('wind' in n and 'dir' not in n and 'gust' not in n):
+                key = 'u2'
+            elif n == 'rs' or n.startswith(('rs_', 'solar')) or 'radiation' in n:
+                key = 'rs'
+            if key and key not in found:
+                found[key] = col
+        return found
+
+    @classmethod
     def load_weather_data(cls, path):
         """Load weather data for ET calculation"""
         df = pd.read_csv(path)
@@ -4682,7 +4654,7 @@ class ETAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4883,119 +4855,85 @@ class ETAnalysisTab(AnalysisTab):
                 method = self.et_method.get()
                 kc = float(self.et_kc.get())
 
-                # Try to find required columns
-                date_col = None
-                tmin_col = None
-                tmax_col = None
-                tmean_col = None
-                u2_col = None
-                rs_col = None
-                rh_col = None
+                cols = ETAnalyzer.find_columns(self.weather_data.columns)
+                date_col, tmin_col, tmax_col, tmean_col = (cols.get(k) for k in ('date', 'tmin', 'tmax', 'tmean'))
+                u2_col, rs_col, rh_col = (cols.get(k) for k in ('u2', 'rs', 'rh'))
+                rhmin_col, rhmax_col = cols.get('rhmin'), cols.get('rhmax')
 
-                for col in self.weather_data.columns:
-                    col_lower = col.lower()
-                    if 'date' in col_lower:
-                        date_col = col
-                    elif 'tmin' in col_lower or 'min' in col_lower:
-                        tmin_col = col
-                    elif 'tmax' in col_lower or 'max' in col_lower:
-                        tmax_col = col
-                    elif 'tmean' in col_lower or 'mean' in col_lower or 'avg' in col_lower:
-                        tmean_col = col
-                    elif 'u2' in col_lower or 'wind' in col_lower:
-                        u2_col = col
-                    elif 'rs' in col_lower or 'solar' in col_lower or 'rad' in col_lower:
-                        rs_col = col
-                    elif 'rh' in col_lower or 'humidity' in col_lower:
-                        rh_col = col
+                have_t = tmean_col or (tmin_col and tmax_col)
+                if not have_t:
+                    raise ValueError("No temperature columns (Tmin and Tmax, or Tmean)")
+                have_rh = rh_col or (rhmin_col and rhmax_col)
+                notes = []
+                if "Hargreaves" in method:
+                    if not (tmin_col and tmax_col):
+                        raise ValueError("Hargreaves needs daily Tmin and Tmax columns")
+                elif not rs_col:
+                    raise ValueError(f"{method} needs a solar radiation column (Rs, MJ/m2/day)")
+                elif "Priestley-Taylor" not in method:
+                    if not have_rh:
+                        raise ValueError("Penman-Monteith needs relative humidity (RH, or RHmax and RHmin)")
+                    if not u2_col:
+                        notes.append("no wind column: u2 = 2 m/s (FAO-56 temporary estimate)")
+
+                frame = self.weather_data.copy()
+                for col in {c for k, c in cols.items() if k != 'date'}:
+                    frame[col] = pd.to_numeric(frame[col], errors='coerce')
+                all_dates = None
+                if date_col:
+                    all_dates = pd.to_datetime(frame[date_col], errors='coerce')
+                    if all_dates.dropna().dt.normalize().duplicated().any():
+                        raise ValueError("ET needs one row per day (this data is sub-daily)")
+                else:
+                    notes.append("no date column: row 1 taken as 1 January")
 
                 # Calculate ETo for each day
                 eto_values = []
                 dates = []
 
-                for idx, row in self.weather_data.iterrows():
-                    # Get temperature
-                    if tmean_col and tmean_col in row:
-                        Tmean = row[tmean_col]
-                    elif tmin_col and tmax_col and tmin_col in row and tmax_col in row:
-                        Tmean = (row[tmin_col] + row[tmax_col]) / 2
+                for pos, (_, row) in enumerate(frame.iterrows()):
+                    Tn = row[tmin_col] if tmin_col else np.nan
+                    Tx = row[tmax_col] if tmax_col else np.nan
+                    Tmean = row[tmean_col] if tmean_col else (Tn + Tx) / 2
+
+                    if all_dates is not None:
+                        date = all_dates.iloc[pos]
+                        if pd.isna(date):
+                            continue
+                        doy = date.dayofyear
+                        dates.append(date)
                     else:
-                        continue
+                        doy = pos + 1
 
-                    # Skip if no temperature
-                    if np.isnan(Tmean):
-                        eto_values.append(np.nan)
-                        continue
+                    Rso = 0.75 * self.engine.extraterrestrial_radiation(lat, doy)
+                    paired = not np.isnan(Tn) and not np.isnan(Tx)
+                    es = ((self.engine.saturation_vapor_pressure(Tx) +
+                           self.engine.saturation_vapor_pressure(Tn)) / 2 if paired else
+                          self.engine.saturation_vapor_pressure(Tmean))
+                    ea = np.nan
+                    if rhmin_col and rhmax_col and paired:
+                        # FAO-56 Eq. 17
+                        ea = (self.engine.saturation_vapor_pressure(Tn) * row[rhmax_col] +
+                              self.engine.saturation_vapor_pressure(Tx) * row[rhmin_col]) / 200
+                    elif rh_col:
+                        ea = es * row[rh_col] / 100
 
-                    # Get day of year
-                    if date_col and date_col in row:
-                        try:
-                            date = pd.to_datetime(row[date_col])
-                            doy = date.dayofyear
-                            dates.append(date)
-                        except:
-                            doy = idx + 1
-                    else:
-                        doy = idx + 1
-
-                    # Calculate based on method
                     if "Hargreaves" in method:
-                        if tmin_col and tmax_col and tmin_col in row and tmax_col in row:
-                            Tmin = row[tmin_col]
-                            Tmax = row[tmax_col]
-                            Ra = self.engine.extraterrestrial_radiation(lat, doy)
-                            eto = self.engine.hargreaves_eto(Tmin, Tmax, Tmean, Ra)
+                        Ra = self.engine.extraterrestrial_radiation(lat, doy)
+                        eto = self.engine.hargreaves_eto(Tn, Tx, Tmean, Ra)
+                    else:
+                        Rs = row[rs_col]
+                        Rnl = None
+                        if paired and not np.isnan(ea):
+                            Rnl = self.engine.net_longwave(Tx, Tn, ea, Rs, Rso)
+                        elif not notes or "longwave" not in notes[-1]:
+                            notes.append("net longwave not subtracted (needs Tmin, Tmax, RH)")
+                        Rn = self.engine.net_radiation(Rs, Rnl=Rnl)
+                        if "Priestley-Taylor" in method:
+                            eto = self.engine.priestley_taylor_eto(Rn, 0, Tmean)
                         else:
-                            eto = np.nan
-
-                    elif "Priestley-Taylor" in method:
-                        if rs_col and rs_col in row:
-                            Rs = row[rs_col]
-                            Rnl = None
-                            if rh_col and tmin_col and tmax_col:
-                                Tn, Tx = row[tmin_col], row[tmax_col]
-                                ea_ = self.engine.saturation_vapor_pressure(Tmean) * row[rh_col] / 100.0
-                                Rso_ = 0.75 * self.engine.extraterrestrial_radiation(lat, doy)
-                                Rnl = self.engine.net_longwave(Tx, Tn, ea_, Rs, Rso_)
-                            Rn = self.engine.net_radiation(Rs, Rnl=Rnl)
-                            G = 0  # Daily G is negligible
-                            eto = self.engine.priestley_taylor_eto(Rn, G, Tmean)
-                        else:
-                            eto = np.nan
-
-                    else:  # Penman-Monteith
-                        # Need u2, Rs, RH
-                        if all(c in row for c in [u2_col, rs_col, rh_col] if c):
                             u2 = row[u2_col] if u2_col else 2.0
-                            Rs = row[rs_col] if rs_col else 15.0
-                            RH = row[rh_col] if rh_col else 70.0
-
-                            # Calculate vapor pressures
-                            if tmin_col and tmax_col:
-                                # FAO-56 Eq. 12: mean of es at Tmax and Tmin (es at Tmean is too low)
-                                Tn, Tx = row[tmin_col], row[tmax_col]
-                                es = (self.engine.saturation_vapor_pressure(Tx) +
-                                      self.engine.saturation_vapor_pressure(Tn)) / 2
-                                ea = es * (RH / 100)
-                                Rso_ = 0.75 * self.engine.extraterrestrial_radiation(lat, doy)
-                                Rnl = self.engine.net_longwave(Tx, Tn, ea, Rs, Rso_)
-                            else:
-                                es = self.engine.saturation_vapor_pressure(Tmean)
-                                ea = es * (RH / 100)
-                                Rnl = None
-
-                            Rn = self.engine.net_radiation(Rs, Rnl=Rnl)
-                            G = 0
-                            eto = self.engine.penman_monteith_eto(Tmean, Rn, G, u2, es, ea)
-                        else:
-                            # Fallback to Hargreaves
-                            if tmin_col and tmax_col and tmin_col in row and tmax_col in row:
-                                Tmin = row[tmin_col]
-                                Tmax = row[tmax_col]
-                                Ra = self.engine.extraterrestrial_radiation(lat, doy)
-                                eto = self.engine.hargreaves_eto(Tmin, Tmax, Tmean, Ra)
-                            else:
-                                eto = np.nan
+                            eto = self.engine.penman_monteith_eto(Tmean, Rn, 0, u2, es, ea)
 
                     eto_values.append(eto)
 
@@ -5008,6 +4946,7 @@ class ETAnalysisTab(AnalysisTab):
                     df['month'] = pd.DatetimeIndex(df['date']).month
                     monthly = df.groupby('month')['eto'].sum()
                     annual = df['eto'].sum()
+                    self._record_days = len(df)
                 else:
                     monthly = pd.Series([np.nan]*12)
                     annual = np.nan
@@ -5044,12 +4983,13 @@ class ETAnalysisTab(AnalysisTab):
                         add_plot_watermark(self.et_fig)
                         self.et_canvas.draw()
 
-                    self.status_label.config(text=f"✅ ET calculated: {current_eto:.2f} mm/day")
+                    note = f" ({'; '.join(notes)})" if notes else ""
+                    self.status_label.config(text=f"✅ ET calculated: {current_eto:.2f} mm/day{note}")
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -5064,7 +5004,10 @@ class ETAnalysisTab(AnalysisTab):
             adjustments = {}
             annual = self.et_results["annual"].get()
             if annual != "—":
-                adjustments["WeatherAdj_AnnualET_mm"] = float(annual)
+                # only a one-year record gives an annual total
+                key = ("WeatherAdj_AnnualET_mm" if 365 <= getattr(self, '_record_days', 0) <= 366
+                       else "WeatherAdj_TotalET_mm")
+                adjustments[key] = float(annual)
 
             # Add latitude context
             adjustments["WeatherAdj_Latitude"] = float(self.et_lat.get())
@@ -5106,7 +5049,7 @@ class ETAnalysisTab(AnalysisTab):
             'latitude': self.et_lat.get()
         }
 
-        self._send_to_uncertainty(data, context)
+        super()._send_to_uncertainty(data, context)
 
 
 # ============================================================================
@@ -5150,7 +5093,7 @@ class MeteorologyAnalysisSuite:
                 bg=C_HEADER, fg="white").pack(side=tk.LEFT, padx=10)
         tk.Label(header, text="METEOROLOGY ANALYSIS SUITE",
                 font=("Arial", 14, "bold"), bg=C_HEADER, fg="white").pack(side=tk.LEFT)
-        tk.Label(header, text="v2.0 · WMO/EPA/FAO Compliant",
+        tk.Label(header, text="v2.0 · EPA AQI · FAO-56 ET",
                 font=("Arial", 9), bg=C_HEADER, fg=C_ACCENT).pack(side=tk.LEFT, padx=10)
 
         self.status_var = tk.StringVar(value="Ready")
@@ -5202,7 +5145,7 @@ class MeteorologyAnalysisSuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="WMO-No.8 · WMO-No.100 · EPA-454/B-18-007 · EPA-454/R-99-005 · ASHRAE · Matheron 1963 · WMO No.1203 · FAO 56",
+                text="WMO-No.8 · WMO-No.100 · EPA-403/B-26-003 · EPA-454/R-99-005 · ASHRAE · WMO No.1203 · FAO 56",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)

@@ -192,7 +192,7 @@ class DeepSeekAIPlugin:
 
         def update_temp(*args):
             temp_label.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace('w', update_temp)
+        temp_var.trace_add('write', update_temp)
 
         # Max Tokens
         tokens_row = ttk.Frame(model_frame)

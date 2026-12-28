@@ -516,7 +516,7 @@ class FocusedScanner:
         self.buffer = ""
         self.last_char_time = time.time()
         self.timeout = 0.5
-        self.connected = True
+        self.connected = False      # keyboard input only: no device can be detected
         self.model = "USB HID Keyboard Scanner"
 
     def process_key(self, key: str) -> Optional[str]:
@@ -786,7 +786,7 @@ class BluetoothLEScanner:
         except Exception as e:
             # Schedule error message on UI thread
             if self.ui_queue:
-                self.ui_queue.schedule(lambda: messagebox.showerror("BLE Error", f"Connection lost: {str(e)}"))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("BLE Error", f"Connection lost: {str(e)}"))
         finally:
             loop.close()
 
@@ -1896,7 +1896,7 @@ class BarcodeScannerUnifiedSuitePlugin:
             self.focused_scanner = FocusedScanner(self._on_scan)
         self.active_scanner = self.focused_scanner
         self.active_type = "USB HID"
-        self._update_connection_status(True)
+        self.conn_indicator.config(text="⌨️ Keyboard input (not detected)", fg="#7f8c8d")
         self.status_var.set("USB HID mode active – click in the field and scan")
 
     def _update_preview_for_device(self, device_type):

@@ -7,14 +7,13 @@ Category: UI Add-on
 """
 import tkinter as tk
 from tkinter import ttk
-import threading
 
 HAS_GEOPANDAS = False
 HAS_MATPLOTLIB = False
 try:
     import matplotlib
     matplotlib.use('TkAgg')
-    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
     import geopandas as gpd
     from shapely.geometry import Point
@@ -48,6 +47,16 @@ class GeopandasPlotterPlugin:
 def register_plugin(parent_app):
     """Register this add-on and return an instance."""
     return GeopandasPlotterPlugin(parent_app)
+
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
 
 def plot_geopandas(frame, samples):
     """Create archaeological site maps."""
@@ -100,7 +109,8 @@ def plot_geopandas(frame, samples):
             widget.destroy()
 
         # Create figure
-        fig, ax = plt.subplots(1, 1, figsize=(10, 8))
+        fig = Figure(figsize=(10, 8))          # not a pyplot figure: those are never freed
+        ax = fig.subplots()
 
         # Extract coordinates and data
         points = []
@@ -123,19 +133,14 @@ def plot_geopandas(frame, samples):
                     lat = float(s['Y'])
                     lon = float(s['X'])
 
-                if lat and lon:
+                # projected X / Y (metres) are not latitude / longitude
+                if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
                     points.append(Point(lon, lat))
 
-                    # Use Zr/Nb ratio for coloring if available
-                    try:
-                        zr = float(s.get('Zr_ppm', 0))
-                        nb = float(s.get('Nb_ppm', 1))
-                        if zr > 0 and nb > 0:
-                            data.append(zr/nb)
-                        else:
-                            data.append(1.0)
-                    except Exception as e:
-                        data.append(1.0)
+                    # Zr/Nb ratio for coloring; NaN (drawn grey) when not measured
+                    zr, nb = _num(s, 'Zr_ppm'), _num(s, 'Nb_ppm')
+                    data.append(zr / nb if zr > 0 and nb > 0 else float('nan'))
+
             except:
                 continue
 
@@ -154,15 +159,17 @@ def plot_geopandas(frame, samples):
         gdf_web = gdf.to_crs(epsg=3857)
 
         # Plot
-        ax = gdf_web.plot(column='ZrNb_ratio',
+        measured = gdf_web['ZrNb_ratio'].notna().any()
+        ax = gdf_web.plot(column='ZrNb_ratio' if measured else None,
+                         missing_kwds={'color': 'lightgrey'},
                          cmap='viridis',
                          markersize=marker_size,
                          alpha=0.7,
                          edgecolor='black',
                          linewidth=0.5,
-                         legend=True,
                          ax=ax,
-                         legend_kwds={'label': 'Zr/Nb Ratio', 'shrink': 0.8})
+                         **({'legend': True, 'legend_kwds': {'label': 'Zr/Nb Ratio', 'shrink': 0.8}}
+                            if measured else {}))
 
         # Add basemap
         if basemap != 'None':
@@ -172,7 +179,7 @@ def plot_geopandas(frame, samples):
                 elif basemap == 'Satellite':
                     ctx.add_basemap(ax, source=ctx.providers.Esri.WorldImagery)
                 elif basemap == 'Terrain':
-                    ctx.add_basemap(ax, source=ctx.providers.Stamen.Terrain)
+                    ctx.add_basemap(ax, source=ctx.providers.OpenTopoMap)
             except Exception as e:
                 print(f"Basemap error: {e}")
                 ax.set_title("Archaeological Sites (Basemap unavailable)")

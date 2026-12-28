@@ -4,7 +4,7 @@ ARCHAEOLOGICAL ISOTOPE PROFESSIONAL v2.0 – COMPLETE PRODUCTION EDITION
 ✅ Binary mixing (Faure & Mensing 2005, Eq. 10.8) – concentration‑dependent
 ✅ Ternary mixing (Vollmer 1976, Eq. 4) – concentration‑dependent with denominator
 ✅ N‑source mixing (NNLS) – unlimited sources
-✅ Diet reconstruction – TDF database (Stephens 2023, Caut 2009, etc.)
+✅ Diet reconstruction – TDF database (mostly unverified placeholders)
 ✅ Mahalanobis provenance – pooled covariance (Morrison 1976, Eq. 4.7)
 ✅ Hierarchical MCMC – emcee, Rhat, ESS, posterior predictive checks
 ✅ REE inversion – batch melting (Shaw 1970)
@@ -107,7 +107,8 @@ CHONDRITE = {
     "Yb": 0.161, "Lu": 0.0246
 }
 
-# Partition coefficients (McKenzie & O'Nions 1991; Hart & Dunn 1993)
+# Partition coefficients: UNVERIFIED. Earlier attributed to McKenzie & O'Nions (1991) and
+# Hart & Dunn (1993), but not checked against either paper.
 KDS = {
     'olivine': {
         'La': 0.0004, 'Ce': 0.0005, 'Nd': 0.001, 'Sm': 0.0013,
@@ -132,11 +133,11 @@ KDS = {
 }
 
 # ============================================================================
-# TEST DATASET – Rohl & Needham (1998)
+# TEST DATASET – synthetic two-source mixtures (not measured data)
 # ============================================================================
 TEST_DATASET = {
     "name": "Bronze Age Copper Alloys – Great Orme & Mitterberg Mix",
-    "citation": "Rohl, B., & Needham, S. (1998). The circulation of metal in the British Bronze Age: the first application of lead isotope analysis. Oxford Archaeological Unit.",
+    "citation": "Synthetic test mixtures, not from a publication",
     "samples": [
         {"Sample_ID": "GO_70_MB_30", "206Pb/204Pb": 18.39, "207Pb/204Pb": 15.66,
          "208Pb/204Pb": 38.48, "Pb_ppm": 9500,
@@ -158,7 +159,7 @@ TEST_DATASET = {
 
 
 # ============================================================================
-# TDF DATABASE (Stephens et al. 2023; Caut et al. 2009; etc.)
+# TDF DATABASE (mostly UNVERIFIED placeholders, see entries)
 # ============================================================================
 def create_default_tdf_database():
     """Return the complete TDF database as a dictionary."""
@@ -167,56 +168,52 @@ def create_default_tdf_database():
             "name": "Comprehensive Trophic Discrimination Factor Database",
             "version": "1.0",
             "sources": [
-                "Stephens, R.B., Shipley, O.N., & Moll, R.J. (2023). Meta-analysis of trophic discrimination factors for vertebrate groups. Functional Ecology, 37(9), 2297-2548.",
-                "Caut, S., Angulo, E., & Courchamp, F. (2009). Variation in discrimination factors (Δ15N and Δ13C): the effect of diet isotopic values. Journal of Applied Ecology, 46, 443-453.",
-                "McCutchan, J.H., Lewis, W.M., Kendall, C., & McGrath, C.C. (2003). Variation in trophic shift for stable isotope ratios of carbon, nitrogen, and sulfur. Ecology, 84, 2255-2260.",
-                "Post, D.M. (2002). Using stable isotopes to estimate trophic position: models, methods, and assumptions. Ecology, 83, 703-718."
+                "McCutchan, J.H. et al. (2003). Oikos, 102, 378-390. doi:10.1034/j.1600-0706.2003.12098.x",
+                "Not used for any value here yet: Stephens, R.B., Shipley, O.N., & Moll, R.J. (2023). Functional Ecology, 37, 2535-2548. doi:10.1111/1365-2435.14403",
+                "Not used for any value here yet: Caut, S., Angulo, E., & Courchamp, F. (2009). Journal of Applied Ecology, 46, 443-453. doi:10.1111/j.1365-2664.2009.01620.x"
             ]
         },
         "tdf_entries": [
-            # Stephens 2023 – mammals
-            {"id": 1, "source": "Stephens2023", "taxon": "mammal", "tissue": "muscle",
+            # Entries marked UNVERIFIED have not been traced to a publication.
+            {"id": 1, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
              "trophic_level": "herbivore", "diet_type": "C3",
-             "Δ13C_mean": 2.5, "Δ13C_sd": 0.8, "Δ15N_mean": 3.2, "Δ15N_sd": 0.7, "n": 45},
-            {"id": 2, "source": "Stephens2023", "taxon": "mammal", "tissue": "muscle",
+             "Δ13C_mean": 2.5, "Δ13C_sd": 0.8, "Δ15N_mean": 3.2, "Δ15N_sd": 0.7},
+            {"id": 2, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
              "trophic_level": "herbivore", "diet_type": "C4",
-             "Δ13C_mean": 2.8, "Δ13C_sd": 0.9, "Δ15N_mean": 3.4, "Δ15N_sd": 0.8, "n": 38},
-            {"id": 3, "source": "Stephens2023", "taxon": "mammal", "tissue": "muscle",
+             "Δ13C_mean": 2.8, "Δ13C_sd": 0.9, "Δ15N_mean": 3.4, "Δ15N_sd": 0.8},
+            {"id": 3, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
              "trophic_level": "carnivore", "diet_type": "animal",
-             "Δ13C_mean": 1.5, "Δ13C_sd": 0.6, "Δ15N_mean": 3.5, "Δ15N_sd": 0.9, "n": 52},
-            {"id": 4, "source": "Stephens2023", "taxon": "mammal", "tissue": "muscle",
+             "Δ13C_mean": 1.5, "Δ13C_sd": 0.6, "Δ15N_mean": 3.5, "Δ15N_sd": 0.9},
+            {"id": 4, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
              "trophic_level": "omnivore", "diet_type": "mixed",
-             "Δ13C_mean": 2.0, "Δ13C_sd": 0.7, "Δ15N_mean": 2.8, "Δ15N_sd": 0.8, "n": 41},
-            # Stephens 2023 – birds
-            {"id": 5, "source": "Stephens2023", "taxon": "bird", "tissue": "muscle",
+             "Δ13C_mean": 2.0, "Δ13C_sd": 0.7, "Δ15N_mean": 2.8, "Δ15N_sd": 0.8},
+            {"id": 5, "source": "UNVERIFIED placeholder", "taxon": "bird", "tissue": "muscle",
              "trophic_level": "herbivore", "diet_type": "C3",
-             "Δ13C_mean": 2.3, "Δ13C_sd": 0.7, "Δ15N_mean": 3.0, "Δ15N_sd": 0.8, "n": 32},
-            {"id": 6, "source": "Stephens2023", "taxon": "bird", "tissue": "muscle",
+             "Δ13C_mean": 2.3, "Δ13C_sd": 0.7, "Δ15N_mean": 3.0, "Δ15N_sd": 0.8},
+            {"id": 6, "source": "UNVERIFIED placeholder", "taxon": "bird", "tissue": "muscle",
              "trophic_level": "carnivore", "diet_type": "animal",
-             "Δ13C_mean": 1.3, "Δ13C_sd": 0.5, "Δ15N_mean": 3.3, "Δ15N_sd": 0.9, "n": 28},
-            # Stephens 2023 – fish
-            {"id": 7, "source": "Stephens2023", "taxon": "fish", "tissue": "muscle",
+             "Δ13C_mean": 1.3, "Δ13C_sd": 0.5, "Δ15N_mean": 3.3, "Δ15N_sd": 0.9},
+            {"id": 7, "source": "UNVERIFIED placeholder", "taxon": "fish", "tissue": "muscle",
              "trophic_level": "herbivore", "diet_type": "aquatic_plants",
-             "Δ13C_mean": 2.1, "Δ13C_sd": 0.8, "Δ15N_mean": 2.8, "Δ15N_sd": 0.9, "n": 35},
-            {"id": 8, "source": "Stephens2023", "taxon": "fish", "tissue": "muscle",
+             "Δ13C_mean": 2.1, "Δ13C_sd": 0.8, "Δ15N_mean": 2.8, "Δ15N_sd": 0.9},
+            {"id": 8, "source": "UNVERIFIED placeholder", "taxon": "fish", "tissue": "muscle",
              "trophic_level": "carnivore", "diet_type": "fish",
-             "Δ13C_mean": 1.8, "Δ13C_sd": 0.7, "Δ15N_mean": 3.1, "Δ15N_sd": 0.8, "n": 42},
-            # Caut 2009 – mammal by tissue
-            {"id": 9, "source": "Caut2009", "taxon": "mammal", "tissue": "muscle",
+             "Δ13C_mean": 1.8, "Δ13C_sd": 0.7, "Δ15N_mean": 3.1, "Δ15N_sd": 0.8},
+            {"id": 9, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
              "trophic_level": "mixed", "diet_type": "mixed",
              "Δ13C_mean": 1.48, "Δ13C_sd": 0.14, "Δ15N_mean": 3.02, "Δ15N_sd": 0.12},
-            {"id": 10, "source": "Caut2009", "taxon": "mammal", "tissue": "fur",
+            {"id": 10, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "fur",
              "trophic_level": "mixed", "diet_type": "mixed",
              "Δ13C_mean": 2.31, "Δ13C_sd": 0.20, "Δ15N_mean": 4.86, "Δ15N_sd": 0.94},
-            # McCutchan 2003 – whole body vs muscle
-            {"id": 11, "source": "McCutchan2003", "taxon": "all", "tissue": "whole",
+            # McCutchan et al. (2003) abstract, doi:10.1034/j.1600-0706.2003.12098.x: consumers analysed whole
+            # +0.3 ± 0.14 (SE) and as muscle +1.3 ± 0.30 (SE) for Δ13C. The Δ15N values are UNVERIFIED.
+            {"id": 11, "source": "McCutchan2003 (Δ13C checked; Δ15N UNVERIFIED)", "taxon": "all", "tissue": "whole",
              "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 0.3, "Δ13C_sd": 1.4, "Δ15N_mean": 2.1, "Δ15N_sd": 1.6},
-            {"id": 12, "source": "McCutchan2003", "taxon": "all", "tissue": "muscle",
+             "Δ13C_mean": 0.3, "Δ13C_se": 0.14, "Δ15N_mean": 2.1, "Δ15N_sd": 1.6},
+            {"id": 12, "source": "McCutchan2003 (Δ13C checked; Δ15N UNVERIFIED)", "taxon": "all", "tissue": "muscle",
              "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 1.3, "Δ13C_sd": 1.3, "Δ15N_mean": 2.9, "Δ15N_sd": 1.2},
-            # Post 2002 – classic values
-            {"id": 13, "source": "Post2002", "taxon": "all", "tissue": "mixed",
+             "Δ13C_mean": 1.3, "Δ13C_se": 0.30, "Δ15N_mean": 2.9, "Δ15N_sd": 1.2},
+            {"id": 13, "source": "UNVERIFIED placeholder", "taxon": "all", "tissue": "mixed",
              "trophic_level": "mixed", "diet_type": "mixed",
              "Δ13C_mean": 0.39, "Δ13C_sd": 1.3, "Δ15N_mean": 3.4, "Δ15N_sd": 0.98}
         ]
@@ -231,19 +228,19 @@ ARCHAEOLOGICAL_END_MEMBERS = {
     'British_Chalk': {
         'name': 'British Chalk (Cretaceous)', 'short': 'Chalk',
         'Sr': 0.7078, 'Sr_unc': 0.0005, 'Sr_conc': 500, 'Sr_conc_unc': 50,
-        'citation': 'Evans et al. (2010) Journal of Archaeological Science',
+        'citation': 'UNVERIFIED (attributed to Evans et al. (2010) Journal of Archaeological Science)',
         'color': '#3498db', 'region': 'Southern England'
     },
     'Alpine_Granite': {
         'name': 'Alpine Granite (Central Europe)', 'short': 'Alpine',
         'Sr': 0.7160, 'Sr_unc': 0.0010, 'Sr_conc': 150, 'Sr_conc_unc': 30,
-        'citation': 'Frei et al. (2017) Scientific Reports',
+        'citation': 'UNVERIFIED (attributed to Frei et al. (2017) Scientific Reports)',
         'color': '#e74c3c', 'region': 'Swiss Alps, Austria'
     },
     'Scandinavian_Shield': {
         'name': 'Baltic Shield (Scandinavia)', 'short': 'Baltic',
         'Sr': 0.7250, 'Sr_unc': 0.0020, 'Sr_conc': 100, 'Sr_conc_unc': 20,
-        'citation': 'Aberg (1995) Precambrian Research',
+        'citation': 'UNVERIFIED (attributed to Aberg (1995) Precambrian Research)',
         'color': '#2ecc71', 'region': 'Norway, Sweden, Finland'
     },
     # Diet (DeNiro & Epstein 1978; Schoeninger & DeNiro 1984)
@@ -251,21 +248,21 @@ ARCHAEOLOGICAL_END_MEMBERS = {
         'name': 'C3 Plants (temperate)', 'short': 'C3',
         'C13': -26.5, 'C13_unc': 1.0, 'C_conc': 40, 'C_conc_unc': 2,
         'N15': 3.0, 'N15_unc': 1.0, 'N_conc': 2, 'N_conc_unc': 0.5,
-        'citation': 'DeNiro & Epstein (1978) Geochimica',
+        'citation': 'UNVERIFIED (attributed to DeNiro & Epstein (1978) Geochimica)',
         'color': '#27ae60'
     },
     'C4_Plants': {
         'name': 'C4 Plants (tropical grasses)', 'short': 'C4',
         'C13': -12.5, 'C13_unc': 1.0, 'C_conc': 42, 'C_conc_unc': 2,
         'N15': 3.0, 'N15_unc': 1.0, 'N_conc': 2, 'N_conc_unc': 0.5,
-        'citation': 'Tieszen & Fagre (1993)',
+        'citation': 'UNVERIFIED (attributed to Tieszen & Fagre (1993))',
         'color': '#f1c40f'
     },
     'Marine_Fish': {
         'name': 'Marine Fish (temperate)', 'short': 'Marine',
         'C13': -12.0, 'C13_unc': 1.0, 'C_conc': 45, 'C_conc_unc': 2,
         'N15': 14.0, 'N15_unc': 1.5, 'N_conc': 10, 'N_conc_unc': 1,
-        'citation': 'Schoeninger & DeNiro (1984)',
+        'citation': 'UNVERIFIED (attributed to Schoeninger & DeNiro (1984))',
         'color': '#3498db'
     },
     # Pb ores (Rohl & Needham 1998; Pernicka et al. 2016)
@@ -274,7 +271,7 @@ ARCHAEOLOGICAL_END_MEMBERS = {
         'Pb206': 18.25, 'Pb206_unc': 0.05, 'Pb_conc': 10000, 'Pb_conc_unc': 1000,
         'Pb207': 15.62, 'Pb207_unc': 0.04,
         'Pb208': 38.20, 'Pb208_unc': 0.08,
-        'citation': 'Rohl & Needham (1998) Oxford Archaeological Unit',
+        'citation': 'UNVERIFIED (attributed to Rohl & Needham (1998) Oxford Archaeological Unit)',
         'color': '#2ecc71', 'region': 'North Wales'
     },
     'Mitterberg': {
@@ -282,20 +279,20 @@ ARCHAEOLOGICAL_END_MEMBERS = {
         'Pb206': 18.45, 'Pb206_unc': 0.05, 'Pb_conc': 8000, 'Pb_conc_unc': 800,
         'Pb207': 15.68, 'Pb207_unc': 0.04,
         'Pb208': 38.60, 'Pb208_unc': 0.08,
-        'citation': 'Pernicka et al. (2016) Archaeologia Austriaca',
+        'citation': 'UNVERIFIED (attributed to Pernicka et al. (2016) Archaeologia Austriaca)',
         'color': '#e74c3c', 'region': 'Austrian Alps'
     },
     # Oxygen water sources (Dansgaard 1964; Gat 1996)
     'Meteoric_Water_Central_Europe': {
         'name': 'Meteoric Water (Central Europe)', 'short': 'Met.',
         'O18': -7.5, 'O18_unc': 0.5,
-        'citation': 'Dansgaard (1964) Tellus',
+        'citation': 'UNVERIFIED (attributed to Dansgaard (1964) Tellus)',
         'color': '#1abc9c', 'region': 'Central Europe'
     },
     'Mediterranean_Water': {
         'name': 'Mediterranean Seawater', 'short': 'Med.',
         'O18': 1.0, 'O18_unc': 0.2,
-        'citation': 'Gat (1996) IAEA',
+        'citation': 'UNVERIFIED (attributed to Gat (1996) IAEA)',
         'color': '#2980b9', 'region': 'Mediterranean Sea'
     },
 }
@@ -598,7 +595,6 @@ class ArchIsotopeProfessional:
                 # Store in context
                 context_tdf = {
                     'Δ13C_mean': tdf_info[0],
-                    'Δ13C_sd': tdf_info[1] if len(tdf_info) > 1 else tdf_info[0] * 0.2,
                     'Δ15N_mean': tdf_info[1] if len(tdf_info) > 1 else tdf_info[0] * 0.2,
                     'source': tdf_info[2] if len(tdf_info) > 2 else 'database'
                 }
@@ -1106,7 +1102,7 @@ class ArchIsotopeProfessional:
             self.y_var.set(iso_values[0])
 
         # End-members
-        tk.Label(self.control_frame, text="Select 2 end‑members:",
+        tk.Label(self.control_frame, text="Select 2 end‑members (values UNVERIFIED):",
                 font=("Arial", 7, "bold"), bg="white").pack(anchor=tk.W, pady=(5,0))
 
         self.em_listbox = tk.Listbox(self.control_frame, height=8, selectmode=tk.EXTENDED)
@@ -1167,7 +1163,7 @@ class ArchIsotopeProfessional:
         self.z_var.set('None')
 
         # End-members
-        tk.Label(self.control_frame, text="Select 3 end‑members:",
+        tk.Label(self.control_frame, text="Select 3 end‑members (values UNVERIFIED):",
                 font=("Arial", 7, "bold"), bg="white").pack(anchor=tk.W, pady=(5,0))
 
         self.em_listbox = tk.Listbox(self.control_frame, height=4, selectmode=tk.EXTENDED)
@@ -1197,7 +1193,7 @@ class ArchIsotopeProfessional:
         self.n_source_iso_listbox.pack(fill=tk.X, padx=5, pady=2)
 
         # End-members
-        tk.Label(self.control_frame, text="Select end‑members (2+):",
+        tk.Label(self.control_frame, text="Select end‑members (2+) (values UNVERIFIED):",
                 font=("Arial", 7, "bold"), bg="white").pack(anchor=tk.W)
         self.n_source_em_listbox = tk.Listbox(self.control_frame, height=5,
                                             selectmode=tk.EXTENDED,
@@ -1321,7 +1317,7 @@ class ArchIsotopeProfessional:
                 font=("Arial", 7, "italic"), bg="white", fg="#7f8c8d").pack(pady=2)
 
         # ===== SOURCE SELECTION =====
-        src_frame = tk.LabelFrame(self.control_frame, text=" Source End‑Members (select ≥2) ",
+        src_frame = tk.LabelFrame(self.control_frame, text=" Source End‑Members (select ≥2, values UNVERIFIED) ",
                                 font=("Arial", 8, "bold"), bg="white")
         src_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
@@ -1374,7 +1370,7 @@ class ArchIsotopeProfessional:
                 else:
                     self.mahal_listbox.itemconfig(tk.END, fg='gray')
 
-        self.mahal_iso_var.trace('w', on_iso_change)
+        self.mahal_iso_var.trace_add('write', on_iso_change)
 
         # ===== INFO TEXT =====
         info_text = ("Mahalanobis distance calculates the probability that each sample\n"
@@ -1441,7 +1437,7 @@ class ArchIsotopeProfessional:
 
     def _show_ree_controls(self):
         """REE inversion controls."""
-        tk.Label(self.control_frame, text="REE INVERSION (Shaw 1970)",
+        tk.Label(self.control_frame, text="REE INVERSION (Shaw 1970; Kd UNVERIFIED)",
                 font=("Arial", 9, "bold"), bg="white", fg="#8B4513").pack(pady=2)
 
         if not self.available_ree:
@@ -2466,7 +2462,7 @@ class ArchIsotopeProfessional:
             return
 
         self.status_label.config(text="Running REE inversion...")
-        self._log("\n📊 REE INVERSION (Shaw 1970)")
+        self._log("\n📊 REE INVERSION (Shaw 1970; built-in Kd UNVERIFIED)")
 
         try:
             # Get selected minerals
@@ -2656,7 +2652,7 @@ class ArchIsotopeProfessional:
 
         if not matches:
             # Fallback to Post (2002)
-            return 0.39, 3.4, "Post (2002) fallback"
+            return 0.39, 3.4, "Post (2002) fallback, UNVERIFIED"
 
         d13 = np.mean([m.get('Δ13C_mean', 0.39) for m in matches])
         d15 = np.mean([m.get('Δ15N_mean', 3.4) for m in matches])

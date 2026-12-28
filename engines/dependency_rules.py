@@ -64,7 +64,7 @@ WELL_KNOWN = {
 # so the user is never asked about the toolkit's own dependencies. Plugins downloaded from the store never get
 # this: split_auto is told to ask for those.
 BUNDLED_PLUGIN_DEPS = {
-    "mplcursors", "compositional", "pyimpspec", "petthermotools", "juliapkg", "descartes", "rioxarray", "nistchempy",
+    "mplcursors", "compositional", "colour-science", "simpeg", "discretize", "pyimpspec", "petthermotools", "juliapkg", "descartes", "rioxarray", "nistchempy",
     "pysacio", "cymseed3", "xdas", "gprstudio", "reda", "crtomo-tools", "aurora", "martas", "qzfm", "lsm303d",
     "pyrtklib", "instrumentman", "adafruit-circuitpython-ads1x15", "adafruit-circuitpython-bno055",
 }

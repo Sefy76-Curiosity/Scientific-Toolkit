@@ -20,7 +20,6 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import pandas as pd
 import numpy as np
-import threading
 from datetime import datetime
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -72,27 +71,24 @@ class AgueHgMobilityPlugin:
         # Mobility Indices with USER-ADJUSTABLE thresholds
         self.MOBILITY_INDICES = {
             "Risk Assessment Code (RAC)": {
-                "formula": "(F1 / Total) × 100",
+                "formula": "((F0 + F1) / Total) × 100",
                 "standard": "Perin et al. 1985",
+                # exchangeable + carbonate share; water-soluble counts when extracted
+                # separately (https://www.mdpi.com/2073-4441/17/3/290).
+                # Classes: https://pmc.ncbi.nlm.nih.gov/articles/PMC6702188/
                 "levels": ["No risk", "Low risk", "Medium risk", "High risk", "Very high risk"],
                 "default_thresholds": [1, 10, 30, 50],
                 "unit": "%"
             },
             "Mobility Factor (MF)": {
-                "formula": "(F0+F1+F2) / Total × 100",
-                "standard": "Tessier et al. 1979",
+                "formula": "(F0+F1) / Total × 100",
+                "standard": "Kabala & Singh 2001",
+                # mobile = soluble/exchangeable/carbonate, not reducible
+                # (https://pmc.ncbi.nlm.nih.gov/articles/PMC12325433/)
                 "levels": ["Low", "Medium", "High", "Very high"],
                 "default_thresholds": [10, 30, 50],
                 "unit": "%"
             }
-        }
-
-        # Regulatory limits
-        self.REGULATORY_LIMITS = {
-            "GB 15618-2018 (China)": 0.3,
-            "Canadian SQG": 0.27,
-            "US EPA Regional": 1.1,
-            "None": None
         }
 
         # Unit conversion
@@ -230,7 +226,7 @@ class AgueHgMobilityPlugin:
 
             # Column selection
             self.column_mappings[fraction] = tk.StringVar(value="")
-            self.column_mappings[fraction].trace('w', self._validate_mappings)
+            self.column_mappings[fraction].trace_add('write', self._validate_mappings)
 
             # Add empty option at beginning
             combo_values = [""] + self.available_columns
@@ -275,6 +271,11 @@ class AgueHgMobilityPlugin:
         # ============ REST OF UI (unchanged) ============
         # ... (keep all the rest of the UI code from your original plugin)
         # I'll include the essential parts but skip for brevity
+
+        # Settings read by the analysis (defaults: values already in mg/kg, no blank)
+        self.unit_var = tk.StringVar(value="mg/kg")
+        self.blank_var = tk.DoubleVar(value=0.0)
+        self.show_plots_var = tk.BooleanVar(value=True)
 
         # ============ ACTION BUTTONS ============
         button_frame = tk.Frame(scrollable_frame, bg="#ecf0f1", pady=10)
@@ -435,13 +436,16 @@ class AgueHgMobilityPlugin:
         mapped_count = 0
         mapping_results = []
 
+        used = set()
+        for var in self.column_mappings.values():
+            var.set("")
         for fraction, kw_list in keywords.items():
             # Try to find a match
             matched_column = None
             matched_score = 0
 
             for col in self.available_columns:
-                if not col:  # Skip empty column names
+                if not col or col in used:  # one column cannot be two fractions
                     continue
 
                 col_lower = str(col).lower()
@@ -465,6 +469,7 @@ class AgueHgMobilityPlugin:
 
             if matched_column and matched_score >= 5:  # Minimum threshold
                 self.column_mappings[fraction].set(matched_column)
+                used.add(matched_column)
                 mapped_count += 1
                 mapping_results.append(f"✓ {fraction} → {matched_column}")
             else:
@@ -566,6 +571,12 @@ class AgueHgMobilityPlugin:
                 "All 5 BCR/GB/T fractions are required for valid Hg speciation.")
             return
 
+        chosen = [self.column_mappings[f].get().strip() for f in mapped]
+        if len(set(chosen)) != len(chosen):
+            messagebox.showerror("Validation Failed",
+                "The same column is mapped to more than one fraction.")
+            return
+
         if not messagebox.askyesno("Ready to Analyze",
                                   f"All 5 fractions mapped.\n"
                                   f"Blank correction: {self.blank_var.get():.3f} mg/kg\n"
@@ -578,8 +589,8 @@ class AgueHgMobilityPlugin:
         self.progress.start()
         self.status_label.config(text="Analyzing...", fg="orange")
 
-        thread = threading.Thread(target=self._process_data, daemon=True)
-        thread.start()
+        # quick array arithmetic: run on the UI thread (Tk calls are not thread-safe)
+        self._process_data()
 
     def _process_data(self):
         """Process Hg speciation data"""
@@ -600,13 +611,14 @@ class AgueHgMobilityPlugin:
             for fraction in self.GBT_FRACTIONS.keys():
                 col_name = self.column_mappings[fraction].get().strip()
                 if col_name in self.df.columns:
-                    values = self.df[col_name].fillna(0).values
+                    # a missing fraction stays missing: it is not a measured zero
+                    values = self.df[col_name].values
                     values = self._apply_blank_correction_and_units(values)
                     hg_data[fraction] = values
-                    self._log_message(f"Loaded {fraction}: {len(values)} samples, mean: {np.mean(values):.3f}")
+                    self._log_message(f"Loaded {fraction}: {len(values)} samples, mean: {np.nanmean(values):.3f}")
                 else:
-                    hg_data[fraction] = np.zeros(len(self.df))
-                    self._log_message(f"Warning: {fraction} not found, using zeros")
+                    hg_data[fraction] = np.full(len(self.df), np.nan)
+                    self._log_message(f"Warning: {fraction} column not found - totals left blank")
 
             # Calculate Total Hg
             self.df['Hg_Total'] = sum(hg_data.values())
@@ -618,16 +630,17 @@ class AgueHgMobilityPlugin:
                 self.df[f"{fraction}_%"] = np.where(
                     self.df['Hg_Total'] > 0,
                     (values / self.df['Hg_Total']) * 100,
-                    0
+                    np.where(self.df['Hg_Total'].isna(), np.nan, 0)
                 )
 
             # Calculate RAC
-            if hasattr(self, 'index_vars') and self.index_vars.get("Risk Assessment Code (RAC)", tk.BooleanVar(value=True)).get():
-                weak_acid = hg_data["F1 (Weak Acid Extractable)"]
+            if not hasattr(self, 'index_vars') or self.index_vars["Risk Assessment Code (RAC)"].get():
+                weak_acid = (hg_data["F0 (Water Soluble)"] +
+                             hg_data["F1 (Weak Acid Extractable)"])
                 self.df['RAC_%'] = np.where(
                     self.df['Hg_Total'] > 0,
                     (weak_acid / self.df['Hg_Total']) * 100,
-                    0
+                    np.where(self.df['Hg_Total'].isna(), np.nan, 0)
                 )
                 thresholds = [v.get() for v in self.rac_thresholds] if hasattr(self, 'rac_thresholds') else [1, 10, 30, 50]
                 self.df['RAC_Level'] = self.df['RAC_%'].apply(
@@ -637,14 +650,13 @@ class AgueHgMobilityPlugin:
                 self._log_message(f"RAC calculated - Mean: {self.df['RAC_%'].mean():.1f}%")
 
             # Calculate MF
-            if hasattr(self, 'index_vars') and self.index_vars.get("Mobility Factor (MF)", tk.BooleanVar(value=True)).get():
+            if not hasattr(self, 'index_vars') or self.index_vars["Mobility Factor (MF)"].get():
                 mobile = (hg_data["F0 (Water Soluble)"] +
-                         hg_data["F1 (Weak Acid Extractable)"] +
-                         hg_data["F2 (Reducible)"])
+                         hg_data["F1 (Weak Acid Extractable)"])
                 self.df['MF_%'] = np.where(
                     self.df['Hg_Total'] > 0,
                     (mobile / self.df['Hg_Total']) * 100,
-                    0
+                    np.where(self.df['Hg_Total'].isna(), np.nan, 0)
                 )
                 thresholds = [v.get() for v in self.mf_thresholds] if hasattr(self, 'mf_thresholds') else [10, 30, 50]
                 self.df['MF_Level'] = self.df['MF_%'].apply(
@@ -652,17 +664,6 @@ class AgueHgMobilityPlugin:
                         self.MOBILITY_INDICES["Mobility Factor (MF)"]["levels"])
                 )
                 self._log_message(f"MF calculated - Mean: {self.df['MF_%'].mean():.1f}%")
-
-            # Regulatory comparison
-            if hasattr(self, 'reg_std_var'):
-                std = self.reg_std_var.get()
-                if std in self.REGULATORY_LIMITS and self.REGULATORY_LIMITS[std] is not None:
-                    limit = self.REGULATORY_LIMITS[std]
-                    self.df['Exceeds_Limit'] = self.df['Hg_Total'] > limit
-                    self.df['Regulatory_Limit'] = limit
-                    self.df['Regulatory_Standard'] = std
-                    exceed_count = self.df['Exceeds_Limit'].sum()
-                    self._log_message(f"Regulatory check: {exceed_count}/{len(self.df)} exceed {std} ({limit} mg/kg)")
 
             # Add metadata
             self.df['Analysis_Date'] = datetime.now().strftime('%Y-%m-%d')
@@ -675,7 +676,7 @@ class AgueHgMobilityPlugin:
             self.window.after(0, self._update_results_ui)
 
         except Exception as e:
-            self.window.after(0, lambda: messagebox.showerror("Error",
+            self.window.after(0, lambda e=e: messagebox.showerror("Error",
                 f"Analysis failed: {str(e)}\n\nPlease check your data and mappings."))
             self._log_message(f"ERROR: {str(e)}")
         finally:
@@ -714,7 +715,7 @@ class AgueHgMobilityPlugin:
 
         columns = ['Sample_ID', 'Hg_Total']
 
-        pct_cols = [col for col in self.df.columns if '_%' in col][:5]
+        pct_cols = [f"{f}_%" for f in self.GBT_FRACTIONS if f"{f}_%" in self.df.columns]
         columns.extend(pct_cols)
 
         if 'RAC_%' in self.df.columns:
@@ -759,7 +760,7 @@ class AgueHgMobilityPlugin:
             return
 
         ax1 = self.figure.add_subplot(121)
-        pct_cols = [col for col in self.df.columns if '_%' in col][:5]
+        pct_cols = [f"{f}_%" for f in self.GBT_FRACTIONS if f"{f}_%" in self.df.columns]
         if pct_cols:
             avg_pcts = [self.df[col].mean() for col in pct_cols]
             if sum(avg_pcts) > 0:
@@ -825,6 +826,7 @@ class AgueHgMobilityPlugin:
             text += f"  Mobility Factor (MF): {self.df['MF_%'].mean():.1f} ± {self.df['MF_%'].std():.1f}%\n"
             if len(self.df['MF_Level'].mode()) > 0:
                 text += f"  Predominant mobility: {self.df['MF_Level'].mode()[0]}\n"
+                text += "  (MF class limits 10/30/50 % are UNVERIFIED: no published source)\n"
 
         self.stats_text.delete(1.0, tk.END)
         self.stats_text.insert(1.0, text)
@@ -919,12 +921,6 @@ class AgueHgMobilityPlugin:
                 if 'MF_Level' in row and pd.notna(row['MF_Level']):
                     sample_entry['Mobility_Level'] = str(row['MF_Level'])
 
-                # Add regulatory info if available
-                if 'Exceeds_Limit' in row:
-                    sample_entry['Exceeds_Limit'] = 'Yes' if row['Exceeds_Limit'] else 'No'
-                if 'Regulatory_Standard' in row:
-                    sample_entry['Regulatory_Std'] = str(row['Regulatory_Standard'])
-
                 table_data.append(sample_entry)
 
             # Send to main app using the STANDARDIZED method
@@ -938,12 +934,19 @@ class AgueHgMobilityPlugin:
                     parent=self.window
                 )
 
-                if choice and choice.lower() == 'replace':
-                    # Clear existing data first
-                    if hasattr(self.app, 'samples'):
+                if choice is None:  # Cancel
+                    return
+                choice = choice.strip().lower()
+                if choice not in ('append', 'replace'):
+                    messagebox.showwarning("Import", "Type 'append' or 'replace'. Nothing imported.")
+                    return
+                if choice == 'replace':
+                    hub = getattr(self.app, 'data_hub', None)
+                    if hub is not None:
+                        hub.delete_rows(list(range(len(hub.get_all()))))
+                        self.app.samples = hub.get_all()
+                    else:
                         self.app.samples = []
-                    if hasattr(self.app, 'tree') and hasattr(self.app, 'setup_dynamic_columns'):
-                        self.app.setup_dynamic_columns([])
 
                 # Import the data
                 self.app.import_data_from_plugin(table_data)

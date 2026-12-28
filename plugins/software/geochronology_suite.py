@@ -176,19 +176,12 @@ class GeochronologySuitePlugin:
     # ============================================================================
     # CONSTANTS
     # ============================================================================
+    # 238U, 235U: Jaffey et al. (1971); 238U/235U: Hiess et al. (2012)
     LAMBDA_238 = 1.55125e-10  # ²³⁸U decay constant (yr⁻¹)
     LAMBDA_235 = 9.8485e-10    # ²³⁵U decay constant (yr⁻¹)
     U238_U235 = 137.818        # Present-day ²³⁸U/²³⁵U
 
     LAMBDA_87RB = 1.3972e-11   # 87Rb (yr-1), IUPAC-IUGS recommendation, Villa et al. 2015
-
-    DECAY_CONSTANTS = {
-        'Rb87': 1.42e-11,
-        'Sm147': 6.54e-12,
-        'Lu176': 1.867e-11,
-        'Re187': 1.666e-11,
-        'K40': 5.543e-10
-    }
 
     def __init__(self, main_app):
         self.app = main_app

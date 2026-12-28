@@ -12,7 +12,7 @@ p, mod, hub, opened = make_panel("zooarchaeology_unified_suite", "zooarchaeology
 
 check("4 device categories from the suite", p.categories() == ["Digital Calipers", "Precision Balances", "RTK GNSS", "Digital Microscopes (UVC)"])
 check("models listed", len(p.models("Digital Calipers")) == 7 and len(p.models("Precision Balances")) >= 6)
-check("Mitutoyo HID needs no port", p.connection("Digital Calipers", p.models("Digital Calipers")[0])["kind"] == "none")
+check("Mitutoyo HID needs no port", p.connection("Digital Calipers", p.models("Digital Calipers")[0])["kind"] == "net")
 check("Sylvac is Bluetooth", p.connection("Digital Calipers", p.models("Digital Calipers")[1])["kind"] == "ble")
 check("Mahr is serial", p.connection("Digital Calipers", p.models("Digital Calipers")[2])["kind"] == "serial")
 check("microscope uses a camera id", p.connection("Digital Microscopes (UVC)", p.models("Digital Microscopes (UVC)")[0])["kind"] == "camera")

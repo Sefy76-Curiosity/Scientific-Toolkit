@@ -74,17 +74,62 @@ HFSE_ELEMENTS = ['Zr', 'Nb', 'Hf', 'Ta', 'Th', 'U', 'Ti']
 LILE_ELEMENTS = ['Ba', 'Rb', 'Sr', 'Cs', 'K']
 TRANSITION_ELEMENTS = ['Cr', 'Ni', 'Co', 'Sc', 'V', 'Cu', 'Zn']
 
+# REE normalising values (ppm). Checked against the tables distributed with pyrolite
+# (pyrolite/data/geochem/refcomp: Chondrite_SM89, PM_MS95, NMORB_SM89).
 NORMALIZING = {
+    # CI chondrite, Sun & McDonough (1989)
     "chondrite": {"La":0.237, "Ce":0.612, "Pr":0.095, "Nd":0.467, "Sm":0.153,
-                  "Eu":0.058, "Gd":0.205, "Tb":0.037, "Dy":0.254, "Ho":0.056,
-                  "Er":0.166, "Tm":0.026, "Yb":0.170, "Lu":0.025},
+                  "Eu":0.058, "Gd":0.2055, "Tb":0.0374, "Dy":0.254, "Ho":0.0566,
+                  "Er":0.1655, "Tm":0.0255, "Yb":0.170, "Lu":0.0254},
+    # primitive mantle (pyrolite model), McDonough & Sun (1995)
     "primitive_mantle": {"La":0.648, "Ce":1.675, "Pr":0.254, "Nd":1.250, "Sm":0.406,
                          "Eu":0.154, "Gd":0.544, "Tb":0.099, "Dy":0.674, "Ho":0.149,
-                         "Er":0.438, "Tm":0.068, "Yb":0.441, "Lu":0.067},
-    "n_morb": {"La":0.22, "Ce":0.68, "Pr":0.115, "Nd":0.83, "Sm":0.31,
-               "Eu":0.12, "Gd":0.47, "Tb":0.093, "Dy":0.66, "Ho":0.15,
-               "Er":0.46, "Tm":0.071, "Yb":0.46, "Lu":0.069}
+                         "Er":0.438, "Tm":0.068, "Yb":0.441, "Lu":0.0675},
+    # N-MORB, Sun & McDonough (1989)
+    "n_morb": {"La":2.5, "Ce":7.5, "Pr":1.32, "Nd":7.3, "Sm":2.63,
+               "Eu":1.02, "Gd":3.68, "Tb":0.67, "Dy":4.55, "Ho":1.01,
+               "Er":2.97, "Tm":0.456, "Yb":3.05, "Lu":0.455}
 }
+
+# TAS volcanic fields, Le Maitre et al. (2002), (SiO2, Na2O+K2O) vertices from pyrolite
+# (pyrolite/data/models/TAS/config_lemaitre.json)
+TAS_FIELDS = {
+    'Alkalic Basalt': [(45, 5), (52, 5), (45, 2)],
+    'Subalkalic Basalt': [(45, 2), (52, 5), (52, 0), (45, 0)],
+    'Foidite': [(35, 9), (37, 14), (52.5, 18), (52.5, 14), (48.4, 11.5), (45, 9.4), (41, 7), (41, 3), (37, 3)],
+    'Basaltic Andesite': [(52, 0), (52, 5), (57, 5.9), (57, 0)],
+    'Andesite': [(57, 0), (57, 5.9), (63, 7), (63, 0)],
+    'Dacite': [(63, 0), (63, 7), (69, 8), (77.3, 0)],
+    'Picrite': [(41, 3), (45, 3), (45, 2), (45, 0), (41, 0)],
+    'Phonolite': [(52.5, 14), (52.5, 18), (57, 18), (63, 16.2), (61, 13.5), (57.6, 11.7)],
+    'Rhyolite': [(69, 8), (69, 13), (85.9, 6.8), (87.5, 4.7), (77.3, 0)],
+    'Trachybasalt': [(45, 5), (49.4, 7.3), (52, 5)],
+    'Basaltic Trachyandesite': [(49.4, 7.3), (53, 9.3), (57, 5.9), (52, 5)],
+    'Trachyandesite': [(53, 9.3), (57.6, 11.7), (61, 8.6), (63, 7), (57, 5.9)],
+    'Trachyte': [(57.6, 11.7), (61, 13.5), (63, 16.2), (69, 13), (61, 8.6)],
+    'Trachydacite': [(61, 8.6), (69, 13), (69, 8), (63, 7)],
+    'Tephrite': [(41, 3), (41, 7), (45, 9.4), (49.4, 7.3), (45, 5), (45, 3)],
+    'Phonotephrite': [(45, 9.4), (48.4, 11.5), (53, 9.3), (49.4, 7.3)],
+    'Tephriphonolite': [(48.4, 11.5), (52.5, 14), (57.6, 11.7), (53, 9.3)],
+}
+
+# Irvine & Baragar (1971) tholeiitic / calc-alkaline divide, (F, A, M) points as
+# digitised in GeoplotR (inst/AFM.json)
+AFM_DIVIDE = [
+    (35.0, 60.0, 5.0), (37.9, 55.0, 7.1), (40.8, 50.0, 9.2), (43.8, 45.0, 11.2),
+    (46.7, 40.0, 13.3), (49.6, 35.0, 15.4), (52.5, 30.0, 17.5), (54.1, 26.4, 19.5),
+    (54.5, 23.0, 22.5), (53.5, 20.5, 26.0), (51.0, 19.1, 29.9), (46.9, 18.1, 35.0),
+    (42.8, 17.1, 40.1), (38.6, 16.2, 45.2), (34.5, 15.2, 50.3)]
+
+
+def _cipw_module():
+    """The toolkit's tested CIPW engine (advanced_normative_calculations.py)."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "advanced_normative_calculations.py")
+    spec = importlib.util.spec_from_file_location("advanced_normative_calculations", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 DIAGRAMS = {
     "afm": {"name": "AFM (Irvine & Baragar)", "type": "ternary",
@@ -729,6 +774,10 @@ class CompositionalStatsProPlugin:
 
         ax.scatter(x, y, alpha=0.6, s=20, c='#3498db')
 
+        # Irvine & Baragar (1971) divide: tholeiitic above (F side), calc-alkaline below
+        ax.plot([(2 * fe_ + mg_) / 200 for fe_, _, mg_ in AFM_DIVIDE],
+                [np.sqrt(3) / 2 * mg_ / 100 for _, _, mg_ in AFM_DIVIDE], color='black', lw=1)
+
         # Draw triangle
         tri = Polygon([[0,0], [1,0], [0.5, np.sqrt(3)/2]], fill=False, edgecolor='black')
         ax.add_patch(tri)
@@ -761,11 +810,13 @@ class CompositionalStatsProPlugin:
 
         ax.scatter(x_vals, y_vals, alpha=0.6, s=20, c='#3498db')
 
-        # Field boundaries
-        ax.axhline(y=3, color='gray', linestyle='--', alpha=0.5)
-        ax.axvline(x=52, color='gray', linestyle='--', alpha=0.5)
-        ax.axvline(x=57, color='gray', linestyle='--', alpha=0.5)
-        ax.axvline(x=63, color='gray', linestyle='--', alpha=0.5)
+        # Field boundaries (Le Maitre et al. 2002)
+        for name, vertices in TAS_FIELDS.items():
+            ax.add_patch(Polygon(vertices, closed=True, fill=False, edgecolor='gray', lw=0.6))
+            cx, cy = np.mean(vertices, axis=0)
+            ax.text(cx, cy, name.replace(' ', '\n'), fontsize=4, ha='center', va='center', color='gray')
+        ax.set_xlim(35, max(80, max(x_vals) + 2))
+        ax.set_ylim(0, max(16, max(y_vals) + 1))
 
         ax.set_xlabel('SiO₂')
         ax.set_ylabel('Na₂O + K₂O')
@@ -964,30 +1015,45 @@ class CompositionalStatsProPlugin:
             self.adv_text.insert(tk.END, f"Error: {str(e)}")
 
     def _calc_cipw(self):
-        """Calculate CIPW norm (simplified)"""
+        """CIPW norm (wt %) of the first five samples"""
         self.adv_text.delete(1.0, tk.END)
-        self.adv_text.insert(tk.END, "CIPW NORM (simplified)\n")
+        self.adv_text.insert(tk.END, "CIPW NORM (wt %), first 5 samples\n")
         self.adv_text.insert(tk.END, "="*40 + "\n\n")
+        nr = _cipw_module()
 
         for i, sample in enumerate(self.app.samples[:5]):
-            # Get oxides
-            si = self._get_val(sample, 'SiO2') or 0
-            al = self._get_val(sample, 'Al2O3') or 0
-            fe = self._get_val(sample, 'FeO') or 0
-            mg = self._get_val(sample, 'MgO') or 0
-            ca = self._get_val(sample, 'CaO') or 0
-            na = self._get_val(sample, 'Na2O') or 0
-            k = self._get_val(sample, 'K2O') or 0
+            oxides = {o: self._get_val(sample, o) for o in nr.OXIDES}
+            note = ""
+            if oxides.get('FeO') is None and oxides.get('Fe2O3') is None:
+                for key in ('FeOT', 'FeOt', 'FeO_T', 'FeO_total'):
+                    total_fe = self._get_val(sample, key)
+                    if total_fe is not None:
+                        oxides['FeO'], note = total_fe, f"{key}: all iron taken as FeO"
+                        break
+                else:
+                    for key in ('Fe2O3T', 'Fe2O3t', 'Fe2O3_T', 'Fe2O3_total'):
+                        total_fe = self._get_val(sample, key)
+                        if total_fe is not None:
+                            # 2 x 71.844 / 159.688 (molar masses of FeO and Fe2O3)
+                            oxides['FeO'] = total_fe * 2 * 71.844 / 159.688
+                            note = f"{key}: all iron taken as FeO"
+                            break
 
-            total = si + al + fe + mg + ca + na + k
-            if total < 90:  # Skip if missing oxides
+            missing = [o for o in ('SiO2', 'Al2O3', 'MgO', 'CaO', 'Na2O', 'K2O') if oxides.get(o) is None]
+            if oxides.get('FeO') is None and oxides.get('Fe2O3') is None:
+                missing.append('FeO/Fe2O3')
+            oxides = {o: (v or 0.0) for o, v in oxides.items()}
+            total = sum(oxides.values())
+            if missing or total < 90:
+                reason = "missing " + ", ".join(missing) if missing else f"oxides add up to only {total:.1f} %"
+                self.adv_text.insert(tk.END, f"Sample {i+1}: skipped, {reason}\n\n")
                 continue
 
-            self.adv_text.insert(tk.END, f"Sample {i+1}:\n")
-            self.adv_text.insert(tk.END, f"  Qz: {si*0.3:.1f}\n")
-            self.adv_text.insert(tk.END, f"  Or: {k*1.5:.1f}\n")
-            self.adv_text.insert(tk.END, f"  Ab: {na*2.0:.1f}\n")
-            self.adv_text.insert(tk.END, f"  An: {ca*1.5:.1f}\n\n")
+            mol = nr.CIPWEngine().calculate(oxides)
+            self.adv_text.insert(tk.END, f"Sample {i+1}:" + (f"  ({note})" if note else "") + "\n")
+            for mineral, moles in mol.items():
+                self.adv_text.insert(tk.END, f"  {mineral}: {moles * nr.MineralDatabase.MINERALS[mineral].mw:.2f}\n")
+            self.adv_text.insert(tk.END, "\n")
 
     def _plot_downhole(self):
         """Plot downhole variation"""

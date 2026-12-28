@@ -44,6 +44,16 @@ def register_plugin(parent_app):
     """Register this add-on and return an instance."""
     return MissingnoPlotterPlugin(parent_app)
 
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
+
 def plot_missingno(frame, samples):
     """Draw missing data visualizations inside tkinter frame."""
     if not HAS_MISSINGNO:
@@ -96,11 +106,8 @@ def plot_missingno(frame, samples):
         for s in samples:
             row = {'Sample_ID': s.get('Sample_ID', 'Unknown')}
             for elem in elements:
-                try:
-                    val = float(s.get(elem, np.nan))
-                    row[elem] = val if val > 0 else np.nan
-                except Exception as e:
-                    row[elem] = np.nan
+                val = _num(s, elem)
+                row[elem] = val if val > 0 else np.nan
             data.append(row)
 
         df = pd.DataFrame(data)
@@ -140,6 +147,7 @@ def plot_missingno(frame, samples):
         canvas = FigureCanvasTkAgg(fig, master=plot_frame)
         canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         canvas.draw()
+        plt.close(fig)          # the canvas keeps it; pyplot must not
 
     # Initial plot
     plot_missing()

@@ -26,7 +26,7 @@ PLUGIN_INFO = {
     "author": "Scientific Toolkit Team",
     "description": "Industry-standard materials characterization: AFM · Nanoindentation · Mechanical · BET · DLS · Rheology · Thermal · Hardness · Profilometry",
     "requires": ["numpy", "pandas", "scipy", "matplotlib"],
-    "optional": ["igor", "pillow"],
+    "optional": ["igor", "pillow", "smartremote", "pyzmq"],
     "compact": True,
     "direct_to_table": True,
     "window_size": "800x600"
@@ -147,6 +147,48 @@ class _SerialText:
 
     def __setattr__(self, name, value):
         setattr(self._ser, name, value)
+
+
+# ============================================================================
+# PARK SYSTEMS SmartRemote (AFM)
+# Source: Park Systems' own library "smartremote" 0.1.0 (MIT, author rsw@parksystems.com),
+# SmartRemote/SmartRemote.py, https://pypi.org/project/smartremote/  (needs pyzmq).
+# It talks JSON-RPC over ZeroMQ to SmartScan, default tcp://localhost:5581, and offers connection,
+# script, stage-position, scan-status and scan-geometry calls. It has no image transfer.
+# ============================================================================
+class _ParkSmartScan:
+    TIMEOUT_MS = 5000
+
+    def __init__(self, address):
+        from SmartRemote import SmartRemote
+        import zmq
+        timeout_ms = self.TIMEOUT_MS
+
+        class _Client(SmartRemote):
+            def connect_socket(self):
+                super().connect_socket()
+                # the library sets no timeout: without SmartScan listening it would wait for ever
+                self.socket.setsockopt(zmq.RCVTIMEO, timeout_ms)
+                self.socket.setsockopt(zmq.SNDTIMEO, timeout_ms)
+                self.socket.setsockopt(zmq.LINGER, 0)
+
+        _Client.address = address
+        self.address = address
+        self.client = _Client()
+
+    def check_connection(self):
+        return self.client.check_connection()
+
+    def scan_report(self):
+        g = self.client.query_geometry()
+        return (f"scan status {self.client.query_scan_status()}, "
+                f"{g['pixelWidth']}x{g['pixelHeight']} px, size {g['width']} x {g['height']}")
+
+    def close(self):
+        if self.client.socket is not None:
+            self.client.socket.close()
+            self.client.socket = None
+            self.client.context.term()
 
 
 class ThreadSafeUI:
@@ -1438,8 +1480,8 @@ class BETIsotherm:
         self.t_plot_intercept = float(intercept)
         self.t_plot_correlation = float(r_value ** 2)
 
-        # Micropore volume = intercept (cm³/g)
-        self.micropore_volume_cc_g = float(intercept)
+        # Micropore volume = intercept, converted from gas at STP to liquid nitrogen
+        self.micropore_volume_cc_g = float(intercept) * 34.7 / 22414.0   # cm3(STP)/g -> cm3 liquid N2/g
 
         # External surface area = slope * conversion factor
         # Conversion: from V/t (cm³/g·Å) to surface area (m²/g)
@@ -1480,7 +1522,7 @@ class BETIsotherm:
         slope, intercept, r_value, _, _ = linregress(x, y)
 
         self.dr_pre_exponential = float(np.exp(intercept))
-        self.dr_micropore_volume_cc_g = float(np.exp(intercept))
+        self.dr_micropore_volume_cc_g = float(np.exp(intercept)) * 34.7 / 22414.0   # liquid N2
         self.dr_correlation = float(r_value ** 2)
 
         # Characteristic energy (kJ/mol)
@@ -1488,7 +1530,7 @@ class BETIsotherm:
         beta = 1  # Affinity coefficient (N₂ = 1)
 
         self.dr_characteristic_energy_kJ_mol = float(
-            beta * R * self.temperature_k * np.sqrt(-slope)
+            R * self.temperature_k / (beta * np.sqrt(-slope))     # ln V = ln V0 - (RT/E)^2 ln^2(P0/P)
         )
 
     def horvath_kawazoe(self):
@@ -5437,6 +5479,14 @@ class MaterialsPlotEmbedder:
 
 
 
+# Live control for these techniques was AI-fabricated (invented commands) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md.
+REMOVED_SUPPORT = ("Nanoindentation", "Mechanical Testing", "Rheology", "Thermal Conductivity",
+                   "Microhardness", "Profilometry")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
+
 class MaterialsCharacterizationSuitePlugin:
     def __init__(self, main_app):
         self.app = main_app
@@ -5835,7 +5885,7 @@ class MaterialsCharacterizationSuitePlugin:
             "Mechanical Testing":("Test speed (mm/min):", "Max force (N):"),
             "BET Surface Area":  ("Final pressure (P/P₀):", "Dose volume (cm³):"),
             "DLS/Zeta Potential":("Runs:",            "Duration (s):"),
-            "Rheology":          ("Max shear rate (1/s):", "Points/decade:"),
+            "Rheology":          ("Speed (RPM):", "Spindle code:"),
             "Thermal Conductivity":("T max (°C):",   "Ramp rate (°C/min):"),
             "Microhardness":     ("Load (gf):",       "Dwell time (s):"),
             "Profilometry":      ("Scan length (mm):", "Speed (mm/s):"),
@@ -5934,6 +5984,9 @@ class MaterialsCharacterizationSuitePlugin:
             # Send identification query
             sock.send(b"*IDN?\r\n")
             response = sock.recv(1024).decode('ascii', errors='ignore').strip()
+            if not response:
+                sock.close()
+                return False, f"No reply to *IDN? from {ip}:{port_num} - not connected", None
 
             # Create driver object
             driver = {
@@ -5948,6 +6001,32 @@ class MaterialsCharacterizationSuitePlugin:
 
         except Exception as e:
             return False, f"Ethernet connection failed: {e}", None
+
+    def _connect_park(self, tech, model, port):
+        """Connect to Park SmartScan through Park's SmartRemote library.
+        Port/IP: SmartScan PC as host or host:port; blank or a COM name means this computer."""
+        host = port.strip()
+        if not host or re.match(r'(?i)^(com\d+|/dev/.*)$', host):
+            host = "localhost"
+        if host.startswith("tcp://"):
+            host = host[len("tcp://"):]
+        if ':' not in host:
+            host += ":5581"
+        address = f"tcp://{host}"
+        try:
+            drv = _ParkSmartScan(address)
+        except ImportError:
+            return False, "Park library missing — pip install smartremote pyzmq", None
+        except Exception as e:
+            return False, f"SmartScan connection failed: {e}", None
+        try:
+            reply = drv.check_connection()
+            if str(reply).strip().lower() in ("false", "none", ""):
+                raise RuntimeError(f"SmartScan answered {reply!r}")
+        except Exception as e:
+            drv.close()
+            return False, f"No SmartScan reply at {address}: {e}", None
+        return True, f"Park SmartScan {address} - {str(reply)[:50]}", drv
 
     def _connect_usb_hid(self, tech, model, port):
         """Connect to USB-HID instrument."""
@@ -5975,11 +6054,15 @@ class MaterialsCharacterizationSuitePlugin:
                     product = device.get_product_string()
                     if product:
                         return True, f"HID: {product}", device
+                    device.close()
 
             # If no specific match, try to enumerate all HID devices
             devices = hid.enumerate()
             for dev in devices:
-                if any(key in model for key in [dev['product_string'], dev['manufacturer_string']]):
+                # Whole-word match of a non-empty string: "" is "in" every model name, which
+                # used to open (and later write to) unrelated HID devices
+                names = [(dev.get(k) or "").strip() for k in ('product_string', 'manufacturer_string')]
+                if any(len(x) >= 3 and re.search(r'(?<!\w)' + re.escape(x) + r'(?!\w)', model) for x in names):
                     device = hid.device()
                     device.open_path(dev['path'])
                     return True, f"HID: {dev['product_string']}", device
@@ -5990,6 +6073,18 @@ class MaterialsCharacterizationSuitePlugin:
             return False, "hidapi not installed — pip install hidapi", None
         except Exception as e:
             return False, f"HID connection error: {e}", None
+
+    def _connect_brookfield(self, port):
+        try:
+            import serial
+            drv = BrookfieldDV3Plus(serial.Serial(port, BrookfieldDV3Plus.BAUD, timeout=3))
+        except Exception as e:
+            return False, f"Cannot open {port}: {e}", None
+        try:
+            return True, f"Brookfield DV-III+ ({drv.connect()}) on {port}", drv
+        except Exception as e:
+            drv.close()
+            return False, str(e), None
 
     def _connect_serial(self, tech, model, port):
         """Connect to serial instrument."""
@@ -6036,8 +6131,9 @@ class MaterialsCharacterizationSuitePlugin:
                 if response:
                     return True, f"Serial {port} @ {baud} baud - {response}", _SerialText(ser)
 
-            # If no response, still consider connected (some instruments don't support IDN)
-            return True, f"Serial {port} @ {baud} baud (no IDN response)", _SerialText(ser)
+            # An open port alone does not show that an instrument is there
+            ser.close()
+            return False, f"No reply to *IDN? on {port} @ {baud} baud - not connected", None
 
         except ImportError:
             return False, "pyserial not installed — pip install pyserial", None
@@ -6051,7 +6147,15 @@ class MaterialsCharacterizationSuitePlugin:
 
     def _hw_try_connect(self, tech, model, port):
         """Actually attempt to connect to the instrument."""
+        if model.startswith("Brookfield DV-III+"):
+            return self._connect_brookfield(port)
+        if tech in REMOVED_SUPPORT:
+            return False, REMOVED_MESSAGE, None
         # (unused "import serial" lines removed: they raised ImportError for GPIB/Ethernet instruments without pyserial)
+
+        # Park AFM: vendor library (SmartScan), not a raw *IDN? socket
+        if model.startswith("Park "):
+            return self._connect_park(tech, model, port)
 
         # GPIB / VISA instruments
         if "GPIB" in model:
@@ -6155,262 +6259,35 @@ class MaterialsCharacterizationSuitePlugin:
         threading.Thread(target=_acquire_worker, daemon=True).start()
 
     def _hw_read_from_driver(self, tech, driver, sample_id, n_avg, p1, p2):
-        """
-        Send acquisition commands to the instrument driver and parse response.
-        Full implementation with real SCPI commands for each instrument family.
-        """
-        import time as _time
-        import numpy as np
+        """Read from the connected instrument. No technique here has a working acquisition command set."""
+        if driver is None:
+            raise RuntimeError("Not connected")
 
-        def send_scpi(cmd, read_response=True, timeout=2.0):
-            """Send SCPI command and optionally read response."""
-            if driver is None:
-                raise RuntimeError("Not connected")
+        if isinstance(driver, _ParkSmartScan):
+            if tech != "AFM":
+                raise RuntimeError("Connected to a Park AFM - disconnect and reconnect for this technique")
+            # Real replies only; SmartRemote gives no image data, so no AFM record is created
+            raise RuntimeError(f"SmartScan replied: {driver.scan_report()}. Park's SmartRemote library "
+                               "transfers no image data: save the scan in SmartScan and use Import File.")
 
-            # Handle different driver types
-            if hasattr(driver, 'write'):  # Serial or GPIB
-                driver.write(f"{cmd}\r\n")
-                _time.sleep(0.1)
-                if read_response:
-                    return driver.read_until(b'\n', timeout).decode('ascii', errors='ignore').strip()
-
-            elif isinstance(driver, dict) and driver.get('type') == 'tcp':  # Ethernet socket
-                sock = driver['socket']
-                sock.send(f"{cmd}\r\n".encode())
-                _time.sleep(0.1)
-                if read_response:
-                    response = sock.recv(4096).decode('ascii', errors='ignore').strip()
-                    return response
-
-            elif hasattr(driver, 'read'):  # HID device
-                driver.write(cmd.encode())
-                _time.sleep(0.1)
-                if read_response:
-                    return driver.read(64).decode('ascii', errors='ignore').strip()
-
-            return ""
-
-        def fetch_data(fetch_cmd="FETCH:DATA?", expected_cols=2, max_rows=10000):
-            """Fetch multi-line data and parse as numpy array."""
-            raw = send_scpi(fetch_cmd, read_response=True, timeout=10.0)
-
-            # Parse CSV/TSV data
-            rows = []
-            for line in raw.splitlines():
-                line = line.strip()
-                if not line or line.startswith('#'):
-                    continue
-                try:
-                    vals = [float(v) for v in re.split(r'[\t,; ]+', line) if v]
-                    if len(vals) >= expected_cols:
-                        rows.append(vals[:expected_cols])
-                except ValueError:
-                    continue
-
-            if not rows:
-                raise RuntimeError(f"No data received: {raw[:100]}")
-
-            return np.array(rows).T
-
-        ts = datetime.now()
-        model = self.hw_model_var.get()
-
-        # ======================================================================
-        # NANOINDENTATION - Hysitron / KLA / MTS
-        # ======================================================================
-        if tech == "Nanoindentation":
-            max_load = float(p1)
-            rate = float(p2)
-
-            # Configure test
-            send_scpi(f"LOAD {max_load:.3f}")
-            send_scpi(f"RATE {rate:.3f}")
-            send_scpi(f"AVERAGE {n_avg}")
-
-            # Start measurement
-            send_scpi("MEAS:START", read_response=False)
-
-            # Wait for completion (estimate based on load/rate)
-            est_time = max_load / rate * 2 + 10
-            _time.sleep(min(est_time, 60))
-
-            # Fetch data
-            data = fetch_data("FETCH:NANO?", expected_cols=3)
-
-            return NanoindentationData(
-                timestamp=ts,
-                sample_id=sample_id,
-                instrument=model,
-                tip_type="Berkovich",
-                displacement_nm=data[0],
-                load_mN=data[1],
-                time_s=data[2] if data.shape[0] > 2 else None,
-                file_source="hardware"
-            )
-
-        # ======================================================================
-        # MECHANICAL TESTING - Instron / MTS / Zwick
-        # ======================================================================
-        elif tech == "Mechanical Testing":
-            speed = float(p1)  # mm/min
-            max_force = float(p2)  # N
-
-            # Instron/MTS SCPI commands
-            send_scpi(f"SPEED {speed:.2f} MM/MIN")
-            send_scpi(f"LIMIT:FORCE {max_force:.1f} N")
-            send_scpi("TEST:START", read_response=False)
-
-            # Wait for test completion
-            gauge = getattr(self, 'gauge_length_mm', 50.0)
-            max_strain = 0.5  # Assume 50% max strain
-            est_time = (gauge * max_strain) / (speed / 60) + 5
-            _time.sleep(min(est_time, 300))
-
-            # Check if test completed
-            status = send_scpi("TEST:STATUS?")
-            if "COMPLETE" in status:
-                data = fetch_data("FETCH:TENSILE?", expected_cols=2)
-
-                mech = MechanicalTestData(
-                    timestamp=ts,
-                    sample_id=sample_id,
-                    instrument=model,
-                    test_type="Tensile",
-                    displacement_mm=data[0],
-                    force_N=data[1],
-                    gauge_length_mm=gauge,
-                    crosshead_speed_mm_min=speed,
-                    file_source="hardware"
-                )
-                mech.calculate_properties()
-                return mech
-
-        # ======================================================================
-        # RHEOLOGY - TA Instruments / Anton Paar
-        # ======================================================================
-        elif tech == "Rheology":
-            max_rate = float(p1)  # 1/s
-            n_points = int(p2)
-
-            # TA Instruments DHR commands
-            send_scpi(f"RATE:MAX {max_rate:.1f}")
-            send_scpi(f"RATE:POINTS {n_points}")
-            send_scpi("FLOW:START", read_response=False)
-
-            _time.sleep(30)  # Typical flow sweep time
-
-            # Fetch data - TA returns multiple columns
-            data = fetch_data("FETCH:FLOW?", expected_cols=4)
-
+        if isinstance(driver, BrookfieldDV3Plus):
+            if tech != "Rheology":
+                raise RuntimeError("Connected to a rheometer - disconnect and reconnect for this technique")
+            spindle = int(float(p2))
+            r = driver.measure(float(p1), spindle)
+            rate, visc = r["shear_rate_s"], r["viscosity_Pa_s"]
             return RheologyData(
-                timestamp=ts,
-                sample_id=sample_id,
-                instrument=model,
-                geometry="parallel plate",
-                shear_rate_s=data[0],
-                viscosity_Pa_s=data[1],
-                shear_stress_Pa=data[2],
-                temperature_c=data[3] if data.shape[0] > 3 else np.array([25.0]),
-                file_source="hardware"
-            )
+                timestamp=datetime.now(), sample_id=sample_id,
+                instrument=f"Brookfield DV-III+ {driver.model_code}",
+                geometry=f"spindle code {spindle}, {float(p1):g} RPM, torque {r['torque_pct']:.1f} %",
+                shear_rate_s=np.array([rate]) if rate is not None else None,
+                viscosity_Pa_s=np.array([visc]),
+                shear_stress_Pa=np.array([visc * rate]) if rate is not None else None,
+                temperature_c=np.array([r["temperature_c"]]))
 
-        # ======================================================================
-        # THERMAL CONDUCTIVITY - Netzsch LFA / C-Therm
-        # ======================================================================
-        elif tech == "Thermal Conductivity":
-            t_max = float(p1)
-            ramp_rate = float(p2)
-
-            # Netzsch LFA commands
-            send_scpi(f"TEMP:MAX {t_max:.1f}")
-            send_scpi(f"TEMP:RATE {ramp_rate:.1f}")
-            send_scpi("MEAS:LFA:START", read_response=False)
-
-            # Wait for measurement (long)
-            est_time = (t_max - 25) / ramp_rate * 60 + 600  # Add 10 min for equilibration
-            _time.sleep(min(est_time, 3600))
-
-            # Fetch temperature-dependent data
-            data = fetch_data("FETCH:LFA?", expected_cols=3)
-
-            therm = ThermalConductivityData(
-                timestamp=ts,
-                sample_id=sample_id,
-                instrument=model,
-                method="LFA",
-                temperature_c=data[0],
-                conductivity_W_mK=data[1],
-                diffusivity_mm2_s=data[2],
-                file_source="hardware"
-            )
-
-            # Set room temperature values
-            rt_idx = np.argmin(np.abs(data[0] - 25))
-            therm.k_RT_W_mK = float(data[1][rt_idx])
-            therm.alpha_RT_mm2_s = float(data[2][rt_idx])
-
-            return therm
-
-        # ======================================================================
-        # MICROHARDNESS - Struers / Wilson / Buehler
-        # ======================================================================
-        elif tech == "Microhardness":
-            load_gf = float(p1)
-            dwell = float(p2)
-
-            send_scpi(f"LOAD {load_gf:.0f} GF")
-            send_scpi(f"DWELL {dwell:.1f} S")
-            send_scpi("MEAS:START", read_response=False)
-
-            _time.sleep(dwell + 5)  # Wait for indentation cycle
-
-            # Fetch multiple indents
-            data = fetch_data("FETCH:HARDNESS?", expected_cols=4)
-
-            return MicrohardnessData(
-                timestamp=ts,
-                sample_id=sample_id,
-                instrument=model,
-                scale="HV",
-                loads_gf=data[0],
-                diag1_um=data[1],
-                diag2_um=data[2],
-                hardness_values=data[3],
-                file_source="hardware"
-            )
-
-        # ======================================================================
-        # PROFILOMETRY - Bruker Dektak / KLA Tencor / Mitutoyo
-        # ======================================================================
-        elif tech == "Profilometry":
-            scan_length = float(p1)  # mm
-            speed = float(p2)  # mm/s
-
-            send_scpi(f"SCAN:LENGTH {scan_length:.2f}")
-            send_scpi(f"SCAN:SPEED {speed:.2f}")
-            send_scpi("SCAN:START", read_response=False)
-
-            est_time = scan_length / speed + 2
-            _time.sleep(est_time)
-
-            # Fetch profile data
-            data = fetch_data("FETCH:PROFILE?", expected_cols=2)
-
-            prof = ProfilometryData(
-                timestamp=ts,
-                sample_id=sample_id,
-                instrument=model,
-                mode="contact",
-                x_um=data[0] * 1000,  # Convert mm to µm
-                z_um=data[1],
-                scan_length_mm=scan_length,
-                file_source="hardware"
-            )
-            prof.calculate_roughness()
-            return prof
-
-        else:
-            raise NotImplementedError(f"Acquisition for {tech} not yet implemented")
+        if tech in REMOVED_SUPPORT:
+            raise RuntimeError(REMOVED_MESSAGE)
+        raise NotImplementedError(f"Acquisition for {tech} not yet implemented")
 
     def _hw_update_live_plot(self, data):
         """Update the live plot in the Hardware tab with the latest acquired data."""
@@ -7346,6 +7223,14 @@ class MaterialsCharacterizationSuitePlugin:
 
         head = '\n'.join(text.splitlines()[:40]).lower()
 
+        # Instron Bluehill (or any export with stress and strain columns)
+        rheology = ('shear rate', 'viscosity', 'storage modulus', 'loss modulus', "g'", 'angular frequency',
+                    'ta instruments', 'trios', 'anton paar', 'rheoplus')
+        if 'stress' in head and 'strain' in head and not any(k in head for k in rheology):
+            data = self._parse_bluehill_csv(path, text)
+            if data is not None:
+                return data
+
         # ── Instrument signature sniffing ──────────────────────────────────
         # Micromeritics ASAP / TriStar BET report
         if any(k in head for k in ('micromeritics', 'asap', 'tristar', 'bet surface area')):
@@ -7402,6 +7287,55 @@ class MaterialsCharacterizationSuitePlugin:
 
         self.status_var.set(f"⚠️ Could not identify instrument format in {path.name}")
         return None
+
+    def _parse_bluehill_csv(self, path: Path, text: str) -> Optional[MechanicalTestData]:
+        """Raw-data CSV with stress and strain columns, as Instron Bluehill exports it: the unit is either in
+        the header ("Tensile stress (MPa)") or on the row below. Layout as read by
+        https://github.com/Prof-Aravind-Vijayaraghavan/bluehill-tensile-analysis (MIT)."""
+        rows = [[c.strip() for c in r] for r in csv.reader(text.splitlines())]
+        for i, head in enumerate(rows):
+            names = [h.lower() for h in head]
+            s_col = next((k for k, h in enumerate(names) if 'stress' in h), None)
+            e_col = next((k for k, h in enumerate(names) if 'strain' in h and h.endswith('%)')), None)
+            if e_col is None:      # prefer a "%" column (Bluehill may list an unnamed-unit strain first)
+                below = rows[i + 1] if i + 1 < len(rows) else []
+                strains = [k for k, h in enumerate(names) if 'strain' in h]
+                e_col = next((k for k in strains if k < len(below) and below[k] == '%'),
+                             strains[0] if strains else None)
+            if s_col is not None and e_col is not None:
+                break
+        else:
+            return None
+
+        def unit(col):
+            m = re.search(r'\(([^()]*)\)\s*$', head[col])
+            below = rows[i + 1] if i + 1 < len(rows) else []
+            return (m.group(1) if m else below[col] if col < len(below) else '').strip().lower()
+
+        to_mpa = {'mpa': 1.0, 'gpa': 1000.0, 'kpa': 0.001}.get(unit(s_col))
+        to_pct = {'%': 1.0, 'mm/mm': 100.0}.get(unit(e_col))
+        if to_mpa is None or to_pct is None:
+            return None
+        t_col = next((k for k, h in enumerate(names) if h.startswith('time')), None)
+        strain, stress, times = [], [], []
+        for r in rows[i + 1:]:
+            try:
+                e, sg = float(r[e_col]), float(r[s_col])
+            except (ValueError, IndexError):
+                continue
+            strain.append(e * to_pct)
+            stress.append(sg * to_mpa)
+            try:
+                times.append(float(r[t_col]))
+            except (TypeError, ValueError, IndexError):
+                pass
+        if len(strain) < 10:
+            return None
+        kind = next((k for k in ('Compression', 'Flexure') if k[:6].lower() in names[s_col]), 'Tensile')
+        return MechanicalTestData(
+            timestamp=datetime.now(), sample_id=path.stem, instrument="Instron Bluehill export",
+            test_type=kind, strain_pct=np.array(strain), stress_MPa=np.array(stress),
+            time_s=np.array(times) if len(times) == len(strain) else None, file_source=str(path))
 
     # ── BET parsers ──────────────────────────────────────────────────────────
 
@@ -8227,560 +8161,93 @@ class MaterialsCharacterizationSuitePlugin:
             self.window.destroy()
             self.window = None
 
-    def _hw_read_from_driver_nano(self, driver, sample_id, n_avg, p1, p2):
-        """Real Hysitron TI-980 acquisition"""
-        import time as _time
+class BrookfieldDV3Plus:
+    """Brookfield DV-III+ rheometer, "external control" mode.
+
+    Commands, decoding, spindle constants (Table D1) and torque constants (Table D2): Brookfield Operating
+    Instructions M/98-211-A0701, Appendices D and G. That manual gives no serial settings; 9600 baud, 8 data
+    bits, no parity, 1 stop bit is what the DV-III and DV-III Ultra manuals give for the same command set.
+    Choose External Control on the rheometer's start-up screen, with the cable connected before power-on.
+    """
+    BAUD = 9600
+    TK = {"LV": 0.09373, "4L": 0.2343, "5L": 0.4686, "1R": 0.25, "2R": 0.5, "RV": 1, "HA": 2, "3A": 4,
+          "4A": 5, "HB": 8, "3B": 16, "4B": 20, "5B": 40}
+    SPINDLES = {  # entry code: (SMC, SRC); SRC 0 = the manual defines no shear rate for this spindle
+        1: (1, 0), 2: (4, 0), 3: (10, 0), 4: (20, 0), 5: (40, 0), 6: (100, 0), 7: (400, 0),
+        61: (6.4, 0), 62: (32, 0), 63: (128, 0), 64: (640, 0), 65: (1280, 0),
+        91: (20, 0), 92: (40, 0), 93: (100, 0), 94: (200, 0), 95: (500, 0), 96: (1000, 0),
+        0: (0.64, 1.223), 14: (125, 0.4), 15: (50, 0.48), 16: (128, 0.2929), 18: (3.2, 1.32), 21: (5, 0.93),
+        25: (512, 0.22), 27: (25, 0.34), 28: (50, 0.28), 29: (100, 0.25), 31: (32, 0.34), 34: (64, 0.28),
+        37: (25, 0.36), 40: (0.327, 7.5), 41: (1.228, 2), 42: (0.64, 3.8), 51: (5.12, 3.84), 52: (9.83, 2),
+        70: (105, 0.677), 81: (3.7, 1.29), 82: (3.75, 1.29), 83: (12.09, 1.29), 85: (1.22, 1.29),
+        86: (3.65, 1.29), 87: (12.13, 1.29)}
+
+    def __init__(self, port):
+        """`port` is an open serial port (pyserial object or anything with write/read_until/close)."""
+        self.port = port
+        self.model_code = None
+        self.zero = None
+
+    def _ask(self, command):
+        self.port.write((command + "\r").encode("ascii"))
+        reply = self.port.read_until(b"\r").decode("ascii", errors="replace")
+        if not reply.endswith("\r"):
+            raise RuntimeError(f"No reply to {command!r}. Is the rheometer in External Control mode?")
+        reply = reply.strip()
+        if not reply.startswith(command[0]):
+            raise RuntimeError(f"Rheometer rejected {command!r} (reply {reply!r})")
+        return reply[1:]
+
+    @staticmethod
+    def _check_status(ss):
+        bits = int(ss, 16)
+        for mask, text in ((0x80, "invalid command"), (0x20, "diagnostics error"), (0x10, "motor circuit error")):
+            if bits & mask:
+                raise RuntimeError(f"Rheometer reports: {text} (status {ss})")
+        if not bits & 0x01:
+            raise RuntimeError(f"Rheometer control is not enabled (status {ss})")
+
+    def connect(self):
+        """Enable, identify and zero (the spindle must not be turning)."""
+        self._check_status(self._ask("E"))
+        ident = self._ask("I")
+        if not ident.startswith("DV3+") or ident[4:6] not in self.TK:
+            raise RuntimeError(f"Not a DV-III+ (identification {ident!r})")
+        self.model_code = ident[4:6]
+        reply = self._ask("Z")
+        self._check_status(reply[4:6])
+        self.zero = int(reply[:4], 16) / 100.0
+        return self.model_code
+
+    def measure(self, rpm, spindle, wait=None, sleep=time.sleep):
+        """Run at `rpm`, read once, stop the motor. Returns a dict (viscosity in Pa·s)."""
+        if not 0.01 <= rpm <= 250:
+            raise ValueError("Speed must be 0.01 to 250 RPM")
+        if spindle not in self.SPINDLES:
+            raise ValueError(f"Unknown spindle entry code {spindle}")
+        smc, src = self.SPINDLES[spindle]
+        if wait is None:
+            wait = max(10.0, 5 * 60.0 / rpm)      # 5 revolutions, at least 10 s (the Toolkit's choice)
+        if wait > 600:
+            raise ValueError("Below 0.5 RPM five revolutions take over 10 minutes: use a higher speed")
+        try:
+            self._check_status(self._ask(f"V{int(round(rpm * 100)):05X}"))
+            sleep(wait)
+            reply = self._ask("R")
+            self._check_status(reply[8:10])
+        finally:
+            self._ask("V00000")
+        torque = int(reply[:4], 16) / 100.0 - self.zero
+        if torque > 100 or torque <= 0:
+            raise RuntimeError(f"Torque {torque:.1f} % is out of range: change speed or spindle")
+        viscosity = self.TK[self.model_code] * smc * 10000.0 / rpm * torque / 100.0 / 1000.0
+        return {"torque_pct": torque, "temperature_c": (int(reply[4:8], 16) - 4000) / 40.0,
+                "viscosity_Pa_s": viscosity, "shear_rate_s": src * rpm if src else None}
+
+    def close(self):
+        self.port.close()
 
-        max_load = float(p1)  # mN
-        rate = float(p2)      # mN/s
 
-        # Hysitron specific commands (from TI-980 programmer's manual)
-        commands = [
-            f"LOADCELL_RANGE 10mN",                    # Set load cell range
-            f"SET_LOAD_RATE {rate}e-3 N/s",            # Set loading rate
-            f"SET_MAX_LOAD {max_load}e-3 N",           # Set maximum load
-            f"SET_PEAK_HOLD_TIME 10 s",                 # Hold at peak
-            f"SET_UNLOAD_RATE {rate}e-3 N/s",          # Unload rate
-            "SET_DATA_RATE 100 Hz",                     # Data acquisition rate
-            "SET_ACQ_POINTS 5000",                      # Number of points
-            "TRIGGER_START"                              # Start test
-        ]
-
-        for cmd in commands:
-            driver.write(cmd.encode() + b"\r\n")
-            _time.sleep(0.1)
-            response = driver.read(1024)
-            if b"ERROR" in response:
-                raise RuntimeError(f"Hysitron error: {response}")
-
-        # Wait for test completion
-        _time.sleep(max_load / rate * 2 + 15)
-
-        # Fetch data - Hysitron returns binary format
-        driver.write(b"FETCH_DATA\r\n")
-        _time.sleep(0.5)
-
-        # Read binary header
-        header = driver.read(512)
-        n_points = struct.unpack('<I', header[8:12])[0]
-
-        # Read binary data (time, displacement, load, stiffness)
-        data_size = n_points * 4 * 4  # 4 columns * 4 bytes each
-        raw_data = driver.read(data_size)
-        data = np.frombuffer(raw_data, dtype='<f4').reshape(-1, 4)
-
-        return NanoindentationData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Hysitron TI-980",
-            tip_type="Berkovich",
-            displacement_nm=data[:, 1] * 1e9,  # Convert m to nm
-            load_mN=data[:, 2] * 1000,           # Convert N to mN
-            time_s=data[:, 0],
-            file_source="hardware"
-        )
-
-    def _hw_read_from_driver_instron(self, driver, sample_id, n_avg, p1, p2):
-        """Real Instron 5900 with Bluehill software"""
-        import time as _time
-
-        speed = float(p1)      # mm/min
-        max_force = float(p2)   # N
-
-        # Instron GPIB/RS-232 commands (Bluehill remote interface)
-        commands = [
-            "SYSTEM:COMMunicate:LAN:CONTrol ON",      # Enable remote control
-            f"TEST:PARAMETER:SPEED {speed} MM/MIN",    # Set crosshead speed
-            f"TEST:PARAMETER:LIMIT:FORCE {max_force} N", # Set force limit
-            "TEST:PARAMETER:WIDTH 10.0 MM",            # Sample width
-            "TEST:PARAMETER:THICKNESS 4.0 MM",         # Sample thickness
-            "TEST:PARAMETER:GAUGE 50.0 MM",            # Gauge length
-            "TEST:START"                                 # Start test
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(0.1)
-            response = driver.readline()
-            if "ERROR" in response:
-                raise RuntimeError(f"Instron error: {response}")
-
-        # Poll for test completion
-        while True:
-            driver.write("TEST:STATUS?\r\n")
-            status = driver.readline().strip()
-            if "COMPLETE" in status or "STOPPED" in status:
-                break
-            _time.sleep(1)
-
-        # Fetch results
-        driver.write("FETCH:ALL?\r\n")
-        data_str = driver.readline()
-
-        # Parse CSV data
-        lines = data_str.split('\n')
-        data = []
-        for line in lines[1:]:  # Skip header
-            if line.strip():
-                vals = [float(x) for x in line.split(',')]
-                data.append(vals)
-
-        data = np.array(data)
-
-        mech = MechanicalTestData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Instron 5900",
-            test_type="Tensile",
-            displacement_mm=data[:, 0],  # Extension
-            force_N=data[:, 1],           # Load
-            time_s=data[:, 2],             # Time
-            gauge_length_mm=50.0,
-            width_mm=10.0,
-            thickness_mm=4.0,
-            crosshead_speed_mm_min=speed,
-            file_source="hardware"
-        )
-        mech.calculate_properties()
-        return mech
-
-    def _hw_read_from_driver_netzsch(self, driver, sample_id, n_avg, p1, p2):
-        """Real Netzsch LFA 467 HyperFlash"""
-        import time as _time
-
-        t_max = float(p1)        # °C
-        ramp_rate = float(p2)    # °C/min
-
-        # Netzsch LFA commands (Proteus software remote interface)
-        # Initialize furnace
-        driver.write("FURNACE:VACUUM ON\r\n")
-        _time.sleep(10)
-        driver.write("FURNACE:PURGE ARGON 100 ml/min\r\n")
-        _time.sleep(5)
-
-        # Temperature program
-        driver.write(f"TEMP:PROGRAM RAMP {ramp_rate} TO {t_max} °C\r\n")
-        _time.sleep(2)
-
-        # Measurement parameters
-        driver.write("LASER:VOLTAGE 350 V\r\n")
-        _time.sleep(0.5)
-        driver.write("LASER:PULSE 0.8 ms\r\n")
-        _time.sleep(0.5)
-        driver.write("DETECTOR:GAIN 100\r\n")
-        _time.sleep(0.5)
-
-        # Start measurement sequence
-        driver.write("MEASURE:START\r\n")
-
-        # Data arrays
-        temps = []
-        k_values = []
-        alpha_values = []
-
-        # Monitor and collect data at each temperature
-        for temp_step in np.linspace(25, t_max, 20):
-            # Wait for temperature stabilization
-            _time.sleep(60)  # Stabilization time
-
-            # Perform laser flash at this temperature
-            driver.write("LASER:FIRE\r\n")
-            _time.sleep(2)
-
-            # Read detector signal
-            driver.write("DETECTOR:SIGNAL?\r\n")
-            signal = driver.readline().strip()
-
-            # Calculate thermal diffusivity (Parker method)
-            t_half = self._calculate_half_rise(signal)  # Parse signal for t½
-            L = 2.0  # sample thickness in mm
-            alpha = 0.1388 * (L/10)**2 / t_half * 100  # mm²/s
-
-            # Get temperature
-            driver.write("TEMP:ACTUAL?\r\n")
-            T = float(driver.readline().strip())
-
-            temps.append(T)
-            alpha_values.append(alpha)
-
-            # Calculate thermal conductivity (if Cp known)
-            cp = self._get_cp(T)  # Get specific heat from database
-            density = 3.26  # g/cm³
-            k = alpha * 1e-6 * density * 1e3 * cp * 1e3 * 100
-            k_values.append(k)
-
-        # Stop measurement
-        driver.write("MEASURE:STOP\r\n")
-        driver.write("FURNACE:COOL\r\n")
-
-        therm = ThermalConductivityData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Netzsch LFA 467",
-            method="LFA",
-            temperature_c=np.array(temps),
-            conductivity_W_mK=np.array(k_values),
-            diffusivity_mm2_s=np.array(alpha_values),
-            density_g_cm3=3.26,
-            file_source="hardware"
-        )
-
-        # Set room temperature values
-        rt_idx = np.argmin(np.abs(np.array(temps) - 25))
-        therm.k_RT_W_mK = float(k_values[rt_idx])
-        therm.alpha_RT_mm2_s = float(alpha_values[rt_idx])
-
-        return therm
-
-    def _calculate_half_rise(self, signal_data):
-        """Calculate half-rise time from detector signal"""
-        # Parse signal string to array
-        values = [float(x) for x in signal_data.split(',')]
-        signal = np.array(values)
-
-        # Normalize
-        signal = (signal - signal.min()) / (signal.max() - signal.min())
-
-        # Find time to half maximum
-        half_max = 0.5
-        idx = np.argmin(np.abs(signal - half_max))
-
-        # Time per point (assuming 1 MHz sampling)
-        t_half = idx * 1e-6  # seconds
-
-        return t_half
-
-    def _get_cp(self, T):
-        """Get specific heat from material database"""
-        # Simple polynomial for alumina
-        return 0.74 + 0.0003 * T
-
-    def _hw_read_from_driver_struers(self, driver, sample_id, n_avg, p1, p2):
-        """Real Struers DuraScan microhardness tester"""
-        import time as _time
-
-        load_gf = float(p1)     # gf
-        dwell = float(p2)        # seconds
-
-        # Struers RS-232 commands (from DuraScan manual)
-        commands = [
-            "MODE VICKERS",                       # Set test mode
-            f"LOAD {load_gf} GF",                  # Set test load
-            f"DWELL {dwell} S",                     # Set dwell time
-            "STAGE X 0 Y 0",                        # Move to position
-            "FOCUS AUTO",                           # Auto focus
-            "MEASURE"                                # Start measurement
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(0.5)
-            response = driver.readline()
-            if "ERR" in response:
-                raise RuntimeError(f"Struers error: {response}")
-
-        # Wait for measurement
-        _time.sleep(dwell + 10)
-
-        # Read results for multiple indents
-        loads = []
-        diags1 = []
-        diags2 = []
-        hv_vals = []
-
-        for i in range(n_avg):
-            driver.write(f"READ {i+1}\r\n")
-            response = driver.readline()
-
-            # Parse response: "INDENT 1: LOAD=1000gf D1=45.2µm D2=45.5µm HV=452"
-            match = re.search(r'LOAD=(\d+)gf D1=([\d.]+)µm D2=([\d.]+)µm HV=(\d+)', response)
-            if match:
-                loads.append(float(match.group(1)))
-                diags1.append(float(match.group(2)))
-                diags2.append(float(match.group(3)))
-                hv_vals.append(float(match.group(4)))
-
-        return MicrohardnessData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Struers DuraScan",
-            scale="HV",
-            loads_gf=np.array(loads),
-            diag1_um=np.array(diags1),
-            diag2_um=np.array(diags2),
-            hardness_values=np.array(hv_vals),
-            file_source="hardware"
-        )
-
-    def _hw_read_from_driver_dektak(self, driver, sample_id, n_avg, p1, p2):
-        """Real Bruker Dektak XT profilometer"""
-        import time as _time
-
-        scan_length = float(p1)     # mm
-        speed = float(p2)           # mm/s
-
-        # Dektak XT commands (Vision64 remote interface)
-        commands = [
-            "STYLUS FORCE 5 mg",                     # Stylus force
-            f"SCAN LENGTH {scan_length} mm",          # Scan length
-            f"SCAN SPEED {speed} mm/s",               # Scan speed
-            "RESOLUTION 0.1 µm/point",                # Measurement resolution
-            "PROFILE MODE LINE",                       # Line scan mode
-            "STAGE X 0",                               # Move to start
-            "MEASURE"                                   # Start scan
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(0.5)
-            response = driver.readline()
-            if "ERROR" in response:
-                raise RuntimeError(f"Dektak error: {response}")
-
-        # Wait for scan completion
-        est_time = scan_length / speed + 2
-        _time.sleep(est_time)
-
-        # Read profile data
-        driver.write("FETCH PROFILE\r\n")
-        data_str = driver.read(100000)  # Read up to 100KB
-
-        # Parse binary data (Dektak format: 4-byte floats)
-        data = np.frombuffer(data_str, dtype='<f4')
-
-        # First value is number of points
-        n_points = int(data[0])
-        profile_data = data[1:n_points+1]
-
-        # Create x-axis (position in mm)
-        x_mm = np.linspace(0, scan_length, n_points)
-
-        prof = ProfilometryData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Bruker Dektak XT",
-            mode="contact",
-            x_um=x_mm * 1000,  # Convert mm to µm
-            z_um=profile_data * 1000,  # Convert to µm if in mm
-            scan_length_mm=scan_length,
-            file_source="hardware"
-        )
-        prof.calculate_roughness()
-        return prof
-
-    def _hw_read_from_driver_malvern(self, driver, sample_id, n_avg, p1, p2):
-        """Real Malvern Zetasizer Ultra"""
-        import time as _time
-
-        runs = int(float(p1))     # Number of runs
-        duration = float(p2)       # seconds per run
-
-        # Malvern Zetasizer commands (ZS Xplorer remote API)
-        commands = [
-            "SET TEMPERATURE 25.0 C",
-            "SET EQUILIBRATION 120 s",
-            f"SET RUNS {runs}",
-            f"SET RUN DURATION {duration} s",
-            "SET MEASUREMENT TYPE SIZE",
-            "SET CELL TYPE DISPOSABLE",
-            "SET MATERIAL REFRACTIVE INDEX 1.59",
-            "SET DISPERSANT REFRACTIVE INDEX 1.33",
-            "SET DISPERSANT VISCOSITY 0.8872 cP",
-            "START MEASUREMENT"
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(0.5)
-            response = driver.readline()
-            if "ERROR" in response:
-                raise RuntimeError(f"Malvern error: {response}")
-
-        # Wait for measurement
-        total_time = 120 + runs * duration + 30  # equilibration + runs + overhead
-        _time.sleep(total_time)
-
-        # Fetch results in XML format
-        driver.write("EXPORT RESULTS XML\r\n")
-        xml_data = driver.read(50000)
-
-        # Parse XML (simplified - real parsing would use xml.etree)
-        import xml.etree.ElementTree as ET
-        root = ET.fromstring(xml_data)
-
-        # Extract Z-average
-        z_avg = float(root.find('.//ZAverage').text)
-        pdi = float(root.find('.//PDI').text)
-
-        # Extract size distribution
-        size_data = []
-        for point in root.findall('.//SizeDistributionPoint'):
-            size = float(point.find('Diameter').text)
-            intensity = float(point.find('Intensity').text)
-            size_data.append([size, intensity])
-
-        size_data = np.array(size_data)
-
-        return DLSData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Malvern Zetasizer Ultra",
-            size_nm=size_data[:, 0],
-            intensity_pct=size_data[:, 1],
-            z_average_nm=z_avg,
-            polydispersity_index=pdi,
-            temperature_c=25.0,
-            viscosity_cP=0.8872,
-            file_source="hardware"
-        )
-
-    def _hw_read_from_driver_ta(self, driver, sample_id, n_avg, p1, p2):
-        """Real TA Instruments DHR-3 with TRIOS software"""
-        import time as _time
-
-        max_rate = float(p1)    # 1/s
-        n_points = int(p2)       # points per decade
-
-        # TA Instruments DHR commands (TRIOS remote interface)
-        # Initialize geometry
-        driver.write("GEOMETRY 40mm PARALLEL PLATE\r\n")
-        _time.sleep(0.2)
-        driver.write("GAP 1000 µm\r\n")  # 1 mm gap
-        _time.sleep(0.2)
-        driver.write("TEMPERATURE 25.0 °C\r\n")
-        _time.sleep(2)  # Wait for temperature equilibration
-
-        # Flow sweep test
-        commands = [
-            "TEST FLOW SWEEP",
-            f"RANGE 0.01 TO {max_rate} 1/s",
-            f"POINTS {n_points} PER DECADE",
-            "MEASUREMENT viscosity, shear stress",
-            "START"
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(0.2)
-            response = driver.readline()
-            if "ERROR" in response:
-                raise RuntimeError(f"TA error: {response}")
-
-        # Wait for test completion (estimate)
-        est_time = 30 + n_points * 2
-        _time.sleep(est_time)
-
-        # Export data
-        driver.write("EXPORT DATA\r\n")
-        _time.sleep(1)
-
-        # Read data stream
-        data_lines = []
-        while True:
-            line = driver.readline()
-            if not line or "END" in line:
-                break
-            data_lines.append(line)
-
-        # Parse CSV data
-        data = []
-        for line in data_lines[1:]:  # Skip header
-            if line.strip():
-                try:
-                    vals = [float(x) for x in line.split(',')]
-                    data.append(vals)
-                except:
-                    continue
-
-        data = np.array(data)
-
-        return RheologyData(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="TA DHR-3",
-            geometry="parallel plate",
-            gap_mm=1.0,
-            radius_mm=20.0,
-            shear_rate_s=data[:, 0],
-            viscosity_Pa_s=data[:, 1],
-            shear_stress_Pa=data[:, 2],
-            temperature_c=np.full(len(data), 25.0),
-            file_source="hardware"
-        )
-
-    def _hw_read_from_driver_micromeritics(self, driver, sample_id, n_avg, p1, p2):
-        """Real Micromeritics ASAP 2020"""
-        import time as _time
-
-        p_max = float(p1)        # Max P/P0
-        dose_volume = float(p2)  # Dose volume (cm³)
-
-        # Micromeritics commands (ASAP 2020 remote interface)
-        commands = [
-            "VACUUM EVACUATE 10 µmHg",
-            "VACUUM HOLD 60 min",
-            f"DOSER VOLUME {dose_volume} cm³",
-            "ANALYSIS BATH TEMPERATURE 77.35 K",
-            f"ISOTHERM P/P0 MAX {p_max}",
-            "ISOTHERM POINTS 40",
-            "ISOTHERM START"
-        ]
-
-        for cmd in commands:
-            driver.write(cmd + "\r\n")
-            _time.sleep(1)
-            response = driver.readline()
-            if "ERROR" in response:
-                raise RuntimeError(f"Micromeritics error: {response}")
-
-        # BET analysis takes hours - we'd normally poll for completion
-        # In real use, you'd periodically check status:
-        while True:
-            driver.write("STATUS?\r\n")
-            status = driver.readline()
-            if "COMPLETE" in status:
-                break
-            _time.sleep(60)  # Check every minute
-
-        # Fetch isotherm data
-        driver.write("EXPORT ISOTHERM\r\n")
-        data_str = driver.read(50000)
-
-        # Parse CSV data
-        lines = data_str.split('\n')
-        p_vals = []
-        v_vals = []
-
-        for line in lines:
-            if line.strip() and not line.startswith('#'):
-                parts = line.split(',')
-                try:
-                    p = float(parts[0])
-                    v = float(parts[1])
-                    if 0 < p < 1:
-                        p_vals.append(p)
-                        v_vals.append(v)
-                except:
-                    continue
-
-        bet = BETIsotherm(
-            timestamp=datetime.now(),
-            sample_id=sample_id,
-            instrument="Micromeritics ASAP 2020",
-            adsorbate="N2",
-            temperature_k=77.35,
-            sample_mass_g=0.1,
-            relative_pressure=np.array(p_vals),
-            volume_adsorbed_cc_g=np.array(v_vals),
-            file_source="hardware"
-        )
-        bet.check_rouquerol_criteria()
-        bet.calculate_bet()
-        return bet
-
-# ============================================================================
-# PLUGIN REGISTRATION
-# ============================================================================
 def setup_plugin(main_app):
     """Register plugin with the main application"""
     plugin = MaterialsCharacterizationSuitePlugin(main_app)

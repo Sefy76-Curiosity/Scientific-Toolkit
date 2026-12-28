@@ -9,7 +9,7 @@ PLUGIN_INFO = {
     "field": "Geochronology & Dating",
     "id": "dating_integration",
     "name": "Chronological Dating (Enhanced)",
-    "description": "Bayesian age-depth with MCMC, parallel processing, user-supplied curves",
+    "description": "Age-depth models: Bacon (rbacon, needs R), simplified Bayesian MCMC, user-supplied curves",
     "icon": "🔬",
     "version": "8.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "emcee", "corner", "joblib"],
@@ -40,6 +40,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext, filedialog
 import pandas as pd
 import numpy as np
+import queue
 import threading
 import time
 from datetime import datetime
@@ -50,11 +51,15 @@ from scipy.stats import norm, gaussian_kde
 import warnings
 import os
 import json
+import re
 import urllib.request
 import urllib.error
 import ssl
 from pathlib import Path
 import multiprocessing
+import shutil
+import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 import traceback
 
@@ -177,7 +182,9 @@ class CurveManager:
             if not line or line.startswith('#'):
                 continue
 
-            parts = line.split()
+            # intcal.org .14c files are comma-separated: CAL BP, 14C age, Sigma, ...
+            # (https://intcal.org/curves/intcal20.14c)
+            parts = [x for x in re.split(r'[,;\s]+', line) if x]
             if len(parts) >= 3:
                 try:
                     cal_age = float(parts[0])
@@ -221,8 +228,6 @@ class CurveManager:
         try:
             # Create SSL context
             ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
 
             req = urllib.request.Request(
                 url,
@@ -379,14 +384,10 @@ class CurveManager:
         corrected_age = c14_age - deltaR
         corrected_error = np.sqrt(c14_error**2 + deltaR_error**2)
 
-        # Get curve range
+        # Evaluate over the WHOLE curve: calendar ages differ from 14C ages by up to
+        # thousands of years, so a window around the 14C age truncates the result.
         cal_min, cal_max = interp['range']
-
-        # Define calibration range
-        min_cal = max(cal_min, corrected_age - 5 * corrected_error)
-        max_cal = min(cal_max, corrected_age + 5 * corrected_error)
-
-        cal_grid = np.arange(min_cal, max_cal + 1, 1)
+        cal_grid = np.arange(cal_min, cal_max + 1, 1)
         curve_age = interp['age'](cal_grid)
         curve_error = interp['error'](cal_grid)
 
@@ -399,28 +400,32 @@ class CurveManager:
         if len(cal_grid) < 2:
             return None
 
-        # Calculate probability
+        # Normal density with variance = lab error^2 + curve error^2 (including the
+        # 1/sigma term): rcarbon BP14C_calibration(),
+        # https://cran.r-project.org/package=rcarbon
         sigma = np.sqrt(corrected_error**2 + curve_error**2)
-        prob = np.exp(-0.5 * ((curve_age - corrected_age) / sigma) ** 2)
+        z = (curve_age - corrected_age) / sigma
+        if np.min(np.abs(z)) > 5:
+            return None   # date lies outside the calibration curve
+        prob = np.exp(-0.5 * z ** 2) / sigma
+        prob = prob / np.sum(prob)
+        keep = np.where(prob > prob.max() * 1e-6)[0]
+        cal_grid = cal_grid[keep[0]:keep[-1] + 1]
+        prob = prob[keep[0]:keep[-1] + 1]
         prob = prob / np.sum(prob)
 
         # Statistics
         mean_age = np.sum(cal_grid * prob)
-        median_age = np.percentile(cal_grid, 50, weights=prob)
+        median_age = cal_grid[min(np.searchsorted(np.cumsum(prob), 0.5), len(cal_grid) - 1)]
         std_age = np.sqrt(np.sum(prob * (cal_grid - mean_age) ** 2))
         mode_age = cal_grid[np.argmax(prob)]
 
-        # HPD interval (95%)
+        # Outer limits of the 95.45% highest-density region
         sorted_idx = np.argsort(prob)[::-1]
         cumsum = np.cumsum(prob[sorted_idx])
-        hpd_idx = sorted_idx[cumsum <= 0.9545]
-
-        if len(hpd_idx) > 0:
-            hpd_min = np.min(cal_grid[hpd_idx])
-            hpd_max = np.max(cal_grid[hpd_idx])
-        else:
-            hpd_min = median_age - std_age
-            hpd_max = median_age + std_age
+        hpd_idx = sorted_idx[:np.searchsorted(cumsum, 0.9545) + 1]
+        hpd_min = np.min(cal_grid[hpd_idx])
+        hpd_max = np.max(cal_grid[hpd_idx])
 
         return {
             'raw_age': c14_age,
@@ -458,71 +463,68 @@ class CurveManager:
 
 class BayesianAgeDepthModel:
     """
-    Bayesian age-depth modeling with MCMC
-    Inspired by BACON but simplified and Python-native
+    Simplified Bayesian age-depth model. It is NOT Bacon (the "Bacon" method runs
+    the real rbacon). The structure follows Blaauw & Christen 2011, Bayesian
+    Analysis 6:457, doi:10.1214/11-BA618, sampled with emcee instead of the t-walk.
+
+    Piecewise-linear G(d) over K equal sections; accumulation rates
+    x_K = alpha_K, x_j = w*x_(j+1) + (1-w)*alpha_j, alpha_j ~ Gamma,
+    w = R^(section thickness), R ~ Beta (rbacon src/bacon.h, bacon.cpp,
+    https://cran.r-project.org/package=rbacon; eqs also restated in
+    https://arxiv.org/pdf/1710.03181 sect. 4.1).
+    Dates have rbacon's Student-t errors (t.a=3, t.b=4; src/cal.h Ut).
+    Differences from Bacon: the t model is applied to the median calibrated age
+    (not the full calibrated distribution); 4-10 sections (Bacon: 5 cm thick);
+    default acc.mean is taken from the data (Bacon: 20); no hiatuses or
+    boundaries.  Parameters: [theta (top age), R, alpha_1..alpha_K].
     """
 
     def __init__(self):
         self.sampler = None
-        self.samples = None
-        self.chain = None
+        self.samples = None      # (n, 2): mean accumulation rate, memory R
+        self.chain = None        # (steps, walkers, 2)
         self.acceptance = None
+        self.full = None         # (n, K+2)
+        self.sections = None     # section boundaries
+        self.converged = None
+
+    def _rates(self, params):
+        R, alpha = params[1], params[2:]
+        w = R ** (self.sections[1] - self.sections[0])
+        x = np.array(alpha, dtype=float)
+        for j in range(len(x) - 2, -1, -1):
+            x[j] = w * x[j + 1] + (1 - w) * alpha[j]
+        return x
+
+    def _ages(self, params, depths):
+        dc = np.diff(self.sections)
+        nodes = params[0] + np.concatenate(([0.0], np.cumsum(self._rates(params) * dc)))
+        return np.interp(depths, self.sections, nodes)
 
     def log_prior(self, params, depths, ages, errors, prior_info):
-        """
-        Prior probability
-        params: [accumulation_rate, memory]
-        """
-        # Simple prior: accumulation rate > 0, memory between 0 and 1
-        acc_rate = params[0]
-        memory = params[1] if len(params) > 1 else 0.5
-
-        if acc_rate <= 0:
+        R, alpha = params[1], params[2:]
+        if not 0 < R < 1 or np.any(alpha <= 0):
             return -np.inf
-        if memory < 0 or memory > 1:
-            return -np.inf
-
-        # Prior from user if provided
+        # Defaults are rbacon's: acc.shape=1.5, mem.mean=0.5, mem.strength=10
         if 'acc_rate_prior' in prior_info:
-            mu, sigma = prior_info['acc_rate_prior']
-            prior_acc = norm.logpdf(acc_rate, mu, sigma)
+            mu, sd = prior_info['acc_rate_prior']
+            shape = (mu / sd) ** 2
         else:
-            # Weak prior (log-uniform)
-            prior_acc = -np.log(acc_rate)
-
+            mu, shape = self._default_rate, 1.5
+        m, strength = 0.5, 10.0
         if 'memory_prior' in prior_info:
-            mu, sigma = prior_info['memory_prior']
-            prior_mem = norm.logpdf(memory, mu, sigma)
-        else:
-            prior_mem = 0  # Uniform
-
-        return prior_acc + prior_mem
+            m, sd = prior_info['memory_prior']
+            k = m * (1 - m) / sd ** 2 - 1
+            strength = k if k > 0 else 10.0
+        lp = np.sum((shape - 1) * np.log(alpha) - alpha * shape / mu)
+        return lp + (strength * m - 1) * np.log(R) + (strength * (1 - m) - 1) * np.log(1 - R)
 
     def log_likelihood(self, params, depths, ages, errors):
-        """
-        Likelihood: how well model fits the data
-        """
-        acc_rate = params[0]
-        memory = params[1] if len(params) > 1 else 0.5
-
-        # Simple piecewise linear model with memory
-        n_points = len(depths)
-        modeled_ages = np.zeros(n_points)
-        modeled_ages[0] = ages[0]
-
-        for i in range(1, n_points):
-            # Memory: weighted average between accumulation rate and previous
-            dx = depths[i] - depths[i-1]
-            expected_increase = dx * acc_rate
-            modeled_ages[i] = modeled_ages[i-1] + expected_increase * memory + \
-                             (ages[i] - ages[i-1]) * (1 - memory)
-
-        # Calculate likelihood (Gaussian)
-        chi2 = np.sum(((ages - modeled_ages) / errors) ** 2)
-        return -0.5 * chi2
+        z2 = ((ages - self._ages(params, depths)) / errors) ** 2
+        t_a, t_b = 3.0, 4.0
+        return -(t_a + 0.5) * np.sum(np.log(t_b + 0.5 * z2))
 
     def log_probability(self, params, depths, ages, errors, prior_info):
-        """Combined log probability"""
         lp = self.log_prior(params, depths, ages, errors, prior_info)
         if not np.isfinite(lp):
             return -np.inf
@@ -531,85 +533,160 @@ class BayesianAgeDepthModel:
     def run_mcmc(self, depths, ages, errors,
                  n_walkers=32, n_steps=2000, n_burn=500,
                  prior_info=None, threads=1):
-        """
-        Run MCMC sampling
-        """
+        """Run MCMC sampling; returns (n, 2) samples of mean rate and memory"""
         if not HAS_EMCEE:
             raise ImportError("emcee required for Bayesian modeling")
 
         prior_info = prior_info or {}
+        depths = np.asarray(depths, dtype=float)
+        K = int(min(10, max(4, len(depths) - 1)))
+        self.sections = np.linspace(depths.min(), depths.max(), K + 1)
+        rate = (ages[-1] - ages[0]) / (depths[-1] - depths[0])
+        self._default_rate = rate if rate > 0 else 20.0   # rbacon acc.mean=20
 
-        # Initial guess
-        acc_rate_init = np.mean(np.diff(ages) / np.diff(depths))
-        memory_init = 0.5
+        n_dim = K + 2
+        n_walkers = max(int(n_walkers), 4 * n_dim)
+        rng = np.random.default_rng()
+        pos = np.empty((n_walkers, n_dim))
+        pos[:, 0] = ages[0] + errors[0] * rng.standard_normal(n_walkers)
+        pos[:, 1] = rng.uniform(0.2, 0.8, n_walkers)
+        pos[:, 2:] = self._default_rate * rng.uniform(0.5, 1.5, (n_walkers, K))
 
-        n_dim = 2  # [acc_rate, memory]
-        pos = [np.array([acc_rate_init * (1 + 0.1*np.random.randn()),
-                         memory_init * (1 + 0.1*np.random.randn())])
-               for _ in range(n_walkers)]
-
-        # Run MCMC
         self.sampler = emcee.EnsembleSampler(
             n_walkers, n_dim, self.log_probability,
-            args=(depths, ages, errors, prior_info),
-            threads=threads
-        )
+            args=(depths, ages, errors, prior_info))
 
-        # Burn-in
-        print("Running burn-in...")
-        pos, _, _ = self.sampler.run_mcmc(pos, n_burn, progress=True)
+        state = self.sampler.run_mcmc(pos, n_burn, skip_initial_state_check=True)
         self.sampler.reset()
+        self.sampler.run_mcmc(state, n_steps, skip_initial_state_check=True)
 
-        # Production
-        print("Running production MCMC...")
-        self.sampler.run_mcmc(pos, n_steps, progress=True)
-
-        # Get samples
-        self.samples = self.sampler.get_chain(flat=True)
-        self.chain = self.sampler.get_chain()
+        chain = self.sampler.get_chain()          # (steps, walkers, dim)
+        self.full = chain.reshape(-1, n_dim)
+        mean_rate = np.array([self._rates(q).mean() for q in self.full])
+        summary = np.column_stack((mean_rate, self.full[:, 1]))
+        self.chain = summary.reshape(chain.shape[0], chain.shape[1], 2)
+        self.samples = summary
         self.acceptance = np.mean(self.sampler.acceptance_fraction)
+        try:
+            tau = self.sampler.get_autocorr_time(tol=0)
+            self.converged = bool(n_steps > 50 * np.nanmax(tau))
+        except Exception:
+            self.converged = False
 
         return self.samples
 
-    def predict(self, new_depths, samples=None, thin=10):
-        """
-        Predict ages at new depths using MCMC samples
-        """
-        if samples is None:
-            samples = self.samples
-
-        # Thin samples to reduce memory
-        samples = samples[::thin]
-
-        n_samples = len(samples)
-        n_depths = len(new_depths)
-        predictions = np.zeros((n_samples, n_depths))
-
-        for i, (acc_rate, memory) in enumerate(samples):
-            # Simple accumulation model
-            pred = np.zeros(n_depths)
-            pred[0] = 0  # Reference age at top
-
-            for j in range(1, n_depths):
-                dx = new_depths[j] - new_depths[j-1]
-                pred[j] = pred[j-1] + dx * acc_rate
-
-            predictions[i] = pred
-
-        # Calculate statistics
-        median = np.median(predictions, axis=0)
-        lower = np.percentile(predictions, 2.5, axis=0)
-        upper = np.percentile(predictions, 97.5, axis=0)
+    def predict(self, new_depths, samples=None, thin=10, confidence=0.95):
+        """Predict ages at new depths from the posterior"""
+        full = self.full[::thin]
+        predictions = np.array([self._ages(q, new_depths) for q in full])
+        tail = (1 - confidence) * 50
+        summary = (self.samples if samples is None else samples)[::thin]
 
         return {
             'depths': new_depths,
-            'median': median,
-            'lower_ci': lower,
-            'upper_ci': upper,
+            'median': np.median(predictions, axis=0),
+            'lower_ci': np.percentile(predictions, tail, axis=0),
+            'upper_ci': np.percentile(predictions, 100 - tail, axis=0),
             'samples': predictions,
-            'acc_rate_samples': samples[:, 0],
-            'memory_samples': samples[:, 1] if samples.shape[1] > 1 else None
+            'acc_rate_samples': summary[:, 0],
+            'memory_samples': summary[:, 1]
         }
+
+
+# ============================================================================
+# PART 2b: BACON - runs the R package rbacon (Blaauw & Christen 2011) with Rscript
+# Signature, defaults and output: https://cran.r-project.org/web/packages/rbacon/rbacon.pdf
+# Input file: <coredir>/<core>/<core>.csv with labID, age, error, depth, cc
+# (cc 0 = already cal BP, 1 IntCal20, 2 Marine20, 3 SHCal20), as in the example
+# cores shipped with rbacon.
+# ============================================================================
+
+BACON_CURVES = {"intcal20": 1, "marine20": 2, "shcal20": 3}
+
+# arguments: coredir acc.mean thick d.by prob delta.R delta.STD
+_BACON_R = """
+a <- commandArgs(trailingOnly = TRUE)
+suppressMessages(library(rbacon))
+n <- as.numeric(a[2:7])
+pdf(NULL)
+Bacon("core", coredir = a[1], acc.shape = 1.5, acc.mean = n[1], mem.strength = 10,
+      mem.mean = 0.5, thick = n[2], d.by = n[3], prob = n[4], delta.R = n[5],
+      delta.STD = n[6], t.a = 3, t.b = 4, ask = FALSE, suggest = TRUE,
+      accept.suggestions = FALSE, plot.pdf = FALSE)
+q <- function(p, x) approx(cumsum(p[, 2]) / sum(p[, 2]), p[, 1], x, rule = 2, ties = "ordered")$y
+dates <- do.call(rbind, lapply(info$calib$probs, function(p) {
+  m <- sum(p[, 1] * p[, 2]) / sum(p[, 2])
+  data.frame(median = q(p, 0.5), sd = sqrt(sum(p[, 2] * (p[, 1] - m)^2) / sum(p[, 2])))
+}))
+write.csv(dates, file.path(a[1], "dates.csv"), row.names = FALSE)
+cat("rbacon version", as.character(packageVersion("rbacon")), "\\n")
+"""
+
+# installs into the user's own R library (no administrator rights needed)
+_BACON_INSTALL_R = """
+lib <- Sys.getenv("R_LIBS_USER")
+dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+.libPaths(c(lib, .libPaths()))
+install.packages("rbacon", lib = lib, repos = "https://cloud.r-project.org")
+quit(status = !requireNamespace("rbacon", quietly = TRUE))
+"""
+
+
+def find_rscript():
+    """Rscript on PATH, or in the standard Windows / macOS install folders."""
+    exe = shutil.which("Rscript")
+    if exe:
+        return exe
+    found = [str(p) for var in ("ProgramFiles", "ProgramW6432") if os.environ.get(var)
+             for p in Path(os.environ[var]).glob("R/R-*/bin/Rscript.exe")]
+    found += [p for p in ("/usr/local/bin/Rscript", "/opt/homebrew/bin/Rscript")
+              if os.path.isfile(p)]
+    return sorted(found)[-1] if found else None
+
+
+def has_rbacon(rscript):
+    r = subprocess.run([rscript, "-e", 'quit(status = !requireNamespace("rbacon", quietly = TRUE))'],
+                       capture_output=True, timeout=120)
+    return r.returncode == 0
+
+
+def install_rbacon(rscript):
+    """Returns (ok, last lines of R's output)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        r = subprocess.run([rscript, "-e", _BACON_INSTALL_R], cwd=tmp,
+                           capture_output=True, text=True, errors="replace", timeout=1800)
+    return r.returncode == 0, (r.stdout + r.stderr)[-800:]
+
+
+def run_bacon(rscript, depths, ages, errors, cc, acc_mean=20.0, thick=5.0,
+              prob=0.95, delta_r=0.0, delta_std=0.0):
+    """Run rbacon in a temporary folder and read back its age-depth table."""
+    with tempfile.TemporaryDirectory() as tmp:
+        core = Path(tmp) / "core"
+        core.mkdir()
+        rows = ["labID,age,error,depth,cc"] + [
+            f"d{i},{float(a)},{float(e)},{float(d)},{int(cc)}"
+            for i, (d, a, e) in enumerate(zip(depths, ages, errors), 1)]
+        (core / "core.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        script = Path(tmp) / "run_bacon.R"
+        script.write_text(_BACON_R, encoding="utf-8")
+        cmd = [rscript, str(script), Path(tmp).as_posix(), str(float(acc_mean)),
+               str(float(thick)), str(min(1.0, float(thick) / 2)), str(float(prob)),
+               str(float(delta_r)), str(float(delta_std))]
+        r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True,
+                           errors="replace", timeout=3600)
+        log = r.stdout + "\n" + r.stderr
+        tables = list(core.glob("*_ages.txt"))
+        if r.returncode != 0 or len(tables) != 1:
+            raise RuntimeError("rbacon did not finish:\n" + log.strip()[-800:])
+        # columns: depth, lower, upper, median, mean
+        out = np.loadtxt(tables[0], skiprows=1, ndmin=2)
+        dates = pd.read_csv(Path(tmp) / "dates.csv")
+    keep = ("Ballpark", "rbacon version", "Mean 9", "of the dates", "MCMC", "Posteriors", "learning")
+    return {"depths": out[:, 0], "lower_ci": out[:, 1], "upper_ci": out[:, 2],
+            "median": out[:, 3], "date_median": dates["median"].to_numpy(),
+            "date_sd": dates["sd"].to_numpy(),
+            "log": [l.strip() for l in log.splitlines() if any(k in l for k in keep)]}
 
 
 # ============================================================================
@@ -643,7 +720,8 @@ class EnhancedDatingIntegrationPlugin:
             "Linear": "Linear interpolation",
             "Spline": "Monotonic cubic spline",
             "Polynomial": "Polynomial regression",
-            "Bayesian MCMC": "BACON-like MCMC with priors (requires emcee)"
+            "Bayesian MCMC": "Simplified Bayesian MCMC with priors, not Bacon (requires emcee)",
+            "Bacon": "R package rbacon (requires R)"
         }
 
         # Parallel processing options
@@ -697,6 +775,10 @@ class EnhancedDatingIntegrationPlugin:
         self.mem_prior_mean = tk.DoubleVar(value=0.5)
         self.mem_prior_std = tk.DoubleVar(value=0.2)
         self.use_priors_var = tk.BooleanVar(value=True)
+
+        # Bacon settings (rbacon defaults)
+        self.bacon_acc_mean_var = tk.DoubleVar(value=20)
+        self.bacon_thick_var = tk.DoubleVar(value=5)
 
         # MCMC variables
         self.mcmc_walkers_var = tk.IntVar(value=self.DEFAULT_PARAMS["mcmc_walkers"])
@@ -775,8 +857,32 @@ class EnhancedDatingIntegrationPlugin:
                 self.curves.add_curve_source(name, info['url'], info['description'],
                                             info['year'], info['type'])
 
+    def _on_main(self, fn, *args):
+        """Run a Tk call on the main thread (the model runs on a worker thread, which only queues it)."""
+        if threading.current_thread() is threading.main_thread():
+            fn(*args)
+        else:
+            self._ui_queue.put((fn, args))
+
+    def _drain_ui_queue(self):
+        """Main thread: run what the worker queued; keeps polling while a model is running."""
+        while True:
+            try:
+                fn, args = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            fn(*args)
+        if self.is_processing and self.window:
+            self.window.after(50, self._drain_ui_queue)
+
+    def _error_box(self, title, message):
+        self._on_main(messagebox.showerror, title, message)
+
     def _update_status(self, message, level="info"):
         """Update status label"""
+        if threading.current_thread() is not threading.main_thread():
+            self._on_main(self._update_status, message, level)
+            return
         colors = {
             "info": "#2c3e50",
             "success": "green",
@@ -1020,7 +1126,7 @@ class EnhancedDatingIntegrationPlugin:
         model_row = tk.Frame(model_frame, bg="#ecf0f1")
         model_row.pack(fill=tk.X, pady=1)
 
-        methods = ["Clam", "Linear", "Spline", "Poly", "Bayes"]
+        methods = ["Clam", "Linear", "Spline", "Poly", "Bayes", "Bacon"]
         for i, method in enumerate(methods):
             rb = tk.Radiobutton(model_row, text=method, variable=self.method_var,
                                value=method if method != "Bayes" else "Bayesian MCMC",
@@ -1146,8 +1252,16 @@ class EnhancedDatingIntegrationPlugin:
         elif method == "Polynomial":
             self._setup_polynomial_params()
         elif method == "Bayesian MCMC":
-            tk.Label(self.params_frame, text="(set in Priors)",
+            tk.Label(self.params_frame, text="Simplified model, not Bacon (Priors)",
                     bg="#ecf0f1", font=("Arial", 7)).pack()
+        elif method == "Bacon":
+            # the Priors and MCMC panels belong to the simplified model only
+            for text, var in (("acc.mean:", self.bacon_acc_mean_var),
+                              ("thick:", self.bacon_thick_var)):
+                tk.Label(self.params_frame, text=text, bg="#ecf0f1",
+                         font=("Arial", 7)).pack(side=tk.LEFT)
+                tk.Entry(self.params_frame, textvariable=var, width=4,
+                         font=("Arial", 7)).pack(side=tk.LEFT, padx=2)
 
     def _setup_clam_params(self):
         """Setup Clam parameters"""
@@ -1567,7 +1681,8 @@ class EnhancedDatingIntegrationPlugin:
             return f"Need at least 3 valid data points, only have {len(valid_depths)}"
 
         # CRITICAL CHECK: Depths must be strictly increasing
-        if not np.all(np.diff(valid_depths) > 0):
+        # (not for Bacon: it takes repeated dates at one depth and the run sorts by depth)
+        if self.method_var.get() != "Bacon" and not np.all(np.diff(valid_depths) > 0):
             # Find where the problem occurs
             bad_indices = np.where(np.diff(valid_depths) <= 0)[0]
 
@@ -1616,7 +1731,8 @@ class EnhancedDatingIntegrationPlugin:
                     messagebox.showwarning("Error Data Issues", msg)
 
         # Check calibration curve for 14C dates
-        if self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get():
+        if (self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get()
+                and self.method_var.get() != "Bacon"):   # rbacon has its own curves
             curve_name = self.curve_var.get()
             if not curve_name:
                 messagebox.showinfo("Curve Required",
@@ -1652,7 +1768,10 @@ class EnhancedDatingIntegrationPlugin:
         else:
             msg += f"• Using default errors (50 years)\n"
 
-        if self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get():
+        if self.method_var.get() == "Bacon":
+            if self.dating_type_var.get() == "14C":
+                msg += f"• rbacon calibrates with: {self.curve_var.get() or '(no curve selected)'}\n"
+        elif self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get():
             msg += f"• Calibration curve: {curve_name}\n"
 
         messagebox.showinfo("Ready to Run", msg)
@@ -1666,6 +1785,9 @@ class EnhancedDatingIntegrationPlugin:
         error = self._validate_inputs()
         if error:
             messagebox.showerror("Input Error", error)
+            return
+
+        if self.method_var.get() == "Bacon" and not self._bacon_ready():
             return
 
         # Check for Bayesian requirements
@@ -1684,8 +1806,101 @@ class EnhancedDatingIntegrationPlugin:
         self._update_status(f"Starting {self.method_var.get()}...", "info")
         self._start_time = time.time()
 
+        self._ui_queue = queue.Queue()
         thread = threading.Thread(target=self._run_enhanced_modeling, daemon=True)
         thread.start()
+        self.window.after(50, self._drain_ui_queue)
+
+    def _bacon_ready(self):
+        """True if Bacon can run now; otherwise explain, or offer to install rbacon."""
+        if self.dating_type_var.get() == "14C" and self.curve_var.get().lower() not in BACON_CURVES:
+            messagebox.showerror("Calibration curve",
+                                 "For Bacon on 14C dates select IntCal20, Marine20 or SHCal20.")
+            return False
+        rscript = find_rscript()
+        if not rscript:
+            messagebox.showerror(
+                "R not found",
+                "Bacon runs the R package rbacon, and R (Rscript) was not found.\n\n"
+                "Install R from https://cran.r-project.org, then run Bacon again. "
+                "The Toolkit can then install rbacon for you.")
+            return False
+        try:
+            if has_rbacon(rscript):
+                return True
+        except Exception as e:
+            messagebox.showerror("R error", f"Could not run Rscript:\n{e}")
+            return False
+        self._install_rbacon_then(rscript, self._start_modeling)
+        return False
+
+    def _install_rbacon_then(self, rscript, retry):
+        """Offer to install rbacon from inside the Toolkit, then run `retry`."""
+        if not messagebox.askyesno("Missing component",
+                                   "The R package rbacon is not installed.\n"
+                                   "Install it from CRAN now? This can take several minutes."):
+            return
+        self.is_processing = True
+        self.model_btn.config(state=tk.DISABLED, text="Installing...")
+        self._update_status("Installing rbacon...", "info")
+        result = []
+
+        def work():
+            try:
+                result.append(install_rbacon(rscript))
+            except Exception as e:
+                result.append((False, str(e)))
+
+        def wait():
+            if not result:
+                self.window.after(300, wait)
+                return
+            self._reset_processing_ui()
+            ok, log = result[0]
+            if ok:
+                retry()
+            else:
+                self._update_status("❌ rbacon installation failed", "error")
+                messagebox.showerror("Install failed", log)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.window.after(300, wait)
+
+    def _run_bacon_model(self, depths, ages, errors, confidence):
+        """Bacon on the dates as supplied; rbacon does the calibration."""
+        is_c14 = self.dating_type_var.get() == "14C"
+        curve = self.curve_var.get()
+        cc = BACON_CURVES[curve.lower()] if is_c14 else 0
+        acc_mean, thick = self.bacon_acc_mean_var.get(), self.bacon_thick_var.get()
+        if acc_mean <= 0 or thick <= 0:
+            raise ValueError("acc.mean and thick must be positive")
+        dr, dre = ((self.deltaR_var.get(), self.deltaR_error_var.get()) if is_c14 else (0, 0))
+        out = run_bacon(find_rscript(), depths, ages, errors, cc, acc_mean=acc_mean,
+                        thick=thick, prob=confidence, delta_r=dr, delta_std=dre)
+        info = [f"acc.mean={acc_mean:g} yr/cm, acc.shape=1.5, mem.mean=0.5, "
+                f"mem.strength=10, thick={thick:g} cm, t.a=3, t.b=4",
+                f"Curve: {curve}, delta.R {dr:g}±{dre:g}" if cc else
+                "Dates taken as cal BP (cc=0)"]
+        result = {
+            'depths': out['depths'], 'median': out['median'],
+            'lower_ci': out['lower_ci'], 'upper_ci': out['upper_ci'],
+            'raw_depths': depths,
+            'raw_ages': out['date_median'], 'raw_errors': out['date_sd'],
+            'method': 'Bacon (rbacon)',
+            'bacon_info': info + [l for l in out['log'] if not l.startswith('Ballpark')],
+        }
+        notes = []
+        for line in out['log']:
+            if line.startswith('Ballpark'):   # rbacon's prompt; the value is not applied
+                notes.append(line.replace('OK? (y/N)', '').strip() +
+                             f" Your value {acc_mean:g} was used.")
+            elif line.startswith('Warning'):
+                notes.append(line.replace('Warning! ', '').rstrip('.') +
+                             ". The MCMC may not have converged: run again, "
+                             "and if it persists change acc.mean or thick.")
+        if notes:
+            result['warning'] = " ".join(notes)
+        return result
 
     def _run_enhanced_modeling(self):
         """Run the selected model - with proper validation and reporting"""
@@ -1731,7 +1946,7 @@ class EnhancedDatingIntegrationPlugin:
 
             if valid_count == 0:
                 self._update_status("❌ No valid samples with both depth and age", "error")
-                messagebox.showerror("No Valid Data",
+                self._error_box("No Valid Data",
                                 "No samples have both valid depth AND age values.\n\n"
                                 "Please check your column selections and data.")
                 return
@@ -1739,6 +1954,11 @@ class EnhancedDatingIntegrationPlugin:
             # Extract valid data
             depths = depths[valid_mask].values
             ages = ages[valid_mask].values
+
+            self.calibration_results = []
+            self.mcmc_samples = None
+            default_errors = not error_col
+            calibrated = False
 
             # Handle errors
             if error_col:
@@ -1765,7 +1985,7 @@ class EnhancedDatingIntegrationPlugin:
             errors = errors[sort_idx]
 
             # Verify depths are strictly increasing
-            if not np.all(np.diff(depths) > 0):
+            if self.method_var.get() != "Bacon" and not np.all(np.diff(depths) > 0):
                 # Find duplicate or out-of-order depths
                 problem_indices = np.where(np.diff(depths) <= 0)[0]
                 self._update_status(f"❌ Found {len(problem_indices)} depth ordering issues", "error")
@@ -1780,7 +2000,7 @@ class EnhancedDatingIntegrationPlugin:
                     msg += f"  ... and {len(problem_indices)-5} more\n"
                 msg += "\nPlease check your stratigraphy and reorder samples."
 
-                messagebox.showerror("Depth Order Error", msg)
+                self._error_box("Depth Order Error", msg)
                 return
 
             # Final data summary
@@ -1791,13 +2011,14 @@ class EnhancedDatingIntegrationPlugin:
             # Check minimum samples requirement
             if valid_count < 3:
                 self._update_status(f"❌ Need at least 3 samples, only have {valid_count}", "error")
-                messagebox.showerror("Insufficient Data",
+                self._error_box("Insufficient Data",
                                 f"Age-depth modeling requires at least 3 dated samples.\n"
                                 f"Only {valid_count} valid samples found.")
                 return
 
             # Calibrate 14C if needed
-            if self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get():
+            if (self.dating_type_var.get() == "14C" and self.auto_calibrate_var.get()
+                    and self.method_var.get() != "Bacon"):
                 self._update_progress(10, f"Calibrating {valid_count} dates...")
                 calibrated_ages = []
                 calibrated_errors = []
@@ -1808,7 +2029,7 @@ class EnhancedDatingIntegrationPlugin:
                 # Check if curve is available
                 if not self.curves.ensure_curve(curve_name):
                     self._update_status(f"❌ Calibration curve '{curve_name}' not available", "error")
-                    messagebox.showerror("Curve Error",
+                    self._error_box("Curve Error",
                                     f"Calibration curve '{curve_name}' is not available.\n\n"
                                     "Please load it first using the curve manager.")
                     return
@@ -1817,15 +2038,14 @@ class EnhancedDatingIntegrationPlugin:
                 if valid_count > 10 and HAS_JOBLIB and n_threads > 1:
                     self._update_status(f"⚡ Using {n_threads} threads for parallel calibration", "info")
 
+                    dr, dre = self.deltaR_var.get(), self.deltaR_error_var.get()
+
                     def _calibrate_one(args):
                         age, error = args
                         return self.curves.calibrate(
-                            age, error, curve_name,
-                            deltaR=self.deltaR_var.get(),
-                            deltaR_error=self.deltaR_error_var.get()
-                        )
+                            age, error, curve_name, deltaR=dr, deltaR_error=dre)
 
-                    results = Parallel(n_jobs=n_threads)(
+                    results = Parallel(n_jobs=n_threads, prefer="threads")(
                         delayed(_calibrate_one)((age, err))
                         for age, err in zip(ages, errors)
                     )
@@ -1855,7 +2075,7 @@ class EnhancedDatingIntegrationPlugin:
 
                 if len(calibrated_ages) == 0:
                     self._update_status("❌ No dates could be calibrated", "error")
-                    messagebox.showerror("Calibration Error",
+                    self._error_box("Calibration Error",
                                     "No radiocarbon dates could be calibrated.\n"
                                     "Please check your curve and date values.")
                     return
@@ -1863,15 +2083,27 @@ class EnhancedDatingIntegrationPlugin:
                 if len(calibrated_ages) < valid_count:
                     self._update_status(f"⚠️ Calibrated {len(calibrated_ages)}/{valid_count} dates", "warning")
 
+                if len(calibrated_ages) < len(depths):
+                    # drop the depths of the dates that failed, keeping pairs aligned
+                    if valid_count > 10 and HAS_JOBLIB and n_threads > 1:
+                        ok = [bool(r) for r in results]
+                    else:
+                        ok = [self.curves.calibrate(a, e, curve_name,
+                                                    deltaR=self.deltaR_var.get(),
+                                                    deltaR_error=self.deltaR_error_var.get()) is not None
+                              for a, e in zip(ages, errors)]
+                    depths = depths[np.array(ok)]
                 ages = np.array(calibrated_ages)
-                errors = np.array(calibrated_errors)
+                errors = np.maximum(np.array(calibrated_errors), 1.0)
                 valid_count = len(ages)
+                calibrated = True
 
             if self.cancelled:
                 return
 
             # Run selected model
             method = self.method_var.get()
+            confidence = float(self.confidence_var.get())
             self._update_progress(30, f"Running {method} with {valid_count} dates...")
 
             try:
@@ -1906,8 +2138,12 @@ class EnhancedDatingIntegrationPlugin:
                     result = self.bayesian_model.predict(
                         eval_depths,
                         samples,
-                        thin=self.DEFAULT_PARAMS["mcmc_thin"]
+                        thin=self.DEFAULT_PARAMS["mcmc_thin"],
+                        confidence=confidence
                     )
+                    if not self.bayesian_model.converged:
+                        result['warning'] = ("MCMC chain shorter than 50 autocorrelation times: "
+                                             "not demonstrably converged, increase Steps.")
 
                     result['raw_depths'] = depths
                     result['raw_ages'] = ages
@@ -1918,84 +2154,58 @@ class EnhancedDatingIntegrationPlugin:
                     self.mcmc_samples = samples
 
                     if self.corner_plot_var.get() and HAS_EMCEE:
-                        self._generate_corner_plot(samples)
+                        self._on_main(self._generate_corner_plot, samples)
 
-                    self._generate_mcmc_diagnostics(self.bayesian_model.chain)
+                    self._on_main(self._generate_mcmc_diagnostics, self.bayesian_model.chain)
+
+                elif method == "Bacon":
+                    self._update_status("Running rbacon in R...", "info")
+                    result = self._run_bacon_model(depths, ages, errors, confidence)
+                    calibrated = self.dating_type_var.get() == "14C"
 
                 elif method == "Clam":
                     smooth = self.clam_smooth_var.get()
                     self._update_status(f"Fitting Clam spline (smoothness={smooth})...", "info")
-                    spline = UnivariateSpline(depths, ages, w=1/errors, s=len(depths)*smooth)
                     eval_depths = np.linspace(np.min(depths), np.max(depths), 100)
-
-                    result = {
-                        'depths': eval_depths,
-                        'median': spline(eval_depths),
-                        'lower_ci': spline(eval_depths) - 1.96 * np.nanmean(errors),
-                        'upper_ci': spline(eval_depths) + 1.96 * np.nanmean(errors),
-                        'raw_depths': depths,
-                        'raw_ages': ages,
-                        'raw_errors': errors,
-                        'method': 'Clam'
-                    }
+                    result = self._fit_with_mc(
+                        lambda a, e: UnivariateSpline(depths, a, w=1/e, s=len(depths)*smooth)(eval_depths),
+                        eval_depths, depths, ages, errors, confidence, 'Clam')
 
                 elif method == "Linear":
                     extrapolate = self.extrapolate_var.get()
                     fill = 'extrapolate' if extrapolate else np.nan
                     self._update_status(f"Fitting linear interpolation (extrapolate={extrapolate})...", "info")
-                    interp = interp1d(depths, ages, kind='linear',
-                                    bounds_error=False, fill_value=fill)
-                    eval_depths = np.linspace(np.min(depths), np.max(depths), 100)
-
-                    result = {
-                        'depths': eval_depths,
-                        'median': interp(eval_depths),
-                        'lower_ci': interp(eval_depths) - 1.96 * np.nanmean(errors),
-                        'upper_ci': interp(eval_depths) + 1.96 * np.nanmean(errors),
-                        'raw_depths': depths,
-                        'raw_ages': ages,
-                        'raw_errors': errors,
-                        'method': 'Linear'
-                    }
+                    lo, hi = np.min(depths), np.max(depths)
+                    if extrapolate:
+                        # out to every depth in the loaded table, dated or not
+                        all_d = pd.to_numeric(self.df[depth_col], errors='coerce')
+                        lo, hi = min(lo, all_d.min()), max(hi, all_d.max())
+                    eval_depths = np.linspace(lo, hi, 100)
+                    result = self._fit_with_mc(
+                        lambda a, e: interp1d(depths, a, kind='linear', bounds_error=False,
+                                              fill_value=fill)(eval_depths),
+                        eval_depths, depths, ages, errors, confidence, 'Linear')
 
                 elif method == "Spline":
                     self._update_status("Fitting monotonic cubic spline...", "info")
-                    spline = PchipInterpolator(depths, ages)
                     eval_depths = np.linspace(np.min(depths), np.max(depths), 100)
-
-                    result = {
-                        'depths': eval_depths,
-                        'median': spline(eval_depths),
-                        'lower_ci': spline(eval_depths) - 1.96 * np.nanmean(errors),
-                        'upper_ci': spline(eval_depths) + 1.96 * np.nanmean(errors),
-                        'raw_depths': depths,
-                        'raw_ages': ages,
-                        'raw_errors': errors,
-                        'method': 'Spline'
-                    }
+                    result = self._fit_with_mc(
+                        lambda a, e: PchipInterpolator(depths, a)(eval_depths),
+                        eval_depths, depths, ages, errors, confidence, 'Spline')
 
                 elif method == "Polynomial":
                     degree = self.poly_degree_var.get()
                     self._update_status(f"Fitting degree-{degree} polynomial...", "info")
-                    coeffs = np.polyfit(depths, ages, degree, w=1/errors)
-                    poly = np.poly1d(coeffs)
                     eval_depths = np.linspace(np.min(depths), np.max(depths), 100)
-
-                    result = {
-                        'depths': eval_depths,
-                        'median': poly(eval_depths),
-                        'lower_ci': poly(eval_depths) - 1.96 * np.nanmean(errors),
-                        'upper_ci': poly(eval_depths) + 1.96 * np.nanmean(errors),
-                        'raw_depths': depths,
-                        'raw_ages': ages,
-                        'raw_errors': errors,
-                        'method': f'Polynomial (deg {degree})'
-                    }
+                    result = self._fit_with_mc(
+                        lambda a, e: np.polyval(np.polyfit(depths, a, degree, w=1/e), eval_depths),
+                        eval_depths, depths, ages, errors, confidence,
+                        f'Polynomial (deg {degree})')
 
                 # Calculate accumulation rates
                 if result:
                     rates = np.gradient(result['median'], result['depths'])
-                    rates = np.abs(rates)
+                    # sign kept: a negative rate is an age reversal in the model
                     result['acc_rates'] = rates
 
                     # Find change points
@@ -2003,17 +2213,23 @@ class EnhancedDatingIntegrationPlugin:
                     change_points = np.where(np.abs(rate_changes) > np.std(rate_changes) * 2)[0]
                     result['change_points'] = result['depths'][change_points] if len(change_points) > 0 else []
 
+                result['age_label'] = (
+                    'Age (cal BP)' if calibrated else
+                    'Age (14C yr BP, NOT calibrated)' if self.dating_type_var.get() == "14C" else
+                    'Age (as supplied)')
+                result['default_errors'] = default_errors and not calibrated
+
                 if self.cancelled:
                     return
 
                 self._update_progress(90, "Rendering results...")
                 self.age_model = result
-                self.window.after(0, lambda: self._update_results_ui(result))
+                self._on_main(self._update_results_ui, result)
 
             except Exception as e:
                 self._update_status(f"❌ Modeling error: {str(e)}", "error")
                 traceback.print_exc()
-                messagebox.showerror("Modeling Error",
+                self._error_box("Modeling Error",
                                 f"Error during {method} modeling:\n\n{str(e)}\n\n"
                                 "Please check your data and parameters.")
                 return
@@ -2022,16 +2238,51 @@ class EnhancedDatingIntegrationPlugin:
             traceback.print_exc()
             if not self.cancelled:
                 self._update_status(f"❌ Error: {str(e)}", "error")
-                messagebox.showerror("Unexpected Error",
+                self._error_box("Unexpected Error",
                                 f"An unexpected error occurred:\n\n{str(e)}")
         finally:
-            self.window.after(0, self._reset_processing_ui)
+            self._on_main(self._reset_processing_ui)
+
+    def _fit_with_mc(self, fit, eval_depths, depths, ages, errors, confidence,
+                     method, its=1000):
+        """Uncertainty by refitting to ages drawn from each date's distribution,
+        dropping models with age reversals (clam, R/models.R .smpl and
+        .model.clam; https://cran.r-project.org/package=clam)."""
+        rng = np.random.default_rng(1)
+        cals = self.calibration_results
+        if cals and len(cals) == len(ages):
+            draws = np.column_stack([
+                rng.choice(c['probability'][:, 0], size=its, p=c['probability'][:, 1])
+                for c in cals])
+        else:
+            draws = rng.normal(ages, errors, (its, len(ages)))
+        curves = np.array([fit(d, errors) for d in draws])
+        rev = np.array([np.nanmin(np.diff(c)) <= 0 for c in curves])
+        warning = None
+        if rev.sum() <= 0.5 * its:
+            curves = curves[~rev]
+        else:
+            warning = "Most sampled models have age reversals; try another model."
+        tail = (1 - confidence) * 50
+        result = {
+            'depths': eval_depths,
+            'median': fit(ages, errors),
+            'lower_ci': np.percentile(curves, tail, axis=0),
+            'upper_ci': np.percentile(curves, 100 - tail, axis=0),
+            'raw_depths': depths,
+            'raw_ages': ages,
+            'raw_errors': errors,
+            'method': method
+        }
+        if warning:
+            result['warning'] = warning
+        return result
 
     def _update_progress(self, value, message):
         """Update progress bar"""
         if not self.cancelled and self.window:
-            self.window.after(0, lambda: self.progress.configure(value=value))
-            self.window.after(0, lambda: self._update_status(message, "info"))
+            self._on_main(lambda: self.progress.configure(value=value))
+            self._on_main(self._update_status, message, "info")
 
     def _reset_processing_ui(self):
         """Reset UI after processing"""
@@ -2049,16 +2300,16 @@ class EnhancedDatingIntegrationPlugin:
         self.mcmc_ax3.clear()
         self.mcmc_ax4.clear()
 
-        n_walkers, n_steps, n_dim = chain.shape
+        n_steps, n_walkers, n_dim = chain.shape
 
         for i in range(min(n_walkers, 10)):
-            self.mcmc_ax1.plot(chain[i, :, 0], alpha=0.3, lw=0.5)
+            self.mcmc_ax1.plot(chain[:, i, 0], alpha=0.3, lw=0.5)
         self.mcmc_ax1.set_title('Acc Rate Trace', fontsize=8)
         self.mcmc_ax1.set_xlabel('Step', fontsize=7)
         self.mcmc_ax1.set_ylabel('Acc Rate', fontsize=7)
 
         for i in range(min(n_walkers, 10)):
-            self.mcmc_ax2.plot(chain[i, :, 1], alpha=0.3, lw=0.5)
+            self.mcmc_ax2.plot(chain[:, i, 1], alpha=0.3, lw=0.5)
         self.mcmc_ax2.set_title('Memory Trace', fontsize=8)
         self.mcmc_ax2.set_xlabel('Step', fontsize=7)
         self.mcmc_ax2.set_ylabel('Memory', fontsize=7)
@@ -2118,7 +2369,7 @@ class EnhancedDatingIntegrationPlugin:
                 self.ax.axhline(y=cp, color='purple', linestyle='--', alpha=0.5, linewidth=0.5)
 
         self.ax.invert_yaxis()
-        self.ax.set_xlabel('Age (cal BP)', fontsize=8)
+        self.ax.set_xlabel(result.get('age_label', 'Age (cal BP)'), fontsize=8)
         self.ax.set_ylabel(f'{self.depth_var.get()} (cm)', fontsize=8)
         self.ax.set_title(f'Model: {result["method"]}', fontsize=9)
         self.ax.legend(fontsize=6, loc='lower right')
@@ -2155,9 +2406,16 @@ class EnhancedDatingIntegrationPlugin:
         stats += f"{'='*50}\n\n"
 
         stats += f"Model: {result['method']}\n"
+        for line in result.get('bacon_info', []):
+            stats += f"  {line}\n"
         stats += f"Dates: {len(result['raw_ages'])}\n"
         stats += f"Depth: {np.min(result['depths']):.1f}-{np.max(result['depths']):.1f} cm\n"
-        stats += f"Age: {np.min(result['median']):.0f}-{np.max(result['median']):.0f} cal BP\n\n"
+        unit = result.get('age_label', 'Age (cal BP)')[5:-1]
+        stats += f"Age: {np.nanmin(result['median']):.0f}-{np.nanmax(result['median']):.0f} {unit}\n\n"
+        if result.get('default_errors'):
+            stats += "NOTE: no error column - a default 50 yr error was ASSUMED for every date.\n\n"
+        if result.get('warning'):
+            stats += f"WARNING: {result['warning']}\n\n"
 
         if 'acc_rates' in result:
             stats += f"SEDIMENTATION RATES\n"

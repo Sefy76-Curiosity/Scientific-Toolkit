@@ -183,6 +183,8 @@ class Petrogenetic(unittest.TestCase):
         mod, _ = load_petro(NOISY_PTT)
         suite = object.__new__(mod.PetrogeneticModelingSuitePlugin)
         suite.window = mock.MagicMock()
+        suite._ui_queue = mock.MagicMock()
+        suite._ui_queue.put.side_effect = lambda fn: fn()                  # run at once
         suite.window.after.side_effect = lambda ms, fn=None: fn() if fn else None   # run at once
         suite.status_var = mock.MagicMock()
         suite.julia_status_label = mock.MagicMock()

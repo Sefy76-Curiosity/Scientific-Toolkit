@@ -22,6 +22,11 @@ try:
 except ImportError:
     pass
 
+# developers.openai.com/api/docs/deprecations and .../models (checked 28 Dec 2026): gpt-4o, gpt-4o-mini, gpt-4.1 and
+# gpt-4.1-mini shut down 14 Jan 2027 (replacement gpt-6-luna). Migrated only for OpenAI's own URL; gpt-3.5-turbo shut down 23 Oct 2026.
+DEFAULT_MODEL = "gpt-6-luna"
+OLD_MODELS = {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-3.5-turbo"}
+
 PLUGIN_INFO = {
     'id': 'copilot_ai',
         "name": "Microsoft Copilot",
@@ -46,7 +51,9 @@ class CopilotAIPlugin:
         # Settings
         self.api_key = self.config.get("api_key", "")
         self.api_base = self.config.get("api_base", "https://api.openai.com/v1/chat/completions")
-        self.model = self.config.get("model", "gpt-4.1")
+        self.model = self.config.get("model", DEFAULT_MODEL)
+        if self.model in OLD_MODELS and "api.openai.com" in self.api_base:
+            self.model = DEFAULT_MODEL
         self.temperature = self.config.get("temperature", 0.7)
         self.max_tokens = self.config.get("max_tokens", 2048)
 
@@ -94,6 +101,11 @@ class CopilotAIPlugin:
                 json=payload,
                 timeout=60
             )
+
+            # reasoning models may not accept a temperature setting: ask again without it
+            if response.status_code == 400 and "temperature" in response.text.lower():
+                del payload["temperature"]
+                response = requests.post(self.api_base, headers=headers, json=payload, timeout=60)
 
             if response.status_code != 200:
                 return f"Copilot API Error: {response.status_code}\n{response.text}"
@@ -162,7 +174,7 @@ class CopilotAIPlugin:
 
         def update_temp(*args):
             temp_label.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace('w', update_temp)
+        temp_var.trace_add('write', update_temp)
 
         # Max Tokens
         ttk.Label(main, text="Max Tokens:", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=(10, 2))

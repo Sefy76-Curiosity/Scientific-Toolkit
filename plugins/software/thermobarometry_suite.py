@@ -1,42 +1,43 @@
 """
 Thermobarometry Suite v2.0 - Publication-Grade Mineral-Melt & Mineral-Mineral Thermobarometry
 ==================================================================================================
-FULLY REWRITTEN — all linear approximations replaced with correct published calibrations.
+Formula sources are cited beside each function. Items marked (unchecked) have not
+been verified against a source.
 
 CALIBRATIONS IMPLEMENTED:
 ─────────────────────────────────────────────────────────────────────────────
 PYROXENE
-  • Brey & Köhler (1990)       Two-pyroxene Ca-in-opx thermometer  ±30 °C
-  • Putirka et al. (2003)      Two-pyroxene Fe-Mg thermometer       ±35 °C
-  • Putirka (2008) Eq. 33      Cpx-liquid DiHd thermometer          ±45 °C
-  • Nimis & Taylor (2000)      Cpx-only Al barometer                ±1.5 kbar
+  • Brey & Köhler (1990)       Two-pyroxene thermometer             ±50 °C
+  • Putirka (2008) Eq. 36      Two-pyroxene thermometer             ±45 °C
+  • Putirka (2008) Eq. 33      Cpx-liquid thermometer               ±45 °C
+  • Nimis & Taylor (2000)      not implemented (returns no pressure)
 
-FELDSPAR
-  • Putirka (2008) Eq. 23      Plagioclase-liquid An thermometer    ±36 °C
+FELDSPAR  (no pressure control: 1 kbar assumed and shown in the method name)
+  • Putirka (2008) Eq. 23      Plagioclase-liquid thermometer       ±43 °C
   • Waters & Lange (2015)      Plagioclase-liquid hygrometer        ±0.35 wt%
-  • Elkins & Grove (1990)      Two-feldspar thermometer             ±30 °C
+  • Elkins & Grove (1990)      Two-feldspar thermometer (no composition adjustment)
 
-AMPHIBOLE  (all use correct 13-CNK / 23-ox normalization per Leake et al. 1997)
-  • Ridolfi et al. (2010)      Si-based T; Al-based P               ±22 °C / ±0.6 kbar
-  • Ridolfi & Renzulli (2012)  Revised multi-regression             ±24 °C / ±0.4 kbar
-  • Mutch et al. (2016)        Amphibole-only barometer             ±0.6 kbar
-  • Putirka (2016) Eq. 5&6     Amphibole-only T and P               ±30 °C / ±3.1 kbar
+AMPHIBOLE
+  • Ridolfi et al. (2010)      Si*-based T; Al-based P              ±22 °C; P ±14-33%
+  • Ridolfi & Renzulli (2012)  Eqs. 1a-1e and T                     ±23.5 °C; P ±11.5%
+  • Mutch et al. (2016)        Al-in-hornblende barometer
+  • Putirka (2016) Eq. 5       Thermometer only (no pressure)       ±30 °C
 
-OLIVINE
-  • Putirka (2008) Eq. 4       Ol-liquid Kd thermometer             ±45 °C
-  • Putirka (2008) Eq. 22      Ol-liquid Fo-based                   ±29 °C
-  • Beattie (1993)             Ol-melt thermometer                  ±29 °C
+OLIVINE  (1 kbar assumed for Eq. 22 and Beattie)
+  • Putirka (2008) Eq. 4       Ol-liquid Kd test only (no T)
+  • Putirka (2008) Eq. 22      Ol-liquid               ±29 °C hydrous, ±45 °C dry
+  • Beattie (1993)             Ol-melt thermometer                  ±44 °C
 
 GARNET
-  • Holdaway (2001)            Garnet-biotite Fe-Mg thermometer     ±30 °C
-  • Ravna (2000)               Garnet-cpx Fe-Mg thermometer         ±25 °C
-  • Holland & Powell (1990)    GASP barometer (kyanite/sill/and)    ±1.5 kbar
-  • Newton & Haselton (1981)   GASP barometer (alternative)         ±1.5 kbar
+  • Holdaway (2000)            Garnet-biotite thermometer (unavailable)
+  • Ravna (2000)               Garnet-cpx Fe-Mg thermometer      ±100 °C
+  • Holland & Powell (1990)    GASP: not implemented (returns no pressure)
+  • Newton & Haselton (1981)   GASP: not implemented (returns no pressure)
 
 FEATURES
   • Monte Carlo uncertainty propagation (100–10,000 iterations)
   • P-T iteration for coupled thermometer-barometer pairs
-  • Kd Fe-Mg equilibrium test (olivine, pyroxene)
+  • Equilibrium Kd flags (olivine, cpx-liquid, plag-liquid, cpx-opx)
   • All results exported back to main app DataHub
   • Combined P-T diagram with error ellipses
   • Publication-quality figure export (PDF/PNG)
@@ -53,7 +54,7 @@ REFERENCES
   Mutch et al. (2016)           Contrib. Mineral. Petrol. 171:85
   Putirka (2016)                Am. Mineral. 101:841-858
   Beattie (1993)                Contrib. Mineral. Petrol. 115:103-111
-  Holdaway (2001)               J. Metamorph. Geol. 19:601-614
+  Holdaway (2000)               Am. Mineral. 85:881-892
   Ravna (2000)                  J. Metamorph. Geol. 18:211-219
   Holland & Powell (1990)       J. Metamorph. Geol. 8:89-124
   Newton & Haselton (1981)      Adv. Phys. Geochem. 1:131-147
@@ -342,82 +343,184 @@ def _melt_cat_frac(melt):
     return {ox: v/total for ox, v in moles.items()}
 
 
+# Constants and component recipes below follow Thermobar (Wieser et al.),
+# https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/core.py
+# Pressure assumed where a tab has no pressure control (shown in method label).
+P_ASSUMED_KBAR = 1.0
+
+_CATS = {'SiO2': ('Si', 1), 'TiO2': ('Ti', 1), 'Al2O3': ('Al', 2), 'FeOt': ('Fet', 1),
+         'MnO': ('Mn', 1), 'MgO': ('Mg', 1), 'CaO': ('Ca', 1), 'Na2O': ('Na', 2),
+         'K2O': ('K', 2), 'Cr2O3': ('Cr', 2), 'P2O5': ('P', 2), 'NiO': ('Ni', 1)}
+
+
+def _feot(a):
+    return a.get('FeO', 0.0) + a.get('Fe2O3', 0.0) * 2 * MW['FeO'] / MW['Fe2O3']
+
+
+def _cations(a, keys=None):
+    """Cation moles per oxide, total Fe as Fe2+."""
+    out = {}
+    for ox, (el, n) in _CATS.items():
+        if keys and el not in keys:
+            continue
+        wt = _feot(a) if ox == 'FeOt' else a.get(ox, 0.0)
+        out[el] = max(wt, 0.0) / (MW['FeO'] if ox == 'FeOt' else MW[ox]) * n
+    return out
+
+
+def _cat_frac(a):
+    """Anhydrous cation fractions."""
+    c = _cations(a)
+    t = sum(c.values())
+    return {k: (v / t if t > 0 else 0.0) for k, v in c.items()}
+
+
+def _cations_by_oxygen(a, n_ox):
+    c = _cations(a, ('Si', 'Ti', 'Al', 'Fet', 'Mn', 'Mg', 'Ca', 'Na', 'K', 'Cr'))
+    per = {'Si': 2, 'Ti': 2, 'Al': 1.5, 'Cr': 1.5, 'Na': 0.5, 'K': 0.5}
+    ox = sum(v * per.get(k, 1) for k, v in c.items())
+    return {k: (v * n_ox / ox if ox > 0 else 0.0) for k, v in c.items()}
+
+
+def _px_cats(a):
+    c = _cations_by_oxygen(a, 6.0)
+    c['Al_IV'] = min(max(0.0, 2.0 - c['Si']), c['Al'])
+    c['Al_VI'] = c['Al'] - c['Al_IV']
+    return c
+
+
+def _cpx_components(a):
+    c = _px_cats(a)
+    jd = min(c['Na'], c['Al_VI'])
+    cats = max(0.0, c['Al_VI'] - c['Na'])
+    cati = max(0.0, (c['Al_IV'] - cats) / 2)
+    crcats = 0.5 * c['Cr']
+    dihd96 = max(0.0, c['Ca'] - cats - cati - crcats)
+    c.update(Jd=max(jd, 0.0), CrCaTs=crcats, DiHd=dihd96,
+             EnFs=(c['Fet'] + c['Mg'] - dihd96) / 2)
+    return c
+
+
+def _opx_components(a):
+    c = _px_cats(a)
+    fmal = max(0.0, c['Al_VI'] - c['Na'] - c['Cr'])
+    fm2 = (c['Fet'] + c['Mg'] + c['Mn'] - c['Ti'] - fmal - c['Ca']) / 2
+    mgfr = c['Mg'] / (c['Mg'] + c['Fet'] + c['Mn']) if c['Mg'] > 0 else 0.0
+    c.update(Fm2Si2O6=fm2, En=fm2 * mgfr, Di=c['Ca'] * mgfr)
+    return c
+
+
 # ============================================================================
 #  THERMOMETERS & BAROMETERS
 # ============================================================================
 
 # ── PYROXENE ────────────────────────────────────────────────────────────────
 
+# ── EQUILIBRIUM TESTS ───────────────────────────────────────────────────────
+# Values from Putirka (2008) RiMG 69:61-120; definitions as in Thermobar
+# (core.py, feldspar.py). Fe is total Fe in pyroxene and FeO in the melt.
+# Olivine 0.30±0.03 is the default tolerance of the olivine tab.
+
+def _melt_fe_mg(melt):
+    fe = melt['FeO'] if melt.get('FeO', 0.0) > 0 else _feot(melt)
+    mg = melt.get('MgO', 0.0)
+    return (fe / MW['FeO']) / (mg / MW['MgO']) if fe > 0 and mg > 0 else None
+
+
+def kd_cpx_liq(cpx, melt):
+    """(Kd, in_equilibrium) for Fe-Mg cpx-liquid, 0.28±0.08."""
+    c = _px_cats(cpx); liq = _melt_fe_mg(melt)
+    if c['Mg'] <= 0 or c['Fet'] <= 0 or liq is None:
+        return None, None
+    kd = (c['Fet'] / c['Mg']) / liq
+    return kd, abs(kd - 0.28) <= 0.08
+
+
+def kd_cpx_opx(cpx, opx):
+    """(Kd, in_equilibrium) for Fe-Mg cpx-opx, 1.09±0.14."""
+    c = _px_cats(cpx); o = _px_cats(opx)
+    if min(c['Mg'], c['Fet'], o['Mg'], o['Fet']) <= 0:
+        return None, None
+    kd = (c['Fet'] / c['Mg']) / (o['Fet'] / o['Mg'])
+    return kd, abs(kd - 1.09) <= 0.14
+
+
+def kd_plag_liq(plag, melt, T_C):
+    """(Kd, in_equilibrium) for An-Ab plagioclase-liquid:
+    0.10±0.05 below 1050 °C, 0.27±0.11 at and above 1050 °C."""
+    pn = _norm_feldspar(plag); x = _cat_frac(melt)
+    if pn['An'] <= 0 or pn['Ab'] <= 0 or min(x['Si'], x['Al'], x['Ca'], x['Na']) <= 0:
+        return None, None
+    kd = pn['Ab'] * x['Al'] * x['Ca'] / (pn['An'] * x['Na'] * x['Si'])
+    mid, tol = (0.10, 0.05) if T_C < 1050 else (0.27, 0.11)
+    return kd, abs(kd - mid) <= tol
+
+
+def _flag_kd(result, kd_test):
+    """Put the Kd verdict in front of the method name (the table cuts the end)."""
+    kd, ok = kd_test
+    if kd is not None:
+        result['Kd'] = kd
+        result['method'] = f"[Kd {kd:.2f} {'ok' if ok else 'OUT'}] {result['method']}"
+
+
 def therm_bkn_two_px(cpx, opx, P_kbar=10.0):
-    """Brey & Köhler (1990) Ca-in-opx two-pyroxene thermometer. Eq.37."""
-    on = _norm_pyroxene(opx)
-    Ca = on['Ca']; Mg = on['Mg']; Fe2 = on['Fe2']; Na = on['Na']
-    denom = Ca + Mg + Fe2
-    if denom <= 0 or Ca <= 0:
-        return None, None, "BKN: no Ca in opx"
-    X_Ca = Ca / denom
-    X_Fe = Fe2 / denom
-    X_Na = Na  / denom
-    d = 1.0 - X_Ca - X_Na
-    if d <= 0:
-        d = 1e-4
-    ln_t = np.log(X_Ca / d)
-    num   = 23664.0 + P_kbar * (24.9 + 126.3 * X_Fe)
-    denom_T = 13.38 + P_kbar * (0.01 + 0.0336 * X_Fe) + ln_t
-    if abs(denom_T) < 1e-10:
-        return None, None, "BKN: denom≈0"
-    T_K = num / denom_T
+    """Brey & Köhler (1990) two-pyroxene thermometer."""
+    # Brey & Köhler (1990) J. Petrol. 31:1353, form as in Thermobar T_Brey1990:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/two_pyroxene.py
+    c = _px_cats(cpx); o = _px_cats(opx)
+    if c['Mg'] <= 0 or o['Mg'] <= 0 or c['Ca'] <= 0 or o['Ca'] <= 0:
+        return None, None, "BKN: Ca and Mg needed in both pyroxenes"
+    a = 1 - c['Ca'] / (1 - c['Na'])
+    b = 1 - o['Ca'] / (1 - o['Na'])
+    if a <= 0 or b <= 0:
+        return None, None, "BKN: Ca* out of range"
+    xfe_c = c['Fet'] / (c['Fet'] + c['Mg'])
+    xfe_o = o['Fet'] / (o['Fet'] + o['Mg'])
+    T_K = ((23664 + (24.9 + 126.3 * xfe_c) * P_kbar)
+           / (13.38 + np.log(a / b)**2 + 11.59 * xfe_o))
     T_C = T_K - 273.15
     if not (400 < T_C < 1700):
         return None, None, f"BKN: T={T_C:.0f}°C out of range"
-    return T_C, 30.0, "Brey & Köhler (1990)"
+    # ±50 °C is the test on Cpx Mg#>0.75 listed in Thermobar, not the smaller
+    # calibration error of the original paper.
+    return T_C, 50.0, "Brey & Köhler (1990)"
 
 
 def therm_putirka2003_two_px(cpx, opx, P_kbar=10.0):
-    """Putirka et al. (2003) two-pyroxene Fe-Mg thermometer. Eq.35."""
-    cn = _norm_pyroxene(cpx); on = _norm_pyroxene(opx)
-    Mg_c = cn['Mg']; Fe_c = cn['Fe2']
-    Mg_o = on['Mg']; Fe_o = on['Fe2']
-    if Mg_c <= 0 or Mg_o <= 0:
-        return None, None, "P2003: Mg=0"
-    Kd = (Fe_c / Mg_c) / (Fe_o / Mg_o)
-    if Kd <= 0:
-        return None, None, "P2003: Kd≤0"
-    T_K = 1000.0 / (-0.107 + 0.1304 * np.log(Kd))
-    T_C = T_K - 273.15
+    """Putirka (2008) Eq.36 two-pyroxene thermometer (name kept for callers)."""
+    # Putirka (2008) RiMG 69:61 Eq.36, as in Thermobar T_Put2008_eq36:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/two_pyroxene.py
+    c = _cpx_components(cpx); o = _opx_components(opx)
+    if c['EnFs'] <= 0 or o['Fm2Si2O6'] <= 0:
+        return None, None, "P2008 Eq36: EnFs or Fm2Si2O6 <= 0"
+    T_C = 1e4 / (11.2 - 1.96 * np.log(c['EnFs'] / o['Fm2Si2O6']) - 3.3 * c['Ca']
+                 - 25.8 * c['CrCaTs'] + 33.2 * o['Mn'] - 23.6 * o['Na']
+                 - 2.08 * o['En'] - 8.33 * o['Di'] - 0.05 * P_kbar)
     if not (400 < T_C < 1700):
-        return None, None, f"P2003: T={T_C:.0f}°C out of range"
-    return T_C, 35.0, "Putirka et al. (2003) Eq.35"
+        return None, None, f"P2008 Eq36: T={T_C:.0f}°C out of range"
+    return T_C, 45.0, "Putirka (2008) Eq.36"
 
 
 def therm_putirka2008_cpx_liq(cpx, melt, P_kbar=10.0):
-    """
-    Putirka (2008) Eq.33 cpx-liquid DiHd thermometer.
-    Calibration: 730–1730°C, 0–70 kbar. SEE = ±45°C.
-    """
-    cn = _norm_pyroxene(cpx)
-    mx = _melt_cat_frac(melt)
-    DiHd_cpx = cn.get('DiHd', 0.0)
-    if DiHd_cpx <= 0:
-        return None, None, "P2008 cpx-liq: DiHd_cpx≤0"
-    X_Ca = mx.get('CaO', 0.0);  X_Mg = mx.get('MgO', 0.0)
-    DiHd_liq = X_Ca * X_Mg
-    if DiHd_liq <= 0:
-        return None, None, "P2008 cpx-liq: DiHd_liq≤0"
-    Kd = DiHd_cpx / DiHd_liq
-    SiO2  = melt.get('SiO2',  50.0)
-    Na2O  = melt.get('Na2O',   2.0)
-    Al2O3 = melt.get('Al2O3', 15.0)
-    TiO2  = melt.get('TiO2',   1.0)
-    H2O   = melt.get('H2O',    0.0)
-    # Putirka (2008) Eq.33
-    numerator = 61.86 + 36.6 * H2O
-    denom_val = (0.0604 - 0.00036 * (SiO2 - 55.6)
-                 - 0.0003 * Na2O + 0.00022 * TiO2 + 0.00037 * Al2O3
-                 + (R_GAS / 1000.0) * np.log(Kd))
-    if abs(denom_val) < 1e-8:
-        return None, None, "P2008 cpx-liq: denom≈0"
-    T_K = numerator / denom_val
+    """Putirka (2008) Eq.33 clinopyroxene-liquid thermometer. SEE ±45°C."""
+    # Thermobar T_Put2008_eq33 (returns kelvin):
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/clinopyroxene_thermobarometry.py
+    c = _cpx_components(cpx); x = _cat_frac(melt)
+    need = min(x['Si'], x['Al'], x['Ca'], x['Mg'], x['Na'], x['Ti'])
+    if need <= 0:
+        return None, None, "P2008 cpx-liq: melt needs SiO2,TiO2,Al2O3,CaO,MgO,Na2O"
+    if c['Jd'] <= 0 or c['DiHd'] <= 0 or c['EnFs'] <= 0:
+        return None, None, "P2008 cpx-liq: Jd, DiHd or EnFs <= 0"
+    dihd = max(0.0, c['DiHd'])
+    lnK = np.log(c['Jd'] * x['Ca'] * (x['Fet'] + x['Mg'])
+                 / (dihd * x['Na'] * x['Al']))
+    mg = melt.get('MgO', 0.0) / MW['MgO']
+    mgno = mg / (mg + _feot(melt) / MW['FeO'])
+    T_K = 1e4 / (7.53 + 0.07 * melt.get('H2O', 0.0) - 1.1 * mgno
+                 - 14.9 * (x['Ca'] * x['Si']) - 0.08 * np.log(x['Ti'])
+                 - 3.62 * (x['Na'] + x['K']) - 0.18 * np.log(c['EnFs'])
+                 - 0.14 * lnK - 0.027 * P_kbar)
     T_C = T_K - 273.15
     if not (600 < T_C < 1900):
         return None, None, f"P2008 cpx-liq: T={T_C:.0f}°C"
@@ -426,195 +529,373 @@ def therm_putirka2008_cpx_liq(cpx, melt, P_kbar=10.0):
 
 def baro_nimis_taylor_cpx(cpx, T_C=1000.0):
     """
-    Nimis & Taylor (2000) cpx-only barometer. Eq.8.
-    Range: 10–70 kbar. SEE ±1.5 kbar. Requires T estimate.
+    Nimis & Taylor (2000) cpx-only barometer: not available.
+
+    The published method is a Cr-in-clinopyroxene barometer built on CaCrTs
+    activity and Cr# (definitions: https://doi.org/10.1007/s00410-020-01768-z).
+    The earlier code here used neither, so it was not that method. It returns
+    no pressure until the original equation has been checked.
     """
-    cn  = _norm_pyroxene(cpx)
-    Al_IV = cn['Al_IV'];  Al_VI = cn['Al_VI']
-    Na    = cn['Na'];     Fe3   = cn['Fe3']
-    T_K   = T_C + 273.15
-    if Al_IV <= 0:
-        return None, None, "Nimis&Taylor: Al_IV=0"
-    ratio = Al_VI / Al_IV if Al_IV > 0 else 0.0
-    ln_P  = 1.279 + 1.633 * np.log(Al_IV) - 0.00177 * T_K - 0.0135 * ratio
-    P_kbar = np.exp(ln_P) * 10.0
-    if not (0 < P_kbar < 100):
-        return None, None, f"Nimis&Taylor: P={P_kbar:.1f} kbar"
-    return P_kbar, 1.5, "Nimis & Taylor (2000)"
+    return None, None, "Nimis & Taylor (2000) not implemented - no pressure"
 
 
 # ── FELDSPAR ────────────────────────────────────────────────────────────────
 
-def therm_putirka2008_plag_liq(plag, melt):
-    """
-    Putirka (2008) Eq.23 plagioclase-liquid thermometer.
-    SEE = ±36°C. Uses An content of plag and liquid.
-    """
-    pn = _norm_feldspar(plag)
-    mx = _melt_cat_frac(melt)
-    An_plag = pn.get('An', 0.0) / 100.0
-    if not (0 < An_plag <= 1):
-        return None, None, "P2008 plag-liq: An_plag out of range"
-    X_Ca = mx.get('CaO', 0.0); X_Na = mx.get('Na2O', 0.0); X_K = mx.get('K2O', 0.0)
-    X_Si = mx.get('SiO2', 0.0)
-    tot = X_Ca + X_Na + X_K
-    if tot <= 0:
-        return None, None, "P2008 plag-liq: no Ca/Na/K in melt"
-    An_liq = X_Ca / tot
-    if An_liq <= 0:
-        return None, None, "P2008 plag-liq: An_liq=0"
-    Kd_An   = An_plag / An_liq
-    SiO2    = melt.get('SiO2', 50.0)
-    H2O     = melt.get('H2O',  0.0)
-    si_corr = -0.00023 * (SiO2 - 49.54)**2
-    numerator = -1265.3 + 39.382 * X_Si * 100.0 + 23.0 * H2O
-    denom_val = 0.0259 + si_corr + (R_GAS / 1000.0) * np.log(Kd_An)
-    if abs(denom_val) < 1e-8:
-        return None, None, "P2008 plag-liq: denom≈0"
-    T_K = numerator / denom_val
+def therm_putirka2008_plag_liq(plag, melt, P_kbar=P_ASSUMED_KBAR):
+    """Putirka (2008) Eq.23 plagioclase-liquid thermometer."""
+    # Thermobar T_Put2008_eq23 (returns kelvin):
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/feldspar.py
+    pn = _norm_feldspar(plag); x = _cat_frac(melt)
+    An = pn['An'] / 100.0; Ab = pn['Ab'] / 100.0
+    if An <= 0 or min(x['Si'], x['Al'], x['Ca']) <= 0:
+        return None, None, "P2008 plag-liq: need An, and melt SiO2,Al2O3,CaO"
+    T_K = 1e4 / (6.12 + 0.257 * np.log(An / (x['Si']**2 * x['Al']**2 * x['Ca']))
+                 - 3.166 * x['Ca'] - 3.137 * (x['Al'] / (x['Al'] + x['Si']))
+                 + 1.216 * Ab**2 - 2.475e-2 * P_kbar + 0.2166 * melt.get('H2O', 0.0))
     T_C = T_K - 273.15
     if not (700 < T_C < 1500):
         return None, None, f"P2008 plag-liq: T={T_C:.0f}°C"
-    return T_C, 36.0, "Putirka (2008) Eq.23"
+    return T_C, 43.0, f"Putirka (2008) Eq.23 (P={P_kbar:g} kbar assumed)"
 
 
-def hygro_waters_lange_2015(plag, melt, T_C=1000.0):
+def hygro_waters_lange_2015(plag, melt, T_C=1000.0, P_kbar=P_ASSUMED_KBAR):
     """
-    Waters & Lange (2015) plagioclase-liquid hygrometer. Eq.6.
+    Waters & Lange (2015) plagioclase-liquid hygrometer.
     Returns H2O (wt%) in melt. SEE ±0.35 wt%.
     """
-    pn  = _norm_feldspar(plag)
-    An_plag = pn.get('An', 50.0) / 100.0
-    X_Ca = melt.get('CaO',  0.0) / MW['CaO']
-    X_Na = melt.get('Na2O', 0.0) / MW['Na2O'] * 2
-    X_K  = melt.get('K2O',  0.0) / MW['K2O']  * 2
-    SiO2 = melt.get('SiO2', 50.0)
-    Al2O3= melt.get('Al2O3', 15.0)
-    tot  = X_Ca + X_Na + X_K
-    if tot <= 0 or An_plag <= 0:
-        return None, None, "W&L2015: alkalis=0 or An=0"
-    An_liq = X_Ca / tot
-    if An_liq <= 0:
-        return None, None, "W&L2015: An_liq=0"
-    T_K   = T_C + 273.15
-    lnKd  = np.log(An_plag / An_liq)
-    # W&L (2015) Eq.6 solved for H2O:
-    # lnKd = 6992/T - 5.025 + 0.014*SiO2 - 0.01*Al2O3 - 2.63*ln(H2O+1)
-    rhs   = lnKd - 6992.0/T_K + 5.025 - 0.014*SiO2 + 0.01*Al2O3
-    lnH   = rhs / (-2.63)
-    H2O   = max(0.0, np.exp(lnH) - 1.0)
-    return H2O, 0.35, "Waters & Lange (2015) Eq.6"
+    # Transcribed from Thermobar H_Waters2015:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/feldspar.py
+    pn = _norm_feldspar(plag)
+    XAn = pn['An'] / 100.0; XAb = pn['Ab'] / 100.0
+    n = {ox: melt.get(ox, 0.0) / MW[ox] for ox in
+         ('SiO2', 'TiO2', 'Al2O3', 'MgO', 'CaO', 'Na2O', 'K2O')}
+    n['FeOt'] = _feot(melt) / MW['FeO']
+    n['Al2O3'] -= n['K2O']
+    if min(XAn, XAb, n['SiO2'], n['Al2O3'], n['CaO'], n['Na2O']) <= 0:
+        return None, None, "W&L2015: composition incomplete"
+    tot = sum(n.values())
+    m = {k: v / tot for k, v in n.items()}
+    T = T_C + 273.15
+    P = P_kbar
+    AnTerm1 =( (-0.000000000010696 * ((T - 273.15)**4)) + (0.00000004945054 * ((T - 273.15)**3))
+    - (0.00008207491 * ((T - 273.15)**2)) + (0.05275448 * (T - 273.15)) - 7.914622)
+    AnTerm2 = ((0.000000000000219441 * ((T - 273.15)**5)) - (0.00000000106298 * ((T - 273.15)**4)) +
+        (0.00000200317 * ((T - 273.15)**3)) - (0.00182716 *((T - 273.15)**2)) + (0.811309 * (T - 273.15)) - 146.951)
+    AnTerm3 = ((-0.0000000000000002443527 * ((T - 273.15)**6)) + (0.0000000000013185282 * ((T - 273.15)**5))
+    - (0.0000000028995878 *((T - 273.15)**4)) + (0.0000033377181 * ((T - 273.15)**3))
+    - (0.0021408319 * ((T - 273.15)**2)) + (0.73454132 * (T - 273.15)) - 104.25573)
+    AnTerm4 = ((0.00000000000000009642821 * ((T - 273.15)**6)) - (0.0000000000005482202 * ((T - 273.15)**5))
+    + (0.000000001280331 *((T - 273.15)**4)) - (0.00000157613 * ((T - 273.15)**3))
+    + (0.001084872 * ((T - 273.15)**2)) - (0.3997902 * (T - 273.15)) + 63.39784)
+    AnConstant = ((-0.000000000000000006798238 * ((T - 273.15)**6)) + (0.00000000000004008407 * ((T - 273.15)**5))
+    - (0.0000000000972437 *((T - 273.15)**4)) + (0.0000001242399 * ((T - 273.15)**3))
+    - (0.00008824071 * ((T - 273.15)**2)) + (0.03310392 * (T - 273.15)) - 5.136283)
+    AbTerm1 = ((0.0000000000311852 * ((T - 273.15)**4)) - (0.000000124156 * ((T - 273.15)**3))
+    + (0.000181664 * ((T - 273.15)**2)) - (0.110128 * (T - 273.15)) + 19.9603)
+    AbTerm2 = ((-0.00000000006683324 * ((T - 273.15)**4)) + (0.000000264682 * ((T - 273.15)**3))
+    - (0.0003813719 * ((T - 273.15)**2)) + (0.2230349 * (T - 273.15)) - 35.75847)
+    AbTerm3 = ((0.000000000045560722 * ((T - 273.15)**4)) - (0.00000017904633 * ((T - 273.15)**3))
+    + (0.00025203154 * ((T - 273.15)**2)) - (0.13902056 * (T - 273.15)) + 17.479424)
+    AbTerm4 = ((-0.00000000001038026 * ((T - 273.15)**4)) + (0.00000004046137 * ((T - 273.15)**3))
+     - (0.00005510837 * ((T - 273.15)**2)) + (0.02766904 * (T - 273.15)) - 0.9465208)
+    AbConstant = ((0.00000000000000003664241 * ((T - 273.15)**6)) - (0.0000000000002106807 * ((T - 273.15)**5))
+    + (0.0000000004975989 *((T - 273.15)**4)) - (0.0000006178773 * ((T - 273.15)**3))
+    + (0.0004252932 * ((T - 273.15)**2)) - (0.1537074 * (T - 273.15)) + 22.74359)
+    Aab = (AbTerm1 * (XAb**4)) + (AbTerm2 * (XAb**3)) + \
+        (AbTerm3 * (XAb**2)) + (AbTerm4 * XAb) + AbConstant
+    Aan = (AnTerm1 * (XAn**4)) + (AnTerm2 * (XAn**3)) + \
+        (AnTerm3 * (XAn**2)) + (AnTerm4 * XAn) + AnConstant
+    VolAbxtal = 100.570 * np.exp(0.0000268 * (T - 298))
+    VolAnxtal = 100.610 * np.exp(0.0000141 * (T - 298))
+    VliqAb = 112.715 + (0.00382 * (T - 1373))
+    VliqAn = 106.300 + (0.003708 * (T - 1673))
+    dVdPliqAb = (0.75 * (-1.843) + 0.125 * (0.685 + 0.0024 * (T - 1673)) + 0.125 * (-2.384 -
+                 0.0035 * (T - 1673))) * 4 / 10000
+    dVdPliqAn = (0.50 * (-1.906) + 0.250 * (-1.665) + 0.25 *
+                 (0.295 - (0.00101 * (T - 1673)))) * 4 / 10000
+    deltaValbite_J = 0.1 * (VliqAb - VolAbxtal) * ((P * 1000) - 1)
+    deltaValbite2_J = 0.1 * ((dVdPliqAb - 0.0000167) / 2) * ((P * 1000)**2)
+    deltaVanorthite_J = 0.1 * (VliqAn - VolAnxtal) * ((P * 1000) - 1)
+    deltaVanorthite2_J = 0.1 * ((dVdPliqAn - 0.0000116) / 2) * ((P * 1000)**2)
+    intdeltaVAn = deltaVanorthite_J + deltaVanorthite2_J
+    intdeltaVAb = deltaValbite_J + deltaValbite2_J
+    intdeltaV = - deltaValbite_J - deltaValbite2_J + \
+        deltaVanorthite_J + deltaVanorthite2_J
+    XAbliq = ((m['Na2O']**0.5) * (m['Al2O3']**0.5) *
+              (m['SiO2']**3)) * 18.963
+    XAnliq = (m['CaO'] * m['Al2O3'] *
+              (m['SiO2']**2)) * 64
+    XAn_AnAb_liquid = XAnliq / (XAbliq + XAnliq) * 100
+    lnK = (np.log(Aab) - np.log(Aan)) + \
+        (np.log(XAnliq) - np.log(XAbliq))
+    volterm = intdeltaV / (8.3144 * T)
+    intdeltaCp_An = ((-5.77) * (T - 1830)) - ((-3734 / 0.5) * (T**0.5 - 1830**0.5)) - ((317020000 / -2)
+     * (T**-2 - 1830**-2))
+    deltaHfus_An = 142406 + intdeltaCp_An
+    intdeltaCp_Ab = ((-35.64) * (T - 1373)) - ((-2415.5 / 0.5) * (T**0.5 - 1373**0.5)) - \
+        ((789280) * ((T**-1) - (1373**-1))) - \
+        ((1070640000 / -2) * ((T**-2) - (1373**-2)))
+    deltaHfus_Ab = 64500 + intdeltaCp_Ab
+    Cap_deltaH_AnAb = deltaHfus_An - deltaHfus_Ab
+    Cap_deltaH_RT = Cap_deltaH_AnAb / (8.3144 * T)
+    intCp_divdedTfus_An = (-5.77 * (np.log(T) - np.log(1830)) + (3734 / -0.5) * ((T**-0.5) - (
+        1830**-0.5)) + (0 / -2) * ((T**-2) - (1830**-2)) - (317020000 / -3) * ((T**-3) - (1830**-3)))
+    deltaSfus_An = 77.82 + intCp_divdedTfus_An
+    intCp_divdedTfus_Ab = -35.64 * (np.log(T) - np.log(1373)) + (2415.5 / -0.5) * ((T**-0.5) - (
+        1373**-0.5)) + (7892800 / -2) * (T**-2 - 1373**-2) - (1070640000 / -3) * ((T**-3) - (1373**-3))
+    deltaSfus_Ab = 47 + intCp_divdedTfus_Ab
+    CapDeltaS_R = (deltaSfus_An - deltaSfus_Ab) / 8.3144
+    H_TdeltaS_An = (deltaHfus_An - (T * deltaSfus_An)) / 1000
+    H_TdeltaS_Ab = (deltaHfus_Ab - (T * deltaSfus_Ab)) / 1000
+    Gibbs_exchange = H_TdeltaS_An - H_TdeltaS_Ab
+    Gibbs_exchange_RT = 1000 * Gibbs_exchange / (8.31441 * T)
+    P_T = (P * 1000) / T
+    H_RTminusS_R = Cap_deltaH_RT - CapDeltaS_R
+    neglnK_V_G = -1 * (lnK + volterm + Gibbs_exchange_RT)
+    T_term = 10000 / T
+    negSiO2 = -1 * m['SiO2']
+    negTiO2 = -1 * m['TiO2']
+    negAl2O3 = -1 * m['Al2O3']
+    negFeOt = -1 * m['FeOt']
+    negMgO = -1 * m['MgO']
+    negCaO = -1 * m['CaO']
+    negNa2O = -1 * m['Na2O']
+    negK2O = -1 * m['K2O']
+    wtH2Ocalc = (- 17.3204203938587 + (0.389218669342048 * neglnK_V_G) + (2.98588693659695 * T_term)
+    + (7.8289140199477 * negSiO2) - (50.1063951084878 * negAl2O3) +
+     (14.114740308799 * negFeOt) + (23.9996276026497 * negMgO)
+     - (15.9003801663855 * negCaO) + (18.6326909831708 * negNa2O)
+     + (24.0180473651546 * negK2O))
+    return float(max(0.0, wtH2Ocalc)), 0.35, "Waters & Lange (2015)"
 
 
-def therm_elkins_grove_two_fsp(plag, kfs):
-    """Elkins & Grove (1990) two-feldspar thermometer. SEE ±30°C."""
-    pn = _norm_feldspar(plag);  kn = _norm_feldspar(kfs)
-    Or_af = kn.get('Or', 80.0) / 100.0
-    An_pl = pn.get('An', 30.0) / 100.0
-    Ab_pl = pn.get('Ab', 65.0) / 100.0
-    if Or_af <= 0 or An_pl <= 0 or Ab_pl <= 0:
-        return None, None, "E&G1990: composition out of range"
-    Kd = (Or_af * Ab_pl) / ((1.0 - Or_af + 1e-6) * An_pl)
-    if Kd <= 0:
-        return None, None, "E&G1990: Kd≤0"
-    T_K = (4000.0 + 3700.0 * Or_af**2) / (R_GAS / 1000.0 * np.log(Kd) + 6.25)
-    T_C = T_K - 273.15
-    if not (400 < T_C < 1100):
-        return None, None, f"E&G1990: T={T_C:.0f}°C"
-    return T_C, 30.0, "Elkins & Grove (1990)"
+# Elkins & Grove (1990) Am. Mineral. 75:544, Table 4 (J, K, bar): (WH, WS, WV)
+# http://www.minsocam.org/ammin/AM75/AM75_544.pdf
+_EG_W = {'AbOr': (18810, 10.3, 0.4602), 'OrAb': (27320, 10.3, 0.3264),
+         'AbAn': (7924, 0, 0), 'AnAb': (0, 0, 0), 'OrAn': (40317, 0, 0),
+         'AnOr': (38974, 0, -0.1037), 'AbOrAn': (12545, 0, -1.095)}
+
+
+def _eg_ln_activity(ab, or_, an, T_K, P_bar):
+    """ln a of (Ab, Or, An), single-site ideal mixing, Eqs. 7-9."""
+    w = {k: h - T_K * s + P_bar * v for k, (h, s, v) in _EG_W.items()}
+    q, o = an, or_
+    g_ab = (w['OrAb'] * (2*ab*o*(1-ab) + o*q*(0.5-ab))
+            + w['AbOr'] * (o*o*(1-2*ab) + o*q*(0.5-ab))
+            + w['AbAn'] * (q*q*(1-2*ab) + o*q*(0.5-ab))
+            + w['AnAb'] * (2*q*ab*(1-ab) + o*q*(0.5-ab))
+            + w['OrAn'] * o*q*(0.5-ab-2*q) + w['AnOr'] * o*q*(0.5-ab-2*o)
+            + w['AbOrAn'] * o*q*(1-2*ab))
+    g_or = (w['OrAb'] * (ab*ab*(1-2*o) + ab*q*(0.5-o))
+            + w['AbOr'] * (2*ab*o*(1-o) + ab*q*(0.5-o))
+            + w['AbAn'] * ab*q*(0.5-o-2*q) + w['AnAb'] * ab*q*(0.5-o-2*ab)
+            + w['OrAn'] * (q*q*(1-2*o) + ab*q*(0.5-o))
+            + w['AnOr'] * (2*o*q*(1-o) + ab*q*(0.5-o))
+            + w['AbOrAn'] * q*ab*(1-2*o))
+    g_an = (w['OrAb'] * ab*o*(0.5-q-2*ab) + w['AbOr'] * ab*o*(0.5-q-2*o)
+            + w['AbAn'] * (2*ab*q*(1-q) + ab*o*(0.5-q))
+            + w['AnAb'] * (ab*ab*(1-2*q) + ab*o*(0.5-q))
+            + w['OrAn'] * (2*o*q*(1-q) + ab*o*(0.5-q))
+            + w['AnOr'] * (o*o*(1-2*q) + ab*o*(0.5-q))
+            + w['AbOrAn'] * o*ab*(1-2*q))
+    return tuple(np.log(x) + g / (R_GAS * T_K)
+                 for x, g in ((ab, g_ab), (or_, g_or), (an, g_an)))
+
+
+def therm_elkins_grove_two_fsp(plag, kfs, P_kbar=P_ASSUMED_KBAR):
+    """
+    Elkins & Grove (1990) two-feldspar thermometer.
+
+    Solves a(plag) = a(kfs) for Ab, Or and An (Eqs. 4-6) and returns the mean
+    of the three temperatures; the +/- value is half their spread. The authors
+    also adjust compositions within analytical error before solving; that
+    step is NOT done here, so a large spread means an unreliable result.
+    """
+    xs = []
+    for a in (plag, kfs):
+        n = _norm_feldspar(a)
+        v = [n.get(k, 0.0) / 100.0 for k in ('Ab', 'Or', 'An')]
+        if min(v) <= 0:
+            return None, None, "E&G1990: need CaO, Na2O and K2O in both feldspars"
+        xs.append(v)
+
+    def diff(T_K, i):
+        return (_eg_ln_activity(*xs[0], T_K, P_kbar * 1000.0)[i]
+                - _eg_ln_activity(*xs[1], T_K, P_kbar * 1000.0)[i])
+
+    grid = np.linspace(673.15, 1773.15, 221)
+    temps = []
+    for i, name in enumerate(('Ab', 'Or', 'An')):
+        vals = [diff(t, i) for t in grid]
+        roots = []
+        for k in range(len(grid) - 1):
+            if vals[k] * vals[k+1] <= 0:
+                lo, hi = grid[k], grid[k+1]
+                for _ in range(40):
+                    mid = 0.5 * (lo + hi)
+                    if diff(lo, i) * diff(mid, i) <= 0:
+                        hi = mid
+                    else:
+                        lo = mid
+                roots.append(0.5 * (lo + hi) - 273.15)
+        if len(roots) != 1:
+            return None, None, f"E&G1990: no unique {name} equilibrium at 400-1500°C"
+        temps.append(roots[0])
+    return (float(np.mean(temps)), float(np.ptp(temps) / 2.0),
+            f"Elkins & Grove (1990) TAb/TOr/TAn={temps[0]:.0f}/{temps[1]:.0f}/"
+            f"{temps[2]:.0f}°C, unadjusted (P={P_kbar:g} kbar assumed)")
 
 
 # ── AMPHIBOLE ───────────────────────────────────────────────────────────────
 
+def _amph_ridolfi(a):
+    """13-cation (excluding Ca, Na, K) formula and Ridolfi site allocation."""
+    # Thermobar calculate_13cations_amphibole_ridolfi / calculate_sites_ridolfi
+    c = _cations(a, ('Si', 'Ti', 'Al', 'Cr', 'Fet', 'Mn', 'Mg', 'Ca', 'Na', 'K'))
+    s13 = sum(c[k] for k in ('Si', 'Ti', 'Al', 'Cr', 'Fet', 'Mn', 'Mg'))
+    if s13 <= 0 or c['Si'] <= 0 or c['Al'] <= 0:
+        return None
+    c = {k: v * 13.0 / s13 for k, v in c.items()}
+    charge = (4 * (c['Si'] + c['Ti']) + 3 * (c['Al'] + c['Cr'])
+              + 2 * (c['Fet'] + c['Mn'] + c['Mg'] + c['Ca']) + c['Na'] + c['K'])
+    c['Fe3'] = max(0.0, 46.0 - charge)
+    c['Fe2'] = c['Fet'] - c['Fe3']
+    c['Al_IV'] = min(max(0.0, 8.0 - c['Si']), c['Al'])
+    c['Ti_IV'] = max(0.0, 8.0 - c['Si'] - c['Al_IV'])
+    c['Na_B'] = min(max(0.0, 2.0 - c['Ca']), c['Na'])
+    c['Na_A'] = c['Na'] - c['Na_B']
+    return c
+
+
 def therm_baro_ridolfi2010(amph):
-    """
-    Ridolfi et al. (2010) amphibole thermobarometer.
-    13-CNK normalisation. Valid 930–1060°C, 130–900 MPa.
-    T SEE ±22°C. P SEE ±60 MPa (≈ ±0.6 kbar).
-    """
-    c = _norm_amphibole(amph)
-    Si_T = c.get('Si_T_13', c.get('Si_T', 0.0))
-    Al   = c.get('Al', 0.0)
-    if Si_T <= 0:
-        return None, None, None, None, "Ridolfi2010: Si_T=0"
-    T_C = -151.487 * Si_T + 2041.0
-    if Al <= 0:
-        return T_C, 22.0, None, None, "Ridolfi2010: Al=0 (no P)"
-    # Eq.1b: ln P(MPa) = 0.0021*T - 1.3576*ln(Al) + 6.2461
-    ln_P = 0.0021 * T_C - 1.3576 * np.log(Al) + 6.2461
-    P_kbar = np.exp(ln_P) / 100.0
+    """Ridolfi et al. (2010) amphibole thermobarometer. T SEE ±22°C;
+    P SEE ±14% below 450 MPa, up to 33% at 1 GPa."""
+    # Errors as reported in Erdmann et al. (2014), author manuscript:
+    # https://insu.hal.science/insu-01002350v1/file/Manuscript_Erdmann_et_al_revised.pdf
+    # Eq.11 uses Al on the 13-cation basis (rows marked 13eCNK in the WinAmptb
+    # paper). Thermobar's P_Ridolfi2010 divides by a sum that includes Ca and
+    # so reads lower.
+    # Eqs. 10, 11 and the Si* index of Ridolfi et al. (2010) as reprinted in
+    # open access in Period. Mineral. (WinAmptb paper):
+    # https://rosa.uniroma1.it/rosa04/periodico_di_mineralogia/article/download/15902/15287/30787
+    c = _amph_ridolfi(amph)
+    if c is None:
+        return None, None, None, None, "Ridolfi2010: need SiO2 and Al2O3"
+    si_star = (c['Si'] + c['Al_IV'] / 15 + 2 * c['Ti_IV']
+               - (c['Al'] - c['Al_IV']) / 2 - (c['Ti'] - c['Ti_IV']) / 1.8
+               + c['Fe3'] / 9 + c['Fe2'] / 3.3 + c['Mg'] / 26 + c['Ca'] / 5
+               + c['Na_B'] / 1.3 - c['Na_A'] / 15
+               + (1 - c['Na_A'] - c['K']) / 2.3)
+    T_C = -151.487 * si_star + 2041.0
+    P_kbar = 19.209 * np.exp(1.438 * c['Al']) / 100.0   # Eq. 11 gives MPa
     if not (700 < T_C < 1200):
         return None, None, None, None, f"Ridolfi2010: T={T_C:.0f}°C"
-    return T_C, 22.0, P_kbar, 0.6, "Ridolfi et al. (2010)"
+    return T_C, 22.0, P_kbar, P_kbar * (0.14 if P_kbar < 4.5 else 0.33), "Ridolfi et al. (2010)"
 
 
 def therm_baro_ridolfi_renzulli2012(amph):
-    """
-    Ridolfi & Renzulli (2012) revised amphibole thermobarometer.
-    Wider calibration range than 2010. T SEE ±24°C, P SEE ±0.4 kbar.
-    """
-    c = _norm_amphibole(amph)
-    Si_T = c.get('Si_T_13', c.get('Si_T', 0.0))
-    Al   = c.get('Al', 0.0)
-    Ti   = c.get('Ti_13', c.get('Ti', 0.0))
-    Mg_C = c.get('Mg_C_13', c.get('Mg_C', 0.0))
-    if Si_T <= 0:
-        return None, None, None, None, "R&R2012: Si_T=0"
-    T_C = -151.487 * Si_T + 2041.0
-    if Al <= 0:
-        return T_C, 24.0, None, None, "R&R2012: Al=0"
-    ln_P = 0.0024 * T_C - 1.6267 * np.log(Al) + 0.1164 * Ti - 0.0851 * Mg_C + 6.8986
-    P_kbar = np.exp(ln_P) / 100.0
-    return T_C, 24.0, P_kbar, 0.4, "Ridolfi & Renzulli (2012)"
+    """Ridolfi & Renzulli (2012) amphibole thermobarometer (Eqs.1a-1e, T Eq.2)."""
+    # Coefficients and equation-selection rules from Thermobar
+    # P_Ridolfi2012_1a-1e, T_Ridolfi2012, calculate_amp_only_press:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/amphibole.py
+    c = _amph_ridolfi(amph)
+    if c is None:
+        return None, None, None, None, "R&R2012: need SiO2 and Al2O3"
+    P1a = 100 * (0.01 * (np.exp(125.9332115 - 9.587571403 * c['Si'] - 10.11615567 * c['Ti']
+    - 8.173455128 * c['Al']- 9.226076274 * c['Fet'] - 8.793390507 * c['Mg']
+    - 1.6658613 * c['Ca'] + 2.48347198 * c['Na'] + 2.519184959 * c['K'])))   # MPa
+    P1b = 100 * ((0.01 * (np.exp(38.722545085 - 2.695663047 * c['Si'] - 2.35647038717941 * c['Ti']
+            - 1.30063975020919 * c['Al'] - 2.7779767369382 * c['Fet']
+            - 2.48384821395444 * c['Mg']- 0.661386638563983 * c['Ca']
+            - 0.270530207793162 * c['Na'] + 0.111696322092308 * c['K']))))   # MPa
+    P1c = 100 * ((0.01 * (24023.367332 - 1925.298250* c['Si']
+    - 1720.63250944418 * c['Ti'] - 1478.53847391822 * c['Al']
+    - 1843.19249824537 * c['Fet'] - 1746.94437497404 * c['Mg']
+    - 158.279055907371 * c['Ca'] - 40.4443246813322 * c['Na']
+    + 253.51576430265 * c['K'])))   # MPa
+    P1d = 100 * ((0.01 * (26105.7092067 - 1991.93398583468 * c['Si']
+    - 3034.9724955129 * c['Ti'] - 1472.2242262718 * c['Al'] - 2454.76485311127 * c['Fet']
+    - 2125.79095875747 * c['Mg'] - 830.644984403603 * c['Ca']
+    + 2708.82902160291 * c['Na'] + 2204.10480275638 * c['K'])))   # MPa
+    P1e = 100 * ((0.01 * np.exp(26.5426319326957 - 1.20851740386237 * c['Si']
+    - 3.85930939071001 * c['Ti'] - 1.10536070667051 * c['Al']
+    - 2.90677947035468 * c['Fet'] - 2.64825741548332 *c['Mg']
+    + 0.513357584438019 * c['Ca']
+    + 2.9751971464851 * c['Na'] + 1.81467032749331 * c['K'])))   # MPa
+    xpae = (P1a - P1e) / P1a
+    dpdb = P1d - P1b
+    if P1b < 335: P_MPa = P1b
+    elif P1b < 399: P_MPa = (P1b + P1c) / 2
+    elif P1c < 415 or P1d < 470: P_MPa = P1c
+    elif xpae > 0.22: P_MPa = (P1c + P1d) / 2
+    elif dpdb > 350: P_MPa = P1e
+    elif dpdb > 210: P_MPa = P1d
+    elif dpdb < 75: P_MPa = P1c
+    elif xpae < -0.2: P_MPa = (P1b + P1c) / 2
+    elif xpae > 0.05: P_MPa = (P1c + P1d) / 2
+    else: P_MPa = P1a
+    if abs(P1a - P_MPa) / (P1a + P_MPa) * 200 > 60:
+        return None, None, None, None, "R&R2012: APE > 60, input rejected"
+    T_C = ((8899.682 - 691.423 * c['Si'] - 391.548 * c['Ti'] - 666.149 * c['Al']
+    - 636.484 * c['Fet'] -584.021 * c['Mg'] - 23.215 * c['Ca']
+    + 79.971 * c['Na'] - 104.134 * c['K'] + 78.993 * np.log(P_MPa)))
+    return T_C, 23.5, P_MPa / 100.0, 0.115 * P_MPa / 100.0, "Ridolfi & Renzulli (2012)"
 
 
 def baro_mutch2016(amph):
-    """
-    Mutch et al. (2016) amphibole-only barometer. Eq.1.
-    Range 0–22 kbar. SEE ±0.6 kbar.
-    """
-    c = _norm_amphibole(amph)
-    Al_IV = c.get('Al_IV', 0.0);  Al_VI = c.get('Al_VI', 0.0)
-    Ti    = c.get('Ti',    0.0);  Na_A  = c.get('Na_A', 0.0)
-    Al_tot = Al_IV + Al_VI
-    if Al_tot <= 0:
-        return None, None, "Mutch2016: Al=0"
-    P_kbar = 4.76 * Al_tot - 3.01 - 0.60 * Ti - 0.41 * Na_A
-    P_kbar = max(0.0, P_kbar)
-    return P_kbar, 0.6, "Mutch et al. (2016)"
+    """Mutch et al. (2016) Al-in-hornblende barometer."""
+    # P(kbar) = 0.5 + 0.331*Al + 0.995*Al^2, Al on the 23 O basis with the
+    # Fe3+ normalisation used in the authors' spreadsheet, as in Thermobar:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/amphibole.py
+    c = _cations_by_oxygen(amph, 23.0)
+    if c['Al'] <= 0 or c['Si'] <= 0 or c['Ca'] <= 0:
+        return None, None, "Mutch2016: need SiO2, Al2O3 and CaO"
+    Si = c['Si']
+    Al_T = min(c['Al'], max(0.0, 8 - Si)) if Si + c['Al'] > 8 else c['Al']
+    Al_C = c['Al'] - Al_T
+    room = max(0.0, 5 - Al_C - c['Ti'] - c['Cr'])
+    Mg_C = min(c['Mg'], room); Mg_B = c['Mg'] - Mg_C
+    Fe_C = min(c['Fet'], room - Mg_C); Fe_B = c['Fet'] - Fe_C
+    Mn_C = max(0.0, room - Mg_C - Fe_C); Mn_C = min(Mn_C, c['Mn']); Mn_B = c['Mn'] - Mn_C
+    Na_B = min(c['Na'], max(0.0, 2 - Mg_B - Fe_B - Mn_B - c['Ca']))
+    Na_A = c['Na'] - Na_B
+    total = (Si + Al_T + Al_C + c['Ti'] + c['Cr'] + Mg_C + Fe_C + Mn_C + Mg_B
+             + Fe_B + Mn_B + Na_B + c['Ca'] + Na_A + c['K'])
+    fa = min(16 / total, 8 / Si,
+             15 / (total - c['K'] - (Na_A + Na_B) + Mn_B), 2 / c['Ca'], 1.0)
+    fb = max(8 / (Si + Al_T + Al_C), 15 / (total - c['K']),
+             13 / (total - (c['K'] + Na_A + Na_B) - (Mn_B + Mn_C) - c['Ca']),
+             36 / (46 - (Al_T + Al_C) - Si - c['Ti']),
+             46 / ((Fe_C + Fe_B) + 46))
+    Al = c['Al'] * (2 * fa + fb) / 3
+    P_kbar = 0.5 + 0.331 * Al + 0.995 * Al**2
+    return P_kbar, 0.16 * P_kbar, "Mutch et al. (2016)"    # their stated ±16 % relative
 
 
 def therm_baro_putirka2016(amph):
-    """
-    Putirka (2016) amphibole-only thermobarometer. Eq.5&6.
-    T SEE ±30°C, P SEE ±3.1 kbar.
-    """
-    c = _norm_amphibole(amph)
-    Si    = c.get('Si_T',  0.0)
-    Al_IV = c.get('Al_IV', 0.0);  Al_VI = c.get('Al_VI', 0.0)
-    Ti    = c.get('Ti',    0.0);  Fe2   = c.get('Fe2',   0.0)
-    Fe3   = c.get('Fe3',   0.0);  Mg    = c.get('Mg',    0.0)
-    Na_A  = c.get('Na_A',  0.0);  K_A   = c.get('K_A',   0.0)
-    if Si <= 0:
+    """Putirka (2016) Eq.5 amphibole-only thermometer. No pressure."""
+    # Thermobar T_Put2016_eq5 (23 O basis, total Fe); Eq.6 is a second,
+    # pressure-dependent thermometer, not a barometer:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/amphibole.py
+    c = _cations_by_oxygen(amph, 23.0)
+    if c['Si'] <= 0:
         return None, None, None, None, "Putirka2016: Si=0"
-    # Eq.5 — temperature
-    T_C = (1781.0 - 132.74 * (Si / 8.0) + 69.41 * Ti
-           - 35.34 * Al_IV + 7.46 * (K_A + Na_A))
-    # Eq.6 — pressure
-    P_kbar = (-47.7 + 0.3145 * T_C / 100.0 + 8.694 * Al_IV
-              + 2.45 * Al_VI - 0.96 * Ti - 2.34 * (Fe2 + Fe3))
-    T_C    = max(700.0,  min(1300.0, T_C))
-    P_kbar = max(0.0, P_kbar)
-    return T_C, 30.0, P_kbar, 3.1, "Putirka (2016) Eq.5&6"
+    T_C = (1781 - 132.74 * c['Si'] + 116.6 * c['Ti'] - 69.41 * c['Fet']
+           + 101.62 * c['Na'])
+    if not (600 < T_C < 1300):
+        return None, None, None, None, f"Putirka2016: T={T_C:.0f}°C"
+    return T_C, 30.0, None, None, "Putirka (2016) Eq.5 (T only)"
 
 
 # ── OLIVINE ─────────────────────────────────────────────────────────────────
 
-def therm_putirka2008_ol_liq_eq4(ol, melt, enforce_kd=True, kd_tol=0.05):
+def therm_putirka2008_ol_liq_eq4(ol, melt, enforce_kd=True, kd_tol=0.03):
     """
-    Putirka (2008) Eq.4 olivine-liquid Kd thermometer.
-    Roeder & Emslie (1970) equilibrium Kd = 0.30±0.03.
-    SEE ±45°C. Range 990–2000°C.
+    Olivine-liquid Fe-Mg Kd test. No temperature is returned.
+
+    The former "Eq.4" temperature expression gave about 1280-1290°C for any
+    equilibrium pair from 5 to 28 wt% MgO melt (Eq.22 and Beattie span
+    ~1130-1500°C), and Eq.4 itself could not be checked against Putirka (2008).
     """
     on = _norm_olivine(ol)
     mx = _melt_cat_frac(melt)
@@ -623,181 +904,121 @@ def therm_putirka2008_ol_liq_eq4(ol, melt, enforce_kd=True, kd_tol=0.05):
         return None, None, None, "P2008 Eq4: Mg_ol=0"
     X_FeO = mx.get('FeO', 0.0) + mx.get('Fe2O3', 0.0)
     X_MgO = mx.get('MgO', 0.0)
-    if X_MgO <= 0:
-        return None, None, None, "P2008 Eq4: MgO_melt=0"
+    if X_MgO <= 0 or X_FeO <= 0:
+        return None, None, None, "P2008 Eq4: need melt FeO and MgO"
     Kd = (Fe_ol / Mg_ol) / (X_FeO / X_MgO)
-    if enforce_kd and not (0.30 - kd_tol <= Kd <= 0.30 + kd_tol):
+    if enforce_kd and abs(Kd - 0.30) > kd_tol + 1e-9:
         return None, None, Kd, f"Kd={Kd:.3f} outside equilibrium (0.30±{kd_tol})"
-    na2o = melt.get('Na2O', 0.0);  k2o  = melt.get('K2O',  0.0)
-    feo  = melt.get('FeO',  0.0);  sio2 = melt.get('SiO2', 50.0)
-    mgo  = melt.get('MgO',  1.0)
-    FM   = (na2o + k2o + 2.0*feo) / (sio2 * (mgo + feo) + 1e-10)
-    if Kd <= 0:
-        return None, None, Kd, "P2008 Eq4: Kd≤0"
-    T_K = 15294.6 / (8.545 + 3.127 * FM - np.log(Kd))
-    T_C = T_K - 273.15
-    if not (800 < T_C < 2200):
-        return None, None, Kd, f"P2008 Eq4: T={T_C:.0f}°C"
-    return T_C, 45.0, Kd, "Putirka (2008) Eq.4"
+    return None, None, Kd, "P2008 Eq4: temperature unavailable (equation unverified)"
 
 
-def therm_putirka2008_ol_liq_eq22(ol, melt):
-    """Putirka (2008) Eq.22 Fo-based olivine-liquid thermometer. SEE ±29°C."""
-    on = _norm_olivine(ol)
-    Fo = on.get('Fo', 85.0)
-    if Fo is None: Fo = 85.0
-    X_Fo  = Fo / 100.0
-    X_MgO = melt.get('MgO',  5.0);  X_SiO2 = melt.get('SiO2', 50.0)
-    H2O   = melt.get('H2O',  0.0)
-    if X_Fo <= 0 or X_Fo >= 1:
-        return None, None, "P2008 Eq22: Fo out of range"
-    T_K = (15294.6 + 1318.8 * np.log(X_Fo) - 2960.0 * np.log(1.0 - X_Fo)
-           + 4.56 * X_MgO - 0.22 * X_SiO2 - 350.5 * H2O / 100.0 + 273.15)
-    T_C = T_K - 273.15
+def therm_putirka2008_ol_liq_eq22(ol, melt, P_kbar=P_ASSUMED_KBAR):
+    """Putirka (2008) Eq.22 olivine-liquid thermometer.
+    SEE ±29 °C for hydrous melts, ±45 °C for anhydrous."""
+    # Thermobar T_Put2008_eq22:
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/olivine_liquid_olivine_spinel_thermometry.py
+    pn = _cations(ol, ('Si', 'Ti', 'Al', 'Fet', 'Mn', 'Mg', 'Ca', 'Na', 'K'))
+    x = _cat_frac(melt)
+    if pn['Mg'] <= 0 or min(x['Si'], x['Mg'], x['Al']) <= 0:
+        return None, None, "P2008 Eq22: need olivine MgO and melt SiO2, Al2O3, MgO"
+    DMg = (pn['Mg'] / sum(pn.values())) / x['Mg']
+    cnml = x['Mg'] + x['Fet'] + x['Ca'] + x['Mn']
+    nf = 3.5 * np.log(1 - x['Al']) + 7 * np.log(1 - x['Ti'])
+    P = 0.1 * P_kbar   # GPa
+    T_C = ((15294.6 + 1318.8 * P + 2.48348 * P**2)
+           / (8.048 + 2.8352 * np.log(DMg) + 2.097 * np.log(1.5 * cnml)
+              + 2.575 * np.log(3 * x['Si']) - 1.41 * nf
+              + 0.222 * melt.get('H2O', 0.0) + 0.5 * P))
     if not (800 < T_C < 2000):
         return None, None, f"P2008 Eq22: T={T_C:.0f}°C"
-    return T_C, 29.0, "Putirka (2008) Eq.22"
+    err = 29.0 if melt.get('H2O', 0.0) > 0 else 45.0
+    return T_C, err, f"Putirka (2008) Eq.22 (P={P_kbar:g} kbar assumed)"
 
 
-def therm_beattie1993(ol, melt):
-    """Beattie (1993) olivine-melt thermometer. SEE ±29°C."""
-    on = _norm_olivine(ol)
-    Fo = on.get('Fo', 85.0)
-    if Fo is None: Fo = 85.0
-    X_Fo    = Fo / 100.0
-    Mg_melt = melt.get('MgO', 5.0) / MW['MgO']
-    Fe_melt = melt.get('FeO', 8.0) / MW['FeO']
-    if Mg_melt + Fe_melt <= 0 or X_Fo <= 0:
-        return None, None, "Beattie1993: invalid composition"
-    X_Mg_melt = Mg_melt / (Mg_melt + Fe_melt)
-    T_K = 7846.0 / (0.466 - np.log(X_Mg_melt / X_Fo))
+def therm_beattie1993(ol, melt, P_kbar=P_ASSUMED_KBAR):
+    """Beattie (1993) olivine-melt thermometer. SEE ±44°C (anhydrous)."""
+    # Thermobar T_Beatt93_ol (returns kelvin):
+    # https://github.com/PennyWieser/Thermobar/blob/main/src/Thermobar/olivine_liquid_olivine_spinel_thermometry.py
+    pn = _cations(ol, ('Si', 'Ti', 'Al', 'Fet', 'Mn', 'Mg', 'Ca', 'Na', 'K'))
+    x = _cat_frac(melt)
+    if pn['Mg'] <= 0 or min(x['Si'], x['Mg'], x['Al']) <= 0:
+        return None, None, "Beattie1993: need olivine MgO and melt SiO2, Al2O3, MgO"
+    DMg = (pn['Mg'] / sum(pn.values())) / x['Mg']
+    cnml = x['Mg'] + x['Fet'] + x['Ca'] + x['Mn']
+    nf = 3.5 * np.log(1 - x['Al']) + 7 * np.log(1 - x['Ti'])
+    den = (52.05 / 8.3144 + 2 * np.log(DMg) + 2 * np.log(1.5 * cnml)
+           + 2 * np.log(3 * x['Si']) - nf)
+    T_K = (113.1e3 / 8.3144
+           + (0.1 * P_kbar * 1e9 - 1e5) * 4.11e-6 / 8.3144) / den
     T_C = T_K - 273.15
     if not (900 < T_C < 1900):
         return None, None, f"Beattie1993: T={T_C:.0f}°C"
-    return T_C, 29.0, "Beattie (1993)"
+    return T_C, 44.0, f"Beattie (1993) (P={P_kbar:g} kbar assumed)"
 
 
 # ── GARNET ──────────────────────────────────────────────────────────────────
 
 def therm_holdaway2001_grt_bt(grt, bt, P_kbar=5.0):
     """
-    Holdaway (2001) garnet-biotite Fe-Mg thermometer. Eq.5.
-    Full calibration including garnet composition correction.
-    SEE ±30°C. P-dependence ~4°C/kbar.
+    Holdaway garnet-biotite thermometer: no result is returned.
+
+    The published model (Holdaway 2000, Am. Mineral. 85:881) needs biotite Al
+    and Ti Margules terms and a garnet solution model; the former short
+    expression had neither and was not that calibration.
+    http://www.minsocam.org/msa/ammin/toc/Abstracts/2000_Abstracts/JA00_Abstracts/Holdaway_p881_00.pdf
     """
-    gn = _norm_garnet(grt);  bn = _norm_biotite(bt)
-    Fe_g = gn['Fe2'];  Mg_g = gn['Mg']
-    Fe_b = bn['Fe_tot'];  Mg_b = bn['Mg']
-    if Mg_g <= 0 or Mg_b <= 0:
-        return None, None, "Holdaway2001: Mg=0"
-    Kd = (Fe_g / Mg_g) / (Fe_b / Mg_b)
-    if Kd <= 0:
-        return None, None, "Holdaway2001: Kd≤0"
-    X_Grs = gn['X_Grs'];  X_Sps = gn['X_Sps']
-    # Holdaway (2001) Eq.5 (cal units)
-    num   = 3971.0 + 5765.0 * X_Grs - 13807.0 * X_Sps + P_kbar * 66.0
-    denom = R_CAL * np.log(Kd) + 1.699 - 6.213 * X_Grs + 24.48 * X_Sps
-    if abs(denom) < 1e-8:
-        return None, None, "Holdaway2001: denom≈0"
-    T_K = num / denom
-    T_C = T_K - 273.15
-    if not (200 < T_C < 900):
-        return None, None, f"Holdaway2001: T={T_C:.0f}°C"
-    return T_C, 30.0, "Holdaway (2001)"
+    return None, None, "Holdaway: no result (calibration not implemented)"
 
 
 def therm_ravna2000_grt_cpx(grt, cpx, P_kbar=10.0):
-    """
-    Ravna (2000) garnet-cpx Fe-Mg thermometer. Eq.4.
-    Valid for eclogites and granulites. SEE ±25°C.
-    """
+    """Ravna (2000) garnet-clinopyroxene Fe2+-Mg thermometer.
+    ±100 °C: the paper's statement for the experimental runs it was fitted to."""
+    # Krogh Ravna (2000) J. Metamorph. Geol. 18:211, equation as printed in
+    # https://scispace.com/pdf/the-garnet-clinopyroxene-fe2-mg-geothermometer-an-updated-fpkyzcgdml.pdf
+    # and https://www.jgeosci.org/content/jgeosci.303_Yavuz.pdf (Eq.24)
     gn = _norm_garnet(grt);  cn = _norm_pyroxene(cpx)
     Fe_g = gn['Fe2'];  Mg_g = gn['Mg']
     Fe_c = cn['Fe2'];  Mg_c = cn['Mg']
-    if Mg_g <= 0 or Mg_c <= 0:
-        return None, None, "Ravna2000: Mg=0"
+    if min(Fe_g, Mg_g, Fe_c, Mg_c) <= 0:
+        return None, None, "Ravna2000: need Fe and Mg in both minerals"
     Kd = (Fe_g / Mg_g) / (Fe_c / Mg_c)
-    if Kd <= 0:
-        return None, None, "Ravna2000: Kd≤0"
-    X_Grs    = gn['X_Grs']
-    X_Ca_cpx = cn['Ca']
-    num   = -6173.0 * X_Grs - 6526.0 * X_Ca_cpx + 10340.0 + 33.0 * P_kbar
-    denom = R_CAL * np.log(Kd) + 10.39 - 11.59 * X_Grs
-    if abs(denom) < 1e-8:
-        return None, None, "Ravna2000: denom≈0"
-    T_K = num / denom
-    T_C = T_K - 273.15
+    ca = gn['X_Grs'];  mn = gn['X_Sps'];  mgn = Mg_g / (Mg_g + Fe_g)
+    num = (1939.9 + 3270 * ca - 1396 * ca**2 + 3319 * mn - 3535 * mn**2
+           + 1105 * mgn - 3561 * mgn**2 + 2324 * mgn**3
+           + 169.4 * (P_kbar / 10.0))
+    denom = np.log(Kd) + 1.223
+    if denom <= 0:
+        return None, None, "Ravna2000: denom<=0"
+    T_C = num / denom - 273.0
     if not (400 < T_C < 1200):
         return None, None, f"Ravna2000: T={T_C:.0f}°C"
-    return T_C, 25.0, "Ravna (2000)"
+    return T_C, 100.0, "Ravna (2000)"
 
 
 def baro_gasp_holland_powell1990(grt, plag, T_C=600.0, polymorph='kyanite'):
     """
-    Holland & Powell (1990) GASP barometer.
-    Reaction: Grs + Al2SiO5 + 2Qtz = 3An
-    Requires Qtz + Al2SiO5 in assemblage. SEE ±1.5 kbar.
+    Holland & Powell (1990) GASP barometer: not available.
+
+    The earlier code inverted the equilibrium constant of
+    3 An = Grs + 2 Al2SiO5 + Qtz and used a reaction volume about ten times
+    too small (Koziol & Newton 1988 give about -6.2 to -6.6 J/bar,
+    https://msaweb.org/AmMin/AM73/AM73_216.pdf). Its thermodynamic constants
+    could not be checked, so no pressure is returned.
     """
-    gn = _norm_garnet(grt);  pn = _norm_feldspar(plag)
-    X_Grs = gn['X_Grs'];  X_Alm = gn['X_Alm'];  X_Pyr = gn['X_Pyr']
-    X_An  = pn.get('An', 50.0) / 100.0
-    if X_Grs <= 0 or X_An <= 0:
-        return None, None, "GASP H&P: Grs or An=0"
-    T_K = T_C + 273.15
-    # Non-ideal Grs activity (Ganguly & Saxena 1984 W params)
-    W_AG = 4000.0  # J/mol Alm-Grs
-    ln_g  = W_AG * (1.0 - X_Grs)**2 / (R_GAS * T_K)
-    a_Grs = (X_Grs**3) * np.exp(ln_g)
-    a_An  = X_An**3
-    K_eq  = a_An / a_Grs
-    if K_eq <= 0:
-        return None, None, "GASP H&P: K≤0"
-    # Thermodynamic parameters by polymorph (Holland & Powell 1990 Table 1)
-    params = {
-        'kyanite':     {'dH': -37625.0, 'dS': -27.8, 'dV': -6.01},
-        'sillimanite': {'dH': -31000.0, 'dS': -23.0, 'dV': -4.00},
-        'andalusite':  {'dH': -45000.0, 'dS': -37.0, 'dV': -6.20},
-    }
-    p = params.get(polymorph, params['kyanite'])
-    dH = p['dH'];  dS = p['dS'];  dV_Jbar = p['dV'] * 0.1  # cm³→J/bar
-    RT_lnK = R_GAS * T_K * np.log(K_eq)
-    P_bar  = (dH - T_K * dS + RT_lnK) / (-dV_Jbar)
-    P_kbar = P_bar / 1000.0
-    if not (0 < P_kbar < 30):
-        return None, None, f"GASP H&P: P={P_kbar:.1f} kbar"
-    return P_kbar, 1.5, f"Holland & Powell (1990) GASP [{polymorph}]"
+    return None, None, "Holland & Powell (1990) GASP not implemented - no pressure"
 
 
 def baro_gasp_newton_haselton1981(grt, plag, T_C=600.0, polymorph='kyanite'):
     """
-    Newton & Haselton (1981) GASP barometer. Alternative calibration.
-    SEE ±1.5 kbar. Equation from Adv. Phys. Geochem. 1:131-147.
+    Newton & Haselton (1981) GASP barometer: not available.
+
+    The earlier code inverted the equilibrium constant of
+    3 An = Grs + 2 Al2SiO5 + Qtz and used a reaction volume about ten times
+    too small (Koziol & Newton 1988 give about -6.2 to -6.6 J/bar,
+    https://msaweb.org/AmMin/AM73/AM73_216.pdf). Its thermodynamic constants
+    could not be checked, so no pressure is returned.
     """
-    gn = _norm_garnet(grt);  pn = _norm_feldspar(plag)
-    X_Grs = gn['X_Grs']
-    X_An  = pn.get('An', 50.0) / 100.0
-    if X_Grs <= 0 or X_An <= 0:
-        return None, None, "GASP N&H: Grs or An=0"
-    T_K = T_C + 273.15
-    a_Grs = X_Grs**3
-    a_An  = X_An**3
-    K_eq  = a_An / a_Grs
-    if K_eq <= 0:
-        return None, None, "GASP N&H: K≤0"
-    # Newton & Haselton (1981) parameters (kyanite assembly)
-    poly_params = {
-        'kyanite':     {'dH': -35300.0, 'dS': -26.1, 'dV': -6.01},
-        'sillimanite': {'dH': -28700.0, 'dS': -21.4, 'dV': -4.00},
-        'andalusite':  {'dH': -43600.0, 'dS': -35.3, 'dV': -6.20},
-    }
-    p = poly_params.get(polymorph, poly_params['kyanite'])
-    dH = p['dH'];  dS = p['dS'];  dV_Jbar = p['dV'] * 0.1
-    RT_lnK = R_GAS * T_K * np.log(K_eq)
-    P_bar  = (dH - T_K * dS + RT_lnK) / (-dV_Jbar)
-    P_kbar = P_bar / 1000.0
-    if not (0 < P_kbar < 30):
-        return None, None, f"GASP N&H: P={P_kbar:.1f} kbar"
-    return P_kbar, 1.5, f"Newton & Haselton (1981) GASP [{polymorph}]"
+    return None, None, "Newton & Haselton (1981) GASP not implemented - no pressure"
 
 
 # ============================================================================
@@ -876,14 +1097,6 @@ class ThermobarometrySuitePlugin:
     Pyroxene · Feldspar · Amphibole · Olivine · Garnet
     """
 
-    KD_RANGES = {
-        'olivine':   (0.27, 0.33),
-        'cpx':       (0.23, 0.29),
-        'opx':       (0.27, 0.33),
-        'amphibole': (0.25, 0.35),
-        'garnet':    (0.20, 0.40),
-    }
-
     def __init__(self, main_app):
         self.app     = main_app
         self.window  = None
@@ -914,7 +1127,7 @@ class ThermobarometrySuitePlugin:
         # Olivine
         self.ol_therm_var      = tk.StringVar(value="eq4")
         self.ol_kd_var         = tk.BooleanVar(value=True)
-        self.ol_kd_tol_var     = tk.DoubleVar(value=0.05)
+        self.ol_kd_tol_var     = tk.DoubleVar(value=0.03)
 
         # Garnet
         self.grt_therm_var     = tk.StringVar(value="grt_bt_holdaway")
@@ -1031,6 +1244,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
+                            _flag_kd(r, kd_cpx_opx(cpx, opx))
                             results.append(r)
 
             elif therm == "two_px_p2003":
@@ -1040,6 +1254,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
+                            _flag_kd(r, kd_cpx_opx(cpx, opx))
                             results.append(r)
 
             elif therm == "cpx_liq":
@@ -1053,6 +1268,9 @@ class ThermobarometrySuitePlugin:
                                 Pb, Pe, bl = baro_nimis_taylor_cpx(cpx, T)
                                 if Pb:
                                     r['P_kbar'] = Pb; r['P_err'] = Pe
+                                else:
+                                    r['method'] = f"{lbl}; {bl}"
+                            _flag_kd(r, kd_cpx_liq(cpx, melt))
                             results.append(r)
 
         if self.mc_enable_var.get() and results:
@@ -1083,6 +1301,7 @@ class ThermobarometrySuitePlugin:
                                 H, He, hl = hygro_waters_lange_2015(plag, melt, T)
                                 if H is not None:
                                     r['H2O_wt'] = H; r['H2O_err'] = He
+                            _flag_kd(r, kd_plag_liq(plag, melt, T))
                             results.append(r)
 
         elif therm == "two_fsp":
@@ -1155,19 +1374,23 @@ class ThermobarometrySuitePlugin:
                         results.append({'sample_id': sid, 'mineral': 'ol',
                                         'T_C': T, 'T_err': Te,
                                         'Kd': Kd, 'method': lbl})
-                elif therm == "eq22":
-                    res = therm_putirka2008_ol_liq_eq22(ol, melt)
-                    if res[0]:
-                        T, Te, lbl = res
-                        results.append({'sample_id': sid, 'mineral': 'ol',
-                                        'T_C': T, 'T_err': Te, 'method': lbl})
-                elif therm == "beattie":
-                    res = therm_beattie1993(ol, melt)
-                    if res[0]:
-                        T, Te, lbl = res
-                        results.append({'sample_id': sid, 'mineral': 'ol',
-                                        'T_C': T, 'T_err': Te, 'method': lbl})
+                elif therm in ("eq22", "beattie"):
+                    fn = (therm_putirka2008_ol_liq_eq22 if therm == "eq22"
+                          else therm_beattie1993)
+                    T, Te, lbl = fn(ol, melt)
+                    if T:
+                        r = {'sample_id': sid, 'mineral': 'ol',
+                             'T_C': T, 'T_err': Te, 'method': lbl}
+                        if kd_on:
+                            kd = therm_putirka2008_ol_liq_eq4(
+                                ol, melt, enforce_kd=False)[2]
+                            if kd is not None:
+                                _flag_kd(r, (kd, abs(kd - 0.30) <= kd_tol + 1e-9))
+                        results.append(r)
 
+        if not results and therm == "eq4":
+            return ("Putirka (2008) Eq.4 temperature is unavailable (unverified). "
+                    "Use Eq.22 or Beattie (1993).")
         return results if results else "No olivine results (check Kd or sample IDs)"
 
     def _calc_garnet(self):
@@ -1211,6 +1434,8 @@ class ThermobarometrySuitePlugin:
                         Pb, Pe, bl = baro_gasp_holland_powell1990(grt, plag, T, poly)
                     else:
                         Pb, Pe, bl = baro_gasp_newton_haselton1981(grt, plag, T, poly)
+                    if not Pb:
+                        r['method'] = f"{lbl_t}; {bl}"
                     if Pb:
                         r['P_kbar'] = Pb; r['P_err'] = Pe
                         # One P-T iteration — re-run thermometer at new P
@@ -1229,6 +1454,9 @@ class ThermobarometrySuitePlugin:
                     break
 
             results.append(r)
+        if not results and therm == "grt_bt_holdaway":
+            return ("Holdaway garnet-biotite thermometer: no result available "
+                    "(calibration not implemented). Use Grt-Cpx Ravna (2000).")
         return results if results else "No garnet P-T results"
 
     def _run_mc_pyroxene(self, results):
@@ -1245,10 +1473,15 @@ class ThermobarometrySuitePlugin:
                             if m.get('sample_id') == sid), None)
             if cpx_d is None:
                 continue
-            therm_fn = therm_bkn_two_px if opx_d else therm_putirka2008_cpx_liq
-            min2  = opx_d if opx_d else melt_d
+            # perturb the same thermometer that produced the result
+            choice = self.px_therm_var.get()
+            therm_fn = {"two_px_bkn": therm_bkn_two_px,
+                        "two_px_p2003": therm_putirka2003_two_px}.get(
+                            choice, therm_putirka2008_cpx_liq)
+            min2  = melt_d if choice == "cpx_liq" else opx_d
             Tm, Ts, Pm, Ps = monte_carlo_pt(
-                therm_fn, None, cpx_d, min2, None, n, s)
+                therm_fn, None, cpx_d, min2, None, n, s,
+                therm_kwargs={'P_kbar': self.px_P_var.get()})
             if Ts: r['T_err'] = Ts
             if Ps: r['P_err'] = Ps
 
@@ -1411,7 +1644,7 @@ class ThermobarometrySuitePlugin:
         tf = tk.LabelFrame(left, text="🌡️ Thermometer", bg="#f2f3f4", pady=3, padx=5)
         tf.pack(fill=tk.X, padx=6, pady=2)
         opts = [("Two-pyroxene BKN (1990)",           "two_px_bkn"),
-                ("Two-pyroxene Putirka (2003)",        "two_px_p2003"),
+                ("Two-pyroxene Putirka (2008) Eq.36",  "two_px_p2003"),
                 ("Cpx-liquid Putirka (2008) Eq.33",   "cpx_liq")]
         for txt, val in opts:
             tk.Radiobutton(tf, text=txt, variable=self.px_therm_var,
@@ -1488,9 +1721,9 @@ class ThermobarometrySuitePlugin:
         cf = tk.LabelFrame(left, text="📐 Calibration", bg="#f2f3f4", pady=3, padx=5)
         cf.pack(fill=tk.X, padx=6, pady=2)
         cals = [
-            ("Ridolfi et al. (2010)  ±22°C/±0.6 kb",      "ridolfi2010"),
-            ("Ridolfi & Renzulli (2012)  ±24°C/±0.4 kb",  "ridolfi2012"),
-            ("Putirka (2016) Eq.5&6  ±30°C/±3.1 kb",      "putirka2016"),
+            ("Ridolfi et al. (2010)  ±22°C/±14-33% P",      "ridolfi2010"),
+            ("Ridolfi & Renzulli (2012)  ±23.5°C/±11.5% P",  "ridolfi2012"),
+            ("Putirka (2016) Eq.5  ±30°C (T only)",       "putirka2016"),
         ]
         for txt, val in cals:
             tk.Radiobutton(cf, text=txt, variable=self.amph_cal_var,
@@ -1524,9 +1757,9 @@ class ThermobarometrySuitePlugin:
 
         tf = tk.LabelFrame(left, text="🌡️ Thermometer", bg="#f2f3f4", pady=3, padx=5)
         tf.pack(fill=tk.X, padx=6, pady=2)
-        opts = [("Putirka (2008) Eq.4  Kd-based  ±45°C", "eq4"),
-                ("Putirka (2008) Eq.22  Fo-based  ±29°C", "eq22"),
-                ("Beattie (1993)  ±29°C",                  "beattie")]
+        opts = [("Putirka (2008) Eq.4  Kd test only (no T)", "eq4"),
+                ("Putirka (2008) Eq.22  Fo-based  ±29/45°C", "eq22"),
+                ("Beattie (1993)  ±44°C",                  "beattie")]
         for txt, val in opts:
             tk.Radiobutton(tf, text=txt, variable=self.ol_therm_var,
                            value=val, bg="#f2f3f4",
@@ -1562,10 +1795,10 @@ class ThermobarometrySuitePlugin:
 
         tf = tk.LabelFrame(left, text="🌡️ Thermometer", bg="#f2f3f4", pady=3, padx=5)
         tf.pack(fill=tk.X, padx=6, pady=2)
-        tk.Radiobutton(tf, text="Grt-Bt  Holdaway (2001)  ±30°C",
+        tk.Radiobutton(tf, text="Grt-Bt  Holdaway (unavailable)",
                        variable=self.grt_therm_var, value="grt_bt_holdaway",
                        bg="#f2f3f4", font=("Arial", 8)).pack(anchor=tk.W)
-        tk.Radiobutton(tf, text="Grt-Cpx  Ravna (2000)  ±25°C",
+        tk.Radiobutton(tf, text="Grt-Cpx  Ravna (2000)  ±100°C",
                        variable=self.grt_therm_var, value="grt_cpx_ravna",
                        bg="#f2f3f4", font=("Arial", 8)).pack(anchor=tk.W)
 

@@ -27,3 +27,14 @@ config/server_mode_synced.json
 field_files/
 config/server_mode_settings.json
 config/taxa/
+
+# Windows starter: build outputs
+windows/dist/
+windows/launcher/core.zip
+windows/launcher/wheels/
+windows/launcher/requirements-core.txt
+
+# keep out of the repository
+android/
+.directory
+.megaignore

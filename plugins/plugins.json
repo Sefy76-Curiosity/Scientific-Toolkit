@@ -528,7 +528,8 @@
       "pandas",
       "scipy",
       "matplotlib",
-      "pillow"
+      "pillow",
+      "colour-science"
     ],
     "download_url": "https://gitlab.com/sefy76/scientific-toolkit/-/raw/main/plugins/software/archaeology_archaeometry_software_suite.py?ref_type=heads"
   },
@@ -1057,6 +1058,8 @@
       "scipy",
       "matplotlib",
       "pygimli",
+      "simpeg",
+      "discretize",
       "harmonica",
       "pyproj",
       "folium",
@@ -1160,7 +1163,7 @@
     "id": "literature_comparison",
     "name": "Literature Comparison",
     "version": "2.2",
-    "description": "Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches",
+    "description": "Compare your basalt samples with reference data you load from CSV (no built-in reference sets)",
     "author": "Sefy Levy",
     "category": "software",
     "field": "Archaeology & Archaeometry",

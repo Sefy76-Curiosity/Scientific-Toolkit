@@ -35,6 +35,10 @@ from tkinter import ttk, messagebox, filedialog
 import numpy as np
 from datetime import datetime
 import time
+import json
+import ssl
+import urllib.request
+import urllib.parse
 import re
 import os
 import csv
@@ -422,22 +426,8 @@ class DependencyManager:
 
     @staticmethod
     def check_sciaps():
-        try:
-            import sciaps
-            return True, "sciaps-sdk", None
-        except ImportError:
-            return False, "sciaps-sdk", (
-                "📱 SCIAPS SDK (OPTIONAL - LIVE CONTROL)\n"
-                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-                "Live control of SciAps instruments:\n"
-                "• X-550/X-505 pXRF - Full instrument control\n"
-                "• Z-300/Z-500 LIBS - Full instrument control\n"
-                "• Real-time spectrum acquisition\n"
-                "• Battery status, HV control\n\n"
-                "Contact SciAps for SDK access:\n"
-                "  support@sciaps.com\n\n"
-                "CSV import still works without SDK."
-            )
+        # SciAps Remote Control API is plain REST over HTTPS; only the standard library is needed.
+        return True, "SciAps REST API", None
 
     @staticmethod
     def check_visa():
@@ -577,206 +567,234 @@ def show_dependency_dialog(missing_deps):
 
 
 # ============================================================================
-# REAL SCIAPS SDK ADAPTER - FULL IMPLEMENTATION, NO MOCKS
+# SCIAPS REMOTE CONTROL API (REST) - X-series XRF and Z-series LIBS
 # ============================================================================
+# Source: SciAps, "SciAps Remote Control API" (official repository: README endpoint table,
+# the data classes in api/src/main/java/com/sciaps, and the demo client):
+# https://github.com/SciAps/SciApsApi
+# Software v4.0+ serves the API over HTTPS; plain HTTP ends on 2027-02-01. The documented examples
+# use http://192.168.42.129:8080 . The README gives no HTTPS port and says nothing about certificates,
+# so HTTPS is tried on 8080 and 443 before HTTP, and certificates are verified unless the user opts out.
+#   SCIAPS_HOST       analyzer address (host, host:port or full URL)
+#   SCIAPS_MODE       application mode to run (one of the "apps" the analyzer lists)
+#   SCIAPS_CA_BUNDLE  certificate file to trust for the analyzer
+#   SCIAPS_INSECURE=1 accept the analyzer's certificate without verifying it
+SCIAPS_DEFAULT_HOST = "192.168.42.129"
+
+# ChemInfo.flags (ChemInfo.java)
+SCIAPS_TYPE_ERROR = 1
+SCIAPS_TYPE_LESS_LOD = 8
+
+_ELEMENT_SYMBOLS = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
+    "Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm "
+    "Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu").split()
+
+
 class RealSciApsSDKAdapter:
-    """REAL SciAps SDK Implementation - Complete instrument control"""
+    """SciAps analyzer over the official Remote Control API (REST). Nothing is reported that the analyzer did not send."""
 
     def __init__(self):
-        self.analyzer = None
+        self.analyzer = None          # the InstrumentId reply while connected
         self.connected = False
+        self.base_url = ""
         self.model = ""
         self.serial = ""
         self.firmware = ""
+        self.family = ""
+        self.apps = []
         self.sdk_version = ""
         self.connection_type = ""
+        self.mode = ""
+        self.test_time = None
 
-        if HAS_SCIAPS:
+    # ------------------------------------------------------------ HTTP
+    def _request(self, method: str, url: str, body=None, timeout: float = 10.0) -> Dict:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method=method)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        context = None
+        if url.lower().startswith("https"):
+            context = ssl.create_default_context(cafile=os.environ.get("SCIAPS_CA_BUNDLE") or None)
+            if os.environ.get("SCIAPS_INSECURE") == "1":
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+        with urllib.request.urlopen(req, timeout=timeout, context=context) as reply:
+            raw = reply.read()
+        return json.loads(raw.decode("utf-8")) if raw.strip() else {}
+
+    @staticmethod
+    def _candidates(address: str) -> List[str]:
+        address = (address or "").strip().rstrip("/")
+        if "://" in address:
+            return [address]
+        if ":" in address:
+            return [f"https://{address}", f"http://{address}"]
+        return [f"https://{address}:8080", f"https://{address}", f"http://{address}:8080"]
+
+    def _identify(self, address: str, timeout: float = 4.0):
+        """GET /api/v2/id. Returns (base_url, InstrumentId, "") or ("", None, reason)."""
+        problems = []
+        for base in self._candidates(address):
             try:
-                import sciaps
-                self.sdk_version = getattr(sciaps, '__version__', '1.0.0')
-            except:
-                pass
+                reply = self._request("GET", f"{base}/api/v2/id", timeout=timeout)
+            except Exception as e:
+                problems.append(f"{base}: {e}")
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    return "", None, (f"{base}: the analyzer's HTTPS certificate is not trusted. Set SCIAPS_CA_BUNDLE "
+                                      "to its certificate, or SCIAPS_INSECURE=1 to accept it unverified.")
+                continue
+            if isinstance(reply, dict) and reply.get("family") and reply.get("id"):
+                return base, reply, ""
+            problems.append(f"{base}: the reply is not a SciAps InstrumentId")
+        return "", None, "; ".join(problems)
 
     def list_devices(self) -> List[Dict]:
-        """Discover REAL SciAps devices via USB/WiFi with full details"""
-        devices = []
-        if not HAS_SCIAPS:
-            return devices
-
-        try:
-            import sciaps
-            found_devices = sciaps.discover(timeout=3.0)
-
-            for d in found_devices:
-                device_info = {
-                    'id': d.device_id,
-                    'model': d.model,
-                    'serial': d.serial_number,
-                    'connection': d.connection_type,
-                    'type': 'pXRF' if 'X-' in d.model else 'LIBS',
-                    'battery': getattr(d, 'battery_level', 0),
-                    'temperature': getattr(d, 'temperature', 25),
-                    'status': getattr(d, 'status', 'Unknown'),
-                    'firmware': getattr(d, 'firmware_version', 'Unknown')
-                }
-                devices.append(device_info)
-
-        except Exception as e:
-            print(f"SciAps discovery error: {e}")
-
-        return devices
+        """The API has no discovery call: ask the configured (or documented default) address who it is."""
+        address = os.environ.get("SCIAPS_HOST") or SCIAPS_DEFAULT_HOST
+        base, info, why = self._identify(address)
+        if info is None:
+            print(f"SciAps: no analyzer at {address}: {why}")
+            return []
+        return [{'id': base, 'model': info.get('model', ''), 'serial': info.get('id', ''),
+                 'connection': 'REST', 'type': 'pXRF' if info['family'].upper() == 'XRF' else info['family']}]
 
     def connect(self, device_id: str) -> Tuple[bool, str]:
-        """Connect to REAL SciAps device with full handshake"""
-        if not HAS_SCIAPS:
-            return False, "SciAps SDK not installed"
-
-        try:
-            import sciaps
-            self.analyzer = sciaps.connect(device_id, timeout=30)
-
-            # Get complete instrument info
-            self.model = self.analyzer.model
-            self.serial = self.analyzer.serial_number
-            self.firmware = getattr(self.analyzer, 'firmware_version', 'Unknown')
-            self.connection_type = getattr(self.analyzer, 'connection_type', 'USB')
-
-            self.connected = True
-            return True, f"Connected to {self.model} (SN: {self.serial})"
-
-        except sciaps.ConnectionError as e:
-            return False, f"Connection failed: {e}"
-        except sciaps.TimeoutError as e:
-            return False, f"Connection timeout: {e}"
-        except Exception as e:
-            return False, f"Unexpected error: {e}"
+        self.disconnect()
+        base, info, why = self._identify(device_id or os.environ.get("SCIAPS_HOST") or SCIAPS_DEFAULT_HOST, timeout=10)
+        if info is None:
+            return False, f"SciAps: {why}"
+        family = str(info.get("family", "")).upper()
+        if family not in ("XRF", "LIBS"):
+            return False, f"SciAps: this analyzer is '{family}', not an XRF or LIBS analyzer"
+        self.analyzer, self.base_url, self.family = info, base, family
+        model = info.get("model") or ""
+        # "X-series" / "LIBS" only label the family; the rest is what the analyzer reports
+        self.model = f"{'X-series' if family == 'XRF' else 'LIBS'} {model}".strip()
+        self.serial = info.get("id", "")
+        self.firmware = info.get("swVersion", "")
+        self.apps = list(info.get("apps") or [])
+        self.connection_type = base
+        self.connected = True
+        return True, f"Connected to {self.model} (ID: {self.serial}) at {base}"
 
     def disconnect(self):
-        """Disconnect from REAL device cleanly"""
-        if self.analyzer and HAS_SCIAPS:
-            try:
-                self.analyzer.disconnect()
-            except:
-                pass
         self.connected = False
         self.analyzer = None
 
     def get_status(self) -> Dict:
-        """Get REAL device status with all parameters"""
-        if not self.connected or not self.analyzer:
+        """GET /api/v2/status (XInstrumentStatus / ZInstrumentStatus): only what the analyzer reports."""
+        if not self.connected:
             return {}
-
         try:
-            status = {
-                'battery': self.analyzer.battery_level,
-                'temperature': getattr(self.analyzer, 'temperature', 25),
-                'detector_temp': getattr(self.analyzer, 'detector_temperature', 25),
-                'hv_status': getattr(self.analyzer, 'hv_status', 'On'),
-                'hv_voltage': getattr(self.analyzer, 'hv_voltage', 40),
-                'counts': getattr(self.analyzer, 'total_counts', 0),
-                'count_rate': getattr(self.analyzer, 'count_rate', 0),
-                'uptime': getattr(self.analyzer, 'uptime', 0),
-                'memory': getattr(self.analyzer, 'memory_available', 0)
-            }
-            return status
+            reply = self._request("GET", f"{self.base_url}/api/v2/status")
         except Exception as e:
             print(f"Status error: {e}")
             return {}
+        status = dict(reply)
+        if "batteryLevel" in status:
+            status["battery"] = status["batteryLevel"]
+        return status
 
-    def set_acquisition_parameters(self,
-                                  mode: str = "GeoChem",
-                                  time_sec: float = 30.0,
-                                  voltage_kv: float = 40.0,
-                                  current_ua: float = 1.0,
-                                  filter: str = "None"):
-        """Set REAL acquisition parameters with full control"""
-        if not self.connected or not self.analyzer:
-            return
+    def _pick_mode(self, wanted: str) -> str:
+        if not self.apps:
+            raise Exception("SciAps: the analyzer lists no application modes")
+        lower = {a.lower(): a for a in self.apps}
+        for name in (os.environ.get("SCIAPS_MODE"), wanted, "geochem", "mining", "soil"):
+            if name and name.lower() in lower:
+                return lower[name.lower()]
+        return self.apps[0]
 
-        try:
-            import sciaps
+    def set_acquisition_parameters(self, mode: str = "GeoChem", time_sec: float = 30.0,
+                                   voltage_kv: float = 40.0, current_ua: float = 1.0, filter: str = "None"):
+        """Choose the mode and test time. Tube voltage, current and filter are factory beam settings
+        (XBeamSettings); they are NOT changed here - the analyzer's own calibration settings are used."""
+        self.mode = self._pick_mode(mode)
+        self.test_time = time_sec
 
-            # Map to SDK acquisition modes
-            mode_map = {
-                "GeoChem": sciaps.AcquisitionMode.GEOCHEMISTRY,
-                "Mining": sciaps.AcquisitionMode.MINING,
-                "Soil": sciaps.AcquisitionMode.SOIL,
-                "Alloy": sciaps.AcquisitionMode.ALLOY,
-                "Quick": sciaps.AcquisitionMode.QUICK
-            }
-
-            if hasattr(self.analyzer, 'acquisition_mode'):
-                self.analyzer.acquisition_mode = mode_map.get(mode, sciaps.AcquisitionMode.GEOCHEMISTRY)
-
-            if hasattr(self.analyzer, 'acquisition_time_ms'):
-                self.analyzer.acquisition_time_ms = int(time_sec * 1000)
-
-            if hasattr(self.analyzer, 'xray_voltage_kv'):
-                self.analyzer.xray_voltage_kv = voltage_kv
-
-            if hasattr(self.analyzer, 'xray_current_ua'):
-                self.analyzer.xray_current_ua = current_ua
-
-            if hasattr(self.analyzer, 'filter'):
-                self.analyzer.filter = filter
-
-        except Exception as e:
-            print(f"Parameter error: {e}")
+    def _user_settings(self, mode: str) -> Dict:
+        """XRF: the analyzer's XAcquisitionSettings with the beam times set to the requested test time.
+        Sent with the test request only (no PUT), so nothing is stored on the analyzer."""
+        if self.family != "XRF":
+            return {}
+        settings = self._request("GET", f"{self.base_url}/api/v2/acquisitionParams/user?"
+                                 + urllib.parse.urlencode({"mode": mode}))
+        if settings.get("beamTimes") and self.test_time and self.test_time > 0:
+            settings["beamTimes"] = [int(self.test_time * 1000)] * len(settings["beamTimes"])
+        return settings
 
     def acquire_spectrum(self) -> Dict:
-        """Acquire REAL spectrum with full data - NO MOCK"""
-        if not self.connected or not self.analyzer:
+        """POST /api/v2/test/final?mode=... - FIRES the analyzer (X-rays or laser) and returns its own result."""
+        if not self.connected:
             raise Exception("Not connected to any device")
-
+        mode = self.mode or self._pick_mode("")
         try:
-            import sciaps
-            measurement = self.analyzer.measure()
-
-            elements = {}
-            errors = {}
-
-            # Parse ALL elements with uncertainties
-            for element in measurement.elements:
-                elements[f"{element.symbol}_ppm"] = element.concentration
-                errors[f"{element.symbol}_ppm"] = getattr(element, 'uncertainty', element.concentration * 0.05)
-
-            # Get full spectrum if available
-            spectrum = []
-            if hasattr(measurement, 'spectrum') and measurement.spectrum is not None:
-                spectrum = measurement.spectrum.tolist()
-
-            result = {
-                'elements': elements,
-                'errors': errors,
-                'spectrum': spectrum,
-                'model': self.model,
-                'serial': self.serial,
-                'live_time': getattr(measurement, 'live_time_seconds', 30),
-                'real_time': getattr(measurement, 'real_time_seconds', 30),
-                'voltage': getattr(measurement, 'voltage_kv', 40),
-                'current': getattr(measurement, 'current_ua', 1.0),
-                'filter': getattr(measurement, 'filter', 'None'),
-                'atmosphere': getattr(measurement, 'atmosphere', 'air'),
-                'timestamp': measurement.timestamp.isoformat() if hasattr(measurement, 'timestamp') else None
-            }
-
-            return result
-
+            body = self._user_settings(mode)
+            reply = self._request("POST", f"{self.base_url}/api/v2/test/final?"
+                                  + urllib.parse.urlencode({"mode": mode}), body=body, timeout=600)
         except Exception as e:
             raise Exception(f"Acquisition failed: {e}")
 
-    def acquire_quick(self) -> Dict:
-        """Quick acquisition - 5 seconds"""
-        if not self.connected or not self.analyzer:
-            raise Exception("Not connected")
+        # XTestResult.status is an XResultCodes int (0 = success); ZTestResult.status is "CODE_..."
+        status = reply.get("status")
+        if status not in (0, "CODE_SUCCESS") or reply.get("abortedByUser") in (True, "true") or reply.get("errorCode"):
+            raise Exception(f"Acquisition failed: analyzer status {status!r}, errorCode {reply.get('errorCode')}")
+        test = reply.get("testData")
+        if not test or not test.get("chemistry"):
+            raise Exception("Acquisition failed: the analyzer returned no chemistry")
 
-        try:
-            if hasattr(self.analyzer, 'acquisition_time_ms'):
-                self.analyzer.acquisition_time_ms = 5000
-            return self.acquire_spectrum()
-        except Exception as e:
-            raise Exception(f"Quick acquisition failed: {e}")
+        elements, errors, below_lod, flagged = {}, {}, [], []
+        for item in test["chemistry"]:
+            z = item.get("atomicNumber", 0)
+            if not 1 <= z <= len(_ELEMENT_SYMBOLS) or item.get("percent") is None:
+                continue
+            symbol, flags = _ELEMENT_SYMBOLS[z - 1], item.get("flags", 0)
+            if flags & SCIAPS_TYPE_LESS_LOD:
+                below_lod.append(symbol)
+                continue
+            if flags & SCIAPS_TYPE_ERROR:
+                flagged.append(symbol)
+                continue
+            elements[f"{symbol}_ppm"] = item["percent"] * 10000.0        # ChemInfo.percent -> ppm
+            if item.get("uncertainty") is not None:
+                errors[f"{symbol}_ppm"] = item["uncertainty"] * 10000.0
+
+        # XSpectrum: keV, uA, filterPos are per beam; a single value is given only when all beams agree
+        spectra = reply.get("spectra") or []
+
+        def common(key):
+            values = {s.get(key) for s in spectra if s.get(key) is not None}
+            return values.pop() if len(values) == 1 else None
+
+        duration = test.get("durationMs")
+        stamp = test.get("timestamp")
+        filt = common("filterPos")
+        return {
+            'elements': elements,
+            'errors': errors,
+            'below_lod': below_lod,
+            'flagged': flagged,
+            'spectrum': spectra,
+            'model': self.model,
+            'serial': self.serial,
+            'mode': mode,
+            'technique': 'XRF' if self.family == 'XRF' else 'LIBS',
+            'live_time': None,            # XSpectrum.liveTime has no documented unit: kept in 'spectrum' only
+            'real_time': duration / 1000.0 if duration else None,
+            'voltage': common("keV"),
+            'current': common("uA"),
+            'filter': None if filt is None else f"position {filt}",
+            'atmosphere': None,
+            'timestamp': None if stamp is None else stamp
+        }
+
+    def acquire_quick(self) -> Dict:
+        """Quick acquisition - 5 seconds per beam"""
+        if not self.connected:
+            raise Exception("Not connected")
+        self.test_time = 5.0
+        return self.acquire_spectrum()
 
 
 # ============================================================================
@@ -1802,9 +1820,9 @@ class ElementalMeasurement:
             'Instrument': f"{self.instrument} - {self.instrument_model}",
             'Technique': self.technique,
             'QC_Standard': self.qc_standard if self.is_qc else '',
-            'Live_Time_s': f"{self.live_time_sec:.1f}",
-            'Voltage_kV': f"{self.voltage_kv:.1f}",
-            'Current_uA': f"{self.current_ua:.2f}",
+            'Live_Time_s': '' if self.live_time_sec is None else f"{self.live_time_sec:.1f}",
+            'Voltage_kV': '' if self.voltage_kv is None else f"{self.voltage_kv:.1f}",
+            'Current_uA': '' if self.current_ua is None else f"{self.current_ua:.2f}",
             'Filter': self.filter,
             'Atmosphere': self.atmosphere,
         }
@@ -2010,7 +2028,7 @@ class ElementalGeochemistrySuitePlugin:
         status_bar.pack_propagate(False)
 
         deps_status = []
-        if HAS_SCIAPS: deps_status.append("SciAps SDK ✓")
+        if HAS_SCIAPS: deps_status.append("SciAps REST API ✓")
         if HAS_PANDAS: deps_status.append("Pandas ✓")
         if HAS_MPL: deps_status.append("Matplotlib ✓")
         if HAS_SKLEARN: deps_status.append("Scikit-learn ✓")
@@ -2428,7 +2446,7 @@ class ElementalGeochemistrySuitePlugin:
 
         devices = self.sciaps.list_devices()
         if not devices:
-            raise Exception("No SciAps devices found.\n\nCheck USB/WiFi connection and device power.")
+            raise Exception("No SciAps analyzer answered.\n\nCheck the USB/WiFi connection; set SCIAPS_HOST to the analyzer's address.")
 
         ok, msg = self.sciaps.connect(devices[0]['id'])
         if not ok:
@@ -2454,12 +2472,15 @@ class ElementalGeochemistrySuitePlugin:
                 sample_id=f"SciAps_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
                 instrument="SciAps",
                 instrument_model=result['model'],
-                technique="XRF" if 'X-' in result['model'] else "LIBS",
+                technique=result.get('technique') or ("XRF" if 'X-' in result['model'] else "LIBS"),
                 elements_raw=result['elements'],
                 elements_1sigma=result.get('errors', {}),
-                live_time_sec=result['live_time'],
-                voltage_kv=voltage,
-                current_ua=current,
+                live_time_sec=result['live_time'],      # None if the device did not report it
+                real_time_sec=result['real_time'],
+                voltage_kv=result['voltage'],           # reported values only, not the request
+                current_ua=result['current'],
+                filter=result['filter'] or "",
+                atmosphere=result['atmosphere'] or "",
                 thickness_mm=thickness
             )
 
@@ -2473,7 +2494,7 @@ class ElementalGeochemistrySuitePlugin:
             self._update_element_display_threadsafe(self.current_measurement)
             self.ui.schedule(lambda: self.direct_import_btn.config(state="normal"))
 
-            version_text = f" v{self.sciaps.sdk_version}" if self.sciaps.sdk_version else ""
+            version_text = f" ({result['mode']} mode)" if result.get('mode') else ""
             self._update_status_threadsafe(f"✅ SciAps{version_text}: {len(result['elements'])} elements from {result['model']}", "#27ae60")
 
 

@@ -39,6 +39,22 @@ class SQLConsolePlugin:
         # Convert to DataFrame for easy SQLite creation
         df = pd.DataFrame(samples)
 
+        # SQLite column names ignore case: "Sample" and "sample" would stop the table being made
+        seen, names = set(), []
+        for col in map(str, df.columns):
+            name, n = col, 1
+            while name.lower() in seen:
+                n += 1
+                name = f"{col}_{n}"
+            seen.add(name.lower())
+            names.append(name)
+        df.columns = names
+
+        # SQLite only stores plain values (not arrays, lists or dicts)
+        for col in df.columns:
+            if df[col].dtype == object:
+                df[col] = df[col].map(lambda v: v if v is None or isinstance(v, (str, int, float, bytes)) else str(v))
+
         # Create table and insert data
         df.to_sql('samples', self.conn, index=False, if_exists='replace')
 
@@ -201,8 +217,8 @@ class SQLConsolePlugin:
             cursor = self.conn.cursor()
             cursor.execute(sql)
 
-            # Check if it's a SELECT query
-            if sql.strip().upper().startswith('SELECT'):
+            # Statements that return rows (SELECT, WITH, PRAGMA, ...)
+            if cursor.description is not None:
                 rows = cursor.fetchall()
 
                 if rows:
@@ -218,7 +234,7 @@ class SQLConsolePlugin:
             else:
                 # For INSERT, UPDATE, DELETE, etc.
                 self.conn.commit()
-                changes = cursor.rowcount
+                changes = max(cursor.rowcount, 0)
                 self._print_output(f"Query OK, {changes} rows affected\n")
                 self.status_var.set(f"{changes} rows affected")
 

@@ -23,6 +23,16 @@ PLUGIN_INFO = {
     'description': 'Basic plots with PIL/Pillow'
 }
 
+def _num(sample, key):
+    """Value of a column (or its standardized "<oxide>_wt" form) as float; NaN when absent or blank."""
+    for name in (key, key + "_wt"):
+        try:
+            return float(sample[name])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float("nan")
+
+
 def plot_pillow(frame, samples):
     """Draw a basic Pillow histogram inside the given tkinter frame."""
     if not HAS_PILLOW:
@@ -51,8 +61,8 @@ def plot_pillow(frame, samples):
     ratios = []
     for s in samples:
         try:
-            zr = float(s.get('Zr_ppm', 0))
-            nb = float(s.get('Nb_ppm', 1))
+            zr = _num(s, 'Zr_ppm')
+            nb = _num(s, 'Nb_ppm')
             if zr > 0 and nb > 0:
                 ratios.append(zr/nb)
         except Exception as e:
@@ -68,7 +78,7 @@ def plot_pillow(frame, samples):
 
         counts = [0] * bins
         for r in ratios:
-            bin_idx = int((r - min_ratio) / bin_width) if bin_width > 0 else 0
+            bin_idx = min(int((r - min_ratio) / bin_width), bins - 1)   # maximum goes in the last bin
             if 0 <= bin_idx < bins:
                 counts[bin_idx] += 1
 

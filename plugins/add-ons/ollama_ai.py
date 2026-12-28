@@ -222,7 +222,7 @@ class OllamaAIPlugin:
 
         def update_temp(*args):
             temp_label.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace('w', update_temp)
+        temp_var.trace_add('write', update_temp)
 
         # Help section
         help_frame = ttk.LabelFrame(main, text="How to set up Ollama", padding=10)

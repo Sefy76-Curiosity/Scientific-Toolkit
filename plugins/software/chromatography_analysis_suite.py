@@ -34,6 +34,7 @@ PLUGIN_INFO = {
 # ============================================================================
 # IMPORTS (with graceful fallbacks)
 # ============================================================================
+import inspect
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import numpy as np
@@ -75,7 +76,7 @@ try:
         from scipy.integrate import trapezoid as trapz, cumulative_trapezoid as cumtrapz
     except ImportError:
         from scipy.integrate import trapz, cumtrapz
-    from scipy.fft import fft, ifft, fftfreq
+    from scipy.fft import fft, ifft, fftfreq, fftshift
     HAS_SCIPY = True
 except ImportError:
     HAS_SCIPY = False
@@ -470,13 +471,6 @@ class PeakIntegrationAnalyzer:
         return A / (1 + ((x - mu) / gamma)**2)
 
     @classmethod
-    def emg(cls, x, A, mu, sigma, tau):
-        # Simplified EMG (would use scipy.special.erfc in production)
-        t = (x - mu) / sigma
-        y = A * np.exp(0.5 * (sigma / tau)**2 - (x - mu) / tau)
-        return y
-
-    @classmethod
     def find_peaks(cls, time, intensity, height_threshold=0.01, distance=10):
         if HAS_SCIPY:
             int_norm = intensity / np.max(intensity)
@@ -616,7 +610,7 @@ class PeakIntegrationAnalyzer:
         time_col, inten_col = None, None
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['time', 'min', 'retention', 'rt']):
+            if any(x in col_lower for x in ['time', 'min', 'retention']) or col_lower == 'rt':
                 time_col = col
             if any(x in col_lower for x in ['intensity', 'signal', 'absorbance', 'counts']):
                 inten_col = col
@@ -668,7 +662,7 @@ class PeakIntegrationTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded chromatogram")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, group_id, rows):
@@ -910,20 +904,20 @@ class RetentionIndexAnalyzer:
     }
 
     @classmethod
-    def kovats_index(cls, tR_unknown, tR_n, tR_n1, n, isothermal=True):
+    def kovats_index(cls, tR_unknown, tR_n, tR_n1, n, isothermal=True, n1=None, t0=0.0):
+        dn = (n1 - n) if n1 is not None else 1
         if isothermal:
-            if tR_n <= 0 or tR_n1 <= 0 or tR_unknown <= 0:
+            # Kovats uses adjusted retention times t' = tR - t0 (IUPAC Gold Book R05360)
+            a, b, c = tR_unknown - t0, tR_n - t0, tR_n1 - t0
+            if a <= 0 or b <= 0 or c <= 0:
                 return None
-            log_tR = np.log(tR_unknown)
-            log_n = np.log(tR_n)
-            log_n1 = np.log(tR_n1)
-            if log_n1 == log_n:
+            if b == c:
                 return 100 * n
-            I = 100 * n + 100 * (log_tR - log_n) / (log_n1 - log_n)
+            I = 100 * n + 100 * dn * (np.log(a) - np.log(b)) / (np.log(c) - np.log(b))
         else:
             if tR_n1 == tR_n:
                 return 100 * n
-            I = 100 * n + 100 * (tR_unknown - tR_n) / (tR_n1 - tR_n)
+            I = 100 * n + 100 * dn * (tR_unknown - tR_n) / (tR_n1 - tR_n)
         return I
 
     @classmethod
@@ -937,13 +931,14 @@ class RetentionIndexAnalyzer:
         return None, None, None
 
     @classmethod
-    def calculate_indices(cls, unknown_times, alkane_times, method="kovats"):
+    def calculate_indices(cls, unknown_times, alkane_times, method="kovats", t0=0.0):
         results = {}
         isothermal = (method == "kovats")
         for compound, tR in unknown_times.items():
             n, tR_n, tR_n1 = cls.find_alkane_pair(tR, alkane_times)
             if n is not None:
-                I = cls.kovats_index(tR, tR_n, tR_n1, n, isothermal)
+                n1 = min(c for c in alkane_times if c > n)
+                I = cls.kovats_index(tR, tR_n, tR_n1, n, isothermal, n1=n1, t0=t0)
                 results[compound] = I
             else:
                 results[compound] = None
@@ -1042,16 +1037,30 @@ class RetentionIndexTab(AnalysisTab):
     def _build_content(self):
         tk.Label(self.content_frame, text="Retention Index Calculator",
                 font=("Arial", 12, "bold"), bg="white").pack(pady=10)
+        t0_row = tk.Frame(self.content_frame, bg="white")
+        t0_row.pack()
+        tk.Label(t0_row, text="Void time t0 (min):", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
+        self.ri_t0 = tk.StringVar(value="0")
+        ttk.Entry(t0_row, textvariable=self.ri_t0, width=8).pack(side=tk.LEFT, padx=4)
+        ttk.Button(t0_row, text="Recalculate", command=self._compute_indices).pack(side=tk.LEFT)
         self.result_text = tk.Text(self.content_frame, height=15, width=60)
         self.result_text.pack(pady=10)
 
     def _compute_indices(self):
         if not self.alkane_times or not self.unknown_times:
             return
-        results = self.engine.calculate_indices(self.unknown_times, self.alkane_times)
+        try:
+            t0 = float(self.ri_t0.get() or 0)
+        except ValueError:
+            messagebox.showerror("Error", "Invalid void time t0.")
+            return
+        results = self.engine.calculate_indices(self.unknown_times, self.alkane_times, t0=t0)
         self.result_text.delete(1.0, tk.END)
+        if t0 == 0:
+            self.result_text.insert(tk.END, "t0 = 0: raw (not adjusted) retention times used.\n\n")
         for comp, idx in results.items():
-            self.result_text.insert(tk.END, f"{comp}: {idx:.1f}\n")
+            text = "outside alkane range" if idx is None else f"{idx:.1f}"
+            self.result_text.insert(tk.END, f"{comp}: {text}\n")
 
 
 # ============================================================================
@@ -1377,20 +1386,38 @@ class MSDeconvolutionTab(AnalysisTab):
         method_name = self.sim_method_var.get()
         tolerance = self.tolerance_var.get()
         if method_name == "CosineGreedy":
-            similarity = CosineGreedy(tolerance=tolerance)
+            # matchms >= 1.0 removes peaks above the precursor by default and then
+            # requires precursor_mz, which EI spectra do not have
+            opts = ({'remove_precursor': False} if 'remove_precursor'
+                    in inspect.signature(CosineGreedy).parameters else {})
+            similarity = CosineGreedy(tolerance=tolerance, **opts)
         else:
             similarity = ModifiedCosine(tolerance=tolerance)
 
+        library = self.library
+        if method_name != "CosineGreedy":
+            # deconvoluted (EI) components have no precursor ion
+            messagebox.showerror(
+                "Precursor m/z missing",
+                "ModifiedCosine needs a precursor m/z, which a deconvoluted component "
+                "does not have. Use CosineGreedy.")
+            return
+
         self.progress.start()
         def match():
-            scores = []
-            for ref in self.library:
-                score = similarity.pair(query, ref)
-                name = ref.metadata.get('compound_name', 'Unknown')
-                scores.append((score, name))
-            scores.sort(key=lambda x: x[0], reverse=True)
-            self.ui_queue.schedule(lambda: self._display_matches(scores))
-            self.ui_queue.schedule(self.progress.stop)
+            try:
+                scores = []
+                for ref in library:
+                    # pair() returns a structured (score, matches) array
+                    score = float(similarity.pair(query, ref)['score'])
+                    name = ref.metadata.get('compound_name', 'Unknown')
+                    scores.append((score, name))
+                scores.sort(key=lambda x: x[0], reverse=True)
+                self.ui_queue.schedule(lambda: self._display_matches(scores))
+            except Exception as e:
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Matching error", str(e)))
+            finally:
+                self.ui_queue.schedule(self.progress.stop)
         threading.Thread(target=match, daemon=True).start()
 
     def _display_matches(self, scores):
@@ -1499,7 +1526,8 @@ class NMRAnalyzer:
         fid_zf[:n] = fid
         spec = fft(fid_zf)
         sw = 1 / dwell_time
-        freq_hz = fftfreq(n_zf, dwell_time)
+        freq_hz = fftshift(fftfreq(n_zf, dwell_time))
+        spec = fftshift(spec)
         freq_ppm = freq_hz / sf
         real_spec = np.real(spec)
         return freq_ppm, real_spec
@@ -1513,8 +1541,9 @@ class NMRAnalyzer:
         spec = fft(spec_direct, axis=0)
         sw1 = 1 / dwell_times[0]
         sw2 = 1 / dwell_times[1]
-        freq1_hz = fftfreq(n1, dwell_times[0])
-        freq2_hz = fftfreq(n2, dwell_times[1])
+        freq1_hz = fftshift(fftfreq(n1, dwell_times[0]))
+        freq2_hz = fftshift(fftfreq(n2, dwell_times[1]))
+        spec = fftshift(spec)
         freq1_ppm = freq1_hz / sfrq
         freq2_ppm = freq2_hz / sfrq
         return freq1_ppm, freq2_ppm, np.abs(spec)
@@ -1649,7 +1678,7 @@ class NMRTab(AnalysisTab):
             return
         self.figure.clear()
         ax = self.figure.add_subplot(111)
-        extent = [self.freq2_ppm[-1], self.freq2_ppm[0],
+        extent = [self.freq2_ppm[0], self.freq2_ppm[-1],
                   self.freq1_ppm[0], self.freq1_ppm[-1]]
         ax.contour(self.spectrum_2d, levels=20, extent=extent, cmap='viridis')
         ax.set_xlabel("F2 (ppm)")
@@ -2255,20 +2284,16 @@ class PeakPurityAnalyzer:
 
     @classmethod
     def load_dad_data(cls, path):
-        # synthetic demo
-        n_time, n_wavelength = 1000, 100
-        time = np.linspace(0, 20, n_time)
-        wavelengths = np.linspace(200, 400, n_wavelength)
-        main_spec = np.exp(-(wavelengths - 250)**2 / (2 * 20**2))
-        imp_spec = np.exp(-(wavelengths - 280)**2 / (2 * 15**2))
-        main_time = np.exp(-(time - 10)**2 / (2 * 0.5**2))
-        imp_time = np.exp(-(time - 10.2)**2 / (2 * 0.4**2)) * 0.1
-        data = np.zeros((n_time, n_wavelength))
-        for i in range(n_time):
-            data[i, :] = main_time[i] * main_spec + imp_time[i] * imp_spec
-        return {"data": data, "time": time, "wavelengths": wavelengths,
-                "metadata": {"file": Path(path).name}}
-
+        """CSV matrix: first column = time (min), other column headers = wavelengths (nm)."""
+        df = pd.read_csv(path)
+        try:
+            wavelengths = np.array([float(str(c).replace("nm", "").strip()) for c in df.columns[1:]])
+        except ValueError:
+            raise ValueError("DAD CSV header must be the wavelengths in nm (first column = time).")
+        if len(df) < 2 or len(wavelengths) < 2:
+            raise ValueError("DAD CSV needs at least 2 time points and 2 wavelengths.")
+        return {"data": df.iloc[:, 1:].to_numpy(float), "time": df.iloc[:, 0].to_numpy(float),
+                "wavelengths": wavelengths, "metadata": {"file": Path(path).name}}
 
 # ============================================================================
 # TAB 7: PEAK PURITY ANALYSIS
@@ -2290,7 +2315,11 @@ class PeakPurityTab(AnalysisTab):
         path = filedialog.askopenfilename(title="Load DAD Data (CSV)")
         if not path:
             return
-        self.data = self.engine.load_dad_data(path)
+        try:
+            self.data = self.engine.load_dad_data(path)
+        except Exception as e:
+            messagebox.showerror("DAD load error", str(e))
+            return
         self.manual_label.config(text=Path(path).name)
         self._plot()
 

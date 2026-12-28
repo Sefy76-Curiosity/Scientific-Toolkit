@@ -24,6 +24,7 @@ PLUGIN_INFO = {
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import numpy as np
+import re
 import pandas as pd
 import traceback
 import json
@@ -54,7 +55,7 @@ try:
     from sklearn.inspection import permutation_importance
     from sklearn.multiclass import OneVsRestClassifier
     from sklearn.cluster import DBSCAN, KMeans, AgglomerativeClustering
-    from sklearn.neighbors import LocalOutlierFactor
+    from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
     from sklearn.covariance import MinCovDet
     from sklearn.linear_model import LinearRegression, Ridge, Lasso  # FIXED: Added missing imports
     from sklearn.manifold import TSNE
@@ -163,11 +164,15 @@ class PLSDAWithVIP:
                     if T.ndim == 1:
                         T = T.reshape(-1, 1)
 
-                    SS = np.sum(T ** 2, axis=0)
+                    # y sum of squares explained by each component: q_a^2 * t_a't_a
+                    q = np.asarray(pls.y_loadings_)
+                    SS = np.sum(T ** 2, axis=0) * np.sum(q ** 2, axis=0)
                     vip = np.zeros(X.shape[1])
                     for j in range(X.shape[1]):
                         weight = np.sum(W[j, :]**2 * SS)
                         vip[j] = np.sqrt(X.shape[1] * weight / np.sum(SS)) if np.sum(SS) > 0 else 0
+                    if len(self.classes_) == 2:  # one estimator covers both classes
+                        class_name = f"{self.classes_[0]} vs {self.classes_[1]}"
                     self.vip_per_class[class_name] = vip
         return self
 
@@ -252,8 +257,11 @@ class OutlierDialog:
         except:
             self.outlier_masks['MCD'] = np.zeros(len(self.X), dtype=bool)
 
-        # DBSCAN
-        db = DBSCAN(eps=0.5, min_samples=5)
+        # DBSCAN. A fixed eps flags every sample when the scores span many units,
+        # so eps is the 90th percentile of the distance to the 5th nearest point.
+        k = min(5, len(self.X))
+        kdist = NearestNeighbors(n_neighbors=k).fit(self.X).kneighbors(self.X)[0][:, -1]
+        db = DBSCAN(eps=max(float(np.percentile(kdist, 90)), 1e-9), min_samples=5)
         self.outlier_masks['DBSCAN'] = db.fit_predict(self.X) == -1
 
         # LOF
@@ -2025,7 +2033,7 @@ CLUSTER SIZES
         data2 = []
 
         for s in self.samples:
-            group_val = s.get(group, '')
+            group_val = str(s.get(group, ''))
             if group_val == group1:
                 try:
                     val = float(s.get(var, np.nan))
@@ -2051,7 +2059,7 @@ CLUSTER SIZES
 
         t_stat, p_value = ttest_ind(data1, data2, equal_var=equal_var)
 
-        pooled_std = np.sqrt(((len(data1)-1)*np.var(data1) + (len(data2)-1)*np.var(data2)) /
+        pooled_std = np.sqrt(((len(data1)-1)*np.var(data1, ddof=1) + (len(data2)-1)*np.var(data2, ddof=1)) /
                             (len(data1) + len(data2) - 2))
         cohens_d = (np.mean(data1) - np.mean(data2)) / pooled_std if pooled_std > 0 else 0
 
@@ -2069,8 +2077,8 @@ Groups: {group1} (n={len(data1)}) vs {group2} (n={len(data2)})
 RESULTS
 {'='*50}
 
-{group1}: Mean={np.mean(data1):.3f} SD={np.std(data1):.3f}
-{group2}: Mean={np.mean(data2):.3f} SD={np.std(data2):.3f}
+{group1}: Mean={np.mean(data1):.3f} SD={np.std(data1, ddof=1):.3f}
+{group2}: Mean={np.mean(data2):.3f} SD={np.std(data2, ddof=1):.3f}
 Difference: {np.mean(data1)-np.mean(data2):.3f}
 
 Levene's test: p={levene_p:.3f}
@@ -2102,7 +2110,7 @@ Cohen's d: {cohens_d:.3f}
         data2 = []
 
         for s in self.samples:
-            group_val = s.get(group, '')
+            group_val = str(s.get(group, ''))
             if group_val == group1:
                 try:
                     val = float(s.get(var, np.nan))
@@ -2170,7 +2178,7 @@ Effect size (r): {r:.3f}
 
         groups = {}
         for s in self.samples:
-            group_val = s.get(factor, '')
+            group_val = str(s.get(factor, ''))
             if group_val:
                 try:
                     val = float(s.get(dep, np.nan))
@@ -2198,7 +2206,7 @@ Effect size (r): {r:.3f}
         grand_mean = np.mean(all_data)
 
         ss_between = sum(len(g) * (np.mean(g) - grand_mean)**2 for g in group_data)
-        ss_total = sum((g - grand_mean)**2 for g in group_data)
+        ss_total = float(np.sum((all_data - grand_mean)**2))
         eta_sq = ss_between / ss_total if ss_total > 0 else 0
 
         alpha = self.config.settings.get('alpha', 0.05)
@@ -2280,12 +2288,23 @@ p-value: {p_value:.4f}
 
             records.append(sample)
 
-        self.app.import_data_from_plugin(records)
+        hub = getattr(self.app, 'data_hub', None)
+        position = {id(row): k for k, row in enumerate(hub.get_all())} if hub else {}
+        if hub and all(id(self.samples[i]) in position for i in self.valid_indices):
+            for i, record in zip(self.valid_indices, records):
+                new = {k: v for k, v in record.items() if k.startswith('PC') or k == 'Cluster'}
+                hub.update_row(position[id(self.samples[i])], new)
+            self.app.samples = hub.get_all()
+        else:
+            self.app.import_data_from_plugin(records)
         self.status_var.set(f"✅ Exported {len(records)} records")
 
-    def _refresh_data(self):
+    def _refresh_data(self, reload=True):
         if hasattr(self.app, 'samples'):
-            self.samples = self.app.samples
+            if reload:
+                self.samples = self.app.samples
+            self.current_scores = None
+            self.cluster_labels = None
             self._detect_columns()
             self.group_combo['values'] = ["None"] + self.categorical_columns
             self.group_combo.current(0)
@@ -2336,7 +2355,7 @@ p-value: {p_value:.4f}
     def _select_by_pattern(self, patterns):
         self.element_listbox.selection_clear(0, tk.END)
         for i, elem in enumerate(self.element_listbox.get(0, tk.END)):
-            if any(p in elem for p in patterns):
+            if re.split(r'[_ (\[]', elem)[0] in patterns:
                 self.element_listbox.selection_set(i)
 
     def _update_group(self):
@@ -2407,8 +2426,18 @@ p-value: {p_value:.4f}
             self.n_groups = len(self.unique_groups)
         else:
             group_subset = None
+            self.group_labels = None
 
         self.group_subset = group_subset
+        # drop results of the previous run so no tab shows stale output
+        self.lda_model = self.rf_model = self.svm_model = self.plsda_model = None
+        self.plsda_vip = {}
+        self.model_results = {}
+        self.cluster_labels = None
+        for frame in (self.lda_frame, self.plsda_frame, self.rf_frame,
+                      self.svm_frame, self.compare_frame):
+            for w in frame.winfo_children():
+                w.destroy()
 
         if self.scale_var.get():
             scaler = StandardScaler()
@@ -2427,7 +2456,7 @@ p-value: {p_value:.4f}
         self._update_scree()
         self._update_loadings()
 
-        if group_subset and len(set(group_subset)) >= 2:
+        if group_subset and len(set(group_subset)) >= 2 and len(X) > len(set(group_subset)):
             self._run_ml_models()
             self._update_lda_tab()
             self._update_plsda_tab()
@@ -2440,8 +2469,10 @@ p-value: {p_value:.4f}
     def _update_biplot(self):
         self.ax.clear()
 
-        pc_x, pc_y = self.pc_x_var.get()-1, self.pc_y_var.get()-1
         scores = self.current_scores
+        last = scores.shape[1] - 1
+        pc_x = min(max(self.pc_x_var.get()-1, 0), last)
+        pc_y = min(max(self.pc_y_var.get()-1, 0), last)
         exp_var = self.current_pca.explained_variance_ratio_
 
         if hasattr(self, 'group_subset') and self.group_subset is not None:
@@ -2495,7 +2526,7 @@ p-value: {p_value:.4f}
 
     def _update_3d(self):
         self.ax3d.clear()
-        pc_x, pc_y, pc_z = self.pc_x_var.get()-1, self.pc_y_var.get()-1, self.pc_z_var.get()-1
+        pc_x, pc_y, pc_z = min(max(self.pc_x_var.get()-1, 0), self.current_scores.shape[1]-1), min(max(self.pc_y_var.get()-1, 0), self.current_scores.shape[1]-1), min(max(self.pc_z_var.get()-1, 0), self.current_scores.shape[1]-1)
         scores = self.current_scores
 
         if hasattr(self, 'group_subset') and self.group_subset is not None:
@@ -2699,7 +2730,8 @@ p-value: {p_value:.4f}
             top_idx = np.argsort(vip)[::-1][:8]
             for i in top_idx:
                 stars = "***" if vip[i] > 1 else "**" if vip[i] > 0.8 else "*"
-                text.insert(tk.END, f"  {self.current_elements[i]}: {vip[i]:.2f} {stars}\n")
+                # the classifiers are fitted on principal-component scores, not on elements
+                text.insert(tk.END, f"  PC{i+1}: {vip[i]:.2f} {stars}\n")
 
         text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -2802,8 +2834,8 @@ p-value: {p_value:.4f}
         exclude_global = [self.valid_indices[i] for i in exclude_indices]
         keep = [i for i in range(len(self.samples)) if i not in exclude_global]
         self.samples = [self.samples[i] for i in keep]
-        self.status_var.set(f"Excluded {len(exclude_indices)} outliers")
-        self._refresh_data()
+        self._refresh_data(reload=False)  # reloading would bring the outliers back
+        self.status_var.set(f"Excluded {len(exclude_indices)} outliers (Refresh restores them)")
 
     def _show_group_stats(self):
         if self.current_scores is None:

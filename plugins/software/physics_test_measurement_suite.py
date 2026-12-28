@@ -74,7 +74,7 @@ try:
     from scipy.interpolate import interp1d, UnivariateSpline
     from scipy.stats import linregress, norm
     from scipy.fft import fft, ifft, fftfreq, fftshift
-    from scipy.special import erf
+    from scipy.special import erf, erfc
     HAS_SCIPY = True
 except ImportError:
     HAS_SCIPY = False
@@ -100,6 +100,14 @@ C_BORDER   = "#B0C4DE"   # light steel blue
 C_STATUS   = "#2E8B57"   # sea green
 C_WARN     = "#D94A4A"   # red
 PLOT_COLORS = ["#1E6F9F", "#2AA9A9", "#FF8C42", "#9B59B6", "#E67E22", "#3498DB", "#E74C3C"]
+
+def _col_has(name, keys):
+    """Match a column name against keywords. One/two-letter keys (t, v, i, e...) must be
+    a whole token, so that e.g. 't' does not match 'heat_flow' or 'i' match 'time'."""
+    name = str(name).lower()
+    tokens = re.split(r'[^a-z0-9]+', name)
+    return any(k in tokens if (len(k) <= 2 and k.isalnum()) else k in name for k in keys)
+
 
 # ============================================================================
 # THREAD-SAFE UI QUEUE
@@ -783,9 +791,9 @@ class FFTAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['time', 't', 's']):
+            if _col_has(col_lower, ['time', 't', 's']):
                 time_col = col
-            if any(x in col_lower for x in ['signal', 'voltage', 'v', 'amp']):
+            if _col_has(col_lower, ['signal', 'voltage', 'v', 'amp']):
                 signal_col = col
 
         if time_col is None:
@@ -843,7 +851,7 @@ class FFTAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded signal, fs={self.fs:.2f} Hz")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -1026,7 +1034,7 @@ class FFTAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"✅ FFT complete - f0={f0:.3f} Hz")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -1110,52 +1118,22 @@ class PulseAnalyzer:
 
     @classmethod
     def rise_time(cls, time, pulse):
-        """
-        Calculate 10%-90% rise time
-        """
+        """10 % to 90 % time of the first rising edge"""
         base, top = cls.find_levels(pulse)
-        crossings = cls.find_transition_times(time, pulse, base, top, 10, 90)
-
-        # Find first rising edge
-        rising_crossings = sorted([c for c in crossings if c[2] == "low" or c[2] == "high"])
-
-        t10 = None
-        t90 = None
-
-        for t, val, typ in rising_crossings:
-            if typ == "low" and t10 is None:
-                t10 = t
-            elif typ == "high" and t10 is not None and t90 is None:
-                t90 = t
-                break
-
-        if t10 is not None and t90 is not None:
-            return t90 - t10
+        crossings = sorted(cls.find_transition_times(time, pulse, base, top, 10, 90))
+        for a, b in zip(crossings, crossings[1:]):
+            if a[2] == "low" and b[2] == "high":
+                return b[0] - a[0]
         return None
 
     @classmethod
     def fall_time(cls, time, pulse):
-        """
-        Calculate 90%-10% fall time
-        """
+        """90 % to 10 % time of the first falling edge"""
         base, top = cls.find_levels(pulse)
-        crossings = cls.find_transition_times(time, pulse, base, top, 10, 90)
-
-        # Find falling edge (look in reverse)
-        falling_crossings = sorted([c for c in crossings if c[2] == "low" or c[2] == "high"], reverse=True)
-
-        t90 = None
-        t10 = None
-
-        for t, val, typ in falling_crossings:
-            if typ == "high" and t90 is None:
-                t90 = t
-            elif typ == "low" and t90 is not None and t10 is None:
-                t10 = t
-                break
-
-        if t10 is not None and t90 is not None:
-            return t90 - t10  # Note: this will be negative, take absolute
+        crossings = sorted(cls.find_transition_times(time, pulse, base, top, 10, 90))
+        for a, b in zip(crossings, crossings[1:]):
+            if a[2] == "high" and b[2] == "low":
+                return b[0] - a[0]
         return None
 
     @classmethod
@@ -1284,7 +1262,7 @@ class PulseAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded pulse, fs={self.fs:.2f} Hz")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -1436,7 +1414,7 @@ class PulseAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Pulse analysis complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -1662,9 +1640,9 @@ class IVAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['voltage', 'v']):
+            if _col_has(col_lower, ['voltage', 'v']):
                 v_col = col
-            if any(x in col_lower for x in ['current', 'i']):
+            if _col_has(col_lower, ['current', 'i']):
                 i_col = col
 
         if v_col is None:
@@ -1715,7 +1693,7 @@ class IVAnalysisTab(AnalysisTab):
                     self.status_label.config(text="Loaded I-V curve")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -1819,7 +1797,7 @@ class IVAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Diode fit complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _solar_params(self):
@@ -1841,7 +1819,7 @@ class IVAnalysisTab(AnalysisTab):
                     messagebox.showinfo("Solar Parameters", msg)
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2021,16 +1999,16 @@ class LCRAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['freq', 'frequency', 'hz']):
+            if _col_has(col_lower, ['freq', 'frequency', 'hz']):
                 f_col = col
-            elif any(x in col_lower for x in ['|z|', 'z', 'impedance']):
-                z_col = col
-            elif any(x in col_lower for x in ['phase', 'angle']):
-                phase_col = col
-            elif any(x in col_lower for x in ['r', 'resistance']):
-                r_col = col
-            elif any(x in col_lower for x in ['x', 'reactance']):
+            elif _col_has(col_lower, ['x', 'xs', 'reactance', 'zimag', 'imag', "z''"]):
                 x_col = col
+            elif _col_has(col_lower, ['r', 'rs', 'resistance', 'zreal', 'real', "z'"]):
+                r_col = col
+            elif _col_has(col_lower, ['phase', 'angle']):
+                phase_col = col
+            elif _col_has(col_lower, ['|z|', 'z', 'impedance']):
+                z_col = col
 
         if f_col is None:
             f_col = df.columns[0]
@@ -2094,7 +2072,7 @@ class LCRAnalysisTab(AnalysisTab):
                     self.status_label.config(text="Loaded LCR data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -2193,7 +2171,7 @@ class LCRAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Fit complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2220,87 +2198,33 @@ class AllanAnalyzer:
 
     @classmethod
     def allan_deviation(cls, data, taus=None, rate=1.0):
-        """
-        Calculate Allan deviation for different averaging times
-
-        Args:
-            data: fractional-frequency values (not phase data: phase would need the phase form of the estimator)
-            taus: averaging factors (in samples)
-            rate: sampling rate (samples per second)
-
-        Returns:
-            tau: averaging times (seconds)
-            adev: Allan deviation
-        """
-        data = np.asarray(data, dtype=float)
-        n = len(data)
-
+        """Non-overlapping Allan deviation from phase (time-error) data x in seconds (NIST SP 1065)."""
+        x = np.asarray(data, dtype=float)
+        n = len(x)
         if taus is None:
-            # Generate logarithmically spaced taus
-            max_tau = max(1, n // 4)
-            taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
-            taus = np.unique(taus)
+            taus = np.unique(np.logspace(0, np.log10(max(1, n // 4)), 50).astype(int))
         taus = np.asarray(taus)
-
-        adev = np.zeros(len(taus))
-
+        adev = np.full(len(taus), np.nan)
         for i, m in enumerate(taus):
-            if m >= n//2:
-                adev[i] = np.nan
-                continue
-
-            # Number of clusters
-            k = n // m
-
-            # Calculate averages
-            avg = np.zeros(k)
-            for j in range(k):
-                avg[j] = np.mean(data[j*m:(j+1)*m])
-
-            # Allan deviation
-            diff = avg[1:] - avg[:-1]
-            adev[i] = np.sqrt(0.5 * np.mean(diff**2))
-
-        # Convert to seconds
-        tau_seconds = taus / rate
-
-        return tau_seconds, adev
+            d2 = np.diff(x[::m], 2)
+            if len(d2):
+                adev[i] = np.sqrt(0.5 * np.mean(d2**2)) / (m / rate)
+        return taus / rate, adev
 
     @classmethod
     def overlapping_allan(cls, data, taus=None, rate=1.0):
-        """
-        Overlapping Allan deviation (better confidence)
-        """
-        data = np.asarray(data, dtype=float)
-        n = len(data)
-
+        """Overlapping Allan deviation from phase data x in seconds (NIST SP 1065, Eq. 11)."""
+        x = np.asarray(data, dtype=float)
+        n = len(x)
         if taus is None:
-            max_tau = max(1, n // 4)
-            taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
-            taus = np.unique(taus)
+            taus = np.unique(np.logspace(0, np.log10(max(1, n // 4)), 50).astype(int))
         taus = np.asarray(taus)
-
-        adev = np.zeros(len(taus))
-
+        adev = np.full(len(taus), np.nan)
         for i, m in enumerate(taus):
-            if m >= n//2:
-                adev[i] = np.nan
-                continue
-
-            # Number of overlapping clusters
-            k = n - 2*m + 1
-
-            diff_sum = 0
-            for j in range(k):
-                avg1 = np.mean(data[j:j+m])
-                avg2 = np.mean(data[j+m:j+2*m])
-                diff_sum += (avg2 - avg1)**2
-
-            adev[i] = np.sqrt(0.5 * diff_sum / k)
-
-        tau_seconds = taus / rate
-
-        return tau_seconds, adev
+            if n - 2*m >= 1:
+                d2 = x[2*m:] - 2*x[m:-m] + x[:-2*m]
+                adev[i] = np.sqrt(0.5 * np.mean(d2**2)) / (m / rate)
+        return taus / rate, adev
 
     @classmethod
     def noise_identification(cls, tau, adev):
@@ -2318,9 +2242,9 @@ class AllanAnalyzer:
 
         # Classify based on slope
         if slope < -0.75:
-            noise_type = "White phase (slope -1)"
+            noise_type = "White or flicker phase (slope -1; MDEV separates them)"
         elif slope < -0.25:
-            noise_type = "Flicker phase (slope -1) or White frequency (slope -1/2)"
+            noise_type = "White frequency (slope -1/2)"
         elif slope < 0.25:
             noise_type = "Flicker frequency (slope 0)"
         elif slope < 0.75:
@@ -2350,71 +2274,25 @@ class AllanAnalyzer:
 
     @classmethod
     def modified_allan(cls, data, taus=None, rate=1.0):
-        """
-        Modified Allan deviation (better for white phase noise)
-        """
-        n = len(data)
-
+        """Modified Allan deviation from phase data x in seconds (NIST SP 1065)."""
+        x = np.asarray(data, dtype=float)
+        n = len(x)
         if taus is None:
-            max_tau = n // 8
-            taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
-            taus = np.unique(taus)
-
-        mdev = np.zeros(len(taus))
-
+            taus = np.unique(np.logspace(0, np.log10(max(1, n // 4)), 50).astype(int))
+        taus = np.asarray(taus)
+        mdev = np.full(len(taus), np.nan)
         for i, m in enumerate(taus):
-            if m >= n//3:
-                mdev[i] = np.nan
-                continue
-
-            k = n - 3*m + 1
-
-            diff_sum = 0
-            for j in range(k):
-                avg1 = np.mean(data[j:j+m])
-                avg2 = np.mean(data[j+m:j+2*m])
-                avg3 = np.mean(data[j+2*m:j+3*m])
-                diff_sum += (avg1 - 2*avg2 + avg3)**2
-
-            mdev[i] = np.sqrt(0.5 * diff_sum / k)
-
-        tau_seconds = taus / rate
-
-        return tau_seconds, mdev
+            if n - 3*m + 1 >= 1:
+                d2 = x[2*m:] - 2*x[m:-m] + x[:-2*m]
+                sums = np.convolve(d2, np.ones(m), mode='valid')
+                mdev[i] = np.sqrt(0.5 * np.mean(sums**2)) / (m * (m / rate))
+        return taus / rate, mdev
 
     @classmethod
     def time_deviation(cls, data, taus=None, rate=1.0):
-        """
-        Time deviation TDEV
-        """
-        n = len(data)
-
-        if taus is None:
-            max_tau = n // 8
-            taus = np.logspace(0, np.log10(max_tau), 50).astype(int)
-            taus = np.unique(taus)
-
-        tdev = np.zeros(len(taus))
-
-        for i, m in enumerate(taus):
-            if m >= n//3:
-                tdev[i] = np.nan
-                continue
-
-            k = n - 3*m + 1
-
-            diff_sum = 0
-            for j in range(k):
-                avg1 = np.mean(data[j:j+m])
-                avg2 = np.mean(data[j+m:j+2*m])
-                avg3 = np.mean(data[j+2*m:j+3*m])
-                diff_sum += (avg1 - 2*avg2 + avg3)**2
-
-            tdev[i] = np.sqrt(diff_sum / (6 * k))
-
-        tau_seconds = taus / rate
-
-        return tau_seconds, tdev
+        """TDEV = tau / sqrt(3) * modified Allan deviation (NIST SP 1065)."""
+        tau, mdev = cls.modified_allan(data, taus, rate)
+        return tau, tau / np.sqrt(3) * mdev
 
     @classmethod
     def load_time_error(cls, path):
@@ -2474,17 +2352,18 @@ class AllanAnalysisTab(AnalysisTab):
                     self.status_label.config(text="Loaded time error data")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
         if idx < 0 or idx >= len(self.samples):
             return
         sample = self.samples[idx]
-        if 'Time' in sample and 'PhaseError' in sample:
+        err_col = next((c for c in ('TimeError', 'PhaseError') if sample.get(c)), None)
+        if 'Time' in sample and err_col:
             try:
                 self.time = np.array([float(x) for x in sample['Time'].split(',')])
-                self.data = np.array([float(x) for x in sample['PhaseError'].split(',')])
+                self.data = np.array([float(x) for x in sample[err_col].split(',')])
                 self.rate = 1 / np.mean(np.diff(self.time))
                 self._plot_data()
                 self.status_label.config(text="Loaded from table")
@@ -2576,7 +2455,7 @@ class AllanAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Allan analysis complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -2738,9 +2617,10 @@ class EyeAnalyzer:
         """
         Estimate bit error rate from Q-factor
 
-        BER ≈ 0.5 * erfc(Q/√2)
+        BER = 0.5 * erfc(Q/√2), optimum decision threshold, Gaussian noise
+        (ITU-T G.Sup39 (02/2016) Eq. 9-13).
         """
-        return 0.5 * erf(Q / np.sqrt(2))
+        return 0.5 * erfc(Q / np.sqrt(2))
 
     @classmethod
     def jitter_pp(cls, eye_data, time_axis, threshold=None):
@@ -2834,7 +2714,7 @@ class EyeAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded, fs={self.fs:.2f} Hz")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -2995,7 +2875,7 @@ class EyeAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Eye analysis complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -3106,33 +2986,9 @@ class StatsAnalyzer:
 
     @classmethod
     def thd_from_signal(cls, signal, fs, fundamental_freq=None):
-        """
-        Calculate THD from time-domain signal
-        """
-        # Use FFT analyzer
-        freqs, psd, mag = FFTAnalyzer.power_spectrum(signal, fs)
-
-        if fundamental_freq is None:
-            peaks = FFTAnalyzer.find_peaks(freqs, mag)
-            if len(peaks) == 0:
-                return 0
-            fundamental_freq = peaks[0][0]
-
-        # Find harmonics
-        harmonic_power = 0
-        fundamental_power = 0
-
-        for i, f in enumerate(freqs):
-            ratio = f / fundamental_freq
-            if abs(ratio - 1) < 0.01:
-                fundamental_power = mag[i]**2
-            elif abs(ratio - round(ratio)) < 0.05 and round(ratio) <= 10:
-                harmonic_power += mag[i]**2
-
-        if fundamental_power == 0:
-            return 0
-
-        return np.sqrt(harmonic_power) / np.sqrt(fundamental_power) * 100
+        """THD (%) from the window-lobe-integrated powers of FFTAnalyzer.spectral_metrics."""
+        m = FFTAnalyzer.spectral_metrics(signal, fs, fundamental=fundamental_freq)
+        return m["thd_pct"] if m else 0
 
     @classmethod
     def snr_from_signal(cls, signal, fs, fundamental_freq=None):
@@ -3229,7 +3085,7 @@ class StatsAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded, fs={self.fs:.2f} Hz")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx, auto_analyze=False):
@@ -3389,7 +3245,7 @@ class StatsAnalysisTab(AnalysisTab):
                     self.status_label.config(text="✅ Statistics complete")
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     # ============ NEW: Uncertainty integration ============

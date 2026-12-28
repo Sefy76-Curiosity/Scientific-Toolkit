@@ -147,7 +147,7 @@ class PhotoManagerPlugin:
             self.tree.delete(item)
         
         # Add samples
-        for sample in self.app.samples:
+        for index, sample in enumerate(self.app.samples):
             sample_id = sample.get('Sample_ID', 'Unknown')
             photo_path = sample.get('Photo_Path', '')
             
@@ -165,7 +165,9 @@ class PhotoManagerPlugin:
                 status = "—"
                 status_color = ""
             
-            item = self.tree.insert('', tk.END, values=(sample_id, photo_path, status))
+            # the row id is the sample's index: Tk returns cell values as text/int,
+            # so matching on Sample_ID is unreliable
+            item = self.tree.insert('', tk.END, iid=str(index), values=(sample_id, photo_path, status))
             
             # Color code by status
             if status == "⚠ Not Found":
@@ -217,11 +219,11 @@ class PhotoManagerPlugin:
             system = platform.system()
             
             if system == "Windows":
-                subprocess.run(['explorer', str(path_obj)])
+                subprocess.Popen(['explorer', str(path_obj)])
             elif system == "Darwin":  # macOS
-                subprocess.run(['open', str(path_obj)])
+                subprocess.Popen(['open', str(path_obj)])
             else:  # Linux and others
-                subprocess.run(['xdg-open', str(path_obj)])
+                subprocess.Popen(['xdg-open', str(path_obj)])
             
         except Exception as e:
             messagebox.showerror("Error Opening Folder",
@@ -241,17 +243,12 @@ class PhotoManagerPlugin:
         values = self.tree.item(item, 'values')
         sample_id = values[0]
         
-        # Find sample in data
-        sample_index = None
-        for i, sample in enumerate(self.app.samples):
-            if sample.get('Sample_ID') == sample_id:
-                sample_index = i
-                break
-        
-        if sample_index is None:
+        sample_index = int(item)
+        if sample_index >= len(self.app.samples):
             messagebox.showerror("Error", "Could not find sample in data")
             return
-        
+        sample_id = self.app.samples[sample_index].get('Sample_ID', 'Unknown')
+
         # Ask for path
         path = filedialog.askdirectory(
             title=f"Select photo folder for {sample_id}",

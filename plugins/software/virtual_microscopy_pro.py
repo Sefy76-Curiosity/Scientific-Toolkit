@@ -20,9 +20,10 @@ PLUGIN_INFO = {
     "icon": "🔬",
     "version": "4.0.0",
     "requires": ["numpy", "matplotlib", "pillow", "scipy", "pandas", "trimesh"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import numpy as np
@@ -78,6 +79,21 @@ except ImportError:
 
 HAS_REQUIREMENTS = HAS_NUMPY and HAS_MATPLOTLIB and HAS_PIL and HAS_PANDAS
 
+
+def _norm_module():
+    """The toolkit's normative engine (sibling plugin file)"""
+    global _NORM
+    if _NORM is None:
+        import importlib.util, os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'advanced_normative_calculations.py')
+        spec = importlib.util.spec_from_file_location('_vm_norm', path)
+        _NORM = importlib.util.module_from_spec(spec)
+        sys.modules['_vm_norm'] = _NORM
+        spec.loader.exec_module(_NORM)
+    return _NORM
+
+_NORM = None
 
 class VirtualMicroscopyProPlugin:
     """
@@ -341,7 +357,7 @@ class VirtualMicroscopyProPlugin:
             for col in self.samples.columns:
                 col_upper = str(col).upper()
                 for major in self.major_elements.keys():
-                    if major.upper().replace('_WT', '') in col_upper:
+                    if major.upper().replace('_WT', '').replace('_T', '') in col_upper:
                         self.major_elements[major] = col
                         logger.debug(f"Detected {major} column: {col}")
                         break
@@ -364,89 +380,31 @@ class VirtualMicroscopyProPlugin:
         if len(oxides) < 3:
             return None
 
-        # Molecular weights (using standard names)
-        mol_wt = {
-            'SiO2_wt': 60.08, 'TiO2_wt': 79.88, 'Al2O3_wt': 101.96,
-            'Fe2O3_T_wt': 159.69, 'FeO_wt': 71.85, 'MnO_wt': 70.94,
-            'MgO_wt': 40.31, 'CaO_wt': 56.08, 'Na2O_wt': 61.98,
-            'K2O_wt': 94.20, 'P2O5_wt': 141.94
-        }
-
-        # Convert to molecular proportions
-        mol = {}
-        for oxide, value in oxides.items():
-            if oxide in mol_wt and value > 0:
-                mol[oxide] = value / mol_wt[oxide]
-
-        # Initialize norms dictionary
-        norms = {}
-
-        # Apatite
-        if 'P2O5_wt' in mol and 'CaO_wt' in mol:
-            ap = mol['P2O5_wt'] * 3.33
-            if ap * 100 > 0.1:
-                norms['apatite'] = min(ap * 100, 5)
-                if 'CaO_wt' in mol:
-                    mol['CaO_wt'] = mol.get('CaO_wt', 0) - ap
-
-        # Ilmenite
-        if 'TiO2_wt' in mol:
-            ilm = mol['TiO2_wt'] * 100
-            if ilm > 0.1:
-                norms['ilmenite'] = ilm
-                mol['TiO2_wt'] = 0
-
-        # Orthoclase
-        if 'K2O_wt' in mol:
-            or_ = mol['K2O_wt']
-            if or_ * 100 > 0.1:
-                norms['k-feldspar'] = or_ * 100
-                mol['K2O_wt'] = 0
-                if 'Al2O3_wt' in mol:
-                    mol['Al2O3_wt'] = mol.get('Al2O3_wt', 0) - or_
-
-        # Albite
-        if 'Na2O_wt' in mol:
-            ab = mol['Na2O_wt']
-            if ab * 100 > 0.1:
-                norms['plagioclase'] = ab * 100
-                mol['Na2O_wt'] = 0
-                if 'Al2O3_wt' in mol:
-                    mol['Al2O3_wt'] = mol.get('Al2O3_wt', 0) - ab
-
-        # Anorthite (remaining CaO and Al2O3)
-        if 'CaO_wt' in mol and 'Al2O3_wt' in mol:
-            an = min(mol['CaO_wt'], mol['Al2O3_wt'])
-            if an * 100 > 0.1:
-                norms['plagioclase'] = norms.get('plagioclase', 0) + an * 100
-                mol['CaO_wt'] = mol.get('CaO_wt', 0) - an
-                mol['Al2O3_wt'] = mol.get('Al2O3_wt', 0) - an
-
-        # Quartz (remaining SiO2)
-        if 'SiO2_wt' in mol:
-            # Estimate used silica (simplified)
-            used_sio2 = 0
-            if 'k-feldspar' in norms:
-                used_sio2 += mol.get('K2O_wt', 0) * 6
-            if 'plagioclase' in norms:
-                used_sio2 += (mol.get('Na2O_wt', 0) * 6 + mol.get('CaO_wt', 0) * 2)
-
-            qz = mol['SiO2_wt'] - used_sio2
-            if qz * 100 > 0.1:
-                norms['quartz'] = qz * 100
-
-        # Mafics
-        mafics = 0
-        for oxide in ['FeO_wt', 'Fe2O3_T_wt', 'MgO_wt', 'MnO_wt']:
-            if oxide in mol:
-                mafics += mol.get(oxide, 0) * 100
-        if mafics > 1:
-            norms['mafics'] = mafics
-
-        if not norms:
+        if 'SiO2_wt' not in oxides or 'Al2O3_wt' not in oxides:
             return None
 
-        return norms
+        # Full CIPW norm from the toolkit's tested engine
+        # (advanced_normative_calculations.CIPWEngine, tests/test_normative.py)
+        nr = _norm_module()
+        engine_oxides = {k[:-3]: v for k, v in oxides.items()
+                         if k not in ('Fe2O3_T_wt',)}
+        if 'Fe2O3_T_wt' in oxides and 'FeO_wt' not in oxides:
+            # all iron taken as FeO: 2*71.844/159.688 (molar masses)
+            engine_oxides['FeO'] = oxides['Fe2O3_T_wt'] * 2 * 71.844 / 159.688
+        mol = nr.CIPWEngine().calculate(engine_oxides)
+        wt = {k: v * nr.MineralDatabase.MINERALS[k].mw for k, v in mol.items()}
+
+        # group into the plugin's mineral classes (normative wt %)
+        groups = {'Quartz': 'quartz', 'Orthoclase': 'k-feldspar', 'Albite': 'plagioclase',
+                  'Anorthite': 'plagioclase', 'Apatite': 'apatite', 'Ilmenite': 'ilmenite',
+                  'Corundum': 'corundum', 'Nepheline': 'feldspathoid',
+                  'Leucite': 'feldspathoid', 'Kalsilite': 'feldspathoid'}
+        norms = {}
+        for name, value in wt.items():
+            key = groups.get(name, 'mafics')
+            norms[key] = norms.get(key, 0) + value
+
+        return norms or None
 
     def _classify_qapf(self, q, a, p):
         """Classify rock based on QAPF coordinates (Streckeisen, 1976)"""
@@ -459,24 +417,20 @@ class VirtualMicroscopyProPlugin:
         a_norm = a / total * 100
         p_norm = p / total * 100
 
-        # QAPF classification
+        # Streckeisen (1976) coarse-grained field limits as given in BGS RR99-06,
+        # https://nora.nerc.ac.uk/id/eprint/3223/1/RR99006.pdf ;  P' = 100 P/(A+P)
+        if q_norm > 90:
+            return 'Quartzolite'
         if q_norm > 60:
-            return 'Quartz-rich'
-        elif q_norm > 20:
-            if a_norm > p_norm:
-                return 'Granite' if a_norm > 65 else 'Granodiorite'
-            else:
-                return 'Tonalite'
-        elif q_norm > 5:
-            if a_norm > p_norm:
-                return 'Quartz monzonite'
-            else:
-                return 'Quartz diorite'
-        else:
-            if a_norm > p_norm:
-                return 'Syenite' if abs(a_norm - p_norm) < 30 else 'Monzonite'
-            else:
-                return 'Diorite' if p_norm > 90 else 'Gabbro'
+            return 'Quartz-rich granitoid'
+        p_ratio = 100 * p / (a + p)
+        band = sum(p_ratio > limit for limit in (10, 35, 65, 90))
+        if q_norm > 20:
+            return ['Alkali-feldspar granite', 'Syenogranite', 'Monzogranite',
+                    'Granodiorite', 'Tonalite'][band]
+        names = ['alkali-feldspar syenite', 'syenite', 'monzonite',
+                 'monzodiorite/monzogabbro', 'diorite/gabbro'][band]
+        return 'Quartz ' + names if q_norm > 5 else names.capitalize()
 
     def _generate_from_geochemistry(self):
         """Generate virtual thin section from geochemical data"""
@@ -517,6 +471,9 @@ class VirtualMicroscopyProPlugin:
             # Calculate CIPW norms
             norms = self._calculate_cipw_norm(sample)
 
+            # grain positions, sizes and angles are SIMULATED (seeded, repeatable)
+            rng = np.random.default_rng(int(idx))
+
             # ALWAYS create entries for this sample, even if norms is None
             if norms:
                 # Calculate QAPF values
@@ -528,7 +485,9 @@ class VirtualMicroscopyProPlugin:
                 self.qapf_values[sample_id] = {'Q': q, 'A': a, 'P': p}
 
                 # Classify rock
-                self.rock_classification[sample_id] = self._classify_qapf(q, a, p)
+                self.rock_classification[sample_id] = (
+                    'Feldspathoid-bearing (not a QAPF Q-A-P rock)'
+                    if norms.get('feldspathoid', 0) > 0 else self._classify_qapf(q, a, p))
 
                 # Generate grains based on mineralogy
                 for mineral, pct in norms.items():
@@ -539,12 +498,12 @@ class VirtualMicroscopyProPlugin:
                         for i in range(n_grains):
                             grain = {
                                 'type': mineral,
-                                'x': x_base + np.random.uniform(-20, 20),
-                                'y': y_base + np.random.uniform(-20, 20) + (i * 3),
-                                'z': np.random.uniform(0, 10),
-                                'size': np.random.lognormal(2, 0.5) * (pct / 30),
-                                'aspect_ratio': np.random.uniform(0.5, 1.5),
-                                'angle': np.random.uniform(0, 180),
+                                'x': x_base + rng.uniform(-20, 20),
+                                'y': y_base + rng.uniform(-20, 20) + (i * 3),
+                                'z': rng.uniform(0, 10),
+                                'size': rng.lognormal(2, 0.5) * (pct / 30),
+                                'aspect_ratio': rng.uniform(0.5, 1.5),
+                                'angle': rng.uniform(0, 180),
                                 'sample_id': sample_id
                             }
                             self.mineral_data.append(grain)
@@ -571,9 +530,11 @@ class VirtualMicroscopyProPlugin:
         if len(grains) < 5:
             return None
 
-        sizes = [g['size'] for g in grains]
+        # grain sizes are in micrometres; Folk & Ward measures are in phi = -log2(mm)
+        sizes = [-np.log2(g['size'] / 1000.0) for g in grains]
 
-        # Folk & Ward (1957) graphical measures
+        # Folk (1968) inclusive graphic measures,
+        # https://epic2-clone.awi.de/29149/1/Fol1968a.pdf
         sizes_sorted = np.sort(sizes)
         n = len(sizes_sorted)
 
@@ -593,7 +554,7 @@ class VirtualMicroscopyProPlugin:
         kurtosis = (p95 - p5) / (2.44 * (p75 - p25))
 
         # Wentworth classification
-        wentworth = self._get_wentworth_class(p50)
+        wentworth = self._get_wentworth_class(2.0 ** -p50)
 
         return {
             'count': n,
@@ -615,7 +576,8 @@ class VirtualMicroscopyProPlugin:
         return 'Clay'
 
     # ============================================================================
-    # FABRIC ANALYSIS (Woodcock, 1977)
+    # FABRIC ANALYSIS (axial mean resultant length)
+    # (grains are simulated)
     # ============================================================================
     def _analyze_fabric(self, sample_id=None):
         """Analyze grain orientation fabric"""
@@ -631,15 +593,15 @@ class VirtualMicroscopyProPlugin:
         # Get orientations
         angles = [g.get('angle', 0) for g in grains]
 
-        # Convert to radians for statistics
-        angles_rad = np.radians(angles)
+        # Long-axis orientations are axial (0-180 deg): double the angles before
+        # averaging, then halve the mean direction
+        angles_rad = np.radians(angles) * 2
 
-        # Calculate mean resultant vector (Rayleigh test)
-        R = np.sqrt(np.mean(np.cos(angles_rad))**2 + np.mean(np.sin(angles_rad))**2)
-        mean_angle = np.degrees(np.arctan2(np.mean(np.sin(angles_rad)),
-                                          np.mean(np.cos(angles_rad)))) % 360
+        C, S = np.mean(np.cos(angles_rad)), np.mean(np.sin(angles_rad))
+        R = np.sqrt(C**2 + S**2)
+        mean_angle = (np.degrees(np.arctan2(S, C)) / 2) % 180
 
-        # Woodcock (1977) fabric parameters
+        # descriptive classes of R
         if R > 0.5:
             fabric_type = 'Strong'
         elif R > 0.3:
@@ -714,19 +676,19 @@ class VirtualMicroscopyProPlugin:
             if modal:
                 for mineral, pct in modal.items():
                     if pct > 1:  # Only significant minerals
-                        record[f'Modal_{mineral.capitalize()}'] = f"{pct:.1f}"
+                        record[f'SIM_Modal_{mineral.capitalize()}'] = f"{pct:.1f}"
 
             # Add grain size stats
             if grain_stats:
-                record['Grain_Size_Mean'] = f"{grain_stats['mean']:.2f}"
-                record['Grain_Size_Class'] = grain_stats['wentworth']
-                record['Sorting'] = f"{grain_stats['sorting']:.2f}"
+                record['SIM_Grain_Size_Mean'] = f"{grain_stats['mean']:.2f}"
+                record['SIM_Grain_Size_Class'] = grain_stats['wentworth']
+                record['SIM_Sorting'] = f"{grain_stats['sorting']:.2f}"
 
             # Add fabric analysis
             if fabric:
-                record['Fabric_Strength'] = fabric['fabric_type']
-                record['Fabric_R'] = f"{fabric['R']:.3f}"
-                record['Fabric_Orientation'] = f"{fabric['mean_angle']:.1f}"
+                record['SIM_Fabric_Strength'] = fabric['fabric_type']
+                record['SIM_Fabric_R'] = f"{fabric['R']:.3f}"
+                record['SIM_Fabric_Orientation'] = f"{fabric['mean_angle']:.1f}"
 
             record['VM_Timestamp'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             updates.append(record)
@@ -737,7 +699,8 @@ class VirtualMicroscopyProPlugin:
             self.status_var.set(f"✅ Exported {len(updates)} sample analyses")
             messagebox.showinfo("Success",
                                f"Added {len(updates)} sample analyses\n"
-                               f"New columns: Rock_Type_QAPF, QAPF_*, Modal_*, Grain_Size_*")
+                               f"New columns: Rock_Type_QAPF, QAPF_* (CIPW norm)\n"
+                               f"SIM_* columns describe SIMULATED grains, not your sample.")
 
     # ============================================================================
     # 3D ARCHAEOLOGICAL ANALYSIS METHODS
@@ -760,7 +723,7 @@ class VirtualMicroscopyProPlugin:
         self.status_var.set(f"Loading {Path(path).name}...")
 
         try:
-            self.mesh = trimesh.load(path)
+            self.mesh = trimesh.load(path, force='mesh')
             self.mesh_path = path
 
             info = f"✅ {Path(path).name}\n"
@@ -826,10 +789,8 @@ class VirtualMicroscopyProPlugin:
             norm_curv = curvature / curvature.max() if curvature.max() > 0 else curvature
             colors = plt.cm.RdYlBu_r(norm_curv)
 
-            self.ax_3d.plot_trisurf(vertices[:,0], vertices[:,1], vertices[:,2],
-                                   triangles=self.mesh.faces,
-                                   facecolors=colors, alpha=0.9)
-            self.ax_3d.set_title("Mean Curvature (Red: High, Blue: Low)")
+            self._draw_colored_mesh(colors)
+            self.ax_3d.set_title("Local relief, a curvature proxy (Red: High, Blue: Low)")
             self.canvas_3d.draw()
 
             self.status_var.set("✅ Curvature complete")
@@ -839,6 +800,17 @@ class VirtualMicroscopyProPlugin:
             traceback.print_exc()
         finally:
             self.progress.stop()
+
+    def _draw_colored_mesh(self, vertex_colors):
+        """Mesh with per-vertex colours (plot_trisurf has no facecolors option)."""
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        v = np.asarray(self.mesh.vertices)
+        faces = np.asarray(self.mesh.faces)
+        face_colors = np.asarray(vertex_colors)[faces].mean(axis=1)
+        self.ax_3d.add_collection3d(Poly3DCollection(v[faces], facecolors=face_colors))
+        for set_lim, lo, hi in zip((self.ax_3d.set_xlim, self.ax_3d.set_ylim, self.ax_3d.set_zlim),
+                                   v.min(axis=0), v.max(axis=0)):
+            set_lim(lo, hi if hi > lo else lo + 1)
 
     def _extract_profile(self):
         """Extract cross-section profile"""
@@ -853,17 +825,18 @@ class VirtualMicroscopyProPlugin:
             slice_2d = self.mesh.section(plane_origin=center, plane_normal=[0,1,0])
 
             if slice_2d and len(slice_2d.entities) > 0:
-                slice_2d, _ = slice_2d.to_planar()
+                flatten = getattr(slice_2d, 'to_2D', None) or slice_2d.to_planar
+                slice_2d, _ = flatten()
 
                 fig, ax = plt.subplots(figsize=(8,4))
                 ax.plot(slice_2d.vertices[:,0], slice_2d.vertices[:,1], 'b-', linewidth=2)
                 ax.set_title("Cross-section Profile")
                 ax.set_xlabel("X (mm)")
-                ax.set_ylabel("Z (mm)")
+                ax.set_ylabel("Y in section plane (mm)")
                 ax.grid(True)
                 ax.axis('equal')
                 plt.tight_layout()
-                plt.show()
+                plt.show(block=False)
 
                 self.status_var.set("✅ Profile extracted")
             else:
@@ -924,7 +897,7 @@ class VirtualMicroscopyProPlugin:
                 ax.set_title('Unwrapped Surface')
                 ax.grid(True, alpha=0.3)
                 plt.tight_layout()
-                plt.show()
+                plt.show(block=False)
 
                 self.status_var.set("✅ Unwrapping complete")
             else:
@@ -946,18 +919,30 @@ class VirtualMicroscopyProPlugin:
         threshold = np.percentile(curvature, 100 - self.sensitivity_var.get() * 100)
         features = curvature > threshold
 
-        from scipy import ndimage
-        labeled, count = ndimage.label(features)
+        # connected regions along mesh edges (not along vertex numbering)
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        faces = np.asarray(self.mesh.faces)
+        edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+        edges = edges[features[edges[:, 0]] & features[edges[:, 1]]]
+        n = len(features)
+        graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(n, n))
+        _, component = connected_components(graph, directed=False)
+        labeled = np.zeros(n, dtype=int)
+        ids = np.unique(component[features])
+        for new, old in enumerate(ids, 1):
+            labeled[features & (component == old)] = new
+        count = len(ids)
 
         # Calculate feature sizes
         sizes = []
         for i in range(1, count+1):
-            sizes.append(np.sum(labeled == i))
+            sizes.append(int(np.sum(labeled == i)))
 
         self.features = {
             'count': count,
             'sizes': sizes,
-            'total_points': np.sum(features)
+            'total_points': int(np.sum(features))
         }
 
         # Visualize features
@@ -967,9 +952,7 @@ class VirtualMicroscopyProPlugin:
         colors[~features] = [0.8, 0.8, 0.8, 0.3]  # Gray for non-features
         colors[features] = [1, 0, 0, 0.8]  # Red for features
 
-        self.ax_3d.plot_trisurf(vertices[:,0], vertices[:,1], vertices[:,2],
-                               triangles=self.mesh.faces,
-                               facecolors=colors, alpha=0.9)
+        self._draw_colored_mesh(colors)
         self.ax_3d.set_title(f"Detected {count} Features (Red)")
         self.canvas_3d.draw()
 
@@ -1456,7 +1439,7 @@ class VirtualMicroscopyProPlugin:
 
             self.ax.set_xlabel('X Position (μm)')
             self.ax.set_ylabel('Y Position (μm)')
-            self.ax.set_title(f'Thin Section - {selected if selected else "All"}')
+            self.ax.set_title(f'SIMULATED Thin Section - {selected if selected else "All"}')
             self.ax.set_aspect('equal')
             self.ax.grid(True, alpha=0.3)
 
@@ -1466,8 +1449,8 @@ class VirtualMicroscopyProPlugin:
         """Update QAPF ternary diagram"""
         self.qapf_ax.clear()
         self.qapf_ax.plot([0, 100, 50, 0], [0, 0, 86.6, 0], 'k-', linewidth=1)
-        self.qapf_ax.text(0, -5, 'Q', ha='center', fontsize=10, fontweight='bold')
-        self.qapf_ax.text(100, -5, 'A', ha='center', fontsize=10, fontweight='bold')
+        self.qapf_ax.text(0, -5, 'A', ha='center', fontsize=10, fontweight='bold')
+        self.qapf_ax.text(100, -5, 'Q', ha='center', fontsize=10, fontweight='bold')
         self.qapf_ax.text(50, 90, 'P', ha='center', fontsize=10, fontweight='bold')
 
         selected = self.sample_selector.get()
@@ -1505,14 +1488,16 @@ class VirtualMicroscopyProPlugin:
         if modal:
             total = sum(modal.values())
             for mineral, pct in sorted(modal.items(), key=lambda x: x[1], reverse=True):
-                count = int(pct * total / 100) if total > 0 else 0
+                count = sum(1 for g in self.mineral_data if g['type'] == mineral
+                            and (not selected or g.get('sample_id') == selected))
                 self.modal_tree.insert('', tk.END, values=(
                     mineral.capitalize(),
                     count,
                     f"{pct:.1f}"
                 ))
             if selected in self.rock_classification:
-                self.rock_type_var.set(f"Rock Type: {self.rock_classification[selected]}")
+                self.rock_type_var.set(f"Rock Type (CIPW norm): {self.rock_classification[selected]}\n"
+                                       "Counts are from SIMULATED grains")
             else:
                 self.rock_type_var.set("Rock Type: Not classified")
 
@@ -1532,7 +1517,8 @@ class VirtualMicroscopyProPlugin:
 Sample: {selected if selected else 'All'}
 Count: {stats['count']} grains
 
-MEASURES (μm):
+SIMULATED GRAINS - not a measurement of the sample
+MEASURES (φ units):
 Mean:       {stats['mean']:.2f}
 Median:     {stats['median']:.2f}
 Sorting:    {stats['sorting']:.3f}
@@ -1561,11 +1547,12 @@ INTERPRETATION:
             sizes = [g['size'] for g in grains]
 
             self.size_ax.hist(sizes, bins=15, alpha=0.7, color='skyblue', edgecolor='black')
-            self.size_ax.axvline(stats['mean'], color='red', linestyle='--', label=f"Mean: {stats['mean']:.1f}")
-            self.size_ax.axvline(stats['median'], color='green', linestyle='--', label=f"Median: {stats['median']:.1f}")
+            mean_um, median_um = (1000.0 * 2.0 ** -stats[k] for k in ('mean', 'median'))
+            self.size_ax.axvline(mean_um, color='red', linestyle='--', label=f"Mean: {stats['mean']:.1f} φ")
+            self.size_ax.axvline(median_um, color='green', linestyle='--', label=f"Median: {stats['median']:.1f} φ")
             self.size_ax.set_xlabel('Grain Size (μm)')
             self.size_ax.set_ylabel('Frequency')
-            self.size_ax.set_title('Grain Size Distribution')
+            self.size_ax.set_title('Grain Size Distribution (SIMULATED)')
             self.size_ax.legend()
             self.size_ax.grid(True, alpha=0.3)
             self.size_canvas.draw()
@@ -1576,12 +1563,16 @@ INTERPRETATION:
             return "Very well sorted"
         elif sorting < 0.5:
             return "Well sorted"
+        elif sorting < 0.71:
+            return "Moderately well sorted"
         elif sorting < 1.0:
             return "Moderately sorted"
         elif sorting < 2.0:
             return "Poorly sorted"
-        else:
+        elif sorting < 4.0:
             return "Very poorly sorted"
+        else:
+            return "Extremely poorly sorted"
 
     def _update_fabric_tab(self):
         """Update fabric tab"""
@@ -1591,7 +1582,8 @@ INTERPRETATION:
         self.fabric_stats_text.delete(1.0, tk.END)
 
         if fabric:
-            text = f"""FABRIC ANALYSIS (Woodcock, 1977)
+            text = f"""FABRIC ANALYSIS (axial mean resultant length)
+SIMULATED GRAINS - not a measurement of the sample
 {'='*40}
 
 Sample: {selected if selected else 'All'}

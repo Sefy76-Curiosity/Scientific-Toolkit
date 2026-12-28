@@ -12,7 +12,7 @@ r = tk.Tk()
 p, mod, hub, opened = make_panel("clinical_molecular_diagnostics_suite", "clinical", r)
 
 check("5 categories", p.categories() == ["Blood Gas", "Clinical Chemistry", "Pulse Oximetry", "Urinalysis", "Spectrometers"])
-check("chem models", p.models("Clinical Chemistry") == ["HemoCue", "Contour Next", "FreeStyle Libre"])
+check("chem models", p.models("Clinical Chemistry") == ["HemoCue", "HemoCue HbA1c 501", "Contour Next", "FreeStyle Libre"])
 check("HemoCue serial", p.connection("Clinical Chemistry", "HemoCue")["kind"] == "serial")
 check("Contour needs no port", p.connection("Clinical Chemistry", "Contour Next")["kind"] == "none")
 check("blood gas fields", "ph" in p._boxes and "pco2_mmHg" in p._boxes and "SpO2" not in p._boxes)

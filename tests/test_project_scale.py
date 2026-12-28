@@ -30,6 +30,7 @@ for _p in (ROOT, HERE):
 
 from _stubs import import_with_stubs            # noqa: E402
 from data_hub import DataHub                    # noqa: E402
+from engines import user_data as UD             # noqa: E402
 
 (_pm,), _stubs = import_with_stubs('features.project_manager')
 MB = _stubs['tkinter'].messagebox
@@ -41,6 +42,9 @@ class Env:
         self.tmp = tempfile.TemporaryDirectory()
         self.old_cwd = os.getcwd()
         os.chdir(self.tmp.name)
+        # save_project remembers the dialog folder in the settings file: keep that out of the real config/
+        self.old_settings = UD._SETTINGS
+        UD._SETTINGS = str(Path(self.tmp.name) / 'config' / 'user_settings.json')
         self.hub = DataHub()
         self.app = SimpleNamespace(data_hub=self.hub, root=SimpleNamespace(geometry=lambda *a: '800x600+0+0'))
         self.pm = PM(self.app)
@@ -53,6 +57,7 @@ class Env:
         return h, PM(SimpleNamespace(data_hub=h, root=SimpleNamespace(geometry=lambda *a: '1x1')))
 
     def close(self):
+        UD._SETTINGS = self.old_settings
         os.chdir(self.old_cwd)
         self.tmp.cleanup()
 
@@ -393,6 +398,67 @@ def test_manual_save_marks_saved():
         assert e.hub.has_unsaved_changes()
         e.pm.save_project(e.path)
         assert not e.hub.has_unsaved_changes()
+
+
+def test_autosave_is_current_tracks_the_table():
+    with env() as e:
+        e.hub.add_samples(synth(50))
+        rec = os.path.join(e.tmp.name, 'auto', 'recovery.stproj')
+        assert e.pm.autosave_is_current(rec) is False          # nothing written yet
+        e.pm.autosave_project(rec)
+        assert e.pm.autosave_is_current(rec) is True
+        e.hub.update_row(0, {'val0': -2.0})
+        assert e.pm.autosave_is_current(rec) is False          # the table moved on: the backup is out of date
+        e.pm.autosave_project(rec)
+        assert e.pm.autosave_is_current(rec) is True
+        os.remove(rec)
+        assert e.pm.autosave_is_current(rec) is False
+
+
+def _manager(e, rec):
+    """An AutoSaveManager without its thread, window or start-up prompt."""
+    import threading
+    from features.auto_save import AutoSaveManager
+    m = object.__new__(AutoSaveManager)
+    m.app = e.app; m.recovery_file = Path(rec); m.last_auto_save = None
+    m._save_lock = threading.Lock(); m._data_lock = threading.Lock(); m._shutdown_flag = False; m._after_ids = []
+    m._safe_after_call = lambda *a, **k: None
+    e.app.auto_save = m; e.app.project_manager = e.pm
+    return m
+
+
+def test_autosave_counts_as_saved_and_writes_the_project_file():
+    with env() as e:
+        e.hub.add_samples(synth(40))
+        rec = os.path.join(e.tmp.name, 'auto', 'recovery.stproj')
+        m = _manager(e, rec)
+        assert e.hub.has_unsaved_changes()
+        m._perform_auto_save()                                    # no project file yet: recovery copy, then counts as saved
+        assert os.path.exists(rec) and not e.hub.has_unsaved_changes()
+        proj = os.path.join(e.tmp.name, 'mine.stproj')
+        assert e.pm.save_project(proj, quiet=True) is True
+        e.pm.current_project_file = proj
+        e.hub.update_row(0, {'val0': -7.0})
+        assert e.hub.has_unsaved_changes()
+        m._perform_auto_save()                                    # project open: auto-save writes the project file itself
+        assert not e.hub.has_unsaved_changes() and not os.path.exists(rec)
+        h2, pm2 = e.fresh()
+        assert pm2.load_project(proj) is True and h2.get_all()[0]['val0'] == -7.0
+
+
+def test_autosave_keeps_an_edit_made_while_it_writes():
+    with env() as e:
+        e.hub.add_samples(synth(20))
+        proj = os.path.join(e.tmp.name, 'mine.stproj')
+        e.pm.save_project(proj, quiet=True); e.pm.current_project_file = proj
+        m = _manager(e, os.path.join(e.tmp.name, 'auto', 'recovery.stproj'))
+        e.hub.update_row(0, {'val0': 1.0})
+        orig = e.pm._collect_project_data
+        def collect():
+            d = orig(); time.sleep(0.01); e.hub.update_row(1, {'val0': 2.0}); return d    # an edit lands during the save
+        e.pm._collect_project_data = collect
+        m._perform_auto_save()
+        assert e.hub.has_unsaved_changes()                        # the late edit is still reported as unsaved
 
 
 def test_autosave_skips_when_unchanged():

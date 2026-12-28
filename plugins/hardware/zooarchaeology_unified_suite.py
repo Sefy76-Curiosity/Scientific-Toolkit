@@ -28,6 +28,7 @@ PLUGIN_INFO = {
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import time
+import os
 import re
 import csv
 import json
@@ -162,34 +163,34 @@ DEVICE_CATEGORIES = {
     "Digital Calipers": {
         "icon": "📏",
         "devices": [
-            {"model": "Mitutoyo ABS Digimatic (USB HID)", "brand": "Mitutoyo",
-             "protocol": "USB HID + SPC", "driver": "MitutoyoDigimaticDriver",
-             "library": "hidapi", "connection": ["USB HID"],
-             "notes": "VERIFIED - Works with hidapi"},
+            {"model": "Mitutoyo ABS Digimatic (IT-007R / U-WAVE)", "brand": "Mitutoyo",
+             "protocol": "RS-232 / virtual COM", "driver": "MitutoyoDigimaticDriver",
+             "library": "pyserial", "connection": ["Serial"],
+             "notes": "Pick the COM port (Mitutoyo manuals)"},
             {"model": "Sylvac S_Cal / S_Dial (Bluetooth)", "brand": "Sylvac",
              "protocol": "Bluetooth LE", "driver": "SylvacBluetoothDriver",
              "library": "bleak", "connection": ["Bluetooth"],
-             "notes": "VERIFIED - Works with bleak"},
+             "notes": "Not implemented yet - no verified protocol"},
             {"model": "Mahr MarCal 16/18 (RS-232)", "brand": "Mahr",
              "protocol": "RS-232 ASCII", "driver": "MahrMarCalDriver",
              "library": "pyserial", "connection": ["RS-232", "USB Serial"],
              "notes": "VERIFIED - Simple '?' query protocol"},
             {"model": "iGaging Absolute Origin (USB)", "brand": "iGaging",
-             "protocol": "USB Serial", "driver": "iGagingDriver",
+             "protocol": "none", "driver": "iGagingDriver",
              "library": "pyserial", "connection": ["USB Serial"],
-             "notes": "VERIFIED - Continuous ASCII output"},
+             "notes": "Live control removed (no documented protocol)"},
             {"model": "AccuRemote Absolute (USB)", "brand": "AccuRemote",
-             "protocol": "USB Serial", "driver": "iGagingDriver",
+             "protocol": "none", "driver": "iGagingDriver",
              "library": "pyserial", "connection": ["USB Serial"],
-             "notes": "VERIFIED - Same as iGaging protocol"},
+             "notes": "Live control removed (no documented protocol)"},
             {"model": "Fowler IP67 (USB)", "brand": "Fowler",
-             "protocol": "USB Serial (3-byte)", "driver": "FowlerStarrettDriver",
+             "protocol": "none", "driver": "FowlerStarrettDriver",
              "library": "pyserial", "connection": ["USB Serial"],
-             "notes": "VERIFIED - 3-byte streaming protocol"},
+             "notes": "Live control removed (no documented protocol)"},
             {"model": "Starrett IP67 (USB)", "brand": "Starrett",
-             "protocol": "USB Serial (3-byte)", "driver": "FowlerStarrettDriver",
+             "protocol": "none", "driver": "FowlerStarrettDriver",
              "library": "pyserial", "connection": ["USB Serial"],
-             "notes": "VERIFIED - Same as Fowler protocol"}
+             "notes": "Live control removed (no documented protocol)"}
         ]
     },
 
@@ -199,39 +200,39 @@ DEVICE_CATEGORIES = {
             {"model": "Ohaus Explorer (Serial)", "brand": "Ohaus",
              "protocol": "Ohaus Serial", "driver": "OhausBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - P, T, Z commands"},
+             "notes": "Ohaus RS232 commands from Ohaus manuals; not hardware-tested"},
             {"model": "Ohaus Pioneer (Serial)", "brand": "Ohaus",
              "protocol": "Ohaus Serial", "driver": "OhausBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"},
+             "notes": "Ohaus RS232 commands from Ohaus manuals; not hardware-tested"},
             {"model": "Ohaus Scout (Serial)", "brand": "Ohaus",
              "protocol": "Ohaus Serial", "driver": "OhausBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"},
+             "notes": "Ohaus RS232 commands from Ohaus manuals; not hardware-tested"},
             {"model": "Sartorius Entris II (SBI)", "brand": "Sartorius",
              "protocol": "SBI", "driver": "SartoriusBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - SI, T commands"},
+             "notes": "SBI per Sartorius technical note; not hardware-tested"},
             {"model": "Sartorius Secura (SBI)", "brand": "Sartorius",
              "protocol": "SBI", "driver": "SartoriusBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"},
+             "notes": "SBI as Entris II; not hardware-tested"},
             {"model": "Sartorius Quintix (SBI)", "brand": "Sartorius",
              "protocol": "SBI", "driver": "SartoriusBalanceDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"},
+             "notes": "SBI as Entris II; not hardware-tested"},
             {"model": "Mettler Toledo ME (MT-SICS)", "brand": "Mettler Toledo",
              "protocol": "MT-SICS", "driver": "MettlerToledoDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - SI, T commands"},
+             "notes": "MT-SICS; not hardware-tested"},
             {"model": "Mettler Toledo ML (MT-SICS)", "brand": "Mettler Toledo",
              "protocol": "MT-SICS", "driver": "MettlerToledoDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"},
+             "notes": "MT-SICS; not hardware-tested"},
             {"model": "Mettler Toledo MS (MT-SICS)", "brand": "Mettler Toledo",
              "protocol": "MT-SICS", "driver": "MettlerToledoDriver",
              "library": "pyserial", "connection": ["RS-232", "USB"],
-             "notes": "VERIFIED - Same protocol"}
+             "notes": "MT-SICS; not hardware-tested"}
         ]
     },
 
@@ -262,14 +263,14 @@ DEVICE_CATEGORIES = {
              "protocol": "NMEA 0183", "driver": "TrimbleLeicaDriver",
              "library": "pyserial, pynmea2", "connection": ["RS-232"],
              "notes": "VERIFIED - Standard NMEA output"},
-            {"model": "Garmin GLO 2 (BLE NMEA)", "brand": "Garmin",
-             "protocol": "NMEA over BLE", "driver": "GarminBadElfDriver",
-             "library": "bleak, pynmea2", "connection": ["Bluetooth"],
-             "notes": "VERIFIED - BLE to NMEA bridge"},
-            {"model": "Bad Elf GNSS Surveyor (BLE)", "brand": "Bad Elf",
-             "protocol": "NMEA over BLE", "driver": "GarminBadElfDriver",
-             "library": "bleak, pynmea2", "connection": ["Bluetooth"],
-             "notes": "VERIFIED - BLE to NMEA bridge"}
+            {"model": "Garmin GLO 2 (Bluetooth serial)", "brand": "Garmin",
+             "protocol": "NMEA 0183", "driver": "GarminBadElfDriver",
+             "library": "pyserial, pynmea2", "connection": ["Bluetooth serial port"],
+             "notes": "Pair first, then enter the Bluetooth COM port"},
+            {"model": "Bad Elf GNSS Surveyor (Bluetooth serial)", "brand": "Bad Elf",
+             "protocol": "NMEA 0183", "driver": "GarminBadElfDriver",
+             "library": "pyserial, pynmea2", "connection": ["Bluetooth serial port"],
+             "notes": "Pair first, then enter the Bluetooth COM port"}
         ]
     },
 
@@ -354,7 +355,8 @@ def calculate_ftir_indices(wavenumbers, intensities) -> Dict:
         mask = (wn >= lo) & (wn <= hi)
         if np.sum(mask) < 2:
             return None
-        return float((getattr(np, "trapezoid", None) or getattr(np, "trapz"))(ab[mask], wn[mask]))
+        order = np.argsort(wn[mask])            # spectra often run high -> low wavenumber
+        return float((getattr(np, "trapezoid", None) or getattr(np, "trapz"))(ab[mask][order], wn[mask][order]))
 
     results = {}
 
@@ -743,48 +745,123 @@ TAXA = [
 # ----------------------------------------------------------------------------
 
 class MitutoyoDigimaticDriver:
-    """Mitutoyo ABS Digimatic caliper — USB HID + SPC protocol"""
-    MITUTOYO_VID = 0x04D9
-    MITUTOYO_PID = 0xA0A0
+    """Mitutoyo Digimatic gauges.
 
-    def __init__(self, ui_scheduler=None):
-        self.hid_device = None
+    With a COM port selected:
+      * IT-007R RS-232C input tool - Mitutoyo catalogue E12051(2), "IT-007R": 2400 bps 8N1, no flow control,
+        any character from the PC requests data; reply "01A" + sign + value + CR, errors "91x".
+        https://www2.mitutoyo.co.jp/eng/support/service/catalog/10/E12051.pdf
+      * U-WAVE-R wireless receiver (virtual COM port) - U-WAVE User's Manual, serial settings and data format:
+        57600 bps 8N1 RTS/CTS; "DT" ver(1) group(2) channel(2) sign value(11) unit(M/I/0) CR. The PC cannot
+        request data: press DATA on the gauge/transmitter.
+        https://manual.mitutoyo.co.jp/download/pdf?id=78262&type=inc
+    The port can also be set with MITUTOYO_PORT.
+    """
+    IT007R_REPLY = re.compile(rb'01A([+-])([0-9.]+)\r')
+    IT007R_ERROR = re.compile(rb'91([12])')
+    UWAVE_DATA = re.compile(rb'DT\d\d{2}\d{2}([+-])([0-9.]{11})([MI0])\r')
+    CONNECT_WAIT = 10.0      # seconds to wait for a U-WAVE packet while connecting
+
+    def __init__(self, ui_scheduler=None, port=None):
+        self.serial = None
+        self.port = port
+        self.link = ""              # "IT-007R" or "U-WAVE"
         self.connected = False
         self.model = "Mitutoyo ABS Digimatic"
         self.ui = ui_scheduler
         self.running = False
         self.thread = None
+        self.last_message = ""
+        self._buffer = b""
+        self._last_request = 0.0
 
     def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['hidapi']:
-            return False, "hidapi not installed (pip install hidapi)"
+        port = port or self.port or os.environ.get("MITUTOYO_PORT")
+        serial_problem = ""
+        if port and DEPS['pyserial']:
+            ok, msg = self._connect_serial(port)
+            if ok:
+                return ok, msg
+            serial_problem = f" ({port}: {msg})"
+        return False, ("Select the COM port of an IT-007R or U-WAVE-R. Direct USB HID support was removed: "
+                       "it had no Mitutoyo source." + serial_problem)
+
+    def _connect_serial(self, port) -> Tuple[bool, str]:
         try:
-            self.hid_device = hid.device()
-            self.hid_device.open(self.MITUTOYO_VID, self.MITUTOYO_PID)
-            self.hid_device.set_nonblocking(True)
-            self.connected = True
-            return True, f"✅ Connected to {self.model}"
+            # IT-007R answers a request, so it can be identified by its reply
+            self.serial = serial.Serial(port=port, baudrate=2400, bytesize=8, parity='N', stopbits=1, timeout=2)
+            self.serial.reset_input_buffer()
+            self.serial.write(b'\r')
+            self._last_request = time.monotonic()
+            reply = self.serial.read_until(b'\r')
+            if self.IT007R_REPLY.search(reply) or self.IT007R_ERROR.search(reply):
+                self.connected, self.link = True, "IT-007R"
+                return True, f"✅ Connected to IT-007R on {port}"
+            self.serial.close()
+            # U-WAVE-R only speaks when a gauge sends: wait for one packet
+            self.serial = serial.Serial(port=port, baudrate=57600, bytesize=8, parity='N', stopbits=1,
+                                        rtscts=True, timeout=self.CONNECT_WAIT)
+            packet = self.serial.read_until(b'\r')
+            if packet.startswith((b'DT', b'ST')):
+                self.connected, self.link = True, "U-WAVE"
+                self._buffer = packet
+                return True, f"✅ Connected to U-WAVE-R on {port}"
+            self.serial.close()
+            self.serial = None
+            return False, "no IT-007R reply and no U-WAVE packet (press DATA on the gauge while connecting)"
         except Exception as e:
-            return False, f"❌ Connection failed: {e}"
+            if self.serial:
+                self.serial.close()
+                self.serial = None
+            return False, str(e)
+
+    def _value(self, sign: bytes, digits: bytes, inch: bool) -> Optional[Dict]:
+        try:
+            value = float(digits)
+        except ValueError:
+            return None
+        if sign == b'-':
+            value = -value
+        value_mm = value * 25.4 if inch else value
+        return {"value_mm": value_mm, "value_in": value_mm / 25.4, "unit": "in" if inch else "mm",
+                "model": self.model, "timestamp": time.time()}
+
+    def _read_serial(self) -> Optional[Dict]:
+        if self.link == "IT-007R":
+            wait = 1.0 - (time.monotonic() - self._last_request)     # catalogue: 1 s or more between inputs
+            if wait > 0:
+                time.sleep(wait)
+            self.serial.reset_input_buffer()
+            self.serial.write(b'\r')
+            self._last_request = time.monotonic()
+            reply = self.serial.read_until(b'\r')
+            m = self.IT007R_REPLY.search(reply)
+            if not m:
+                self.last_message = "IT-007R: the gauge sent no data" if self.IT007R_ERROR.search(reply) else "IT-007R: no reply"
+                return None
+            # the IT-007R string carries no unit: the value is taken as mm (keep the gauge in mm)
+            return self._value(m.group(1), m.group(2), False)
+        self.serial.timeout = 0.2
+        self._buffer += self.serial.read(max(1, self.serial.in_waiting))
+        while b'\r' in self._buffer:
+            packet, self._buffer = self._buffer.split(b'\r', 1)
+            m = self.UWAVE_DATA.search(packet + b'\r')
+            if not m:
+                continue          # status (ST) packet
+            if m.group(3) == b'0':
+                self.last_message = "U-WAVE: the value has no unit, not used"
+                continue
+            return self._value(m.group(1), m.group(2), m.group(3) == b'I')
+        return None
 
     def read(self) -> Optional[Dict]:
-        if not self.connected or not self.hid_device:
+        if not (self.connected and self.serial):
             return None
         try:
-            data = self.hid_device.read(8)
-            if len(data) >= 6 and data[0] == 0x02:
-                pos = (data[2] << 16) | (data[3] << 8) | data[4]
-                sign = -1 if (data[5] & 0x01) else 1
-                value_mm = sign * (pos * 0.01)
-                mode = (data[5] >> 1) & 0x07
-                if mode == 0x00: value_mm = round(value_mm, 1)
-                elif mode == 0x01: value_mm = round(value_mm, 2)
-                elif mode == 0x02: value_mm = round(value_mm, 3)
-                return {"value_mm": value_mm, "value_in": value_mm / 25.4,
-                        "unit": "mm", "model": self.model, "timestamp": time.time()}
-        except Exception:
-            pass
-        return None
+            return self._read_serial()
+        except Exception as e:
+            self.last_message = str(e)
+            return None
 
     def start_streaming(self, callback: Callable):
         self.running = True
@@ -808,123 +885,151 @@ class MitutoyoDigimaticDriver:
 
     def disconnect(self):
         self.stop_streaming()
-        if self.hid_device:
-            self.hid_device.close()
+        if self.serial:
+            self.serial.close()
+            self.serial = None
         self.connected = False
 
 
-class SylvacBluetoothDriver:
-    """Sylvac Bluetooth caliper — BLE"""
-    SYLVAC_SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
-    SYLVAC_CHAR_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
+class _BleLoop:
+    """One background asyncio loop: bleak notifications only arrive while the loop that connected keeps running."""
+    _loop = None
 
-    def __init__(self, ui_scheduler=None):
+    @classmethod
+    def run(cls, coro, timeout=30):
+        import asyncio
+        if cls._loop is None:
+            cls._loop = asyncio.new_event_loop()
+            threading.Thread(target=cls._loop.run_forever, daemon=True).start()
+        future = asyncio.run_coroutine_threadsafe(coro, cls._loop)
+        try:
+            return future.result(timeout)
+        except BaseException:
+            future.cancel()
+            raise
+
+
+class SylvacBluetoothDriver:
+    """
+    Sylvac Bluetooth calipers, indicators and micrometers, using the computer's own Bluetooth.
+
+    Source: Sylvac's "Sylvac custom Bluetooth GATT profiles" and its MIT-licensed example,
+    https://github.com/SylvacDev/BluetoothDevTools/tree/main/gatt-profiles
+    Simple Data Service 0x5000: Measurement 0x5020 (notify, little-endian SINT32), scaled by its
+    Characteristic Presentation Format descriptor 0x2904 (exponent, unit; 0x2701 = metre).
+    0x7FFFFFFF means no value. Instruments advertise names beginning SY (OEM: MTY).
+    An instrument set to the PAIR profile must be paired in the operating system first; the HID
+    profile (keyboard) is not supported. Not tested on an instrument.
+    """
+    MEASUREMENT = "00005020-0000-1000-8000-00805f9b34fb"
+    FORMAT = "00002904"
+    METRE = 0x2701
+    NAME_PREFIXES = ('SY', 'MTY')
+
+    def __init__(self, ui_scheduler=None, address=None):
         self.client = None
         self.connected = False
         self.model = "Sylvac Bluetooth"
         self.ui = ui_scheduler
-        self.running = False
-        self.thread = None
-        self.address = None
+        self.address = address
+        self.exponent = None
+        self.last = None
+        self._callback = None
 
     async def scan_devices(self, timeout=5) -> List[Dict]:
         if not DEPS['bleak']:
             return []
-        devices = []
-        scanner = BleakScanner()
-        found = await scanner.discover(timeout=timeout)
-        for d in found:
-            if d.name and ('SYLVAC' in d.name.upper() or 'S_CAL' in d.name.upper()):
-                devices.append({'name': d.name, 'address': d.address})
-        return devices
+        found = await BleakScanner.discover(timeout=timeout)
+        return [{'name': d.name, 'address': d.address} for d in found
+                if d.name and d.name.startswith(self.NAME_PREFIXES)]
 
-    def connect(self, address: str) -> Tuple[bool, str]:
+    def connect(self, address: str = None) -> Tuple[bool, str]:
         if not DEPS['bleak']:
             return False, "bleak not installed (pip install bleak)"
-        self.address = address
-        import asyncio
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(self._connect_async())
-            loop.close()
-            return result
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
-
-    async def _connect_async(self) -> Tuple[bool, str]:
-        try:
-            self.client = BleakClient(self.address)
-            await self.client.connect()
+            address = address or self.address
+            if not address:                       # blank box: take the only instrument in range
+                found = _BleLoop.run(self.scan_devices())
+                if len(found) != 1:
+                    listed = ", ".join(f"{d['name']} {d['address']}" for d in found) or "none"
+                    return False, f"Enter the Bluetooth address. Sylvac instruments found: {listed}"
+                address = found[0]['address']
+            self.address = address
+            _BleLoop.run(self._connect_async())
             self.connected = True
-            return True, f"✅ Connected to {self.model}"
+            return True, f"Connected to {self.model} ({address})"
         except Exception as e:
-            return False, f"❌ Connection failed: {e}"
+            self.disconnect()
+            return False, f"Sylvac Bluetooth connection failed: {e}"
 
-    async def _read_async(self) -> Optional[Dict]:
-        if not self.connected or not self.client:
-            return None
-        try:
-            data = await self.client.read_gatt_char(self.SYLVAC_CHAR_UUID)
-            if len(data) >= 4:
-                value = struct.unpack('<f', data[:4])[0]
-                return {"value_mm": value, "value_in": value / 25.4,
-                        "unit": "mm", "model": self.model, "timestamp": time.time()}
-        except Exception:
-            pass
-        return None
+    async def _connect_async(self):
+        self.client = BleakClient(self.address, disconnected_callback=self._lost)
+        await self.client.connect()
+        measurement = self.client.services.get_characteristic(self.MEASUREMENT)
+        if measurement is None:
+            raise RuntimeError("no Sylvac Simple Data Service on this device")
+        descriptor = next((d for d in measurement.descriptors if str(d.uuid).startswith(self.FORMAT)), None)
+        if descriptor is None:
+            raise RuntimeError("the measurement has no 0x2904 descriptor, so its unit is unknown")
+        data = await self.client.read_gatt_descriptor(descriptor.handle)
+        if len(data) < 4 or int.from_bytes(data[2:4], 'little') != self.METRE:
+            raise RuntimeError("the instrument does not report a length")
+        self.exponent = int.from_bytes(data[1:2], 'little', signed=True)
+        await self.client.start_notify(measurement, self._notification)
+
+    def _notification(self, sender, data):
+        if len(data) < 4 or self.exponent is None:
+            return
+        raw = int.from_bytes(data[:4], 'little', signed=True)
+        if raw in (0x7FFFFFFF, -0x80000000):
+            self.last = None
+            return
+        self.last = {'value_mm': round(raw * 10.0 ** (self.exponent + 3), 6)}
+        if self._callback:
+            callback, value = self._callback, dict(self.last)
+            if self.ui:
+                self.ui.schedule(lambda: callback(value))
+            else:
+                callback(value)
+
+    def _lost(self, client):
+        self.connected = False
+        self.last = None              # never record a value from a dropped link
 
     def read(self) -> Optional[Dict]:
-        if not self.connected:
-            return None
-        import asyncio
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(self._read_async())
-            loop.close()
-            return result
-        except Exception:
-            return None
+        return dict(self.last) if self.connected and self.last else None
 
     def start_streaming(self, callback: Callable):
-        self.running = True
-        self.thread = threading.Thread(target=self._stream_worker, args=(callback,), daemon=True)
-        self.thread.start()
-
-    def _stream_worker(self, callback):
-        while self.running:
-            data = self.read()
-            if data:
-                if self.ui:
-                    self.ui.schedule(lambda d=data.copy(): callback(d))
-                else:
-                    callback(data)
-            time.sleep(0.1)
+        self._callback = callback
 
     def stop_streaming(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=1)
+        self._callback = None
 
     def disconnect(self):
         self.stop_streaming()
-        if self.client:
-            import asyncio
+        client, self.client = self.client, None
+        if client:
             try:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                loop.run_until_complete(self.client.disconnect())
-                loop.close()
-            except:
+                _BleLoop.run(client.disconnect(), 10)
+            except Exception:
                 pass
         self.connected = False
+        self.last = None
 
 
 class MahrMarCalDriver:
-    """Mahr MarCal RS-232/USB — serial with '?' query protocol"""
-    PROTOCOL = {'baudrate': 9600, 'bytesize': 8, 'parity': 'N',
-                'stopbits': 1, 'timeout': 1, 'cmd_read': '?'}
+    """Mahr MarCal 16 (EXr Opto-RS232 cable, or 16 EXu USB cable = virtual COM port).
+
+    MarCal 16 ER Operating Instructions (3722486), "Data transmission format": 4800 baud, 7 data bits,
+    even parity, 2 stop bits; the reply is ASCII sign + digits with decimal point + CR (mm: 2 decimals,
+    inch: 4 decimals). Transmission starts on the DATA button of the cable or on the DataRequest (DTR)
+    line; the opto cable is powered from RTS/TxD. The manual does not say that DTR requests work on the
+    USB cable: there, press DATA.
+    https://metrology.mahr.com/fileadmin/assets/files/MarCal--16%20ER--3722486--BA--DE-EN-ES-FR-IT-ZH--2022-10-17--HQPR.pdf
+    """
+    PROTOCOL = {'baudrate': 4800, 'bytesize': 7, 'parity': 'E', 'stopbits': 2, 'timeout': 2}
+    REPLY = re.compile(rb'([+-])\s*(\d+\.\d+)\r')
+    CONNECT_TRIES = 4
 
     def __init__(self, port=None, ui_scheduler=None):
         self.port = port
@@ -949,26 +1054,40 @@ class MahrMarCalDriver:
                 parity=self.PROTOCOL['parity'],
                 stopbits=self.PROTOCOL['stopbits'],
                 timeout=self.PROTOCOL['timeout'])
-            self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
+            self.serial.rts = True
+            self.serial.dtr = False
+            for _ in range(self.CONNECT_TRIES):
+                if self._request():
+                    self.connected = True
+                    return True, f"✅ Connected to {self.model} on {self.port}"
+            self.serial.close()
+            return False, f"❌ {self.model}: no reply on {self.port} (press DATA on the cable while connecting)"
         except Exception as e:
             return False, f"❌ Connection failed: {e}"
+
+    def _request(self) -> Optional[Dict]:
+        self.serial.reset_input_buffer()
+        self.serial.dtr = True                       # DataRequest
+        try:
+            data = self.serial.read_until(b'\r')
+        finally:
+            self.serial.dtr = False
+        match = self.REPLY.search(data)
+        if not match:
+            return None
+        value = float(match.group(2)) * (-1 if match.group(1) == b'-' else 1)
+        inch = len(match.group(2).split(b'.')[1]) > 2
+        value_mm = value * 25.4 if inch else value
+        return {"value_mm": value_mm, "value_in": value_mm / 25.4,
+                "unit": "in" if inch else "mm", "model": self.model, "timestamp": time.time()}
 
     def read(self) -> Optional[Dict]:
         if not self.connected or not self.serial:
             return None
         try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.1)
-            data = self.serial.read(32).decode(errors='ignore').strip()
-            match = re.search(r'([+-]?[\d\.]+)', data)
-            if match:
-                value = float(match.group(1))
-                return {"value_mm": value, "value_in": value / 25.4,
-                        "unit": "mm", "model": self.model, "timestamp": time.time()}
+            return self._request()
         except Exception:
-            pass
-        return None
+            return None
 
     def start_streaming(self, callback: Callable):
         self.running = True
@@ -997,167 +1116,64 @@ class MahrMarCalDriver:
         self.connected = False
 
 
-class iGagingDriver:
-    """iGaging/AccuRemote USB caliper — continuous ASCII output"""
+# Live control for these calipers was AI-fabricated (invented stream formats) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md. Manual entry is unaffected.
+REMOVED_SUPPORT = ("iGaging/AccuRemote", "Fowler/Starrett IP67")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
+
+class _RemovedCaliper:
+    """A caliper without a verified live protocol: connecting is refused and no port is opened."""
+    model = ""
+
     def __init__(self, port=None, ui_scheduler=None):
         self.port = port
+        self.ui = ui_scheduler
         self.serial = None
         self.connected = False
-        self.model = "iGaging/AccuRemote"
-        self.ui = ui_scheduler
-        self.running = False
-        self.thread = None
 
     def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        self.port = port or self.port
-        if not self.port:
-            return False, "No COM port specified"
-        try:
-            self.serial = serial.Serial(port=self.port, baudrate=9600, timeout=1)
-            self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
+        return False, f"{self.model}: {REMOVED_MESSAGE}"
 
     def read(self) -> Optional[Dict]:
-        if not self.connected or not self.serial:
-            return None
-        try:
-            data = self.serial.read(16).decode(errors='ignore').strip()
-            match = re.search(r'([+-]?[\d\.]+)', data)
-            if match:
-                value = float(match.group(1))
-                return {"value_mm": value, "value_in": value / 25.4,
-                        "unit": "mm", "model": self.model, "timestamp": time.time()}
-        except Exception:
-            pass
         return None
 
-    def start_streaming(self, callback: Callable):
-        self.running = True
-        self.thread = threading.Thread(target=self._stream_worker, args=(callback,), daemon=True)
-        self.thread.start()
-
-    def _stream_worker(self, callback):
-        while self.running:
-            data = self.read()
-            if data:
-                if self.ui:
-                    self.ui.schedule(lambda d=data.copy(): callback(d))
-                else:
-                    callback(data)
-            time.sleep(0.1)
-
-    def stop_streaming(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=1)
-
     def disconnect(self):
-        self.stop_streaming()
-        if self.serial and self.serial.is_open:
-            self.serial.close()
         self.connected = False
 
 
-class FowlerStarrettDriver:
-    """Fowler/Starrett IP67 caliper — 3-byte streaming protocol"""
-    def __init__(self, port=None, ui_scheduler=None):
-        self.port = port
-        self.serial = None
-        self.connected = False
-        self.model = "Fowler/Starrett IP67"
-        self.ui = ui_scheduler
-        self.running = False
-        self.thread = None
+class iGagingDriver(_RemovedCaliper):
+    """iGaging / AccuRemote: no manufacturer document with a data format was found."""
+    model = "iGaging/AccuRemote"
 
-    def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        self.port = port or self.port
-        if not self.port:
-            return False, "No COM port specified"
-        try:
-            self.serial = serial.Serial(
-                port=self.port, baudrate=9600,
-                bytesize=8, parity='N', stopbits=1,
-                timeout=1, dsrdtr=False, rtscts=False)
-            self.serial.dtr = True
-            time.sleep(0.2)
-            self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
 
-    def read(self) -> Optional[Dict]:
-        if not self.connected or not self.serial:
-            return None
-        try:
-            raw = self.serial.read(3)
-            if len(raw) < 3:
-                return None
-            flags = raw[0]
-            magnitude = (raw[1] << 8) | raw[2]
-            sign = -1 if (flags & 0x80) else 1
-            inch_mode = bool(flags & 0x40)
-            if inch_mode:
-                value_in = sign * magnitude * 0.0001
-                value_mm = value_in * 25.4
-            else:
-                value_mm = sign * magnitude * 0.01
-                value_in = value_mm / 25.4
-            return {"value_mm": round(value_mm, 2), "value_in": round(value_in, 4),
-                    "unit": "in" if inch_mode else "mm", "model": self.model,
-                    "timestamp": time.time()}
-        except Exception:
-            return None
-
-    def start_streaming(self, callback: Callable):
-        self.running = True
-        self.thread = threading.Thread(target=self._stream_worker, args=(callback,), daemon=True)
-        self.thread.start()
-
-    def _stream_worker(self, callback):
-        while self.running:
-            data = self.read()
-            if data:
-                if self.ui:
-                    self.ui.schedule(lambda d=data.copy(): callback(d))
-                else:
-                    callback(data)
-            time.sleep(0.05)
-
-    def stop_streaming(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=1)
-
-    def disconnect(self):
-        self.stop_streaming()
-        if self.serial and self.serial.is_open:
-            self.serial.close()
-        self.connected = False
+class FowlerStarrettDriver(_RemovedCaliper):
+    """Fowler / Starrett IP67: their manuals mention a data cable but give no format."""
+    model = "Fowler/Starrett IP67"
 
 
 # ----------------------------------------------------------------------------
 # PRECISION BALANCE DRIVERS (All REAL)
 # ----------------------------------------------------------------------------
 
-class OhausBalanceDriver:
-    """Ohaus Explorer/Pioneer/Scout — Ohaus serial protocol"""
-    PROTOCOL = {
-        'baudrate': 9600, 'bytesize': 7, 'parity': 'O', 'stopbits': 1, 'timeout': 2,
-        'cmd_read': 'P\r\n', 'cmd_tare': 'T\r\n', 'cmd_zero': 'Z\r\n'
-    }
+class _SerialBalance:
+    """Shared open / line I/O / close for the balances with a verified protocol."""
+    SERIAL: Dict = {}
 
     def __init__(self, port=None, ui_scheduler=None):
         self.port = port
         self.serial = None
         self.connected = False
-        self.model = "Ohaus Balance"
         self.ui = ui_scheduler
+        self.last_message = ""
+
+    def _ask(self, command: bytes, timeout: float = 2.0) -> str:
+        """Send a command and return one reply line ('' if none)."""
+        self.serial.reset_input_buffer()
+        self.serial.timeout = timeout
+        self.serial.write(command)
+        return self.serial.readline().decode('ascii', errors='ignore').rstrip('\r\n')
 
     def connect(self, port=None) -> Tuple[bool, str]:
         if not DEPS['pyserial']:
@@ -1166,221 +1182,212 @@ class OhausBalanceDriver:
         if not self.port:
             return False, "No COM port specified"
         try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
+            self.serial = serial.Serial(port=self.port, timeout=2, write_timeout=2, **self.SERIAL)
+            identity = self._identify()
+            if not identity:
+                self.serial.close()
+                return False, f"❌ {self.model}: no valid reply on {self.port}"
             self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
+            return True, f"✅ Connected to {self.model} ({identity}) on {self.port}"
         except Exception as e:
+            if self.serial and self.serial.is_open:
+                self.serial.close()
             return False, f"❌ Connection failed: {e}"
+
+    def _reading(self, value: float, unit: str, stable) -> Optional[Dict]:
+        grams = {'g': 1.0, 'kg': 1000.0, 'mg': 0.001}.get(unit)
+        if grams is None:
+            return None
+        return {"value_g": value * grams, "value_kg": value * grams / 1000,
+                "unit": unit, "stable": stable, "model": self.model,
+                "timestamp": time.time()}
+
+    def disconnect(self):
+        if self.serial and self.serial.is_open:
+            self.serial.close()
+        self.connected = False
+
+
+class OhausBalanceDriver(_SerialBalance):
+    """
+    Ohaus Explorer / Pioneer / Scout / Adventurer, Ohaus RS232 command set (not MT-SICS).
+    Sources, Ohaus-hosted manuals on dmx.ohaus.com (/WorkArea/downloadasset.aspx?id=...):
+      P  print displayed weight: Adventurer (id=28020), Explorer service manual (id=33828),
+         Pioneer (id=9564), Scout II (id=23350); commands end with CR or CR LF (id=29840)
+      T  tare, Z  zero: Scout STX/SPX service manual (id=4294975141), Adventurer (id=28020)
+    T and Z are not confirmed for every Explorer / Pioneer model. The manuals were read as
+    search excerpts only, and they give no output line layout: a reply is accepted only if it
+    holds a number followed by a mass unit ('?' marks an unstable reading). Explorer Pro also
+    needs CTS held high (id=7542). Not tested on a balance.
+    """
+    BAUDS = (9600, 2400)          # the baud rate is set in the balance's menu
+    LINE = re.compile(r'([+-])?\s*(\d+(?:\.\d+)?)\s*(kg|mg|g|ct|oz|lb)\b')
+    GRAMS = {'g': 1.0, 'kg': 1000.0, 'mg': 0.001, 'ct': 0.2, 'oz': 28.349523125, 'lb': 453.59237}
+
+    def __init__(self, port=None, ui_scheduler=None):
+        super().__init__(port, ui_scheduler)
+        self.model = "Ohaus Balance"
+
+    def connect(self, port=None) -> Tuple[bool, str]:
+        result = (False, "pyserial not installed")
+        for baud in self.BAUDS:
+            self.SERIAL = {'baudrate': baud, 'bytesize': 8, 'parity': 'N', 'stopbits': 1}
+            result = super().connect(port)
+            if result[0]:
+                break
+        return result
+
+    def _identify(self) -> str:
+        line = self._ask(b'P\r\n', timeout=3.0).strip()
+        return line if self.LINE.search(line) else ""
 
     def read(self) -> Optional[Dict]:
         if not self.connected or not self.serial:
             return None
         try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(32).decode(errors='ignore').strip()
-
-            # Parse Ohaus format
-            match = re.search(r'([+-]?[\d\.]+)\s*([a-zA-Z]+)', data)
-            if match:
-                value = float(match.group(1))
-                unit = match.group(2)
-                stable = 'S' in data or '@' in data
-
-                return {
-                    "value_g": value,
-                    "value_kg": value / 1000,
-                    "unit": unit,
-                    "stable": stable,
-                    "model": self.model,
-                    "timestamp": time.time()
-                }
+            line = self._ask(b'P\r\n', timeout=5.0)
+            m = self.LINE.search(line)
+            if not m:
+                return None
+            value = float(m.group(2)) * (-1 if m.group(1) == '-' else 1)
+            grams = value * self.GRAMS[m.group(3)]
+            return {"value_g": grams, "value_kg": grams / 1000, "unit": m.group(3),
+                    "stable": '?' not in line, "model": self.model, "timestamp": time.time()}
         except Exception:
-            pass
-        return None
+            return None
 
-    def tare(self) -> bool:
-        if not self.connected:
+    def _key(self, command: bytes) -> bool:
+        if not self.connected or not self.serial:
             return False
         try:
-            self.serial.write(self.PROTOCOL['cmd_tare'].encode())
-            return True
+            self.serial.write(command)
+            return True           # sent; the balance's effect is not acknowledged
         except Exception:
             return False
+
+    def tare(self) -> bool:
+        return self._key(b'T\r\n')
 
     def zero(self) -> bool:
-        if not self.connected:
-            return False
-        try:
-            self.serial.write(self.PROTOCOL['cmd_zero'].encode())
-            return True
-        except Exception:
-            return False
-
-    def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
-        self.connected = False
+        return self._key(b'Z\r\n')
 
 
-class SartoriusBalanceDriver:
-    """Sartorius Entris/Secura/Quintix — SBI protocol"""
-    PROTOCOL = {
-        'baudrate': 9600, 'bytesize': 8, 'parity': 'N', 'stopbits': 1, 'timeout': 2,
-        'cmd_read': 'SI\r\n', 'cmd_tare': 'T\r\n'
-    }
+class SartoriusBalanceDriver(_SerialBalance):
+    """
+    Sartorius Entris II / Secura / Quintix, SBI protocol.
+    Commands and line format: Sartorius "Entris II - Description of the Interface,
+    Technical Note", sections on SBI commands and data output format,
+    https://api.sartorius.com/document-hub/dam/download/295216/Interface-Description-Entris-II-Quintix-Pro-Technical-Note-en-Sartorius.pdf
+    Factory RS232 settings (9600, 8 data bits, odd parity; 1 stop bit per the note):
+    Sartorius Entris BCE operating instructions, interface settings,
+    https://api.sartorius.com/document-hub/dam/download/62848/Manual_Entris-BCE_Precision-and-Analytical-Balances_WBC6002ca.pdf
+    Verified for Entris; Secura and Quintix use the same SBI note family, not
+    checked separately. Not tested on a balance.
+    """
+    SERIAL = {'baudrate': 9600, 'bytesize': 8, 'parity': 'O', 'stopbits': 1}
+    CMD_PRINT = b'\x1bP\r\n'     # Esc P    print
+    CMD_MODEL = b'\x1bx1_\r\n'   # Esc x1_  print model number
+    CMD_TARE  = b'\x1bU\r\n'     # Esc U    TARE key
+    CMD_ZERO  = b'\x1bV\r\n'     # Esc V    ZERO key
 
     def __init__(self, port=None, ui_scheduler=None):
-        self.port = port
-        self.serial = None
-        self.connected = False
+        super().__init__(port, ui_scheduler)
         self.model = "Sartorius Balance"
-        self.ui = ui_scheduler
 
-    def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        self.port = port or self.port
-        if not self.port:
-            return False, "No COM port specified"
-        try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
-            self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
+    def _identify(self) -> str:
+        return self._ask(self.CMD_MODEL).strip()
 
     def read(self) -> Optional[Dict]:
         if not self.connected or not self.serial:
             return None
         try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(32).decode(errors='ignore').strip()
-
-            # Parse Sartorius SBI format
-            if data.startswith(('S', 'SI')):
-                parts = data.split()
-                if len(parts) >= 3:
-                    value = float(parts[1])
-                    unit = parts[2]
-                    stable = data.startswith('S')
-
-                    return {
-                        "value_g": value,
-                        "value_kg": value / 1000,
-                        "unit": unit,
-                        "stable": stable,
-                        "model": self.model,
-                        "timestamp": time.time()
-                    }
+            line = self._ask(self.CMD_PRINT)
+            if len(line) == 20:               # 22-character format: 6-character ID first
+                line = line[6:]
+            # 16-character format: sign, value, space, unit (without CR LF)
+            m = re.fullmatch(r'([+\- ]) *(\d+\.?\d*) +([a-z]+) *', line)
+            if not m:                         # High, Low, Err, no unit ...
+                return None
+            value = float(m.group(2)) * (-1 if m.group(1) == '-' else 1)
+            return self._reading(value, m.group(3), None)   # SBI line carries no stability flag
         except Exception:
-            pass
-        return None
+            return None
 
-    def tare(self) -> bool:
+    def _key(self, command: bytes, name: str) -> bool:
         if not self.connected:
+            self.last_message = "Not connected"
             return False
         try:
-            self.serial.write(self.PROTOCOL['cmd_tare'].encode())
-            return True
-        except Exception:
+            self.serial.write(command)
+        except Exception as e:
+            self.last_message = str(e)
             return False
+        self.last_message = f"{name} command sent (SBI returns no confirmation)"
+        return True
 
-    def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
-        self.connected = False
+    def tare(self) -> bool:
+        return self._key(self.CMD_TARE, "Tare")
+
+    def zero(self) -> bool:
+        return self._key(self.CMD_ZERO, "Zero")
 
 
-class MettlerToledoDriver:
-    """Mettler Toledo ME/ML/MS — MT-SICS protocol"""
-    PROTOCOL = {
-        'baudrate': 9600, 'bytesize': 7, 'parity': 'E', 'stopbits': 1, 'timeout': 2,
-        'cmd_read': 'SI\r\n', 'cmd_tare': 'T\r\n'
-    }
+class MettlerToledoDriver(_SerialBalance):
+    """
+    Mettler Toledo ME/ML/MS, MT-SICS.
+    Commands and responses: METTLER TOLEDO "MT-SICS Reference Manual" (11780417),
+    level 0/1 commands I4, SI, T, Z (common to all balances),
+    https://www.mt.com/dam/P5/labtec/phased-out/1-documents/ax-mx-umx-sics-ba-11780417.pdf
+    Factory RS232 settings (9600, 8/no parity, 1 stop, Xon/Xoff, CR LF):
+    METTLER TOLEDO ME reference manual, interface settings,
+    https://www.mt.com/dam/P5/labtec/02_Analytical_Balances/08_ME/03_Documentation/03_Operating_Instructions/RM_ME_en.pdf
+    ML/MS settings were not checked separately. Not tested on a balance.
+    """
+    SERIAL = {'baudrate': 9600, 'bytesize': 8, 'parity': 'N', 'stopbits': 1, 'xonxoff': True}
+    CMD_SERIAL = b'I4\r\n'
+    CMD_READ   = b'SI\r\n'
+    CMD_TARE   = b'T\r\n'
+    CMD_ZERO   = b'Z\r\n'
 
     def __init__(self, port=None, ui_scheduler=None):
-        self.port = port
-        self.serial = None
-        self.connected = False
+        super().__init__(port, ui_scheduler)
         self.model = "Mettler Toledo"
-        self.ui = ui_scheduler
 
-    def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        self.port = port or self.port
-        if not self.port:
-            return False, "No COM port specified"
-        try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
-            self.connected = True
-            return True, f"✅ Connected to {self.model} on {self.port}"
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
+    def _identify(self) -> str:
+        m = re.match(r'I4 A "([^"]*)"', self._ask(self.CMD_SERIAL))
+        return f"SN {m.group(1)}" if m else ""
 
     def read(self) -> Optional[Dict]:
         if not self.connected or not self.serial:
             return None
         try:
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.2)
-            data = self.serial.read(32).decode(errors='ignore').strip()
-
-            # Parse MT-SICS format
-            parts = data.split()
-            if len(parts) >= 3:
-                value = float(parts[1])
-                unit = parts[2]
-                stable = data.startswith('S')
-
-                return {
-                    "value_g": value,
-                    "value_kg": value / 1000,
-                    "unit": unit,
-                    "stable": stable,
-                    "model": self.model,
-                    "timestamp": time.time()
-                }
+            parts = self._ask(self.CMD_READ).split()      # S S <value> <unit>  |  S D ...
+            if len(parts) != 4 or parts[0] != 'S' or parts[1] not in ('S', 'D'):
+                return None                               # S I, S +, S -, ES, ET, EL
+            return self._reading(float(parts[2]), parts[3], parts[1] == 'S')
         except Exception:
-            pass
-        return None
+            return None
 
-    def tare(self) -> bool:
+    def _do(self, command: bytes, expected: list, name: str) -> bool:
         if not self.connected:
+            self.last_message = "Not connected"
             return False
         try:
-            self.serial.write(self.PROTOCOL['cmd_tare'].encode())
-            return True
-        except Exception:
+            reply = self._ask(command, timeout=10.0)      # waits for a stable weight
+        except Exception as e:
+            self.last_message = str(e)
             return False
+        if reply.split()[:2] == expected:
+            self.last_message = f"{name} confirmed by balance"
+            return True
+        self.last_message = f"{name} failed: {reply or 'no reply'}"
+        return False
 
-    def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
-        self.connected = False
+    def tare(self) -> bool:
+        return self._do(self.CMD_TARE, ['T', 'S'], "Tare")
+
+    def zero(self) -> bool:
+        return self._do(self.CMD_ZERO, ['Z', 'A'], "Zero")
 
 
 # ----------------------------------------------------------------------------
@@ -1388,7 +1395,15 @@ class MettlerToledoDriver:
 # ----------------------------------------------------------------------------
 
 class EmlidReachDriver:
-    """Emlid Reach RS2+/RS3/M2 — NMEA over serial"""
+    """NMEA 0183 receiver on a serial port (Emlid Reach RS2+/RS3/M2), parsed with pynmea2.
+
+    Emlid "NMEA specification": GGA, GSA, GST, GSV, RMC, VTG, ZDA; talker GN by default.
+    https://docs.emlid.com/reachrs2/specifications/nmea-format/
+    pynmea2: https://github.com/Knio/pynmea2 (GGA / RMC field names). The baud rate is the one set
+    on the receiver. A GGA with fix quality 0 has no position and is ignored. Not tested on a receiver.
+    """
+    READ_WAIT = 3.0       # seconds
+
     def __init__(self, port=None, baudrate=115200, ui_scheduler=None):
         self.port = port
         self.baudrate = baudrate
@@ -1400,27 +1415,69 @@ class EmlidReachDriver:
         self.thread = None
         self.last_position = {}
 
+    def _has_sentence(self) -> bool:
+        deadline = time.time() + self.READ_WAIT
+        while time.time() < deadline:
+            if self.serial.readline().startswith(b'$G'):
+                return True
+        return False
+
     def connect(self, port=None) -> Tuple[bool, str]:
         if not DEPS['pyserial']:
             return False, "pyserial not installed"
         if not DEPS['pynmea2']:
             return False, "pynmea2 not installed"
-
         self.port = port or self.port
         if not self.port:
             return False, "No COM port specified"
-
         try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.baudrate,
-                timeout=1
-            )
+            self.serial = serial.Serial(port=self.port, baudrate=self.baudrate, timeout=1)
+            if not self._has_sentence():
+                self.serial.close()
+                return False, f"❌ {self.model}: no NMEA sentence received on {self.port}"
             self.connected = True
             return True, f"✅ Connected to {self.model} on {self.port}"
         except Exception as e:
             return False, f"❌ Connection failed: {e}"
 
+    def _take_line(self) -> Optional[str]:
+        """Read one line into last_position; return the sentence type if it gave a position."""
+        line = self.serial.readline().decode(errors='ignore').strip()
+        if not line.startswith('$'):
+            return None
+        try:
+            msg = pynmea2.parse(line)
+            if isinstance(msg, pynmea2.GGA) and msg.gps_qual:
+                self.last_position.update({
+                    "type": "GGA", "latitude": msg.latitude, "longitude": msg.longitude,
+                    "altitude": msg.altitude, "num_sats": msg.num_sats, "hdop": msg.horizontal_dil,
+                    "quality": msg.gps_qual, "timestamp": time.time()})
+                return "GGA"
+            if isinstance(msg, pynmea2.RMC) and msg.status == 'A':
+                self.last_position.update({
+                    "latitude": msg.latitude, "longitude": msg.longitude,
+                    "speed": msg.spd_over_grnd, "timestamp": time.time()})
+                return "RMC"
+        except Exception:
+            pass
+        return None
+
+    def read(self) -> Optional[Dict]:
+        """The next GGA fix; None if the receiver sends none within READ_WAIT."""
+        if not self.connected or not self.serial:
+            return None
+        if self.running:                          # the stream thread owns the port
+            return dict(self.last_position) or None
+        try:
+            self.serial.reset_input_buffer()
+            deadline = time.time() + self.READ_WAIT
+            while time.time() < deadline:
+                if self._take_line() == "GGA":
+                    return dict(self.last_position)
+        except Exception:
+            pass
+        return None
+
     def start_streaming(self, callback: Callable):
         self.running = True
         self.thread = threading.Thread(target=self._stream_worker, args=(callback,), daemon=True)
@@ -1429,39 +1486,15 @@ class EmlidReachDriver:
     def _stream_worker(self, callback):
         while self.running and self.serial:
             try:
-                line = self.serial.readline().decode(errors='ignore').strip()
-                if line.startswith('$'):
-                    msg = pynmea2.parse(line)
-
-                    if isinstance(msg, pynmea2.GGA):
-                        data = {
-                            "type": "GGA",
-                            "latitude": msg.latitude,
-                            "longitude": msg.longitude,
-                            "altitude": msg.altitude,
-                            "num_sats": msg.num_sats,
-                            "hdop": msg.horizontal_dil,
-                            "quality": msg.gps_qual,
-                            "timestamp": time.time()
-                        }
-                        self.last_position.update(data)
-
-                        if self.ui:
-                            self.ui.schedule(lambda d=data.copy(): callback(d))
-                        else:
-                            callback(data)
-
-                    elif isinstance(msg, pynmea2.RMC):
-                        data = {
-                            "type": "RMC",
-                            "latitude": msg.latitude,
-                            "longitude": msg.longitude,
-                            "speed": msg.spd_over_grnd,
-                            "timestamp": time.time()
-                        }
-                        self.last_position.update(data)
+                if self._take_line() != "GGA":
+                    continue
+                data = dict(self.last_position, type="GGA")
+                if self.ui:
+                    self.ui.schedule(lambda d=data: callback(d))
+                else:
+                    callback(data)
             except Exception:
-                pass
+                time.sleep(0.1)
 
     def stop_streaming(self):
         self.running = False
@@ -1478,234 +1511,40 @@ class EmlidReachDriver:
         self.connected = False
 
 
-class TrimbleLeicaDriver:
-    """Trimble/Leica RTK — NMEA over serial"""
+class TrimbleLeicaDriver(EmlidReachDriver):
+    """NMEA 0183 output of a Trimble / Leica receiver on a serial port (enable it on the receiver).
+
+    Only the published NMEA sentences are read, through pynmea2 (see EmlidReachDriver); nothing is sent.
+    The baud rate set on the receiver is found by trying the common ones. Not tested on a receiver.
+    """
+
     def __init__(self, port=None, baudrate=115200, ui_scheduler=None):
-        self.port = port
-        self.baudrate = baudrate
-        self.serial = None
-        self.connected = False
+        super().__init__(port, baudrate, ui_scheduler)
         self.model = "Trimble/Leica RTK"
-        self.ui = ui_scheduler
-        self.running = False
-        self.thread = None
-        self.last_position = {}
 
     def connect(self, port=None) -> Tuple[bool, str]:
-        if not DEPS['pyserial']:
-            return False, "pyserial not installed"
-        if not DEPS['pynmea2']:
-            return False, "pynmea2 not installed"
-
-        self.port = port or self.port
-        if not self.port:
-            return False, "No COM port specified"
-
-        # Try multiple baud rates
-        for baud in [self.baudrate, 9600, 38400, 115200]:
-            try:
-                if self.serial and self.serial.is_open:
-                    self.serial.close()
-
-                self.serial = serial.Serial(
-                    port=self.port,
-                    baudrate=baud,
-                    timeout=2
-                )
-
-                # Test for NMEA
-                for _ in range(5):
-                    line = self.serial.readline().decode(errors='ignore').strip()
-                    if line.startswith(('$GP', '$GN')):
-                        self.baudrate = baud
-                        self.connected = True
-                        return True, f"✅ Connected to {self.model} @ {baud} baud"
-
-                self.serial.close()
-            except Exception:
-                pass
-
-        return False, "❌ No NMEA output detected"
-
-    def start_streaming(self, callback: Callable):
-        self.running = True
-        self.thread = threading.Thread(target=self._stream_worker, args=(callback,), daemon=True)
-        self.thread.start()
-
-    def _stream_worker(self, callback):
-        while self.running and self.serial:
-            try:
-                line = self.serial.readline().decode(errors='ignore').strip()
-                if line.startswith('$'):
-                    msg = pynmea2.parse(line)
-
-                    if isinstance(msg, pynmea2.GGA):
-                        data = {
-                            "type": "GGA",
-                            "latitude": msg.latitude,
-                            "longitude": msg.longitude,
-                            "altitude": msg.altitude,
-                            "num_sats": msg.num_sats,
-                            "hdop": msg.horizontal_dil,
-                            "quality": msg.gps_qual,
-                            "timestamp": time.time()
-                        }
-                        self.last_position.update(data)
-
-                        if self.ui:
-                            self.ui.schedule(lambda d=data.copy(): callback(d))
-                        else:
-                            callback(data)
-            except Exception:
-                pass
-
-    def stop_streaming(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=1)
-
-    def get_position(self) -> Dict:
-        return self.last_position
-
-    def disconnect(self):
-        self.stop_streaming()
-        if self.serial and self.serial.is_open:
-            self.serial.close()
-        self.connected = False
+        wanted = self.baudrate
+        for baud in dict.fromkeys([wanted, 9600, 38400, 115200]):
+            self.baudrate = baud
+            ok, msg = super().connect(port)
+            if ok:
+                return True, f"✅ Connected to {self.model} @ {baud} baud"
+        self.baudrate = wanted
+        return False, msg
 
 
-class GarminBadElfDriver:
-    """Garmin GLO 2 / Bad Elf Surveyor — BLE NMEA"""
-    UART_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-    UART_TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+class GarminBadElfDriver(EmlidReachDriver):
+    """Bad Elf / Garmin GLO 2 through the Bluetooth serial (COM) port the operating system creates on pairing.
 
-    def __init__(self, ui_scheduler=None):
-        self.client = None
-        self.address = None
-        self.connected = False
-        self.model = "Garmin/Bad Elf BLE"
-        self.ui = ui_scheduler
-        self.running = False
-        self.thread = None
-        self.last_position = {}
-        self._nmea_buf = ""
-        self._last_callback_data = None
+    Bad Elf, "Pairing Bad Elf GNSS Accessories with Windows 10": NMEA on that COM port, baud rate irrelevant.
+    https://bad-elf.com/pages/pairing-bad-elf-gnss-accessories-with-windows-10
+    For the GLO 2 no Garmin document stating NMEA was opened: it connects only if NMEA sentences arrive.
+    Not tested on a receiver.
+    """
 
-    async def scan_devices(self, timeout=8) -> List[Dict]:
-        if not DEPS['bleak']:
-            return []
-
-        devices = []
-        scanner = BleakScanner()
-        found = await scanner.discover(timeout=timeout)
-
-        for d in found:
-            name = (d.name or "").upper()
-            if any(k in name for k in ("GARMIN", "BAD ELF", "BADELF", "GLO")):
-                devices.append({"name": d.name, "address": d.address})
-
-        return devices
-
-    def connect(self, address: str) -> Tuple[bool, str]:
-        if not DEPS['bleak']:
-            return False, "bleak not installed"
-
-        self.address = address
-        import asyncio
-
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(self._connect_async())
-            loop.close()
-            return result
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
-
-    async def _connect_async(self) -> Tuple[bool, str]:
-        try:
-            self.client = BleakClient(self.address)
-            await self.client.connect()
-
-            # Subscribe to notifications
-            await self.client.start_notify(
-                self.UART_TX_CHAR_UUID,
-                self._notification_handler
-            )
-
-            self.connected = True
-            return True, f"✅ Connected to {self.model}"
-        except Exception as e:
-            return False, f"❌ Connection failed: {e}"
-
-    def _notification_handler(self, sender, data):
-        """Handle incoming BLE data"""
-        self._nmea_buf += data.decode(errors='ignore')
-
-        while '\n' in self._nmea_buf:
-            line, self._nmea_buf = self._nmea_buf.split('\n', 1)
-            line = line.strip()
-
-            if line.startswith('$') and DEPS['pynmea2']:
-                try:
-                    msg = pynmea2.parse(line)
-
-                    if isinstance(msg, pynmea2.GGA):
-                        pos = {
-                            "type": "GGA",
-                            "latitude": msg.latitude,
-                            "longitude": msg.longitude,
-                            "altitude": msg.altitude,
-                            "num_sats": msg.num_sats,
-                            "hdop": msg.horizontal_dil,
-                            "quality": msg.gps_qual,
-                            "timestamp": time.time()
-                        }
-                        self.last_position.update(pos)
-                        self._last_callback_data = pos
-                except Exception:
-                    pass
-
-    def start_streaming(self, callback: Callable):
-        self.running = True
-        self._stream_callback = callback
-        self.thread = threading.Thread(target=self._poll_worker, daemon=True)
-        self.thread.start()
-
-    def _poll_worker(self):
-        last_data = None
-        while self.running:
-            current = self._last_callback_data
-            if current and current != last_data:
-                last_data = current
-                if self.ui:
-                    self.ui.schedule(lambda d=current.copy(): self._stream_callback(d))
-                else:
-                    self._stream_callback(current)
-            time.sleep(1)
-
-    def stop_streaming(self):
-        self.running = False
-        if self.thread:
-            self.thread.join(timeout=2)
-
-    def get_position(self) -> Dict:
-        return self.last_position
-
-    def disconnect(self):
-        self.stop_streaming()
-
-        if self.client:
-            import asyncio
-            try:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                loop.run_until_complete(self.client.disconnect())
-                loop.close()
-            except:
-                pass
-
-        self.connected = False
+    def __init__(self, ui_scheduler=None, address=None):
+        super().__init__(address, 9600, ui_scheduler)
+        self.model = "Garmin/Bad Elf"
 
 
 # ----------------------------------------------------------------------------
@@ -1713,7 +1552,7 @@ class GarminBadElfDriver:
 # ----------------------------------------------------------------------------
 
 class DinoLiteDriver:
-    """Dino-Lite Edge series — OpenCV UVC"""
+    """Dino-Lite, as a camera of the operating system, read with OpenCV VideoCapture."""
     def __init__(self, camera_id=0, ui_scheduler=None):
         self.camera_id = camera_id
         self.cap = None
@@ -1743,6 +1582,9 @@ class DinoLiteDriver:
             w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
+            if not self.cap.read()[0]:
+                self.cap.release()
+                return False, f"❌ Camera {self.camera_id} delivers no image"
             self.connected = True
             return True, f"✅ Connected to {self.model} ({w}×{h})"
         except Exception as e:
@@ -1783,7 +1625,7 @@ class DinoLiteDriver:
 
 
 class GenericUSBMicroscopeDriver:
-    """Generic USB microscope (Celestron/AmScope/Leica/Zeiss in UVC mode)"""
+    """Any camera the operating system offers as a webcam (UVC), read with OpenCV VideoCapture."""
     def __init__(self, camera_id=0, model_name="USB Microscope", ui_scheduler=None):
         self.camera_id = camera_id
         self.cap = None
@@ -1813,6 +1655,9 @@ class GenericUSBMicroscopeDriver:
             w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
+            if not self.cap.read()[0]:
+                self.cap.release()
+                return False, f"❌ Camera {self.camera_id} delivers no image"
             self.connected = True
             return True, f"✅ Connected to {self.model} ({w}×{h})"
         except Exception as e:
@@ -1871,9 +1716,16 @@ class BrukerFTIRFileDriver:
             return {"error": "brukeropus not installed (pip install brukeropus)"}
 
         try:
-            opus = brukeropus.OpusData(filename)
-            wn = list(opus.get_wavenumbers())
-            ab = list(opus.get_spectrum())
+            # brukeropus "Reading OPUS Files": https://github.com/joshduran/brukeropus
+            opus = brukeropus.read_opus(filename)
+            if not opus:
+                raise ValueError("not an OPUS file")
+            key = next((k for k in ("a", "t", "r", "ra", "sm") if k in opus.data_keys), None)
+            if key is None:
+                raise ValueError("no spectrum block in the file")
+            block = getattr(opus, key)
+            wn = [float(v) for v in block.x]
+            ab = [float(v) for v in block.y]
 
             return {
                 "wavenumbers": wn,
@@ -2185,9 +2037,9 @@ class DeviceFactory:
         # Digital Calipers
         if category == "Digital Calipers":
             if "Mitutoyo" in model:
-                return MitutoyoDigimaticDriver(ui_scheduler)
+                return MitutoyoDigimaticDriver(ui_scheduler, port=connection_params.get('port'))
             elif "Sylvac" in model:
-                return SylvacBluetoothDriver(ui_scheduler)
+                return SylvacBluetoothDriver(ui_scheduler, address=connection_params.get('port'))
             elif "Mahr" in model:
                 return MahrMarCalDriver(
                     port=connection_params.get('port'),
@@ -2237,7 +2089,7 @@ class DeviceFactory:
                     ui_scheduler=ui_scheduler
                 )
             elif "Garmin" in model or "Bad Elf" in model:
-                return GarminBadElfDriver(ui_scheduler)
+                return GarminBadElfDriver(ui_scheduler, address=connection_params.get('port'))
 
         # Digital Microscopes
         elif category == "Digital Microscopes (UVC)":
@@ -3422,14 +3274,14 @@ class ZooarchaeologyUnifiedSuitePlugin:
     def _tare_balance(self):
         """Tare balance"""
         if self.current_driver and hasattr(self.current_driver, 'tare'):
-            self.current_driver.tare()
-            self._update_status("⚖️ Balance tared")
+            ok = self.current_driver.tare()
+            self._update_status(f"{'⚖️' if ok else '❌'} {self.current_driver.last_message}")
 
     def _zero_balance(self):
         """Zero balance"""
         if self.current_driver and hasattr(self.current_driver, 'zero'):
-            self.current_driver.zero()
-            self._update_status("⚖️ Balance zeroed")
+            ok = self.current_driver.zero()
+            self._update_status(f"{'⚖️' if ok else '❌'} {self.current_driver.last_message}")
 
     def _get_position(self):
         """Get current GNSS position"""

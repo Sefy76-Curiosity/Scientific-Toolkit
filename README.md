@@ -332,6 +332,9 @@ Protocols: SEG-Y, ASCII, serial, proprietary formats
 
 **8. Materials Characterization Suite**
 Devices: SEM/EDX, XRD, nanoindentation, hardness testers, dilatometers
+
+> Live control of many instruments was removed (AI-fabricated commands), including all nanoindentation, thermal conductivity, microhardness and profilometry models. See [Removed hardware support](documentation/REMOVED_HARDWARE_SUPPORT.md).
+
 Protocols: Serial, Ethernet, file import (EMSA, JADE, raw)
 Demo data: the built-in "Test Generator" produces synthetic data only; rows sent to the table are tagged `Data_Source = SYNTHETIC`.
 
@@ -385,7 +388,7 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Petrogenetic Modeling Suite** – Complete magma evolution: AFC · Fractional · Zone Refining · Mixing · Partial Melting · Phase Diagrams · MELTS
 - **Thermobarometry Suite** – Publication-grade P-T toolkit: Pyroxene · Feldspar · Amphibole · Olivine · Garnet
 - **Advanced GeoExplorer** – Search EarthChem PetDB 2.0 (filters, map, methods/labs list, e-mail export) or open downloaded database files (CSV/Excel/zip), then import into the toolkit. Real data only; values are never converted or invented
-- **Literature Comparison** – Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches
+- **Literature Comparison** – Compare your basalt samples with reference data you load from CSV (no built-in reference sets)
 - **Virtual Microscopy Pro** – Petrographic analysis + 3D archaeological mesh analysis
 - **Physical Properties Suite** – Grain Size · FORC · AMS · Settling · PSD · Shape · End-Members — Sedimentology & Rock Magnetism
 
@@ -424,6 +427,9 @@ Protocols: HID, Bluetooth, serial, NMEA 0183
 - **Solution Chemistry Suite** – Speciation · Titration · Piper/Stiff · WQI · Saturation · Mixing · Reagent Water — USGS/ISO/ASTM compliant
 - **Thermal Analysis Suite** – DSC · Tg · Kinetics · TGA · DMA · LFA · Calorimetry — ASTM/ISO compliant
 - **Materials Science Suite (Academic Edition)** – Integrated materials analysis: AFM·Tensile·Nanoindent·DMA·BET·DLS·Rheology·Fatigue – project-based, correlated
+
+> Live control of many instruments was removed (AI-fabricated commands), including all nanoindentation, thermal conductivity, microhardness and profilometry models. See [Removed hardware support](documentation/REMOVED_HARDWARE_SUPPORT.md).
+
 - **Physics TM Suite** – FFT · Pulse · I-V · LCR · Allan · Eye · Statistics — Live, Freeze, Cursors, Uncertainty
 
 ### Life Sciences & Environment (3)

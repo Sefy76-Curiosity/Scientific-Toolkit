@@ -36,7 +36,7 @@ class SC:
     def read(self, n):
         out, self.data = bytes(self.data[:n]), self.data[n:]; return out
 rain = b"\x42" + b"\x00\x00" + bytes([0x00, 0x32]) + b"\x00" * 5          # 10 bytes, rain_raw = 50 -> 10.0 mm (layout as in the suite)
-d.connected = True; d.buffer = bytearray(); d.station_id = "t"; d.model = "WMR200"
+d.usb_dev = None; d.connected = True; d.buffer = bytearray(); d.station_id = "t"; d.model = "WMR100"   # WMR89/200 use the USB protocol (test_hw2_field)
 d.sensor_data = {'temperature': {}, 'humidity': {}, 'pressure': None, 'wind_speed': None, 'wind_dir': None,
                  'rain': None, 'soil_moisture': None, 'soil_temp': None}
 d.serial_conn = SC(b"\x01\x02" + rain)                                      # two junk bytes first

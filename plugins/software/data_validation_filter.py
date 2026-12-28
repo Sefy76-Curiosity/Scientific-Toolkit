@@ -73,7 +73,15 @@ class SafeFilterEvaluator:
     }
 
     def __init__(self, data_context: Dict[str, Any]):
-        self.context = data_context.copy()
+        # table cells are often text: compare numbers as numbers (ID columns stay text)
+        self.context = {}
+        for key, value in data_context.items():
+            if isinstance(value, str) and not key.endswith(('ID', '_Code', 'Barcode')):
+                try:
+                    value = float(value)
+                except ValueError:
+                    pass
+            self.context[key] = value
 
     def evaluate(self, expression: str) -> bool:
         """Safely evaluate a boolean expression."""
@@ -96,12 +104,14 @@ class SafeFilterEvaluator:
                 return self.context[node.id]
             elif node.id in self.ALLOWED_CONSTANTS:
                 return self.ALLOWED_CONSTANTS[node.id]
+            elif node.id in self.ALLOWED_FUNCTIONS:
+                return self.ALLOWED_FUNCTIONS[node.id]
             else:
                 raise FilterSyntaxError(f"Unknown variable: {node.id}")
 
         elif isinstance(node, ast.Attribute):
             obj = self._eval_node(node.value)
-            if hasattr(obj, node.attr):
+            if not node.attr.startswith('_') and hasattr(obj, node.attr):
                 return getattr(obj, node.attr)
             raise FilterSyntaxError(f"Cannot access attribute {node.attr}")
 
@@ -301,6 +311,7 @@ class DataValidationFilterPlugin:
         report.append("-" * 60)
 
         all_elements = self.TRACE_ELEMENTS + self.MAJOR_ELEMENTS
+        total_missing = 0
         for elem in all_elements[:15]:  # Limit display
             values = []
             missing = 0
@@ -315,6 +326,7 @@ class DataValidationFilterPlugin:
                     except (ValueError, TypeError):
                         missing += 1
 
+            total_missing += missing
             coverage = ((len(samples) - missing) / len(samples) * 100) if samples else 0
             status = "✓" if coverage > 90 else "⚠" if coverage > 50 else "✗"
             report.append(f"{status} {elem:15s}: {coverage:5.1f}% coverage ({len(values)}/{len(samples)} samples)")
@@ -325,8 +337,8 @@ class DataValidationFilterPlugin:
         report.append("CLASSIFICATION STATUS:")
         report.append("-" * 60)
 
-        classified = sum(1 for s in samples if s.get('Final_Classification', '').strip())
-        auto_classified = sum(1 for s in samples if s.get('Auto_Classification', '').strip())
+        classified = sum(1 for s in samples if str(s.get('Final_Classification') or '').strip())
+        auto_classified = sum(1 for s in samples if str(s.get('Auto_Classification') or '').strip())
         flagged = sum(1 for s in samples if s.get('Flag_For_Review') == 'YES')
 
         report.append(f"Manually classified: {classified}/{len(samples)} ({classified/len(samples)*100:.1f}%)")
@@ -338,7 +350,7 @@ class DataValidationFilterPlugin:
         report.append("RECOMMENDATIONS:")
         report.append("═" * 80)
 
-        if missing > len(samples) * 0.3:
+        if total_missing > len(samples) * len(all_elements[:15]) * 0.3:
             report.append("⚠ More than 30% missing data detected")
             report.append("  → Check Missing Data tab for details")
 
@@ -488,7 +500,7 @@ class DataValidationFilterPlugin:
         ctrl = tk.Frame(tab)
         ctrl.pack(fill=tk.X, padx=5, pady=5)
 
-        tk.Label(ctrl, text="Detect statistical outliers (>3σ)",
+        tk.Label(ctrl, text="Detect statistical outliers (>3σ; needs 11+ values)",
                 font=("Arial", 9)).pack(side=tk.LEFT, padx=5)
 
         tk.Button(ctrl, text="▶ Detect Outliers",
@@ -522,7 +534,7 @@ class DataValidationFilterPlugin:
 
             for sample in samples:
                 val = sample.get(elem, '')
-                if val and val != '':
+                if val is not None and val != '':
                     try:
                         values.append(float(val))
                         sample_ids.append(sample.get('Sample_ID', 'Unknown'))
@@ -531,7 +543,7 @@ class DataValidationFilterPlugin:
 
             if len(values) > 5:
                 mean = np.mean(values)
-                std = np.std(values)
+                std = np.std(values, ddof=1)
 
                 for i, val in enumerate(values):
                     z_score = abs((val - mean) / std) if std > 0 else 0
@@ -547,7 +559,8 @@ class DataValidationFilterPlugin:
 
         if not outliers:
             tk.Label(self.outlier_frame,
-                    text="✓ No statistical outliers detected!\n\nAll values within 3σ of mean.",
+                    text="✓ No statistical outliers detected.\n\nNo value is more than 3σ from its column mean.\n"
+                         "(With 10 or fewer values none can be.)",
                     font=("Arial", 12), fg="green").pack(expand=True)
             self.status_label.config(text="No outliers found")
             return
@@ -764,9 +777,9 @@ class DataValidationFilterPlugin:
         # Add filtered samples
         for sample in self.filtered_samples[:100]:
             self.filter_tree.insert('', tk.END, values=(
-                sample.get('Sample_ID', 'Unknown')[:15],
-                sample.get('Final_Classification',
-                          sample.get('Auto_Classification', 'N/A'))[:15],
+                str(sample.get('Sample_ID', 'Unknown'))[:15],
+                str(sample.get('Final_Classification') or
+                    sample.get('Auto_Classification') or 'N/A')[:15],
                 sample.get('Zr_ppm', ''),
                 sample.get('Nb_ppm', ''),
                 sample.get('Cr_ppm', '')
@@ -861,7 +874,7 @@ class DataValidationFilterPlugin:
 
         all_elements = self.TRACE_ELEMENTS + self.MAJOR_ELEMENTS
         for elem in all_elements:
-            present = sum(1 for s in samples if elem in s)
+            present = sum(1 for s in samples if str(s.get(elem, '') if s.get(elem) is not None else '').strip())
             pct = present / len(samples) * 100
             report.append(f"{elem:15s}: {present:3d}/{len(samples)} samples ({pct:5.1f}%)")
 
@@ -875,7 +888,7 @@ class DataValidationFilterPlugin:
         for sample in samples:
             missing = 0
             for elem in all_elements[:10]:  # Limit for readability
-                if elem not in sample:
+                if sample.get(elem) in (None, ''):
                     missing += 1
             missing_counts.append(missing)
 
@@ -895,7 +908,7 @@ class DataValidationFilterPlugin:
             values = []
             for s in samples:
                 val = s.get(elem, '')
-                if val and val != '':
+                if val is not None and val != '':
                     try:
                         values.append(float(val))
                     except:
@@ -903,7 +916,7 @@ class DataValidationFilterPlugin:
 
             if len(values) > 5:
                 mean = np.mean(values)
-                std = np.std(values)
+                std = np.std(values, ddof=1)
                 outliers = sum(1 for v in values if abs(v - mean) > 3 * std)
                 if outliers > 0:
                     outlier_count += outliers

@@ -56,6 +56,14 @@ def pump():
         except Exception: pass
 threading.Thread(target=pump, daemon=True).start()
 c = TestClient(p._create_app())
+import gc, weakref
+class _Cycle: pass
+_cy = _Cycle(); _cy.me = _cy; _cyr = weakref.ref(_cy); del _cy
+_fill = [[] for _ in range(2000)]
+_off = not gc.isenabled() and _cyr() is not None
+p._collect_on_tk()
+check("while serving, garbage is not collected by server threads, only by the Tk thread", _off and _cyr() is None)
+del _fill
 check("tools need a password", c.get("/api/tools").status_code == 401 and c.post("/api/tools/run", json={"tool": "exc_report"}).status_code == 401)
 H = {"Authorization": "Bearer " + c.post("/api/login", json={"password": "secret-pw"}).json()["token"]}
 
@@ -268,7 +276,7 @@ check("norm: the mass balance column reads 100 (the norm neither gains nor loses
 # every method offered must be a verified one, and each must keep the mass balance on rocks of different kinds
 meths = lst4["nr_cipw"]["params"][0]["choices"]
 check("norm: the method choice offers the checked methods and none of the provisional ones",
-      len(meths) == 6 and all(not m.startswith(("Granite Mesonorm", "Rittmann", "Hutchison with Biotite", "CIPW Matrix")) for m in meths))
+      len(meths) == 6 and all(not m.startswith(("Granite Mesonorm", "Rittmann", "Hutchison with Biotite", "CIPW, Fe ratio")) for m in meths))
 _rocks = {"granite": (72.0, 14.0, 1.5, 0.8, 0.5, 1.5, 3.5, 4.5, 0.3, 0.1), "basalt": (49.5, 15.0, 8.5, 2.5, 7.5, 11.0, 2.7, 0.6, 1.4, 0.2),
           "amphibolite": (49.0, 16.0, 7.0, 2.0, 7.0, 12.0, 3.0, 0.8, 1.2, 0.2)}
 for _m in meths:

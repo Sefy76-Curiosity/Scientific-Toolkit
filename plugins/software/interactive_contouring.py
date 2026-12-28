@@ -32,7 +32,6 @@ import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext, filedialog
 import pandas as pd
 import numpy as np
-import threading
 import time
 from datetime import datetime
 import matplotlib.pyplot as plt
@@ -48,6 +47,7 @@ class InteractiveContouringPlugin:
         self.window = None
         self.df = pd.DataFrame()
         self.is_processing = False
+        self.last_result = None
         self.progress = None
 
         # Common suggestions for geochemical elements
@@ -290,10 +290,10 @@ class InteractiveContouringPlugin:
             # Convert numeric columns
             for col in self.df.columns:
                 if col not in ['Sample_ID', 'Notes']:
-                    try:
-                        self.df[col] = pd.to_numeric(self.df[col], errors='coerce')
-                    except:
-                        pass
+                    converted = pd.to_numeric(self.df[col].replace('', np.nan), errors='coerce')
+                    # keep text columns (rock type, site, ...) as they are
+                    if converted.notna().sum() >= 0.5 * self.df[col].replace('', np.nan).notna().sum():
+                        self.df[col] = converted
 
             # Update info
             sample_count = len(self.df)
@@ -303,7 +303,8 @@ class InteractiveContouringPlugin:
             self.column_info_label.config(text=f"Columns: {column_count}")
 
             # Update combobox suggestions with actual column names
-            numeric_cols = [col for col in self.df.columns if col not in ['Sample_ID', 'Notes']]
+            numeric_cols = [col for col in self.df.select_dtypes(include=[np.number]).columns
+                            if col != 'Sample_ID' and self.df[col].notna().any()]
             self.x_entry['values'] = numeric_cols[:20] + self.ELEMENT_SUGGESTIONS
             self.y_entry['values'] = numeric_cols[:20] + self.ELEMENT_SUGGESTIONS
 
@@ -326,6 +327,8 @@ class InteractiveContouringPlugin:
         if self.is_processing:
             return
 
+        if getattr(self.app, 'samples', None):
+            self._load_data()  # pick up edits made in the main table
         if self.df.empty:
             messagebox.showwarning("No Data", "Load data first!")
             return
@@ -342,9 +345,9 @@ class InteractiveContouringPlugin:
         self.progress.start()
         self.status_label.config(text=f"Generating contours for {x_col} vs {y_col}...", fg="orange")
 
-        # Start thread
-        thread = threading.Thread(target=self._generate_contours, args=(x_col, y_col), daemon=True)
-        thread.start()
+        # run on the UI thread: the work reads Tk variables and is quick
+        self.window.update_idletasks()
+        self._generate_contours(x_col, y_col)
 
     def _generate_contours(self, x_col, y_col):
         """Generate contours in thread"""
@@ -352,6 +355,10 @@ class InteractiveContouringPlugin:
             # Find the actual data columns (case-insensitive, flexible matching)
             x_data, x_label = self._get_column_data(x_col)
             y_data, y_label = self._get_column_data(y_col)
+
+            for arr, name in ((x_data, x_col), (y_data, y_col)):
+                if arr is not None and not np.issubdtype(np.asarray(arr).dtype, np.number):
+                    raise ValueError(f"Column '{name}' is not numeric")
 
             if x_data is None:
                 self.window.after(0, lambda: messagebox.showerror(
@@ -405,15 +412,11 @@ class InteractiveContouringPlugin:
             if col.lower() == col_name.lower():
                 return self.df[col].values, col
 
-        # Try partial match
+        # element symbol followed by a non-letter suffix (e.g. "Zr" -> "Zr_ppm")
+        name = col_name.lower()
         for col in self.df.columns:
-            if col_name.lower() in col.lower():
-                return self.df[col].values, col
-
-        # Try without common suffixes
-        base_name = col_name.rstrip('_0123456789()% ')
-        for col in self.df.columns:
-            if base_name.lower() in col.lower():
+            low = str(col).lower()
+            if name and low.startswith(name) and not low[len(name):][:1].isalpha():
                 return self.df[col].values, col
 
         return None, col_name
@@ -474,7 +477,8 @@ class InteractiveContouringPlugin:
         H_smooth = gaussian_filter(H.T, sigma=1.0)
 
         # Create grid
-        X, Y = np.meshgrid(x_edges[:-1], y_edges[:-1])
+        X, Y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2,
+                           (y_edges[:-1] + y_edges[1:]) / 2)  # bin centres
         Z = H_smooth
 
         return {
@@ -535,7 +539,9 @@ class InteractiveContouringPlugin:
 
     def _update_plot(self, result):
         """Update the contour plot"""
-        self.ax.clear()
+        self.figure.clear()  # also removes the previous colour bar
+        self.ax = self.figure.add_subplot(111)
+        self.last_result = result
 
         X = result['X']
         Y = result['Y']
@@ -672,29 +678,38 @@ class InteractiveContouringPlugin:
                 messagebox.showerror("Error", f"Export failed: {str(e)}")
 
     def _import_to_main(self):
-        """Import to main app"""
-        if self.df.empty:
-            messagebox.showwarning("No Data", "Load data first!")
+        """Write the density at each plotted sample back to the main table"""
+        res = getattr(self, 'last_result', None)
+        if self.df.empty or res is None:
+            messagebox.showwarning("No Data", "Generate a plot first!")
             return
 
         try:
-            table_data = []
-            for idx, row in self.df.iterrows():
-                sample = {'Sample_ID': f"CNTR_{idx:04d}", 'Notes': "Contouring analysis"}
-                for col in self.df.columns:
-                    val = row[col]
-                    if not pd.isna(val):
-                        sample[col] = str(val)
-                table_data.append(sample)
+            from scipy.interpolate import RegularGridInterpolator
+            interp = RegularGridInterpolator((res['Y'][:, 0], res['X'][0, :]), res['Z'],
+                                             bounds_error=False, fill_value=None)
+            x = self.df[res['x_label']].values.astype(float)
+            y = self.df[res['y_label']].values.astype(float)
+            ok = np.isfinite(x) & np.isfinite(y)
+            density = np.full(len(x), np.nan)
+            density[ok] = interp(np.column_stack([y[ok], x[ok]]))
+            key = f"Density_{res['method'].replace(' ', '_')}_{res['x_label']}_{res['y_label']}"
 
-            if hasattr(self.app, 'import_data_from_plugin'):
-                self.app.import_data_from_plugin(table_data)
-            else:
-                self.app.samples = table_data
-                if hasattr(self.app, 'refresh_tree'):
-                    self.app.refresh_tree()
+            hub = getattr(self.app, 'data_hub', None)
+            samples = self.app.samples
+            if len(samples) != len(density):
+                raise ValueError("The main table changed; generate the plot again.")
+            for i in np.flatnonzero(ok):
+                if hub is not None:
+                    hub.update_row(int(i), {key: f"{density[i]:.6g}"})
+                else:
+                    samples[i][key] = f"{density[i]:.6g}"
+            if hub is not None:
+                self.app.samples = hub.get_all()
+            elif hasattr(self.app, 'refresh_tree'):
+                self.app.refresh_tree()
 
-            messagebox.showinfo("Success", f"Imported {len(table_data)} samples")
+            messagebox.showinfo("Success", f"Added column {key} to {int(ok.sum())} samples")
 
         except Exception as e:
             messagebox.showerror("Error", f"Import failed: {str(e)}")

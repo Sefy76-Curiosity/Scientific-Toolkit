@@ -13,7 +13,7 @@ PLUGIN_INFO = {
     'icon': '🏛️',
     "version": "2.0.0",
     'requires': ['requests', 'bs4'],
-    'description': 'Import artifacts from 15+ museums - Europeana default, pagination support'
+    'description': 'Import artifacts from museum APIs (Europeana, SMK, The Met, V&A, Science Museum Group)'
 }
 
 import tkinter as tk
@@ -21,6 +21,8 @@ from tkinter import ttk, messagebox
 import threading
 import re
 import time
+import os
+import queue
 import json
 import random
 import hashlib
@@ -48,6 +50,8 @@ except ImportError:
 # ============================================================================
 # SAFE REQUEST HANDLER
 # ============================================================================
+USER_AGENT = 'ScientificToolkit/2.5 (+https://github.com/Sefy76-Curiosity/Scientific-Toolkit)'
+
 class SafeRequestHandler:
     """Handles HTTP requests with rate limiting and caching"""
 
@@ -55,15 +59,8 @@ class SafeRequestHandler:
         self.session = self._create_session()
         self.last_request = {}
         self.min_interval = 1.0
-        self.user_agents = self._load_user_agents()
         self.cache_dir = Path.home() / '.cache' / 'museum_import'
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-
-    def _load_user_agents(self):
-        return [
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-        ]
 
     def _create_session(self):
         session = requests.Session()
@@ -93,7 +90,7 @@ class SafeRequestHandler:
         # Rotate user agent
         if 'headers' not in kwargs:
             kwargs['headers'] = {}
-        kwargs['headers']['User-Agent'] = random.choice(self.user_agents)
+        kwargs['headers']['User-Agent'] = USER_AGENT   # identify ourselves; no browser impersonation
 
         try:
             response = self.session.request(method, url, timeout=15, **kwargs)
@@ -154,7 +151,9 @@ class EuropeanaHandler(MuseumHandler):
         self.museum_code = "EURO"
         self.color = "blue"
         self.base_url = "https://api.europeana.eu/record/v2/search.json"
-        self.key = "apidemo"
+        # "apidemo" is not in Europeana's documentation (it answered on 2026-12-28); a free personal key is
+        # the documented way: set EUROPEANA_API_KEY (https://apis.europeana.eu)
+        self.key = os.environ.get("EUROPEANA_API_KEY", "").strip()
 
     def search(self, query, page=0):
         if self.stop_event and self.stop_event.is_set():
@@ -165,8 +164,9 @@ class EuropeanaHandler(MuseumHandler):
 
         success, data, error = self.request_handler.request(
             'GET', self.base_url,
+            headers={'X-Api-Key': self.key} if self.key else {},
             params={
-                'wskey': self.key,
+                **({} if self.key else {'wskey': 'apidemo'}),
                 'query': f'what:"archaeology" AND text:"{query}"',
                 'rows': self.limit,
                 'start': start,
@@ -199,73 +199,25 @@ class EuropeanaHandler(MuseumHandler):
 
 
 # ============================================================================
-# 🇳🇱 RIJKSMUSEUM - FIXED with correct endpoint
+# SOURCES THAT ARE SWITCHED OFF - they show why instead of pretending to search
 # ============================================================================
-class RijksHandler(MuseumHandler):
+class DisabledHandler(MuseumHandler):
+    name, code, url, reason = "", "", "", ""
+
     def __init__(self, request_handler):
         super().__init__(request_handler)
-        self.museum_name = "Rijksmuseum"
-        self.museum_code = "RIJK"
-        self.color = "green"
-        # Use 'en' for English interface
-        self.base_url = "https://www.rijksmuseum.nl/api/en/collection"
-        self.key = "0fiuZFh4"  # Public demo key
+        self.museum_name, self.museum_code, self.color = self.name, self.code, "gray"
 
     def search(self, query, page=0):
-        if self.stop_event and self.stop_event.is_set():
-            return [], False, 0
+        return [{'id': f'{self.code.lower()}_off', 'title': self.reason, 'date': '', 'culture': '',
+                 'museum_code': self.code, 'museum_name': self.name, 'url': self.url, 'info': True}], False, 1
 
-        # Rijksmuseum uses 'p' parameter for page (1-based) and 'ps' for page size
-        page_num = page + 1
 
-        success, data, error = self.request_handler.request(
-            'GET', self.base_url,
-            params={
-                'key': self.key,
-                'q': query,
-                'ps': self.limit,
-                'p': page_num,
-                'format': 'json',
-                'imgonly': True
-            }
-        )
-
-        if not success:
-            return [], False, 0
-
-        # Check if we got valid data
-        if not data or 'artObjects' not in data:
-            return [], False, 0
-
-        # Get total count
-        total = data.get('count', 0)
-        if total == 0:
-            total = len(data.get('artObjects', []))
-
-        has_more = (page_num * self.limit) < total
-
-        artifacts = []
-        for obj in data.get('artObjects', []):
-            obj_id = obj.get('objectNumber')
-            if obj_id:
-                # Basic info is enough - skip detail call for speed
-                title = obj.get('title', 'Untitled')
-                dating = obj.get('dating', {})
-                date = dating.get('year', 'Unknown')
-                maker = obj.get('principalOrFirstMaker', 'Unknown')
-
-                artifacts.append({
-                    'id': f"rijks_{obj_id}",
-                    'url': f"https://www.rijksmuseum.nl/en/collection/{obj_id}",
-                    'title': title,
-                    'date': str(date),
-                    'culture': maker,
-                    'medium': obj.get('physicalMedium', ''),
-                    'museum_code': self.museum_code,
-                    'museum_name': self.museum_name
-                })
-
-        return artifacts, has_more, total
+class RijksHandler(DisabledHandler):
+    name, code, url = "Rijksmuseum", "RIJK", "https://data.rijksmuseum.nl/docs/"
+    # the old www.rijksmuseum.nl/api answered HTTP 410 (Gone) on 2026-12-28; the replacement Search API
+    # (data.rijksmuseum.nl/search/collection) has no free-text search and returns identifiers only
+    reason = "Not available: the Rijksmuseum retired the API this plugin used (see data.rijksmuseum.nl)"
 
 
 # ============================================================================
@@ -318,78 +270,20 @@ class SMKHandler(MuseumHandler):
         return artifacts, has_more, total
 
 
+class LouvreHandler(DisabledHandler):
+    name, code, url = "Louvre Museum", "LOUV", "https://collections.louvre.fr/en/"
+    # documented: one record as <entry URL>.json (collections.louvre.fr/en/page/documentationJSON); no search API
+    reason = "Not available: the Louvre documents no search API, please search on collections.louvre.fr"
+
+
 # ============================================================================
-# 🇫🇷 LOUVRE - KEPT (needs proper selectors)
+# The Metropolitan Museum of Art Open Access API
 # ============================================================================
-class LouvreHandler(MuseumHandler):
+class MetHandler(MuseumHandler):
     def __init__(self, request_handler):
         super().__init__(request_handler)
-        self.museum_name = "Louvre Museum"
-        self.museum_code = "LOUV"
-        self.color = "yellow"
-        self.search_url = "https://collections.louvre.fr/en/recherche"
-
-    def search(self, query, page=0):
-        if self.stop_event and self.stop_event.is_set():
-            return [], False, 0
-
-        if not HAS_BS4:
-            return [{'id': 'error_bs4', 'title': 'BeautifulSoup4 required', 'museum_code': self.museum_code, 'museum_name': self.museum_name, 'error': True}], False, 1
-
-        # Add page parameter if Louvre supports it
-        params = {'q': query}
-        if page > 0:
-            params['page'] = page + 1  # Louvre likely uses 1-based pages
-
-        success, html, error = self.request_handler.request(
-            'GET', self.search_url, params=params
-        )
-
-        if not success:
-            return [], False, 0
-
-        artifacts = []
-        try:
-            soup = BeautifulSoup(html, 'html.parser')
-            # You'll need to adjust these selectors based on actual page structure
-            for result in soup.find_all('article', class_='result')[:self.limit]:
-                if self.stop_event and self.stop_event.is_set():
-                    break
-
-                link = result.find('a')
-                title = result.find('h3')
-
-                if link and title:
-                    href = link.get('href', '')
-                    if href:
-                        full_url = urljoin('https://collections.louvre.fr', href)
-                        artifacts.append({
-                            'id': f"louvre_{href.split('/')[-1]}",
-                            'url': full_url,
-                            'title': title.text.strip()[:100],
-                            'date': 'Unknown',
-                            'culture': 'French',
-                            'museum_code': self.museum_code,
-                            'museum_name': self.museum_name
-                        })
-
-            # Louvre pagination detection - look for "next page" link
-            has_more = bool(soup.find('a', class_='next-page'))
-
-        except Exception as e:
-            return [], False, 0
-
-        return artifacts, has_more, len(artifacts)
-
-
-# ============================================================================
-# 🇬🇧 BRITISH MUSEUM - KEPT (WORKING)
-# ============================================================================
-class BritishHandler(MuseumHandler):
-    def __init__(self, request_handler):
-        super().__init__(request_handler)
-        self.museum_name = "British Museum"
-        self.museum_code = "BRIT"
+        self.museum_name = "The Met (New York)"
+        self.museum_code = "MET"
         self.color = "green"
         self.base_url = "https://collectionapi.metmuseum.org/public/collection/v1"
 
@@ -397,23 +291,21 @@ class BritishHandler(MuseumHandler):
         if self.stop_event and self.stop_event.is_set():
             return [], False, 0
 
-        # First get total count
+        # v1.1 search pages on the server (offset + limit may not exceed 10,000): https://metmuseum.github.io/
+        start = page * self.limit
+        if start + self.limit > 10000:
+            return [], False, 0
         success, data, error = self.request_handler.request(
-            'GET', f"{self.base_url}/search", params={'q': query, 'hasImages': True}
+            'GET', f"{self.base_url}.1/search",
+            params={'q': query, 'hasImages': 'true', 'offset': start, 'limit': self.limit}
         )
 
         if not success:
             return [], False, 0
 
-        all_ids = data.get('objectIDs', [])
-        total = len(all_ids)
-
-        # Paginate the IDs
-        start = page * self.limit
-        end = min(start + self.limit, total)
-        page_ids = all_ids[start:end]
-
-        has_more = end < total
+        total = data.get('total', 0)
+        page_ids = data.get('objectIDs') or []   # null when nothing matches
+        has_more = start + self.limit < min(total, 10000)
 
         artifacts = []
         for obj_id in page_ids:
@@ -424,8 +316,8 @@ class BritishHandler(MuseumHandler):
             )
             if success:
                 artifacts.append({
-                    'id': f"brit_{obj_id}",
-                    'url': f"https://www.britishmuseum.org/collection/object/{obj_id}",
+                    'id': f"met_{obj_id}",
+                    'url': detail.get('objectURL', ''),
                     'title': detail.get('title', 'Untitled'),
                     'date': detail.get('objectDate', 'Unknown'),
                     'culture': detail.get('culture', detail.get('period', 'Unknown')),
@@ -568,9 +460,9 @@ class ScienceMuseumHandler(MuseumHandler):
                         date = str(date_val)
 
                 # Get culture safely
-                culture = 'British'
+                culture = ''
                 if isinstance(attrs, dict):
-                    culture = attrs.get('culture', 'British')
+                    culture = attrs.get('culture', '')
 
                 # Get materials safely
                 medium = ''
@@ -598,112 +490,26 @@ class ScienceMuseumHandler(MuseumHandler):
             return [], False, 0
 
 # ============================================================================
-# 🇮🇱 ISRAEL MUSEUM - KEPT (with info message)
+# Israeli institutions: no search is implemented
 # ============================================================================
-class IsraelMuseumHandler(MuseumHandler):
-    def __init__(self, request_handler):
-        super().__init__(request_handler)
-        self.museum_name = "Israel Museum, Jerusalem"
-        self.museum_code = "IMJ"
-        self.color = "yellow"
-        self.search_url = "https://www.imj.org.il/en/collections/search"
-
-    def search(self, query, page=0):
-        return [{
-            'id': 'imj_update_needed',
-            'title': 'Israel Museum search page is currently returning 404 - needs investigation',
-            'date': '',
-            'culture': '',
-            'museum_code': self.museum_code,
-            'museum_name': self.museum_name,
-            'url': 'https://www.imj.org.il/',
-            'info': True
-        }], False, 1
+class IsraelMuseumHandler(DisabledHandler):
+    name, code, url = "Israel Museum, Jerusalem", "IMJ", "https://www.imj.org.il/"
+    reason = "Not available: this plugin cannot search the Israel Museum; use its website"
 
 
-# ============================================================================
-# 🇮🇱 IAA - KEPT (with info message)
-# ============================================================================
-class IAAHandler(MuseumHandler):
-    def __init__(self, request_handler):
-        super().__init__(request_handler)
-        self.museum_name = "Israel Antiquities Authority"
-        self.museum_code = "IAA"
-        self.color = "yellow"
-        self.search_url = "https://www.antiquities.org.il/search_en.aspx"
-
-    def search(self, query, page=0):
-        return [{
-            'id': 'iaa_untested',
-            'title': 'IAA search needs to be tested - please check endpoint',
-            'date': '',
-            'culture': '',
-            'museum_code': self.museum_code,
-            'museum_name': self.museum_name,
-            'url': self.search_url,
-            'info': True
-        }], False, 1
+class IAAHandler(DisabledHandler):
+    name, code, url = "Israel Antiquities Authority", "IAA", "https://www.antiquities.org.il/"
+    reason = "Not available: this plugin cannot search the Israel Antiquities Authority; use its website"
 
 
-# ============================================================================
-# 🇮🇱 NLI - KEPT (with info message)
-# ============================================================================
-class NLIHandler(MuseumHandler):
-    def __init__(self, request_handler):
-        super().__init__(request_handler)
-        self.museum_name = "National Library of Israel"
-        self.museum_code = "NLI"
-        self.color = "yellow"
-        self.search_url = "https://www.nli.org.il/en/search"
-
-    def search(self, query, page=0):
-        return [{
-            'id': 'nli_untested',
-            'title': 'NLI search needs to be tested - please check endpoint',
-            'date': '',
-            'culture': '',
-            'museum_code': self.museum_code,
-            'museum_name': self.museum_name,
-            'url': self.search_url,
-            'info': True
-        }], False, 1
+class NLIHandler(DisabledHandler):
+    name, code, url = "National Library of Israel", "NLI", "https://www.nli.org.il/"
+    reason = "Not available: this plugin cannot search the National Library of Israel; use its website"
 
 
-# ============================================================================
-# 🇮🇱 DEAD SEA SCROLLS - KEPT (CONFIRMED WORKING)
-# ============================================================================
-class DeadSeaScrollsHandler(MuseumHandler):
-    def __init__(self, request_handler):
-        super().__init__(request_handler)
-        self.museum_name = "Dead Sea Scrolls Digital Library"
-        self.museum_code = "DSS"
-        self.color = "yellow"
-        self.search_url = "https://www.deadseascrolls.org.il/explore-the-archive"
-
-    def search(self, query, page=0):
-        if self.stop_event and self.stop_event.is_set():
-            return [], False, 0
-
-        if not HAS_BS4:
-            return [{'id': 'error_bs4', 'title': 'BeautifulSoup4 required', 'museum_code': self.museum_code, 'museum_name': self.museum_name, 'error': True}], False, 1
-
-        success, html, error = self.request_handler.request(
-            'GET', self.search_url, params={'q': query}
-        )
-
-        if not success:
-            return [], False, 0
-
-        return [{
-            'id': 'dss_info',
-            'title': f'Search for "{query}" completed. No Dead Sea Scrolls contain this term (this is correct)',
-            'date': '',
-            'culture': 'Jewish',
-            'museum_code': self.museum_code,
-            'museum_name': self.museum_name,
-            'url': self.search_url,
-            'info': True
-        }], False, 1
+class DeadSeaScrollsHandler(DisabledHandler):
+    name, code, url = "Dead Sea Scrolls Digital Library", "DSS", "https://www.deadseascrolls.org.il/"
+    reason = "Not available: this plugin cannot search the Dead Sea Scrolls Digital Library; use its website"
 
 
 # ============================================================================
@@ -718,7 +524,7 @@ MUSEUMS = [
     ('🇫🇷 Louvre Museum', LouvreHandler),
 
     # 🇬🇧 UK - ALL KEPT
-    ('🇬🇧 British Museum', BritishHandler),
+    ('🇺🇸 The Met (New York)', MetHandler),
     ('🇬🇧 Victoria & Albert Museum', VandAHandler),
     ('🇬🇧 Science Museum Group', ScienceMuseumHandler),
 
@@ -917,8 +723,8 @@ class MuseumImportDialog(tk.Toplevel):
             self.museum_desc.config(text="✅ API Access – Fast, reliable")
         elif self.current_handler.color == 'blue':
             self.museum_desc.config(text="🔵 Aggregator – 200+ museums via Europeana")
-        elif self.current_handler.color == 'yellow':
-            self.museum_desc.config(text="🟡 Web Scraping – Respectful, rate-limited (slower)")
+        elif self.current_handler.color == 'gray':
+            self.museum_desc.config(text="⛔ Not available in this plugin")
 
     def _start_search(self):
         # Clear previous results
@@ -947,10 +753,26 @@ class MuseumImportDialog(tk.Toplevel):
         self.status_label.config(text="Searching...", foreground='orange')
 
         self.stop_event.clear()
-        self.current_search_thread = threading.Thread(target=self._search_thread, args=(self.current_query, self.current_page), daemon=True)
-        self.current_search_thread.start()
+        self._run_search()
 
-    def _search_thread(self, query, page):
+    def _run_search(self):
+        self._results_q = queue.Queue()     # a new one each time, so a late answer to an old search is dropped
+        self.current_search_thread = threading.Thread(
+            target=self._search_thread, args=(self.current_query, self.current_page, self._results_q), daemon=True)
+        self.current_search_thread.start()
+        self._poll_search(self._results_q)
+
+    def _poll_search(self, results):
+        if results is not self._results_q or not self.winfo_exists():
+            return
+        try:
+            done = results.get_nowait()
+        except queue.Empty:
+            self.after(100, self._poll_search, results)
+        else:
+            self._search_done(*done)
+
+    def _search_thread(self, query, page, results):
         error = None
         artifacts = []
         has_more = False
@@ -961,7 +783,7 @@ class MuseumImportDialog(tk.Toplevel):
         except Exception as e:
             error = str(e)
 
-        self.after(0, lambda: self._search_done(artifacts, has_more, total, error))
+        results.put((artifacts, has_more, total, error))
 
     def _search_done(self, artifacts, has_more, total, error):
         self.progress.stop()
@@ -979,6 +801,9 @@ class MuseumImportDialog(tk.Toplevel):
         self.total_results = total
 
         for art in artifacts:
+            # APIs return null for unknown fields
+            for key in ('title', 'date', 'culture', 'medium', 'url'):
+                art[key] = str(art.get(key) or '')
             tag = self.current_handler.color
             if art.get('info'):
                 tag = 'info'
@@ -1015,8 +840,7 @@ class MuseumImportDialog(tk.Toplevel):
         self.status_label.config(text=f"Loading page {self.current_page + 1}...", foreground='orange')
 
         self.stop_event.clear()
-        self.current_search_thread = threading.Thread(target=self._search_thread, args=(self.current_query, self.current_page), daemon=True)
-        self.current_search_thread.start()
+        self._run_search()
 
     def _prev_page(self):
         if self.current_page <= 0:
@@ -1038,8 +862,7 @@ class MuseumImportDialog(tk.Toplevel):
         self.status_label.config(text=f"Loading page {self.current_page + 1}...", foreground='orange')
 
         self.stop_event.clear()
-        self.current_search_thread = threading.Thread(target=self._search_thread, args=(self.current_query, self.current_page), daemon=True)
-        self.current_search_thread.start()
+        self._run_search()
 
     def _update_pagination_display(self):
         """Update pagination labels and buttons"""
@@ -1113,6 +936,8 @@ class MuseumImportDialog(tk.Toplevel):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         for obj_id, art in self.selected.items():
+            if art.get('info') or art.get('error'):   # a notice, not an object
+                continue
             row = {
                 'Sample_ID': f"{art.get('museum_code', 'MUS')}-{obj_id[-20:]}",
                 'Timestamp': timestamp,
@@ -1130,6 +955,11 @@ class MuseumImportDialog(tk.Toplevel):
                 'Plugin': PLUGIN_INFO['name']
             }
             table_data.append(row)
+
+        if not table_data:
+            messagebox.showinfo("Nothing to import",
+                                "The selected rows are notices, not museum objects.", parent=self)
+            return
 
         if hasattr(self.app, 'import_data_from_plugin'):
             self.app.import_data_from_plugin(table_data)

@@ -32,7 +32,6 @@ import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 import pandas as pd
 import numpy as np
-import threading
 import time
 from datetime import datetime
 import matplotlib.pyplot as plt
@@ -44,6 +43,7 @@ class AdvancedNormalizationPlugin:
         self.window = None
         self.df = pd.DataFrame()
         self.is_processing = False
+        self.corrected_elements = []
         self.progress = None
 
         # Industry-standard correction methods
@@ -73,10 +73,6 @@ class AdvancedNormalizationPlugin:
         self.window.title(f"{PLUGIN_INFO['icon']} {PLUGIN_INFO['name']} v{PLUGIN_INFO['version']}")
         self.window.geometry("1000x700")
         self._create_ui()
-
-        # Auto-load data from main table if available
-        if hasattr(self.app, 'samples') and self.app.samples:
-            self.window.after(200, self._start_processing)
 
     def _create_ui(self):
         """Create the user interface"""
@@ -183,7 +179,7 @@ class AdvancedNormalizationPlugin:
         tk.Checkbutton(check_frame, text="Show Comparison Plot",
                       variable=self.show_plot_var, bg="#ecf0f1").pack(side=tk.LEFT, padx=5)
 
-        self.auto_import_var = tk.BooleanVar(value=True)
+        self.auto_import_var = tk.BooleanVar(value=False)
         tk.Checkbutton(check_frame, text="Auto-import after processing",
                       variable=self.auto_import_var, bg="#ecf0f1").pack(side=tk.LEFT, padx=5)
 
@@ -270,11 +266,10 @@ class AdvancedNormalizationPlugin:
         # Get elements from text widget
         elements_text = self.elements_text.get(1.0, tk.END)
         elements = [e.strip() for e in elements_text.replace('\n', ',').split(',')
-                   if e.strip() and not e.startswith('#')]
+                   if e.strip() and not e.strip().startswith('#')]
 
-        # Start processing thread
-        thread = threading.Thread(target=self._process_data, args=(elements,), daemon=True)
-        thread.start()
+        # quick array arithmetic: run on the UI thread (Tk variables are not thread-safe)
+        self._process_data(elements)
 
     def _process_data(self, elements):
         """Process matrix correction in thread"""
@@ -306,74 +301,84 @@ class AdvancedNormalizationPlugin:
         finally:
             self.window.after(0, self._reset_processing_ui)
 
+    def _find_column(self, element):
+        """Column for an element symbol: exact name, or symbol + non-letter suffix"""
+        el = element.lower()
+        cols = [c for c in self.df.columns
+                if (str(c).lower() == el or
+                    (str(c).lower().startswith(el) and not str(c)[len(el):][:1].isalpha()))
+                and not str(c).endswith(('_raw', '_corr', '_pct_change'))]
+        return next((c for c in cols if str(c).lower() == el), cols[0] if cols else None)
+
+    def _intensity(self, col):
+        return pd.to_numeric(self.df[col], errors='coerce').values.astype(float)
+
     def _apply_correction(self, method, elements):
         """Apply the selected correction method"""
         results = {}
+        divisor, scale = None, 1.0
 
-        if "Lucas-Tooth" in method:
-            # Lucas-Tooth linear correction
+        if "Compton" in method:
+            # analyte intensity / Compton (incoherent scatter) peak intensity
+            # https://clu-in.org/char/technologies/windows/compton.htm
+            ref_col = next((c for c in self.df.columns if 'compton' in str(c).lower()), None)
+            if ref_col is None:
+                raise ValueError("Compton normalization needs a Compton peak intensity "
+                                 "column (a column with 'Compton' in its name). "
+                                 "Total counts are not a substitute.")
+            divisor = self._intensity(ref_col)
+        elif "Lucas-Tooth" in method or "Ratio" in method:
             ref_element = self.ref_element_var.get()
-            alpha = self.calib_var.get()
+            ref_col = self._find_column(ref_element)
+            if ref_col is None:
+                raise ValueError(f"Reference element column '{ref_element}' not found.")
+            divisor = self._intensity(ref_col)
+            if "Lucas-Tooth" in method:
+                scale = self.calib_var.get()
 
-            # Find reference element in data
-            ref_col = next((col for col in self.df.columns if ref_element.lower() in col.lower()), None)
+        if divisor is not None:
+            # no reference reading -> no result (never divide by a stand-in value)
+            divisor = np.where(divisor > 0, divisor, np.nan)
 
-            if ref_col:
-                I_ref = self.df[ref_col].fillna(1).values
+        for element in elements:
+            element_col = self._find_column(element)
+            if element_col is None:
+                continue
+            I_element = self._intensity(element_col)
+            if divisor is not None:
+                corrected = scale * I_element / divisor
+            else:
+                # Net Peak Area: subtract the lowest reading in the set as background
+                corrected = I_element - np.nanmin(I_element)
+                corrected[corrected < 0] = 0
+            results[f"{element}_raw"] = I_element
+            results[f"{element}_corr"] = corrected
 
-                for element in elements:
-                    element_col = next((col for col in self.df.columns if element.lower() in col.lower()), None)
-                    if element_col:
-                        I_element = self.df[element_col].values
-                        # Lucas-Tooth: C = α * (I_element / I_ref)
-                        C_corrected = alpha * (I_element / I_ref)
-                        results[f"{element}_raw"] = I_element
-                        results[f"{element}_corr"] = C_corrected
-
-        elif "Compton" in method:
-            # Compton normalization (simplified)
-            total_counts = self.df.select_dtypes(include=[np.number]).sum(axis=1).fillna(1).values
-
-            for element in elements:
-                element_col = next((col for col in self.df.columns if element.lower() in col.lower()), None)
-                if element_col:
-                    I_element = self.df[element_col].values
-                    # Compton: C = I_element / total_counts
-                    C_corrected = I_element / total_counts
-                    results[f"{element}_raw"] = I_element
-                    results[f"{element}_corr"] = C_corrected
-
-        else:
-            # Simple ratio normalization
-            for element in elements:
-                element_col = next((col for col in self.df.columns if element.lower() in col.lower()), None)
-                if element_col:
-                    I_element = self.df[element_col].values
-                    # Simple: subtract minimum as background
-                    bg = np.nanmin(I_element)
-                    C_corrected = I_element - bg
-                    C_corrected[C_corrected < 0] = 0
-                    results[f"{element}_raw"] = I_element
-                    results[f"{element}_corr"] = C_corrected
-
+        if not results:
+            raise ValueError("None of the listed elements match a data column.")
         return results
 
     def _update_dataframe(self, corrected_data, method):
         """Update DataFrame with corrected results"""
+        self.corrected_elements = [c[:-len('_corr')] for c in corrected_data if c.endswith('_corr')]
         # Add corrected columns
         for col, values in corrected_data.items():
             self.df[col] = values
 
         # Add metadata
-        self.df['Correction_Method'] = method
+        # say what was actually computed (these are not calibrated concentrations)
+        actual = {
+            "Lucas-Tooth (Pyne)": "factor x I/I_ref (not a Lucas-Tooth & Price calibration)",
+            "Compton Normalization": "I/I_Compton",
+            "Net Peak Area": "I - set minimum (not a spectral net peak area)",
+            "Ratio Normalization": "I/I_ref",
+        }.get(method, method)
+        self.df['Correction_Method'] = f"{method}: {actual}"
         self.df['Process_Date'] = datetime.now().strftime("%Y-%m-%d %H:%M")
 
         # Calculate changes for elements with both raw and corrected
-        for col in self.df.columns:
-            if '_raw' in col:
-                element = col.replace('_raw', '')
-                corr_col = f"{element}_corr"
-                if corr_col in self.df.columns:
+        for element in self.corrected_elements:
+                    col, corr_col = f"{element}_raw", f"{element}_corr"
                     raw_vals = self.df[col]
                     corr_vals = self.df[corr_col]
                     # Calculate percent change where raw > 0
@@ -417,7 +422,7 @@ class AdvancedNormalizationPlugin:
         # Setup columns - show Sample_ID and first few corrected elements
         columns = ['Sample_ID']
         # Add corrected columns (limit to 5 for display)
-        corr_cols = [col for col in self.df.columns if '_corr' in col][:5]
+        corr_cols = [f"{e}_corr" for e in self.corrected_elements][:5]
         columns.extend(corr_cols)
 
         self.tree["columns"] = columns
@@ -443,12 +448,7 @@ class AdvancedNormalizationPlugin:
         self.ax.clear()
 
         # Find elements to plot
-        plot_elements = []
-        for col in self.df.columns:
-            if '_raw' in col:
-                element = col.replace('_raw', '')
-                if f"{element}_corr" in self.df.columns:
-                    plot_elements.append(element)
+        plot_elements = list(self.corrected_elements)
 
         if not plot_elements:
             self.ax.text(0.5, 0.5, 'No corrected data to plot\nApply correction first',
@@ -496,9 +496,8 @@ class AdvancedNormalizationPlugin:
         stats_text += "-" * 30 + "\n"
 
         # Calculate stats for each corrected element
-        for col in self.df.columns:
-            if '_corr' in col:
-                element = col.replace('_corr', '')
+        for element in self.corrected_elements:
+                col = f"{element}_corr"
                 raw_col = f"{element}_raw"
                 pct_col = f"{element}_pct_change"
 
@@ -603,8 +602,23 @@ class AdvancedNormalizationPlugin:
 
                 table_data.append(sample_entry)
 
+            # add the result columns to the rows that were processed, not copies of them
+            hub = getattr(self.app, 'data_hub', None)
+            rows = hub.get_all() if hub is not None else []
+            added = [c for c in self.df.columns
+                     if str(c).endswith(('_raw', '_corr', '_pct_change'))
+                     or c in ('Correction_Method', 'Process_Date')]
+            if len(rows) == len(self.df) and all(
+                    r.get('Sample_ID') == d.get('Sample_ID')
+                    for r, d in zip(rows, self.df.to_dict('records'))):
+                for i, entry in enumerate(table_data):
+                    hub.update_row(i, {c: entry[c] for c in added if c in entry})
+                self.app.samples = hub.get_all()
+                self.status_label.config(text=f"✅ Updated {len(table_data)} samples", fg="green")
+                self.window.lift()
+                messagebox.showinfo("Success", f"Added the corrected columns to {len(table_data)} samples.")
             # Send to main app using the STANDARDIZED method
-            if hasattr(self.app, 'import_data_from_plugin'):
+            elif hasattr(self.app, 'import_data_from_plugin'):
                 self.app.import_data_from_plugin(table_data)
                 self.status_label.config(text=f"✅ Imported {len(table_data)} samples", fg="green")
 

@@ -613,8 +613,9 @@ def _pm_allan(rows, p):
         taus.append(m)
         m *= 2
     t = np.array(taus)
-    _, a = pm.AllanAnalyzer.allan_deviation(y, taus=t, rate=1.0)
-    _, o = pm.AllanAnalyzer.overlapping_allan(y, taus=t, rate=1.0)
+    x = np.concatenate(([0.0], np.cumsum(y)))   # the suite works on phase (time error); one reading per second
+    _, a = pm.AllanAnalyzer.allan_deviation(x, taus=t, rate=1.0)
+    _, o = pm.AllanAnalyzer.overlapping_allan(x, taus=t, rate=1.0)
     out = [[str(int(k)), _fmt(x, 6), _fmt(z, 6)] for k, x, z in zip(t, a, o)]
     note = ("Allan deviation of column '" + col + "', read as fractional-frequency values in time order (not phase), one reading per sample. "
             "Averaging factor is in samples. Normal and overlapping estimates, as defined in NIST SP 1065 and checked on the NBS Monograph 140 data set. "

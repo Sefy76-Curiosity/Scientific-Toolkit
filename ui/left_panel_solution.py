@@ -1,7 +1,8 @@
 """
 Left panel of the Solution Chemistry hardware suite (plugins/hardware/solution_chemistry_unified_suite.py).
 
-Uses the suite's own InstrumentFactory / drivers (all of them serial, except the generic USB HID meter),
+Uses the suite's own InstrumentFactory / drivers. Models in the suite's REMOVED_SUPPORT refuse to connect
+(their fields stay for manual entry). It uses the suite's
 SolutionMeasurement, DebyeHuckel and BUILTIN_FALLBACK, so a row made here has the columns that "Send to table" in the
 full suite makes: SolutionMeasurement.to_dict() (derived indices included) plus 'plugin' and 'calibration'.
 
@@ -22,8 +23,8 @@ from ui.left_panel_hw import Field, SuitePanelBase
 BRANDS = {
     'Mettler Toledo': ['SevenExcellence', 'Seven2Go Pro', 'FiveEasy Plus'],
     'Thermo Orion': ['Star A214', 'Star A329', 'VersaStar'],
-    'Hanna': ['HI5221', 'HI98194', 'HI98190'],
-    'Horiba': ['LAQUAtwin', 'LAQUA Bench'],
+    'Hanna': ['HI5221', 'HI98194', 'HI98190', 'pH 212', 'pH 213', 'HI21 controller', 'HI22 controller'],
+    'Horiba': ['LAQUAtwin', 'LAQUA Bench', 'F-70 / DS-70'],
     'YSI': ['ProDSS', 'Pro10', 'ProODO'],
     'Hach': ['HQ440d', 'HQ1140', 'sensION+'],
     'WTW': ['Multi 3510', 'inoLab 7110'],
@@ -36,9 +37,14 @@ DRIVER_KEYS = {
     "MettlerSevenExcellenceDriver": ["pH", "EC_dS_m", "DO_mgL", "Temp_C", "ORP_mV",
                                      "Na", "K", "Ca", "Mg", "Cl", "NO3", "NH4"],
     "MettlerSeven2GoDriver": ["pH", "EC_dS_m", "Temp_C"],
-    "ThermoOrionStarDriver": ["pH", "EC_dS_m", "DO_mgL", "ORP_mV", "Na", "K", "Ca", "Mg", "Cl", "NO3"],
+    "ThermoOrionStarDriver": ["pH", "EC_dS_m", "DO_mgL", "ORP_mV", "Temp_C"],
+    "HannaPH21xDriver": ["pH", "ORP_mV", "Temp_C"],
+    "HannaHI21Driver": ["pH", "Temp_C"],
+    "HannaHI22Driver": ["ORP_mV", "Temp_C"],
     "HannaHI5221Driver": ["pH", "EC_dS_m", "DO_mgL", "Temp_C", "Na", "K", "Ca", "Cl", "NO3"],
     "HannaHI98194Driver": ["pH", "EC_dS_m", "DO_mgL", "ORP_mV"],
+    "HoribaLaquaDriver": ["pH", "EC_dS_m", "ORP_mV", "Temp_C"],
+    "HoribaF7XDriver": ["pH", "EC_dS_m", "ORP_mV", "Temp_C"],
     "HoribaLaquatwinDriver": ["pH", "EC_dS_m", "Temp_C", "Na", "K", "Ca", "Cl", "NO3"],
     "YSIProDSSDriver": _PHYS,
     "HachHQ440dDriver": ["pH", "EC_dS_m", "DO_mgL", "Temp_C"],

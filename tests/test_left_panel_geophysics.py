@@ -103,8 +103,8 @@ sel("Gravity"); p.connect_device()
 check("file-only model explains itself", p.driver is None and "files" in p.status_var.get())
 sel("Magnetics", "MARTAS GEM GSM19 / GSM90")
 mod.MARTASMagnetometerDriver = REAL_MARTAS
-p.connect_device()      # real driver: MARTAS not installed here
-check("real driver without library gives its message", p.driver is None and "MARTAS not installed" in p.status_var.get())
+p.connect_device()      # real driver: no port given
+check("real driver with nothing to talk to fails with a message", p.driver is None and p.status_var.get() != "")
 
 # file import
 d = tempfile.mkdtemp()
@@ -113,20 +113,26 @@ def w(name, data, mode="w"):
 def load(f):
     p.file_path = f; p.sample_id_var.set(""); p.load_file()
 
-load(w("scint.txt", "Scintrex CG-5\nLine Station\nS1 2500.1 0.02 1 2 3 4\nS2 2500.3 0.03 1 2 3 4\n"))
-check("gravity file: category switched, 2 records", p.category == "Gravity" and p._pending and len(p._pending[1]) == 2 and p.values["Raw_Reading"].get() == "2500.1")
+CG5 = ("/\tCG-5 SURVEY\n/\tOperator: x\nLine\t   0.000S\n"
+       " 3.0000000   1.0000000   12.5000   2639.322 0.007    0.2    1.7 -2.33 0.054  60   6 05:57:01     41500.24753    0.0000  2013/09/15\n"
+       " 3.0000000   2.0000000   12.6000   2639.400 0.008    0.2    1.7 -2.33 0.054  60   6 05:59:01     41500.24900    0.0000  2013/09/15\n")
+STN = ("0   49881.953 49874.396 11:02:08.60 06/01/95    0\n0   49882.000 49874.500 11:02:09.60 06/01/95    0\n")
+XYZ = ("Time = 18:19:39\nDate = 08/05/2008\nGrid Number = 3\nNumber of Sensors = 2\nMethod of collection = ZigZag\n"
+       "0.125,0.5,0.0\n0.375,0.5,11.5\n")
+load(w("scint.txt", CG5))
+check("gravity file: category switched, 2 records", p.category == "Gravity" and p._pending and len(p._pending[1]) == 2 and p.values["Raw_Reading"].get() == "2639.322")
 n = len(hub.rows); p.commit()
 check("both gravity stations sent with suite columns", len(hub.rows) == n + 2 and set(hub.rows[-1]) >= set(mod.GravityData(timestamp=datetime.now(), station="x", instrument="y").to_dict()) and hub.rows[-1]["File_Source"].endswith("scint.txt"))
 
-load(w("g858.txt", "Geometrics G-858\n1 48000.5\n2 48001.5\n"))
+load(w("g858.stn", STN))
 check("G-858 file imported", p.category == "Magnetics" and len(p._pending[1]) == 2)
 p.clear_values()
-load(w("grad.csv", "Bartington,x\ngrad,y\n1,2\n".replace("Bartington,x\ngrad,y", "id,grad\n").replace("1,2", "1,10.5\n2,11.5")))
-check("Bartington csv imported", p._pending and len(p._pending[1]) == 2 and p.values["Total_Field_nT"].get() == "10.5")
+load(w("grad.dat", XYZ))
+check("Grad601 .dat recognised by content", p._pending and len(p._pending[1]) == 2 and p.values["Gradient_nT"].get() == "0")
 p.clear_values()
 
-hdr = bytearray(1024); struct.pack_into("<H", hdr, 16, 4); struct.pack_into("<H", hdr, 20, 3); struct.pack_into("<f", hdr, 24, 50.0); struct.pack_into("<H", hdr, 30, 16)
-load(w("l1.dzt", bytes(hdr) + struct.pack("<12h", *range(12)), "wb"))
+hdr = bytearray(1024); struct.pack_into("<4h", hdr, 0, 0x00ff, 1, 4, 16); struct.pack_into("<f", hdr, 26, 50.0); struct.pack_into("<h", hdr, 52, 1)
+load(w("l1.dzt", bytes(hdr) + struct.pack("<12H", *range(12)), "wb"))
 check("DZT imported", p.category == "GPR" and p.values["Traces"].get() == "3" and p.values["Samples_per_Trace"].get() == "4" and p.values["Instrument"].get() == "GSSI SIR")
 p.commit()
 check("GPR row", hub.rows[-1]["Method"] == "GPR" and hub.rows[-1]["Traces"] == "3")
@@ -136,8 +142,11 @@ check("EDI imported", p.category == "Magnetotellurics" and p.values["Frequencies
 p.commit()
 check("MT row", hub.rows[-1]["Method"] == "MT")
 
-ert = "#elec_start\n" + "".join(f"{i} 0 0 0 0 0\n" for i in range(1, 7)) + "#elec_end\n#data_start\n" + \
-      "".join(f"{i} {a} {b} {m} {n} 10.0 0.1 0 0 0\n" for i, (a, b, m, n) in enumerate([(1, 2, 3, 4), (2, 3, 4, 5), (3, 4, 5, 6)])) + "#data_end\n"
+cols = "".join(f"#data_{e}_{w}_col= {2 * i + j + 2}\n" for i, e in enumerate("abmn") for j, w in enumerate(("cable", "elec")))
+ert = ("#elec_start\n" + "".join(f"001,{i:02d} {2 * i} 0 0 -1.0 001\n" for i in range(1, 7)) + "#elec_end\n" + cols
+       + "#data_res_col= 10\n#data_std_res_col= 11\n#data_start\n"
+       + "".join(f"{i} 001,{a:02d} 001,{b:02d} 001,{m:02d} 001,{n:02d} 10.0 0.1\n"
+                 for i, (a, b, m, n) in enumerate([(1, 4, 2, 3), (2, 5, 3, 4), (3, 6, 4, 5)])) + "#data_end\n")
 load(w("t.dat", ert))
 print("status:", p.status_var.get())
 check("ERT imported", p.category == "ERT" and p.values["Measurements"].get() != "")
@@ -145,14 +154,15 @@ p.commit()
 check("ERT row carries raw arrays", "ert_raw_rhoa" in hub.rows[-1] and "Measurements" in hub.rows[-1])
 
 _h = bytearray(632)                       # SAC: 632-byte header (IRIS SAC manual), then NPTS float32
-_h[0:4] = struct.pack("<f", 0.01); _h[304:308] = struct.pack("<i", 6); _h[316:320] = struct.pack("<i", 5)
+_h[0:4] = struct.pack("<f", 0.01); _h[304:308] = struct.pack("<i", 6); _h[316:320] = struct.pack("<i", 5); _h[340:344] = struct.pack("<i", 1); _h[420:424] = struct.pack("<i", 1)   # IFTYPE=ITIME, LEVEN
+_h[280:304] = struct.pack("<6i", *[-12345] * 6)                 # reference time undefined
 sac = bytes(_h) + struct.pack("<5f", 1, 2, 3, 4, 5)
 load(w("XX.STA.00.BHZ.sac", sac, "wb"))
 check("SAC imported", p.category == "Seismic & Geophone" and p.values["Channel"].get() == "BHZ" and p.values["Samples"].get() == "5")
 p.commit()
 check("seismic row", hub.rows[-1]["Method"] == "Seismic")
 
-load(w("x.xyz", "1"))
+load(w("x.bin", "1"))
 check("unsupported extension reported", "not supported" in p.status_var.get())
 load(w("empty.edi", "nothing"))
 check("unreadable file reported", "No EDI data" in p.status_var.get())

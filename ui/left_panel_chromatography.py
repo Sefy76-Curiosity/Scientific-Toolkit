@@ -4,7 +4,7 @@ Left panel of the Chromatography & Analytical hardware suite (plugins/hardware/c
 The suite has no device table; its live drivers are three module-level classes, and those are what the panel offers:
 
   Titrators            Metrohm Titrino/Titrando (serial)  Read = read_curve() + get_result()
-                       Mettler Toledo T70/T90 (serial)    Read = one MEAS? point via read_continuous()
+                       Mettler Toledo T70/T90             live control removed: Connect refuses
   Benchtop NMR         Magritek Spinsolve (IP address, needs the Magritek SDK)   Read = 1H or 13C experiment
   File import only     no instrument; chromatograms (CDF, CSV/TXT and the vendor ASCII exports), mzML/mzXML, FCS,
                        plate readers, CE exports - the same parser chain as "Import File" in the full suite

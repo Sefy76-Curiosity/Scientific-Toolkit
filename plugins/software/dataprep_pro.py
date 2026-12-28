@@ -89,7 +89,9 @@ class DataPrepPro:
                 if any(ex in col for ex in exclude):
                     continue
                 try:
-                    pd.to_numeric(self.df[col], errors='raise')
+                    # text cells -> numbers, blanks -> NaN (so they count as missing)
+                    self.df[col] = pd.to_numeric(
+                        self.df[col].replace(r'^\s*$', np.nan, regex=True), errors='raise').astype(float)
                     self.numeric_columns.append(col)
                 except (ValueError, TypeError):
                     pass
@@ -138,7 +140,11 @@ class DataPrepPro:
                         update[col] = new_val
                 if update:
                     sid = row.get('Sample_ID')
-                    hub_idx = self._find_hub_index(sid, pos)
+                    # same order as the hub; search by ID only if the table changed
+                    if pos < len(all_samples) and all_samples[pos].get('Sample_ID') == sid:
+                        hub_idx = pos
+                    else:
+                        hub_idx = self._find_hub_index(sid, pos)
                     if hub_idx is not None:
                         self.app.data_hub.update_row(hub_idx, update)
                         rows_written += 1
@@ -284,7 +290,7 @@ class DataPrepPro:
         for txt, val in [("All", "all"), ("Numeric", "numeric"), ("Changed", "changed")]:
             ttk.Radiobutton(sel_row, text=txt, variable=self.preview_cols_var,
                             value=val, bootstyle="primary-toolbutton").pack(side=LEFT, padx=2)
-        self.preview_cols_var.trace('w', lambda *_: self._update_preview())
+        self.preview_cols_var.trace_add('write', lambda *_: self._update_preview())
 
         panels = ttk.Frame(preview_frame)
         panels.pack(fill=BOTH, expand=True)
@@ -417,7 +423,7 @@ class DataPrepPro:
                   variable=self.outlier_threshold_var, bootstyle="primary").pack(
                   side=LEFT, fill=X, expand=True, padx=4)
         thresh_label.pack(side=LEFT)
-        self.outlier_threshold_var.trace('w',
+        self.outlier_threshold_var.trace_add('write',
             lambda *_: thresh_label.config(text=f"{self.outlier_threshold_var.get():.1f}"))
         ttk.Label(method_frame, text="(IQR multiplier or Z-score std devs)",
                   font=("TkDefaultFont", 8), bootstyle="secondary").pack()
@@ -491,7 +497,7 @@ class DataPrepPro:
         if not HAS_SKBIO:
             wf = ttk.Frame(tab, bootstyle="warning")
             wf.pack(fill=X, padx=8, pady=4)
-            ttk.Label(wf, text="⚠️ scikit-bio not installed — using fallback.",
+            ttk.Label(wf, text="scikit-bio not installed: CLR and ILR use the built-in formulas.",
                       bootstyle="inverse-warning").pack(pady=2)
 
         col_frame = ttk.LabelFrame(tab, text="Compositional parts (must be positive)")
@@ -801,9 +807,12 @@ class DataPrepPro:
                         self.preview_df.loc[missing, col] = mode.iloc[0]
                 elif method == "knn":
                     k = int(self.knn_neighbors.get())
-                    numeric_data = self.preview_df[self.numeric_columns].copy()
-                    imputed_array = KNNImputer(n_neighbors=k).fit_transform(numeric_data)
-                    col_idx = self.numeric_columns.index(col)
+                    # KNNImputer drops all-empty columns, which would shift the indices
+                    used = [c for c in self.numeric_columns if self.df[c].notna().any()]
+                    if col not in used:
+                        continue
+                    imputed_array = KNNImputer(n_neighbors=k).fit_transform(self.df[used])
+                    col_idx = used.index(col)
                     miss_idx = missing[missing].index
                     self.preview_df.loc[miss_idx, col] = imputed_array[miss_idx, col_idx]
                 count += int(missing.sum())
@@ -812,7 +821,9 @@ class DataPrepPro:
                 flag_col = f"Imputed_{datetime.now().strftime('%Y%m%d')}"
                 self.preview_df[flag_col] = ''
                 for col in imputed_cols:
-                    self.preview_df.loc[self.df[col].isna(), flag_col] = f"Imputed:{col}"
+                    rows = self.df[col].isna()
+                    self.preview_df.loc[rows, flag_col] = self.preview_df.loc[rows, flag_col].map(
+                        lambda s, c=col: f"{s};{c}" if s else f"Imputed:{c}")
             self._update_preview()
             self.status_var.set(f"✅ Preview: {count} values imputed in {len(imputed_cols)} cols")
         except Exception as e:
@@ -835,11 +846,11 @@ class DataPrepPro:
         try:
             self._push_undo(f"{transform.upper()} transform")
             self.preview_df = self.df.copy()
-            data = self.preview_df[selected_cols].copy()
-            if (data <= 0).any().any():
+            data = self.preview_df[selected_cols].apply(pd.to_numeric, errors='coerce').astype(float)
+            replaced = int((data <= 0).sum().sum())
+            if replaced:
                 pos = data[data > 0].min().min()
-                data[data <= 0] = (pos if not pd.isna(pos) else 0.001) * 0.65
-                self.status_var.set("⚠️ Replaced zeros/negatives")
+                data = data.mask(data <= 0, (pos if not pd.isna(pos) else 0.001) * 0.65)
 
             if transform == "clr":
                 if HAS_SKBIO:
@@ -849,12 +860,16 @@ class DataPrepPro:
                     transformed = log_data - np.mean(log_data, axis=1, keepdims=True)
                 suffix = "_CLR"
             elif transform == "ilr":
-                if HAS_SKBIO:
-                    transformed = ilr(data.values)
-                else:
-                    log_data = np.log(data.values)
-                    transformed = (log_data[:, 0:1] - np.mean(log_data[:, 1:], axis=1, keepdims=True)) \
-                                  * np.sqrt(len(selected_cols) / (len(selected_cols) + 1))
+                # Pivot coordinates, D-1 of them:
+                # z_i = sqrt((D-i)/(D-i+1)) ln(x_i / gm(x_i+1..x_D)). Constant as in
+                # robCompositions pivotCoord (which uses the opposite sign),
+                # https://rdrr.io/cran/robCompositions/src/R/isomLR.R
+                log_data = np.log(data.values)
+                D = log_data.shape[1]
+                transformed = np.column_stack([
+                    np.sqrt((D - i) / (D - i + 1)) *
+                    (log_data[:, i - 1] - log_data[:, i:].mean(axis=1))
+                    for i in range(1, D)])
                 suffix = "_ILR"
             else:
                 ref = self.alr_ref_var.get()
@@ -871,9 +886,13 @@ class DataPrepPro:
             else:
                 for i, col in enumerate(selected_cols):
                     if i < transformed.shape[1]:
-                        self.preview_df[f"{col}{suffix}"] = transformed[:, i]
+                        # ILR coordinates are balances, not one per element
+                        name = (f"ILR{i + 1}_{col}" if transform == "ilr" else f"{col}{suffix}")
+                        self.preview_df[name] = transformed[:, i]
             self._update_preview()
-            self.status_var.set(f"✅ {transform.upper()} applied — review in AFTER panel then Apply")
+            note = (f" ({replaced} zeros/negatives replaced by 0.65 x the smallest positive value)"
+                    if replaced else "")
+            self.status_var.set(f"✅ {transform.upper()} applied{note} — review in AFTER panel then Apply")
         except Exception as e:
             self.status_var.set(f"❌ Transform failed: {e}")
 

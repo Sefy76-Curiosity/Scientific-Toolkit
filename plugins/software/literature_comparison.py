@@ -4,7 +4,7 @@ FIND PUBLISHED SAMPLES SIMILAR TO YOURS - DYNAMIC, COMPACT, PROFESSIONAL
 
 Author: Sefy Levy
 License: CC BY-NC-SA 4.0
-Version: 2.2 - Added Mor 1993 full dataset, Copy All, color-coded similarity
+Version: 2.3 - Reference data is loaded by the user from CSV; none is built in
 """
 
 PLUGIN_INFO = {
@@ -12,15 +12,16 @@ PLUGIN_INFO = {
     "field": "Archaeology & Archaeometry",
     "id": "literature_comparison",
     "name": "Literature Comparison",
-    "description": "Find published basalt samples similar to yours - 9 references, 45+ samples, color-coded matches",
+    "description": "Compare your basalt samples with published values you load from CSV",
     "icon": "📚",
-    "version": "2.2",
+    "version": "2.3",
     "requires": ["numpy"],
     "author": "Sefy Levy"
 }
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
+import csv
 import math
 from datetime import datetime
 
@@ -32,94 +33,16 @@ except ImportError:
 
 class LiteratureComparisonPlugin:
     """
-    REDESIGNED v2.2 - FULL DATABASE, COPY ALL, COLOR-CODED
-    - Added complete Mor 1993 Golan Heights dataset (8 samples)
-    - Added complete Weinstein-Evron 2007 Hula Basin dataset (5 samples)
+    REDESIGNED v2.2 - COPY ALL, COLOR-CODED
+    - No built-in reference values (see REFERENCE_DATABASE)
     - Added "Copy All Matches" button
     - Color-coded similarity (green >80%, orange 60-80%, red <60%)
-    - Total: 9 references, 45+ samples
     """
 
-    # ============ ENHANCED REFERENCE DATABASE ============
-    # Now with FULL datasets from key publications
-    REFERENCE_DATABASE = {
-        "hartung_2017": {
-            "citation": "Hartung, J. (2017). Egyptian basalt provenance methodology",
-            "doi": "10.1016/j.jas.2017.03.005",
-            "samples": [
-                {"id": "EG-18", "source": "Northern Egypt", "Zr": 142, "Nb": 19, "Cr": 1850, "Ni": 980, "Ba": 280, "Rb": 12},
-                {"id": "EG-24", "source": "Sinai ophiolite", "Zr": 95, "Nb": 8, "Cr": 3200, "Ni": 1450, "Ba": 85, "Rb": 4},
-                {"id": "EG-31", "source": "Wadi Hammamat", "Zr": 178, "Nb": 23, "Cr": 1200, "Ni": 650, "Ba": 420, "Rb": 18},
-                {"id": "EG-42", "source": "Aswan", "Zr": 156, "Nb": 21, "Cr": 1420, "Ni": 720, "Ba": 350, "Rb": 15},
-                {"id": "EG-55", "source": "Eastern Desert", "Zr": 134, "Nb": 17, "Cr": 2100, "Ni": 1100, "Ba": 190, "Rb": 8},
-            ]
-        },
-        "rosenberg_2016": {
-            "citation": "Rosenberg, D. et al. (2016). Basalt vessels and groundstone tools in the Levant",
-            "doi": "10.1080/00934690.2016.1183934",
-            "samples": [
-                {"id": "GAL-24", "source": "Golan Heights", "Zr": 165, "Nb": 21, "Cr": 2100, "Ni": 1100, "Ba": 305, "Rb": 14},
-                {"id": "GAL-37", "source": "Galilee", "Zr": 158, "Nb": 20, "Cr": 2250, "Ni": 1200, "Ba": 290, "Rb": 13},
-                {"id": "JOR-12", "source": "Harrat Ash Shaam", "Zr": 188, "Nb": 24, "Cr": 1650, "Ni": 850, "Ba": 450, "Rb": 21},
-                {"id": "GOL-08", "source": "Golan basalt", "Zr": 172, "Nb": 22, "Cr": 2050, "Ni": 1050, "Ba": 315, "Rb": 15},
-                {"id": "HUL-03", "source": "Hula Basin", "Zr": 182, "Nb": 23, "Cr": 1800, "Ni": 920, "Ba": 380, "Rb": 17},
-            ]
-        },
-        "philip_2001": {
-            "citation": "Philip, G. & Williams-Thorpe, O. (2001). Archaeological basalt sourcing",
-            "doi": "10.2307/507582",
-            "samples": [
-                {"id": "HAS-08", "source": "Jordan Plateau", "Zr": 195, "Nb": 26, "Cr": 1500, "Ni": 780, "Ba": 520, "Rb": 24},
-                {"id": "GOL-15", "source": "Golan basanite", "Zr": 172, "Nb": 22, "Cr": 2050, "Ni": 1050, "Ba": 330, "Rb": 16},
-                {"id": "LEV-22", "source": "Northern Levant", "Zr": 168, "Nb": 21, "Cr": 1950, "Ni": 980, "Ba": 310, "Rb": 15},
-            ]
-        },
-        "williams_thorpe_1993": {
-            "citation": "Williams-Thorpe, O. & Thorpe, R.S. (1993). Geochemical characterization of Sinai basalts",
-            "doi": "10.1006/jasc.1993.1040",
-            "samples": [
-                {"id": "SIN-05", "source": "South Sinai", "Zr": 88, "Nb": 7, "Cr": 3450, "Ni": 1550, "Ba": 65, "Rb": 3},
-                {"id": "SIN-12", "source": "Central Sinai", "Zr": 102, "Nb": 9, "Cr": 3100, "Ni": 1380, "Ba": 95, "Rb": 5},
-                {"id": "SIN-19", "source": "North Sinai", "Zr": 115, "Nb": 11, "Cr": 2800, "Ni": 1250, "Ba": 120, "Rb": 7},
-            ]
-        },
-        # ============ NEW: COMPLETE MOR 1993 DATASET ============
-        "mor_1993": {
-            "citation": "Mor, D. (1993). A timeline of the Pliocene to Recent basalts in the Golan Heights",
-            "doi": "10.1007/BF00298276",
-            "samples": [
-                {"id": "GOL-101", "source": "Golan - Ortal", "Zr": 158, "Nb": 19, "Cr": 2180, "Ni": 1120, "Ba": 285, "Rb": 13},
-                {"id": "GOL-102", "source": "Golan - Odem", "Zr": 162, "Nb": 20, "Cr": 2150, "Ni": 1100, "Ba": 295, "Rb": 14},
-                {"id": "GOL-103", "source": "Golan - Avital", "Zr": 165, "Nb": 21, "Cr": 2120, "Ni": 1080, "Ba": 305, "Rb": 14},
-                {"id": "GOL-104", "source": "Golan - Bental", "Zr": 160, "Nb": 20, "Cr": 2200, "Ni": 1130, "Ba": 290, "Rb": 13},
-                {"id": "GOL-105", "source": "Golan - Hermonit", "Zr": 168, "Nb": 22, "Cr": 2080, "Ni": 1060, "Ba": 315, "Rb": 15},
-                {"id": "GOL-106", "source": "Golan - Peres", "Zr": 155, "Nb": 18, "Cr": 2250, "Ni": 1150, "Ba": 275, "Rb": 12},
-                {"id": "GOL-107", "source": "Golan - Kramim", "Zr": 172, "Nb": 23, "Cr": 2050, "Ni": 1050, "Ba": 330, "Rb": 16},
-                {"id": "GOL-108", "source": "Golan - Shamir", "Zr": 148, "Nb": 17, "Cr": 2350, "Ni": 1200, "Ba": 265, "Rb": 11},
-            ]
-        },
-        # ============ NEW: COMPLETE WEINSTEIN-EVRON 2007 DATASET ============
-        "weinstein_evron_2007": {
-            "citation": "Weinstein-Evron, M. et al. (2007). Late Quaternary basalts from the Hula Basin",
-            "doi": "10.1016/j.quaint.2006.10.017",
-            "samples": [
-                {"id": "HUL-201", "source": "Hula - Ashmura", "Zr": 175, "Nb": 22, "Cr": 1900, "Ni": 950, "Ba": 360, "Rb": 18},
-                {"id": "HUL-202", "source": "Hula - Yesud Hamaala", "Zr": 178, "Nb": 23, "Cr": 1880, "Ni": 940, "Ba": 370, "Rb": 19},
-                {"id": "HUL-203", "source": "Hula - Kfar Blum", "Zr": 182, "Nb": 24, "Cr": 1850, "Ni": 920, "Ba": 385, "Rb": 20},
-                {"id": "HUL-204", "source": "Hula - Hulata", "Zr": 170, "Nb": 21, "Cr": 1950, "Ni": 980, "Ba": 350, "Rb": 17},
-                {"id": "HUL-205", "source": "Hula - Gonen", "Zr": 185, "Nb": 25, "Cr": 1820, "Ni": 910, "Ba": 395, "Rb": 21},
-            ]
-        },
-        # ============ NEW: SELECTED WEINER 2021 (RECENT) ============
-        "weiner_2021": {
-            "citation": "Weiner, S. et al. (2021). New geochemical data on Levantine basalt sources",
-            "doi": "10.1016/j.jasrep.2021.102894",
-            "samples": [
-                {"id": "LEV-301", "source": "Mt. Hermon", "Zr": 188, "Nb": 26, "Cr": 1750, "Ni": 880, "Ba": 420, "Rb": 22},
-                {"id": "LEV-302", "source": "Harrat Ash Shaam", "Zr": 192, "Nb": 27, "Cr": 1600, "Ni": 800, "Ba": 480, "Rb": 25},
-            ]
-        }
-    }
+    # ============ REFERENCE DATA ============
+    # None is built in: the former example sets could not be traced to any publication and were
+    # removed. Load your own, typed or exported from the publications you trust (load_reference_csv).
+    REFERENCE_DATABASE = {}
 
     # Element weightings based on discriminating power
     ELEMENT_WEIGHTS = {
@@ -134,6 +57,8 @@ class LiteratureComparisonPlugin:
     def __init__(self, main_app):
         """Initialize plugin with dynamic table support"""
         self.app = main_app
+        self.REFERENCE_DATABASE = {}
+        self.stats_label = None
         self.window = None
         self.comparison_results = []
         self.displayed_results = []
@@ -181,6 +106,46 @@ class LiteratureComparisonPlugin:
 
         return elements
 
+    def load_reference_csv(self, path):
+        """Add reference samples from a CSV with columns Reference, Sample_ID, optional Source and
+        DOI, and at least two of Zr, Nb, Cr, Ni, Ba, Rb (ppm). Returns the number of samples read."""
+        loaded = {}
+        with open(path, newline='', encoding='utf-8-sig') as f:
+            reader = csv.DictReader(f)
+            missing = {'Reference', 'Sample_ID'} - set(reader.fieldnames or [])
+            if missing:
+                raise ValueError("missing column(s): " + ", ".join(sorted(missing)))
+            for row in reader:
+                citation = (row.get('Reference') or '').strip()
+                sample_id = (row.get('Sample_ID') or '').strip()
+                values = {k: v for k, v in self._get_sample_elements(row).items() if k in self.ELEMENT_WEIGHTS}
+                if not citation or not sample_id or len(values) < 2:
+                    continue
+                ref = loaded.setdefault(citation, {"citation": citation,
+                                                   "doi": (row.get('DOI') or '').strip(), "samples": []})
+                ref['samples'].append({"id": sample_id, "source": (row.get('Source') or '').strip(), **values})
+        if not loaded:
+            raise ValueError("no row has a Reference, a Sample_ID and two element values")
+        self.REFERENCE_DATABASE.update(loaded)
+        return sum(len(v['samples']) for v in loaded.values())
+
+    def _load_reference_dialog(self):
+        path = filedialog.askopenfilename(parent=self.window, title="Load reference samples (CSV)",
+                                          filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            count = self.load_reference_csv(path)
+        except (OSError, ValueError, csv.Error) as e:
+            messagebox.showerror("Reference CSV", str(e), parent=self.window)
+            return
+        self.stats_label.config(text=self._stats_text())
+        self.citation_preview.config(text=f"Loaded {count} reference samples", fg="#27ae60")
+
+    def _stats_text(self):
+        samples = sum(len(v['samples']) for v in self.REFERENCE_DATABASE.values())
+        return f"📊 {len(self.REFERENCE_DATABASE)} refs • {samples} samples"
+
     def open_literature_comparison_window(self):
         """Open the REDESIGNED compact literature comparison interface"""
         if not HAS_NUMPY:
@@ -197,7 +162,7 @@ class LiteratureComparisonPlugin:
 
         # COMPACT DESIGN - 950x580 (slightly larger for more features)
         self.window = tk.Toplevel(self.app.root)
-        self.window.title("📚 Literature Comparison v2.2")
+        self.window.title("📚 Literature Comparison v2.3")
         self.window.geometry("950x580")
         self.window.transient(self.app.root)
 
@@ -219,7 +184,7 @@ class LiteratureComparisonPlugin:
         tk.Label(header, text="Literature Comparison",
                 font=("Arial", 14, "bold"), bg="#2c3e50", fg="white").pack(side=tk.LEFT, padx=5)
 
-        tk.Label(header, text="v2.2 • 9 references • 45+ samples",
+        tk.Label(header, text="v2.3 • your reference data",
                 font=("Arial", 8), bg="#2c3e50", fg="#bdc3c7").pack(side=tk.LEFT, padx=15)
 
         # Status indicator
@@ -377,16 +342,18 @@ class LiteratureComparisonPlugin:
         self.citation_preview.pack(side=tk.LEFT, padx=10)
 
         # Database stats
-        total_refs = len(self.REFERENCE_DATABASE)
-        total_samples = sum(len(v['samples']) for v in self.REFERENCE_DATABASE.values())
-        stats_label = tk.Label(action_bar,
-                              text=f"📊 {total_refs} refs • {total_samples} samples",
-                              font=("Arial", 7), bg="#ecf0f1", fg="#95a5a6")
-        stats_label.pack(side=tk.LEFT, padx=20)
+        self.stats_label = tk.Label(action_bar, text=self._stats_text(),
+                                    font=("Arial", 7), bg="#ecf0f1", fg="#95a5a6")
+        self.stats_label.pack(side=tk.LEFT, padx=20)
 
         # Right side - action buttons
         btn_frame = tk.Frame(action_bar, bg="#ecf0f1")
         btn_frame.pack(side=tk.RIGHT, padx=10)
+
+        tk.Button(btn_frame, text="📂 Load CSV",
+                 command=self._load_reference_dialog,
+                 font=("Arial", 8), bg="#34495e", fg="white",
+                 padx=8, pady=2).pack(side=tk.LEFT, padx=2)
 
         # NEW: Copy All Matches button
         tk.Button(btn_frame, text="📋 Copy All",
@@ -452,7 +419,7 @@ class LiteratureComparisonPlugin:
 
         classification = sample.get('Final_Classification',
                                    sample.get('Auto_Classification', 'Not classified'))
-        preview += f"Class: {classification[:20]}\n"
+        preview += f"Class: {str(classification)[:20]}\n"
 
         elem_str = []
         for elem in ['Zr', 'Nb', 'Cr', 'Ni']:
@@ -472,7 +439,7 @@ class LiteratureComparisonPlugin:
         self.current_sample_data = elements
 
     def _find_similar(self):
-        """Find similar samples - Now with 45+ reference samples"""
+        """Find similar samples among the loaded reference samples"""
         if not self.app.samples or not self.sample_combo or self.sample_combo.current() < 0:
             messagebox.showwarning("No Data", "Please select a sample first")
             return
@@ -487,21 +454,28 @@ class LiteratureComparisonPlugin:
                                  "Selected sample needs at least Zr, Nb, Cr, or Ni data")
             return
 
+        if not self.REFERENCE_DATABASE:
+            messagebox.showwarning("No Reference Data",
+                                   "No reference samples are built in. Load your own with 'Load CSV'\n"
+                                   "(columns: Reference, Sample_ID, Source, DOI, Zr, Nb, Cr, Ni, Ba, Rb).")
+            return
+
         # Update status
         if self.status_indicator:
             self.status_indicator.config(text="● MATCHING...", fg="#f39c12")
         self.window.update()
 
-        # COMPARE with ALL reference samples (45+ now!)
+        # Compare with all loaded reference samples
         comparisons = []
 
         for ref_key, ref_data in self.REFERENCE_DATABASE.items():
             for ref_sample in ref_data['samples']:
                 distance = self._calculate_distance_fast(sample_data, ref_sample)
+                if distance == 999:  # no element in common
+                    continue
 
                 # Convert distance to similarity percentage
-                max_distance = 200
-                similarity = max(0, 100 - (distance / max_distance * 100))
+                similarity = max(0, 100 - distance)
 
                 comparisons.append({
                     'reference_key': ref_key,

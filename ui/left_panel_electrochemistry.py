@@ -5,9 +5,9 @@ Built on ui/left_panel_hw.SuitePanelBase. It uses the suite's own create_instrum
 EchemMeasurement and parse_echem_file(), so a row made here has the columns that "Send to table" in the full suite makes
 (EchemMeasurement.to_dict()).
 
-  Live control        PalmSens, BioLogic, Zahner, Arbin, Ivium: connect through the vendor's own Python package (the
-                      wrappers report a missing package / DLL / non-Windows system as the connect message)
-  File import only    Gamry, Neware, Maccor, CHI: no control exists in the suite (connect only says so); use File import
+  Live control        PalmSens, BioLogic, Zahner, Arbin, Ivium, Gamry (CV), Neware, Maccor, CHI: connect through a vendor or
+                      open-source Python package (a missing package / DLL / non-Windows system is the connect message)
+  File import only    Gamry .DTA files (the live Gamry entry above runs CV only)
   Read                the wrappers have no read(): Read takes a snapshot (fetch_status + fetch_data) of what the connected
                       instrument has recorded so far (identification, V/I extremes, capacity, safety state)
   File import         .dta .mpr .nda .ndax .pssession .csv .txt .xlsx .xls via parse_echem_file()
@@ -26,9 +26,9 @@ from ui.left_panel_hw import Field, SuitePanelBase
 
 LIVE = "Live control"
 FILE_ONLY = "File import only"
-# plugin file lines 1507-1510 (self.manufacturers): the first five have drivers, the last four are file import only
-LIVE_MODELS = ["PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium"]
-FILE_MODELS = ["Gamry", "Neware", "Maccor", "CHI"]
+# Gamry: CV only; Neware, Maccor and CHI are driven through their open-source libraries
+LIVE_MODELS = ["PalmSens", "BioLogic", "Zahner", "Arbin", "Ivium", "Gamry", "Neware", "Maccor", "CHI"]
+FILE_MODELS = ["Gamry"]
 # the technique tabs of the suite window (_apply_technique) and what the file parsers write
 TECHNIQUES = ["CV", "LSV", "CA", "CP", "Pulse", "EIS", "CCCV"]
 CYCLERS = ("Arbin", "Neware", "Maccor")          # battery cyclers: capacity / coulombic efficiency make sense
@@ -57,6 +57,12 @@ class Panel(SuitePanelBase):
             return {"kind": "tcp", "label": "IP address (blank = USB)"}
         if model == "Arbin":
             return {"kind": "tcp", "label": "Host PC IP[:port]"}
+        if model in ("Neware", "Maccor"):
+            return {"kind": "tcp", "label": "Server IP[:port]"}
+        if model == "CHI":
+            return {"kind": "tcp", "label": "Path to chi760e.exe (or other CHI program)"}
+        if model == "Gamry":
+            return {"kind": "tcp", "label": "Path to Gamry's python.exe"}
         return {"kind": "none", "label": ""}            # Zahner searches by itself, Ivium talks to IviumSoft
 
     def _kwargs(self, model, param):
@@ -64,7 +70,7 @@ class Panel(SuitePanelBase):
         p = (param or "").strip()
         if not p:
             return {} if model == "Arbin" else {"connection_type": "usb"}
-        is_net = bool(_HOSTPORT.match(p) or _IPV4.match(p)) or model in ("BioLogic", "Arbin")
+        is_net = bool(_HOSTPORT.match(p) or _IPV4.match(p)) or model in ("BioLogic", "Arbin", "Neware", "Maccor")
         if is_net:
             if ":" in p:
                 ip, port = p.rsplit(":", 1)
@@ -78,6 +84,16 @@ class Panel(SuitePanelBase):
             kwargs = self._kwargs(model, param)
         except ValueError:
             raise ValueError(f"'{param}' is not a valid address (use ip or ip:port)")
+        if model in ("Neware", "Maccor") and "ip" not in kwargs:
+            raise ValueError(f"Enter the {model} server IP address")
+        if model == "CHI" and not (param or "").strip():
+            raise ValueError("Enter the path to the CHI program")
+        if model == "Gamry" and category == "Live control":
+            if not (param or "").strip():
+                raise ValueError("Enter the path to Gamry's python.exe")
+            kwargs = {"port": param.strip()}
+        if category != "Live control":
+            kwargs = {}                                   # file entries take no address
         drv = s.create_instrument(model, **kwargs)
         if drv is None:
             raise RuntimeError(f"No driver for {model}")

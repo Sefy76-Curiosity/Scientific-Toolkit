@@ -1,7 +1,7 @@
 """
 Solution Chemistry Unified Suite v3.5 - PRODUCTION READY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-✓ 45+ REAL instrument drivers (no stubs)
+✓ Instrument drivers (models listed in REMOVED_SUPPORT refuse live connection)
 ✓ Non-blocking UI with progress bars
 ✓ Full Debye-Hückel (temp/ionic strength variants)
 ✓ USGS API with retries, caching, query builder
@@ -19,7 +19,7 @@ PLUGIN_INFO = {
     "name": "Solution Chemistry Suite",
     "field": "Solution Chemistry",
     "icon": "🌊",
-    "description": "45+ REAL drivers · NIST/USGS · PDF · API · Debye-Hückel",
+    "description": "Instrument drivers · NIST/USGS · PDF · API · Debye-Hückel",
     "version": "3.5.0",
     "requires": ["numpy", "pandas", "matplotlib", "pyserial", "scipy"],
     "optional": ["requests", "tabula-py", "pint", "openpyxl", "reportlab", "plotly"],
@@ -251,8 +251,17 @@ class DebyeHuckel:
 
 
 # ============================================================================
-# REAL INSTRUMENT DRIVERS - 45+ MODELS, NO STUBS
+# INSTRUMENT DRIVERS (removed models refuse to connect)
 # ============================================================================
+
+# Live control for these models was AI-fabricated (invented commands) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md. Manual entry and file import are unaffected.
+REMOVED_SUPPORT = ("SevenExcellence", "Seven2Go Pro", "FiveEasy Plus", "LAQUAtwin",
+                   "ProDSS", "Pro10", "Pro1030", "ProODO", "HQ440d", "HQ1140", "sensION+", "HQ30d",
+                   "Multi 3510", "inoLab 7110", "Cond 7110", "Generic USB Multi-meter", "HM Digital COM-100")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
+
 
 class InstrumentDriver:
     """Base class with connection pooling and error recovery"""
@@ -286,155 +295,28 @@ class InstrumentDriver:
 
 
 # ============================================================================
-# METTLER TOLEDO - REAL PROTOCOLS
+# METTLER TOLEDO (live control removed)
 # ============================================================================
 
-class MettlerSevenExcellenceDriver(InstrumentDriver):
-    """Mettler Toledo SevenExcellence - Full protocol implementation"""
-
-    PROTOCOL = {
-        'baudrate': 9600,
-        'bytesize': 8,
-        'parity': 'N',
-        'stopbits': 1,
-        'timeout': 2,
-        'cmd_read': 'READ\r\n',
-        'cmd_id': 'ID\r\n',
-        'cmd_cal': 'CAL?\r\n',
-        'cmd_status': 'STATUS\r\n',
-        'cmd_data': 'DATA\r\n',
-        'response_term': '\r\n'
-    }
+class _RemovedDriver(InstrumentDriver):
+    """A model without a verified live protocol: connecting is refused and nothing is sent."""
 
     def connect(self):
-        if not SERIAL_OK:
-            return False, "pyserial not installed"
-
-        try:
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
-
-            # Handshake
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            resp = self.serial.readline().decode().strip()
-
-            if 'SevenExcellence' in resp or 'METTLER' in resp.upper():
-                self.connected = True
-                return True, f"Connected: {resp}"
-            return False, "Not a Mettler SevenExcellence"
-        except Exception as e:
-            return False, str(e)
+        return False, REMOVED_MESSAGE
 
     def read(self):
-        if not self.connected:
-            return None
-
-        try:
-            self.serial.reset_input_buffer()
-            self.serial.write(self.PROTOCOL['cmd_read'].encode())
-            time.sleep(0.5)
-            data = self.serial.read(1024).decode(errors='ignore')
-            return self.parse(data)
-        except:
-            return None
+        return None
 
     def parse(self, data):
-        result = {}
-        lines = data.split('\n')
-
-        for line in lines:
-            # pH
-            ph = re.search(r'pH[:\s]+([\d\.]+)', line, re.I)
-            if ph:
-                result['pH'] = float(ph.group(1))
-
-            # EC
-            ec = re.search(r'EC[:\s]+([\d\.]+)\s*mS', line, re.I)
-            if ec:
-                result['EC_dS_m'] = float(ec.group(1))
-
-            # DO
-            do = re.search(r'DO[:\s]+([\d\.]+)\s*mg/L', line, re.I)
-            if do:
-                result['DO_mgL'] = float(do.group(1))
-
-            # Temperature
-            temp = re.search(r'Temp[:\s]+([\d\.]+)\s*°C', line, re.I)
-            if temp:
-                result['Temp_C'] = float(temp.group(1))
-
-            # ORP
-            orp = re.search(r'ORP[:\s]+([\-\d\.]+)\s*mV', line, re.I)
-            if orp:
-                result['ORP_mV'] = float(orp.group(1))
-
-            # Ions
-            for ion in ['Na', 'K', 'Ca', 'Mg', 'Cl', 'NO3', 'NH4']:
-                pattern = rf'{ion}[:\s]+([\d\.]+)\s*m?mol'
-                match = re.search(pattern, line, re.I)
-                if match:
-                    result[f'{ion}_meqL'] = float(match.group(1))
-
-        return result
+        return {}
 
 
-class MettlerSeven2GoDriver(InstrumentDriver):
-    """Mettler Toledo Seven2Go Pro - Handheld"""
+class MettlerSevenExcellenceDriver(_RemovedDriver):
+    """Mettler Toledo SevenExcellence: no manufacturer command set was available."""
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'SND\r\n',
-        'cmd_id': 'VER\r\n',
-        'cmd_mode': 'MODE\r\n'
-    }
 
-    def connect(self):
-        if not SERIAL_OK:
-            return False, "pyserial not installed"
-
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'VER\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'Seven2Go' in resp:
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a Seven2Go"
-        except Exception as e:
-            return False, str(e)
-
-    def read(self):
-        if not self.connected:
-            return None
-
-        self.serial.write(b'SND\r\n')
-        time.sleep(0.3)
-        data = self.serial.read(512).decode()
-        return self.parse(data)
-
-    def parse(self, data):
-        result = {}
-        # Format: "pH 7.45  22.5°C  EC 1.234 mS"
-        parts = data.split()
-
-        for i, part in enumerate(parts):
-            if part == 'pH' and i+1 < len(parts):
-                result['pH'] = float(parts[i+1])
-            if part == 'EC' and i+1 < len(parts):
-                result['EC_dS_m'] = float(parts[i+1])
-            if '°C' in part:
-                temp = re.search(r'([\d\.]+)', part)
-                if temp:
-                    result['Temp_C'] = float(temp.group(1))
-
-        return result
+class MettlerSeven2GoDriver(_RemovedDriver):
+    """Mettler Toledo Seven2Go / FiveEasy Plus: no manufacturer command set was available."""
 
 
 # ============================================================================
@@ -442,30 +324,67 @@ class MettlerSeven2GoDriver(InstrumentDriver):
 # ============================================================================
 
 class ThermoOrionStarDriver(InstrumentDriver):
-    """Thermo Orion Star A214/A329 - Complete protocol"""
+    """Thermo Orion Star A200/A300 series (remote control over RS232 or USB virtual COM port)."""
 
+    # Orion Star A210 Series Benchtop Meter User Manual, ch. 7 "Star A200-A300 Meter Remote Control
+    # Protocols/Commands" and "Meter Measurement Data from GETMEAS Command": 9600 8N1, no flow control,
+    # commands end in CR, ">" prompt. https://documents.thermofisher.com/TFS-Assets/LED/manuals/
+    # Orion-Star-A210-Series-Benchtop-Meter-User-Manual-EN.pdf
     PROTOCOL = {
         'baudrate': 9600,
-        'cmd_read': 'READ?\r\n',
-        'cmd_id': 'ID?\r\n',
-        'cmd_mode': 'MODE?\r\n',
-        'cmd_data': 'DATA?\r\n',
-        'cmd_cal': 'CAL?\r\n'
+        'cmd_id': 'SYSTEM\r',      # -> Meter Model, Serial Number, Software Version
+        'cmd_csv': 'SETCSV\r',     # set printing format to CSV
+        'cmd_read': 'GETMEAS\r',   # print the current channel measurement
     }
+    # Versa Star Pro: "Orion Versa Star Pro Meter User Manual", ch. 8 "Versa Star Pro Meter Remote Control
+    # Protocols" (defaults USB 115200 8N1, RS232 9600 8N1, CR, ">" prompt; run SYSTEM then GETUSERINFO first;
+    # GETMEAS; examples per mode). CSV is the meter's Print Format setting (no SETCSV in its command table).
+    # https://assets.thermofisher.com/TFS-Assets/LED/manuals/Orion-Versa-Star-Pro-Meter-User-Manual-EN.pdf
+    VERSA_BAUDS = (115200, 9600)
+    model = None
+
+    def _connect_versa(self):
+        if not SERIAL_OK:
+            return False, "pyserial not installed"
+        try:
+            for baud in self.VERSA_BAUDS:
+                self.serial = serial.Serial(self.port, baud, bytesize=8, parity='N', stopbits=1, timeout=3)
+                self.serial.reset_input_buffer()
+                self.serial.write(b'SYSTEM\r')
+                resp = self.serial.read_until(b'>').decode('ascii', errors='ignore')
+                ident = re.search(r'Versa Star[^,\r\n>]*,\s*[^,\r\n>]+,\s*\d+\.\d+', resp)
+                if ident:
+                    self.serial.write(b'GETUSERINFO\r')
+                    self.serial.read_until(b'>')
+                    self.serial.timeout = 10
+                    self.connected = True
+                    return True, f"Connected: Orion {ident.group(0).strip()} (set Print Format to CSV)"
+                self.serial.close()
+            return False, "No Versa Star Pro reply to SYSTEM (check port and the meter's communication settings)"
+        except Exception as e:
+            return False, str(e)
+
+    def _command(self, key):
+        self.serial.reset_input_buffer()
+        self.serial.write(self.PROTOCOL[key].encode('ascii'))
+        return self.serial.read_until(b'>').decode('ascii', errors='ignore')
 
     def connect(self):
+        if self.model == 'VersaStar':
+            return self._connect_versa()
         if not SERIAL_OK:
             return False, "pyserial not installed"
 
         try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'ID?\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'Orion' in resp or 'STAR' in resp.upper():
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a Thermo Orion"
+            self.serial = serial.Serial(self.port, 9600, bytesize=8, parity='N', stopbits=1, timeout=10)
+            resp = self._command('cmd_id')
+            ident = re.search(r'([^,\r\n>]+),\s*([^,\r\n>]+),\s*(\d+\.\d+)', resp)
+            if not ident:
+                self.serial.close()
+                return False, "No Orion Star reply to SYSTEM (check port, 9600 baud, Export Data on)"
+            self._command('cmd_csv')
+            self.connected = True
+            return True, f"Connected: Orion {ident.group(0).strip()}"
         except Exception as e:
             return False, str(e)
 
@@ -473,43 +392,52 @@ class ThermoOrionStarDriver(InstrumentDriver):
         if not self.connected:
             return None
 
-        self.serial.write(b'READ?\r\n')
-        time.sleep(0.5)
-        data = self.serial.read(1024).decode()
-        return self.parse(data)
+        return self.parse(self._command('cmd_read')) or None
 
     def parse(self, data):
+        """CSV. Star A: model, serial, software, user, date, sample, CH-n, mode, value/unit pairs.
+        Versa Star Pro: model, serial, software, date, time, Ch-n, electrode, sample, user,
+        module serial, mode, [ion,] value/unit pairs."""
         result = {}
-        # Format: "pH,7.45,22.5°C,EC,1.234mS,Na,2.34ppm,Ca,3.21ppm"
-        parts = data.replace('\r', '').replace('\n', '').split(',')
-
-        for i, part in enumerate(parts):
-            if 'pH' in part and i+1 < len(parts):
-                result['pH'] = float(parts[i+1])
-
-            if 'EC' in part and i+1 < len(parts):
-                val = re.search(r'([\d\.]+)', parts[i+1])
-                if val:
-                    result['EC_dS_m'] = float(val.group(1))
-
-            if 'DO' in part and i+1 < len(parts):
-                val = re.search(r'([\d\.]+)', parts[i+1])
-                if val:
-                    result['DO_mgL'] = float(val.group(1))
-
-            if 'ORP' in part and i+1 < len(parts):
-                val = re.search(r'([\-\d\.]+)', parts[i+1])
-                if val:
-                    result['ORP_mV'] = float(val.group(1))
-
-            # Ions (ppm to meq/L)
-            for ion, mw in [('Na', 23.0), ('K', 39.1), ('Ca', 20.04),
-                           ('Mg', 12.15), ('Cl', 35.45), ('NO3', 62.0)]:
-                if ion in part and i+1 < len(parts):
-                    val = re.search(r'([\d\.]+)', parts[i+1])
-                    if val:
-                        result[f'{ion}_meqL'] = float(val.group(1)) / mw
-
+        for line in re.split(r'[\r\n]+', data):
+            fields = [f.strip() for f in line.split(',')]
+            start = next((n for n, f in enumerate(fields) if re.match(r'CH-?\d', f, re.I)), None)
+            if start is None:
+                continue
+            mode_at = start + (5 if 'versa' in fields[0].lower() else 1)
+            if mode_at + 2 >= len(fields):
+                continue
+            mode = fields[mode_at].upper()
+            rest = fields[mode_at + 1:]
+            if mode == 'ISE' and not re.match(r'[-+]?[\d.]+$', rest[0]):
+                rest = rest[1:]      # Versa names the ion before the value
+            for n, (text, unit) in enumerate(zip(rest[::2], rest[1::2])):
+                try:
+                    value = float(text)
+                except ValueError:
+                    continue
+                unit_l = unit.lower()
+                key = None
+                if mode.startswith(('DO', 'RDO')) and unit_l == 'mg/l':
+                    key = 'DO_mgL'   # may be the first or second pair
+                elif n == 0:         # the first pair is the measured quantity
+                    if mode == 'PH' and unit_l == 'ph':
+                        key = 'pH'
+                    elif mode == 'ORP' and unit_l in ('mv', 'orp'):
+                        key = 'ORP_mV'
+                    elif mode.startswith('COND') and unit_l in ('us/cm', 'ms/cm'):
+                        key, value = 'EC_dS_m', value / 1000 if unit_l == 'us/cm' else value
+                    elif mode == 'TDS' and unit_l in ('ppm', 'mg/l'):
+                        key = 'TDS_ppm'
+                    elif mode.startswith('SAL') and unit_l in ('psu', 'ppt'):
+                        key = 'Salinity_ppt'
+                    # ISE: no ion column is filled
+                elif unit_l in ('c', 'c(atc)', 'f') or unit_l.startswith(('c(', 'c (')):
+                    key = 'Temp_C'
+                    if unit_l == 'f':
+                        value = (value - 32) * 5 / 9
+                if key and key not in result:
+                    result[key] = value
         return result
 
 
@@ -517,40 +445,137 @@ class ThermoOrionStarDriver(InstrumentDriver):
 # HANNA INSTRUMENTS - REAL PROTOCOLS
 # ============================================================================
 
-class HannaHI5221Driver(InstrumentDriver):
-    """Hanna HI5221 pH/ISE meter"""
+class HannaPH21xDriver(InstrumentDriver):
+    """
+    Hanna pH 212 / pH 213 bench meters over RS232 (optional HI 920010 cable).
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'RM1\r\n',
-        'cmd_id': 'STATUS\r\n',
-        'cmd_log': 'LOG\r\n'
-    }
+    Source: Hanna's instruction manual "pH 210 / 211 / 212 / 213", PC INTERFACE,
+    https://www.transcat.com/media/pdf/pH_210_11_12_13.pdf
+    8N1; baud set on the meter (2400 from the factory); command = DLE (the factory prefix, 16),
+    three characters, CR. pH? / MV? / TM? return the reading, "Err n" when it cannot, and CAN
+    (ASCII 24) for a corrupted command. The manual gives no reply terminator. Not tested on a meter.
+    """
+    BAUDS = (2400, 9600, 4800, 1200, 600)
+    PREFIX = b'\x10'
+
+    def _ask(self, command):
+        self.serial.reset_input_buffer()
+        self.serial.write(self.PREFIX + command + b'\r')
+        return self.serial.read_until(b'\r', 32)
+
+    @staticmethod
+    def parse(reply):
+        text = reply.decode('ascii', 'replace').strip()
+        if '\x18' in text or text.upper().startswith('ERR'):
+            return None
+        match = re.fullmatch(r'([+-]?\s*\d+(?:\.\d+)?)\s*(?:PH|MV|C|\u00b0C)?', text, re.IGNORECASE)
+        return float(match.group(1).replace(' ', '')) if match else None
 
     def connect(self):
         if not SERIAL_OK:
             return False, "pyserial not installed"
-
         try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'STATUS\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'HI5221' in resp or 'Hanna' in resp:
-                self.connected = True
-                return True, "Connected: Hanna HI5221"
-            return False, "Not a Hanna HI5221"
+            for baud in self.BAUDS:
+                self.serial = serial.Serial(self.port, baud, bytesize=8, parity='N', stopbits=1, timeout=1)
+                reply = self._ask(b'TM?')
+                if self.parse(reply) is not None or reply.strip().upper().startswith(b'ERR'):
+                    self.connected = True
+                    return True, f"Hanna pH 212/213 at {baud} baud"
+                self.serial.close()
+            return False, "Hanna pH 212/213: no reply (check the cable, and that the command prefix is 16)"
         except Exception as e:
             return False, str(e)
 
     def read(self):
         if not self.connected:
             return None
+        result = {}
+        reply = self._ask(b'pH?')
+        value = self.parse(reply)
+        if value is not None:
+            result['pH'] = value
+        elif b'6' in reply and reply.strip().upper().startswith(b'ERR'):   # pH 213 set to its mV range
+            value = self.parse(self._ask(b'MV?'))
+            if value is not None:
+                result['ORP_mV'] = value
+        temp = self.parse(self._ask(b'TM?'))
+        if result and temp is not None:
+            result['Temp_C'] = temp
+        return result or None
 
-        self.serial.write(b'RM1\r\n')
-        time.sleep(0.3)
-        data = self.serial.read(512).decode()
-        return self.parse(data)
+
+class HannaHI21Driver(InstrumentDriver):
+    """
+    Hanna HI21 (pH) and HI22 (ORP) wall-mounted controllers, models with RS485 (use an RS485 adapter).
+
+    Source: Hanna's manual, "RS485 protocol",
+    https://www.documentation.hannainst.com/manuals/download/351
+    Command = process ID (2 digits) + PHR / MVR / TMR + CR. Answer = ID, STX, data, ETX; the HI21523
+    adds a status letter A, C or N. ACK/NAK/CAN otherwise. 9600 baud from the factory; the manual
+    gives no character format, so 8N1 is assumed. The port may end in "#NN" for a process ID other
+    than 00. Not tested on a controller.
+    """
+    VALUE = 'PHR'
+    KEY = 'pH'
+
+    def _ask(self, command):
+        self.serial.reset_input_buffer()
+        self.serial.write(f"{self.process_id:02d}{command}\r".encode('ascii'))
+        return self.parse(self.serial.read_until(b'\x03', 64), self.process_id)
+
+    @staticmethod
+    def parse(reply, process_id=0):
+        match = re.search(rb'(\d{2})\x02\s*([+-]?\d+(?:\.\d+)?)[ACN]?\x03', reply)
+        if not match or int(match.group(1)) != process_id:
+            return None
+        return float(match.group(2))
+
+    def connect(self):
+        if not SERIAL_OK:
+            return False, "pyserial not installed"
+        try:
+            port, _, pid = str(self.port).partition('#')
+            self.process_id = int(pid or 0)
+            for baud in (9600, 4800, 2400, 1200):
+                self.serial = serial.Serial(port, baud, bytesize=8, parity='N', stopbits=1, timeout=2.5)
+                if self._ask('TMR') is not None:
+                    self.connected = True
+                    return True, f"{self.model if hasattr(self, 'model') else 'Hanna controller'}: ID {self.process_id:02d}, {baud} baud"
+                self.serial.close()
+            return False, f"No answer from process ID {self.process_id:02d}"
+        except Exception as e:
+            return False, str(e)
+
+    def read(self):
+        if not self.connected:
+            return None
+        value = self._ask(self.VALUE)
+        if value is None:
+            return None
+        result = {self.KEY: value}
+        temp = self._ask('TMR')
+        if temp is not None:
+            result['Temp_C'] = temp
+        return result
+
+
+class HannaHI22Driver(HannaHI21Driver):
+    """HI22 ORP controller: MVR instead of PHR (see HannaHI21Driver)."""
+    VALUE = 'MVR'
+    KEY = 'ORP_mV'
+
+
+class HannaHI5221Driver(InstrumentDriver):
+    """Hanna HI5221 pH/ISE meter"""
+
+    # No command protocol is published: the HI5221 manual (documentation.hannainst.com/manuals/preview/241)
+    # and the HI98194 manual (pages.hannainst.com/hubfs/product-manuals/MAN98194_07_19-1.pdf) only document
+    # PC transfer through Hanna's own software (HI92000 / HI9298194). Nothing is sent to the meter.
+    def connect(self):
+        return False, "Hanna HI5221/HI98190/HI98160: live reading is not implemented yet - no verified protocol"
+
+    def read(self):
+        return None
 
     def parse(self, data):
         result = {}
@@ -587,37 +612,14 @@ class HannaHI5221Driver(InstrumentDriver):
 class HannaHI98194Driver(InstrumentDriver):
     """Hanna HI98194 Multiparameter"""
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'LOG 0\r\n',
-        'cmd_id': 'SERIAL\r\n',
-        'cmd_data': 'GET ALL\r\n'
-    }
-
+    # No command protocol is published: the HI5221 manual (documentation.hannainst.com/manuals/preview/241)
+    # and the HI98194 manual (pages.hannainst.com/hubfs/product-manuals/MAN98194_07_19-1.pdf) only document
+    # PC transfer through Hanna's own software (HI92000 / HI9298194). Nothing is sent to the meter.
     def connect(self):
-        if not SERIAL_OK:
-            return False, "pyserial not installed"
-
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'SERIAL\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'HI98194' in resp:
-                self.connected = True
-                return True, "Connected: Hanna HI98194"
-            return False, "Not a HI98194"
-        except Exception as e:
-            return False, str(e)
+        return False, "Hanna HI98194/HI98192/HI98129: live reading is not implemented yet - no verified protocol"
 
     def read(self):
-        if not self.connected:
-            return None
-
-        self.serial.write(b'LOG 0\r\n')
-        time.sleep(0.5)
-        data = self.serial.read(1024).decode()
-        return self.parse(data)
+        return None
 
     def parse(self, data):
         result = {}
@@ -645,337 +647,204 @@ class HannaHI98194Driver(InstrumentDriver):
 # HORIBA LAQUA - REAL PROTOCOLS
 # ============================================================================
 
-class HoribaLaquatwinDriver(InstrumentDriver):
-    """Horiba LAQUAtwin Pocket Meters"""
+class HoribaLaquaDriver(InstrumentDriver):
+    """
+    HORIBA LAQUA bench meters PH1100 / PH1200 / PH1300 / PC1100 / EC1100.
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'GET\r\n',
-        'cmd_id': 'ID\r\n'
-    }
+    Source: HORIBA "FD-70 Communication Command Reference for 1000 Series", GZ0000438938,
+    https://static.horiba.com/fileadmin/Horiba/Water_Quality/04_Support/Instruction_Manuals/Bench_Meters/FD-70_Communication_Command_Reference_for_1000_Series.pdf
+    2400 baud 8N1, RTS on, commands end CR LF; C,OL,1 (online, locks the keys) then R,MD,1.
+    The PDF was read as extracted text: the RMD field order and whether spaces follow the commas
+    need confirming on a meter, so a reply that does not have exactly 19 fields is rejected.
+    The F-72/73/74 use a different reply layout and are not handled. Not tested on a meter.
+    """
+    PREFIX = {'0': 1.0, '1': 1e-6, '2': 1e-3, '3': 1e3, '4': 1e6}
+
+    def _ask(self, command):
+        self.serial.reset_input_buffer()
+        self.serial.write((command + '\r\n').encode('ascii'))
+        return self.serial.readline().decode('ascii', errors='ignore').strip()
 
     def connect(self):
         if not SERIAL_OK:
             return False, "pyserial not installed"
-
         try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'ID\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'LAQUA' in resp.upper():
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a Horiba LAQUA"
+            self.serial = serial.Serial(self.port, 2400, bytesize=8, parity='N', stopbits=1, timeout=3)
+            self.serial.rts = True
+            time.sleep(0.3)
+            reply = ''
+            for comma in (',', ', '):
+                reply = self._ask(comma.join(('C', 'OL', '1')))
+                if reply.startswith('OK'):
+                    self.comma = comma
+                    self.connected = True
+                    return True, "HORIBA LAQUA online (keys on the meter are locked)"
+            self.serial.close()
+            return False, f"HORIBA LAQUA: no OK to the online command (reply: {reply!r})"
         except Exception as e:
             return False, str(e)
 
     def read(self):
         if not self.connected:
             return None
-
-        self.serial.write(b'GET\r\n')
-        time.sleep(0.2)
-        data = self.serial.read(256).decode()
-        return self.parse(data)
+        return self.parse(self._ask(self.comma.join(('R', 'MD', '1')))) or None
 
     def parse(self, data):
+        fields = [f.strip() for f in data.split(',')]
+        if len(fields) != 20 or fields[0] != 'RMD':
+            return {}
+        if fields[9] == '1':                    # sent while the meter is calibrating
+            return {}
+        mode, temp, unit, prefix, value = fields[11], fields[15], fields[17], fields[18], fields[19]
         result = {}
-        # Format: "Na: 23 ppm  25°C"
 
-        for ion in ['Na', 'K', 'Ca', 'NO3', 'Cl']:
-            pattern = rf'{ion}:\s*([\d\.]+)\s*ppm'
-            match = re.search(pattern, data, re.I)
-            if match:
-                val = float(match.group(1))
-                mw = {'Na': 23.0, 'K': 39.1, 'Ca': 20.04, 'NO3': 62.0, 'Cl': 35.45}[ion]
-                result[f'{ion}_meqL'] = val / mw
-
-        ph = re.search(r'pH:\s*([\d\.]+)', data, re.I)
-        if ph:
-            result['pH'] = float(ph.group(1))
-
-        ec = re.search(r'EC:\s*([\d\.]+)\s*uS', data, re.I)
-        if ec:
-            result['EC_dS_m'] = float(ec.group(1)) / 1000
-
-        temp = re.search(r'([\d\.]+)\s*°C', data)
-        if temp:
-            result['Temp_C'] = float(temp.group(1))
-
+        def number(text):
+            try:
+                return float(text)
+            except ValueError:          # 'Or' / 'Ur' = out of range
+                return None
+        v, t = number(value), number(temp)
+        if t is not None:
+            result['Temp_C'] = t
+        if v is None:
+            return result
+        if mode == '1':
+            result['pH'] = v
+        elif mode == '2':
+            result['ORP_mV'] = v
+        elif mode == '10':
+            if unit == '2':                                   # mS/cm (fixed) = dS/m
+                result['EC_dS_m'] = v
+            elif unit in ('0', '1') and prefix in self.PREFIX:  # S/m or S/cm
+                result['EC_dS_m'] = v * self.PREFIX[prefix] * (10 if unit == '0' else 1000)
         return result
 
+    def disconnect(self):
+        if self.connected:
+            try:
+                self._ask(self.comma.join(('C', 'OL', '0')))
+            except Exception:
+                pass
+        super().disconnect()
 
-# ============================================================================
-# YSI / XYLEM - REAL PROTOCOLS
-# ============================================================================
 
-class YSIProDSSDriver(InstrumentDriver):
-    """YSI ProDSS Multiparameter"""
+class HoribaF7XDriver(HoribaLaquaDriver):
+    """
+    HORIBA F-72G / F-73G / F-74G / DS-72G.
 
-    PROTOCOL = {
-        'baudrate': 115200,
-        'cmd_read': 'READ\r\n',
-        'cmd_id': '*IDN?\r\n',
-        'cmd_data': 'DATA?\r\n'
-    }
+    Source: HORIBA "pH/Water Quality Meter F-7X High-spec Command Reference", GZ0000438936
+    (February 2016), pages 2 and 25-26,
+    https://static.horiba.com/fileadmin/Horiba/Water_Quality/04_Support/Instruction_Manuals/Bench_Meters/FD-70_communication_command_reference_F-72_73_74_DS-72.pdf
+    2400 baud 8N1, RTS on, CR LF; every command carries a user ID. RMD has 22 comma fields:
+    header, operator, ID no., component, channel, status, hold, ion type, calibration date (6),
+    data, auxiliary unit, data unit, temperature compensation, temperature, EMF, error, user ID.
+    Whether spaces follow the commas needs confirming on a meter. Not tested on a meter.
+    """
+    USER = 'SciToolkit'
+
+    def _command(self, *parts):
+        return self._ask(self.comma.join(parts + (self.USER,)))
 
     def connect(self):
         if not SERIAL_OK:
             return False, "pyserial not installed"
-
         try:
-            self.serial = serial.Serial(self.port, 115200, timeout=2)
-            self.serial.write(b'*IDN?\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'YSI' in resp or 'ProDSS' in resp:
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a YSI ProDSS"
+            self.serial = serial.Serial(self.port, 2400, bytesize=8, parity='N', stopbits=1, timeout=3)
+            self.serial.rts = True
+            time.sleep(0.3)
+            reply = ''
+            for comma in (',', ', '):
+                self.comma = comma
+                reply = self._command('C', 'OL', '1')
+                if reply.startswith('OK'):
+                    self.connected = True
+                    return True, "HORIBA F-7X online (keys on the meter are locked)"
+            self.serial.close()
+            return False, f"HORIBA F-7X: no OK to the online command (reply: {reply!r})"
         except Exception as e:
             return False, str(e)
 
     def read(self):
         if not self.connected:
             return None
-
-        self.serial.write(b'READ\r\n')
-        time.sleep(0.5)
-        data = self.serial.read(2048).decode()
-        return self.parse(data)
+        return self.parse(self._command('R', 'MD', '1')) or None
 
     def parse(self, data):
-        result = {}
-        # SVR format
-
-        lines = data.split('\n')
-        for line in lines:
-            parts = line.split(',')
-            if len(parts) >= 3:
-                param = parts[0].strip()
-                val = parts[1].strip()
-                unit = parts[2].strip()
-
-                try:
-                    if 'pH' in param:
-                        result['pH'] = float(val)
-                    elif 'EC' in param or 'Cond' in param:
-                        if 'µS' in unit:
-                            result['EC_dS_m'] = float(val) / 1000
-                        else:
-                            result['EC_dS_m'] = float(val)
-                    elif 'DO' in param:
-                        if 'mg' in unit:
-                            result['DO_mgL'] = float(val)
-                    elif 'ORP' in param:
-                        result['ORP_mV'] = float(val)
-                    elif 'Temp' in param:
-                        result['Temp_C'] = float(val)
-                    elif 'TDS' in param:
-                        result['TDS_ppm'] = float(val)
-                    elif 'Sal' in param:
-                        result['Salinity_ppt'] = float(val)
-                except:
-                    pass
-
-        return result
-
-
-# ============================================================================
-# HACH - REAL PROTOCOLS
-# ============================================================================
-
-class HachHQ440dDriver(InstrumentDriver):
-    """Hach HQ440d Multi-meter"""
-
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'READ\r\n',
-        'cmd_id': 'ID\r\n'
-    }
-
-    def connect(self):
-        if not SERIAL_OK:
-            return False, "pyserial not installed"
-
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'ID\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'HQ' in resp or 'HACH' in resp.upper():
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a Hach HQ series"
-        except Exception as e:
-            return False, str(e)
-
-    def read(self):
-        if not self.connected:
-            return None
-
-        self.serial.write(b'READ\r\n')
-        time.sleep(0.5)
-        data = self.serial.read(1024).decode()
-        return self.parse(data)
-
-    def parse(self, data):
+        fields = [f.strip() for f in data.split(',')]
+        if len(fields) != 22 or fields[0] != 'RMD' or fields[5] not in ('0', '3'):   # 1, 2 = calibration
+            return {}
+        component, value, prefix, unit, temp = fields[3], fields[14], fields[15], fields[16], fields[18]
         result = {}
 
-        # pH
-        ph = re.search(r'pH\s+([\d\.]+)', data, re.I)
-        if ph:
-            result['pH'] = float(ph.group(1))
-
-        # EC
-        ec = re.search(r'Cond\s+([\d\.]+)\s*(µS|mS)', data, re.I)
-        if ec:
-            val = float(ec.group(1))
-            if 'µS' in ec.group(2):
-                result['EC_dS_m'] = val / 1000
-            else:
-                result['EC_dS_m'] = val
-
-        # DO
-        do = re.search(r'DO\s+([\d\.]+)\s*mg/L', data, re.I)
-        if do:
-            result['DO_mgL'] = float(do.group(1))
-
-        # Temp
-        temp = re.search(r'Temp\s+([\d\.]+)\s*°C', data, re.I)
-        if temp:
-            result['Temp_C'] = float(temp.group(1))
-
+        def number(text):
+            try:
+                return float(text)
+            except ValueError:
+                return None
+        v, t = number(value), number(temp)
+        if t is not None:
+            result['Temp_C'] = t
+        if v is None:
+            return result
+        if component == '01':
+            result['pH'] = v
+        elif component == '04':
+            result['ORP_mV'] = v
+        elif component in ('10', '14') and unit in ('0', '1') and prefix in self.PREFIX:
+            result['EC_dS_m'] = v * self.PREFIX[prefix] * (10 if unit == '0' else 1000)
         return result
 
+    def disconnect(self):
+        if self.connected:
+            try:
+                self._command('C', 'OL', '0')
+            except Exception:
+                pass
+        InstrumentDriver.disconnect(self)
 
-# ============================================================================
-# WTW - REAL PROTOCOLS
-# ============================================================================
 
-class WTWMulti3510Driver(InstrumentDriver):
-    """WTW Multi 3510"""
-
-    PROTOCOL = {
-        'baudrate': 9600,
-        'cmd_read': 'GET\r\n',
-        'cmd_id': 'VER\r\n'
-    }
-
-    def connect(self):
-        if not SERIAL_OK:
-            return False, "pyserial not installed"
-
-        try:
-            self.serial = serial.Serial(self.port, 9600, timeout=2)
-            self.serial.write(b'VER\r\n')
-            resp = self.serial.readline().decode()
-
-            if 'WTW' in resp or 'Multi' in resp:
-                self.connected = True
-                return True, f"Connected: {resp.strip()}"
-            return False, "Not a WTW Multi"
-        except Exception as e:
-            return False, str(e)
-
-    def read(self):
-        if not self.connected:
-            return None
-
-        self.serial.write(b'GET\r\n')
-        time.sleep(0.3)
-        data = self.serial.read(512).decode()
-        return self.parse(data)
-
-    def parse(self, data):
-        result = {}
-
-        # Format: "pH 7.45; EC 1.234 mS; DO 6.78 mg/L"
-        parts = data.split(';')
-
-        for part in parts:
-            ph = re.search(r'pH\s+([\d\.]+)', part, re.I)
-            if ph:
-                result['pH'] = float(ph.group(1))
-
-            ec = re.search(r'EC\s+([\d\.]+)\s*mS', part, re.I)
-            if ec:
-                result['EC_dS_m'] = float(ec.group(1))
-
-            do = re.search(r'DO\s+([\d\.]+)\s*mg/L', part, re.I)
-            if do:
-                result['DO_mgL'] = float(do.group(1))
-
-            orp = re.search(r'ORP\s+([\-\d\.]+)\s*mV', part, re.I)
-            if orp:
-                result['ORP_mV'] = float(orp.group(1))
-
-            temp = re.search(r'Temp\s+([\d\.]+)\s*°C', part, re.I)
-            if temp:
-                result['Temp_C'] = float(temp.group(1))
-
-        return result
+class HoribaLaquatwinDriver(_RemovedDriver):
+    """Horiba LAQUAtwin pocket meters: the instruction manual describes no data interface."""
 
 
 # ============================================================================
-# GENERIC USB/HID DRIVERS
+# YSI / XYLEM (live control removed)
 # ============================================================================
 
-class GenericHIDDriver(InstrumentDriver):
-    """Generic USB HID meters (HM Digital COM-100, etc.)"""
+class YSIProDSSDriver(_RemovedDriver):
+    """YSI ProDSS family: the user manual gives no host command protocol (data goes through KorDSS / USB stick)."""
+
+
+# ============================================================================
+# HACH (live control removed)
+# ============================================================================
+
+class HachHQ440dDriver(_RemovedDriver):
+    """Hach HQ series / sensION+: no manufacturer command set was found."""
+
+
+# ============================================================================
+# WTW (live control removed)
+# ============================================================================
+
+class WTWMulti3510Driver(_RemovedDriver):
+    """WTW Multi / inoLab: the IDS operating manuals describe no host commands and no measured-value record layout."""
+
+
+# ============================================================================
+# GENERIC USB/HID (live control removed)
+# ============================================================================
+
+class GenericHIDDriver(_RemovedDriver):
+    """Generic HID meters / HM Digital COM-100: no document shows a data port or HID report format."""
 
     def __init__(self, path=None):
         super().__init__(path)
         self.hid_device = None
 
-    def connect(self):
-        try:
-            import hid
-            if self.port and 'HID:' in self.port:
-                # Parse device name
-                dev_name = self.port.replace('HID:', '').strip()
-
-                devices = hid.enumerate()
-                for dev in devices:
-                    if dev.get('product_string') == dev_name:
-                        self.hid_device = hid.device()
-                        self.hid_device.open_path(dev['path'])
-                        self.connected = True
-                        return True, f"Connected: {dev_name}"
-
-            return False, "No HID device found"
-        except:
-            return False, "HIDAPI not available"
-
-    def read(self):
-        if not self.connected or not self.hid_device:
-            return None
-
-        try:
-            data = self.hid_device.read(64)
-            return self.parse(data)
-        except:
-            return None
-
-    def parse(self, data):
-        result = {}
-
-        # HM Digital COM-100 protocol
-        if len(data) >= 8 and data[0] == 0x02:
-            ec = (data[2] << 8) | data[3]
-            tds = (data[4] << 8) | data[5]
-            temp = data[6]
-
-            result['EC_dS_m'] = ec / 1000.0
-            result['TDS_ppm'] = tds
-            result['Temp_C'] = float(temp)
-
-        return result
-
 
 # ============================================================================
-# INSTRUMENT FACTORY - 45+ MODELS
+# INSTRUMENT FACTORY
 # ============================================================================
 
 class InstrumentFactory:
@@ -995,6 +864,10 @@ class InstrumentFactory:
         'VersaStar': ThermoOrionStarDriver,
 
         # Hanna
+        'pH 212': HannaPH21xDriver,
+        'pH 213': HannaPH21xDriver,
+        'HI21 controller': HannaHI21Driver,
+        'HI22 controller': HannaHI22Driver,
         'HI5221': HannaHI5221Driver,
         'HI98194': HannaHI98194Driver,
         'HI98190': HannaHI5221Driver,  # Similar
@@ -1004,7 +877,8 @@ class InstrumentFactory:
 
         # Horiba
         'LAQUAtwin': HoribaLaquatwinDriver,
-        'LAQUA Bench': HoribaLaquatwinDriver,
+        'LAQUA Bench': HoribaLaquaDriver,
+        'F-70 / DS-70': HoribaF7XDriver,
 
         # YSI
         'ProDSS': YSIProDSSDriver,
@@ -1033,7 +907,9 @@ class InstrumentFactory:
         """Create driver instance for specific model"""
         driver_class = cls.DRIVERS.get(model)
         if driver_class:
-            return driver_class(port)
+            driver = driver_class(port)
+            driver.model = model
+            return driver
         return None
 
 
@@ -1918,7 +1794,7 @@ class SolutionChemistryUnifiedSuitePlugin:
                 bg="#1a5276", fg="white").pack(side=tk.LEFT, padx=8)
         tk.Label(header, text="SOLUTION CHEMISTRY UNIFIED", font=("Arial", 11, "bold"),
                 bg="#1a5276", fg="white").pack(side=tk.LEFT, padx=2)
-        tk.Label(header, text="v3.0 · REAL DRIVERS", font=("Arial", 8, "bold"),
+        tk.Label(header, text="v3.0", font=("Arial", 8, "bold"),
                 bg="#1a5276", fg="#f39c12").pack(side=tk.LEFT, padx=8)
 
         self.status_indicator = tk.Label(header, textvariable=self.status_var,
@@ -2185,7 +2061,7 @@ class SolutionChemistryUnifiedSuitePlugin:
         status.pack(fill=tk.X, side=tk.BOTTOM)
         status.pack_propagate(False)
 
-        status_text = "SOLUTION CHEMISTRY UNIFIED · REAL drivers 45+ · Debye-Hückel · NIST/USGS"
+        status_text = "SOLUTION CHEMISTRY UNIFIED · Debye-Hückel · NIST/USGS"
         tk.Label(status, text=status_text, font=("Arial", 7),
                 bg="#2c3e50", fg="white").pack(side=tk.LEFT, padx=8)
 
@@ -2239,8 +2115,8 @@ class SolutionChemistryUnifiedSuitePlugin:
         models = {
             'Mettler Toledo': ['SevenExcellence', 'Seven2Go Pro', 'FiveEasy Plus'],
             'Thermo Orion': ['Star A214', 'Star A329', 'VersaStar'],
-            'Hanna': ['HI5221', 'HI98194', 'HI98190'],
-            'Horiba': ['LAQUAtwin', 'LAQUA Bench'],
+            'Hanna': ['HI5221', 'HI98194', 'HI98190', 'pH 212', 'pH 213', 'HI21 controller', 'HI22 controller'],
+            'Horiba': ['LAQUAtwin', 'LAQUA Bench', 'F-70 / DS-70'],
             'YSI': ['ProDSS', 'Pro10', 'ProODO'],
             'Hach': ['HQ440d', 'HQ1140', 'sensION+'],
             'WTW': ['Multi 3510', 'inoLab 7110'],
@@ -2843,7 +2719,7 @@ class SolutionChemistryUnifiedSuitePlugin:
                             f"📄 PDF report saved"))
                     except Exception as e:
                         self.window.after(0, lambda: self._show_progress(False))
-                        self.window.after(0, lambda: messagebox.showerror(
+                        self.window.after(0, lambda e=e: messagebox.showerror(
                             "Error", f"PDF generation failed:\n{e}"))
 
                 threading.Thread(target=generate_worker, daemon=True).start()

@@ -57,7 +57,7 @@ ACQ_LABELS = {
     "Mechanical Testing": (("Test speed", "mm/min"), ("Max force", "N")),
     "BET Surface Area": (("Final pressure", "P/P₀"), ("Dose volume", "cm³")),
     "DLS/Zeta Potential": (("Runs", ""), ("Duration", "s")),
-    "Rheology": (("Max shear rate", "1/s"), ("Points/decade", "")),
+    "Rheology": (("Speed", "RPM"), ("Spindle code", "")),
     "Thermal Conductivity": (("T max", "°C"), ("Ramp rate", "°C/min")),
     "Microhardness": (("Load", "gf"), ("Dwell time", "s")),
     "Profilometry": (("Scan length", "mm"), ("Speed", "mm/s")),

@@ -19,7 +19,7 @@ PLUGIN_INFO = {
     "icon": "📊",
     "version": "1.0.0",
     "requires": ["numpy", "scipy", "matplotlib", "pandas", "scikit-learn"],
-    "author": "Sefy Levy & Claude"
+    "author": "Sefy Levy & DeepSeek"
 }
 
 import tkinter as tk
@@ -97,6 +97,11 @@ class GeochemicalExplorerPlugin:
         self.lda = None
         self.lda_scores = None
         self.lda_classes = None
+        self.pca_indices = []
+        self.pca_groups = None
+        self.cluster_indices = []
+        self.cluster_view = None
+        self.cluster_view_centers = None
 
         self.cluster_labels = None
         self.cluster_centers = None
@@ -165,9 +170,10 @@ class GeochemicalExplorerPlugin:
         if value is None or value == '':
             return None
         try:
-            return float(value)
+            number = float(value)
         except (ValueError, TypeError):
             return None
+        return number if np.isfinite(number) else None   # 'nan'/'inf' are not measurements
 
     # ============================================================================
     # DATA LOADING FROM MAIN APP
@@ -183,38 +189,17 @@ class GeochemicalExplorerPlugin:
         self.numeric_columns = []
         self.categorical_columns = []
 
-        if self.samples and len(self.samples) > 0:
-            first_sample = self.samples[0]
-            for col in first_sample.keys():
-                # Skip ID columns
-                if col.lower() in ['sample_id', 'id', 'sample', 'name']:
-                    self.categorical_columns.append(col)
-                    continue
-
-                # Try to convert to float
-                try:
-                    val = first_sample[col]
-                    if val and val != '':
-                        float(val)
-                        self.numeric_columns.append(col)
-                    else:
-                        # Check if it's consistently numeric
-                        is_numeric = True
-                        for s in self.samples[:5]:
-                            v = s.get(col, '')
-                            if v and v != '':
-                                try:
-                                    float(v)
-                                except:
-                                    is_numeric = False
-                                    break
-                        if is_numeric:
-                            self.numeric_columns.append(col)
-                        else:
-                            self.categorical_columns.append(col)
-                except (ValueError, TypeError):
-                    self.categorical_columns.append(col)
-
+        columns = dict.fromkeys(k for s in self.samples for k in s)
+        for col in columns:
+            if col.lower() in ['sample_id', 'id', 'sample', 'name']:
+                self.categorical_columns.append(col)
+                continue
+            values = [s.get(col) for s in self.samples if s.get(col) not in (None, '')]
+            numbers = sum(self._safe_float(v) is not None for v in values)
+            if values and numbers >= 0.5 * len(values):
+                self.numeric_columns.append(col)
+            else:
+                self.categorical_columns.append(col)
 
         # Update UI if window is open
         self._update_ui_columns()
@@ -318,6 +303,8 @@ class GeochemicalExplorerPlugin:
         self.pca_scores = self.pca.fit_transform(X_scaled)
         self.pca_loadings = self.pca.components_.T
         self.pca_var_ratio = self.pca.explained_variance_ratio_
+        self.pca_indices = list(self.valid_indices)
+        self.pca_groups = None if self.y is None else self.y.copy()
 
         self.status_var.set(f"✅ PCA complete - {n_comp} components, {self.pca_var_ratio[0]*100:.1f}% variance in PC1")
         self.progress.stop()
@@ -333,19 +320,20 @@ class GeochemicalExplorerPlugin:
         """Update PCA biplot"""
         self.pca_ax.clear()
 
-        pc_x = self.pca_pc_x_var.get() - 1
-        pc_y = self.pca_pc_y_var.get() - 1
+        last = self.pca_scores.shape[1] - 1
+        pc_x = min(max(self.pca_pc_x_var.get() - 1, 0), last)
+        pc_y = min(max(self.pca_pc_y_var.get() - 1, 0), last)
 
         scores = self.pca_scores
         var_exp = self.pca_var_ratio
 
         # Plot scores with group colors if available
-        if self.y is not None:
-            unique_groups = np.unique(self.y)
+        if self.pca_groups is not None:
+            unique_groups = np.unique(self.pca_groups)
             colors = plt.cm.tab10(np.linspace(0, 1, len(unique_groups)))
 
             for i, group in enumerate(unique_groups):
-                mask = self.y == group
+                mask = self.pca_groups == group
                 self.pca_ax.scatter(scores[mask, pc_x], scores[mask, pc_y],
                                    c=[colors[i]], label=group[:10],
                                    s=self.pca_point_size_var.get(),
@@ -378,7 +366,7 @@ class GeochemicalExplorerPlugin:
         self.pca_ax.axhline(0, color='gray', linewidth=0.5, alpha=0.5)
         self.pca_ax.axvline(0, color='gray', linewidth=0.5, alpha=0.5)
 
-        if self.y is not None:
+        if self.pca_groups is not None:
             self.pca_ax.legend(loc='best', fontsize=7)
 
         self.pca_ax.set_aspect('equal')
@@ -514,7 +502,7 @@ class GeochemicalExplorerPlugin:
         y_pred = self.lda.predict(X_scaled)
         acc = np.mean(y_pred == self.y) * 100
 
-        self.status_var.set(f"✅ LDA complete - {n_comp} components, accuracy: {acc:.1f}%")
+        self.status_var.set(f"✅ LDA complete - {n_comp} components, training-set accuracy: {acc:.1f}%")
         self.progress.stop()
 
         # Update plots
@@ -523,17 +511,6 @@ class GeochemicalExplorerPlugin:
 
         return True
 
-        # Calculate accuracy
-        y_pred = self.lda.predict(X_scaled)
-        acc = np.mean(y_pred == self.y) * 100
-
-        self.status_var.set(f"✅ LDA complete - {n_comp} components, accuracy: {acc:.1f}%")
-        self.progress.stop()
-
-        # Update plots
-        self._update_lda_plot()
-        self._update_confusion_matrix()
-
     def _update_lda_plot(self):
         """Update LDA plot"""
         self.lda_ax.clear()
@@ -541,8 +518,8 @@ class GeochemicalExplorerPlugin:
         if self.lda_scores is None:
             return
 
-        pc_x = self.lda_pc_x_var.get() - 1
-        pc_y = self.lda_pc_y_var.get() - 1
+        pc_x = min(max(self.lda_pc_x_var.get() - 1, 0), self.lda_scores.shape[1] - 1)
+        pc_y = max(self.lda_pc_y_var.get() - 1, 0)
 
         scores = self.lda_scores
         unique_groups = np.unique(self.y)
@@ -568,7 +545,9 @@ class GeochemicalExplorerPlugin:
 
     def _update_confusion_matrix(self):
         """Update confusion matrix plot"""
-        self.cm_ax.clear()
+        figure = self.cm_ax.figure
+        figure.clear()  # also removes the previous colour bar
+        self.cm_ax = figure.add_subplot(111)
 
         if self.lda is None:
             return
@@ -622,6 +601,13 @@ class GeochemicalExplorerPlugin:
 
         method = self.cluster_method_var.get()
         n_clusters = self.cluster_n_var.get()
+        if not 1 <= n_clusters <= len(X_scaled):
+            self.progress.stop()
+            messagebox.showwarning("Warning", f"Choose between 1 and {len(X_scaled)} clusters")
+            return False
+        self.cluster_centers = None
+        self.linkage_matrix = None
+        self.cluster_indices = list(self.valid_indices)
 
         if method == 'kmeans':
             # K-means clustering
@@ -630,7 +616,7 @@ class GeochemicalExplorerPlugin:
             self.cluster_centers = kmeans.cluster_centers_
 
             # Silhouette score
-            if len(np.unique(self.cluster_labels)) > 1:
+            if 1 < len(np.unique(self.cluster_labels)) < len(X_scaled):
                 sil = silhouette_score(X_scaled, self.cluster_labels)
                 self.status_var.set(f"✅ K-means complete - Silhouette: {sil:.3f}")
             else:
@@ -642,13 +628,19 @@ class GeochemicalExplorerPlugin:
             self.cluster_labels = fcluster(self.linkage_matrix, n_clusters, criterion='maxclust')
 
             # Silhouette score
-            if len(np.unique(self.cluster_labels)) > 1:
+            if 1 < len(np.unique(self.cluster_labels)) < len(X_scaled):
                 sil = silhouette_score(X_scaled, self.cluster_labels)
                 self.status_var.set(f"✅ Hierarchical complete - Silhouette: {sil:.3f}")
             else:
                 self.status_var.set("✅ Hierarchical complete")
 
         self.progress.stop()
+
+        # 2-D view of exactly the data that was clustered (centres share its coordinates)
+        view = PCA(n_components=2).fit(X_scaled)
+        self.cluster_view = view.transform(X_scaled)
+        self.cluster_view_centers = (view.transform(self.cluster_centers)
+                                     if self.cluster_centers is not None else None)
 
         # Update plots
         self._update_cluster_plot()
@@ -662,16 +654,9 @@ class GeochemicalExplorerPlugin:
         if self.cluster_labels is None:
             return
 
-        # Use first two PCs for visualization
-        if self.pca_scores is not None:
-            X_plot = self.pca_scores[:, :2]
-            xlabel = 'PC1'
-            ylabel = 'PC2'
-        else:
-            # Use first two features
-            X_plot = self.X[:, :2]
-            xlabel = self.feature_names[0][:8]
-            ylabel = self.feature_names[1][:8]
+        X_plot = self.cluster_view
+        xlabel = 'PC1 (clustered data)'
+        ylabel = 'PC2 (clustered data)'
 
         unique_labels = np.unique(self.cluster_labels)
         colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
@@ -683,9 +668,9 @@ class GeochemicalExplorerPlugin:
                                    s=25, alpha=0.7, edgecolor='black', linewidth=0.3)
 
         # Add cluster centers for k-means
-        if self.cluster_method_var.get() == 'kmeans' and self.cluster_centers is not None:
-            centers_pca = self.cluster_centers[:, :2] if self.pca_scores is not None else self.cluster_centers[:, :2]
-            self.cluster_ax.scatter(centers_pca[:, 0], centers_pca[:, 1],
+        if self.cluster_view_centers is not None:
+            centers = self.cluster_view_centers
+            self.cluster_ax.scatter(centers[:, 0], centers[:, 1],
                                    marker='X', s=100, c='red', edgecolor='black',
                                    linewidth=1, label='Centers')
 
@@ -710,8 +695,10 @@ class GeochemicalExplorerPlugin:
                   leaf_rotation=90, leaf_font_size=6)
 
         # Add cut line
-        if self.cluster_n_var.get() > 1:
-            last_merge = self.linkage_matrix[-(self.cluster_n_var.get()-1), 2]
+        k = self.cluster_n_var.get()
+        if 1 < k <= len(self.linkage_matrix):
+            # between the last merge kept and the first one cut
+            last_merge = (self.linkage_matrix[-k, 2] + self.linkage_matrix[-(k - 1), 2]) / 2
             self.dendro_ax.axhline(y=last_merge, color='r', linestyle='--', alpha=0.5)
 
         self.dendro_ax.set_xlabel('Sample')
@@ -771,8 +758,8 @@ class GeochemicalExplorerPlugin:
 
         # Display results
         self._show_test_results(test_name, var1, var2, stat, p, {
-            f'{var1}': {'n': len(data1), 'mean': np.mean(data1), 'std': np.std(data1)},
-            f'{var2}': {'n': len(data2), 'mean': np.mean(data2), 'std': np.std(data2)}
+            f'{var1}': {'n': len(data1), 'mean': np.mean(data1), 'std': np.std(data1, ddof=1)},
+            f'{var2}': {'n': len(data2), 'mean': np.mean(data2), 'std': np.std(data2, ddof=1)}
         })
 
     def _run_anova(self):
@@ -812,7 +799,8 @@ class GeochemicalExplorerPlugin:
         # Calculate group statistics
         stats_dict = {}
         for name, vals in groups.items():
-            stats_dict[name] = {'n': len(vals), 'mean': np.mean(vals), 'std': np.std(vals)}
+            # sample SD, divisor N-1 (NIST/SEMATECH e-Handbook 1.3.5.6)
+            stats_dict[name] = {'n': len(vals), 'mean': np.mean(vals), 'std': np.std(vals, ddof=1)}
 
         self._show_test_results("One-way ANOVA", value_var, group_var, stat, p, stats_dict)
 
@@ -905,33 +893,35 @@ class GeochemicalExplorerPlugin:
     # ============================================================================
     def _export_results(self):
         """Export results to main app"""
-        records = []
         timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        new = {}  # main-table row index -> columns to add
 
-        # Export PCA scores
         if self.pca_scores is not None:
-            for i, idx in enumerate(self.valid_indices):
-                record = {
-                    'Sample_ID': self.sample_ids[i],
-                    'Analysis': 'PCA',
-                    'Explorer_Timestamp': timestamp
-                }
+            for i, idx in enumerate(self.pca_indices):
                 for pc in range(min(5, self.pca_scores.shape[1])):
-                    record[f'PC{pc+1}'] = f"{self.pca_scores[i, pc]:.3f}"
-                records.append(record)
+                    new.setdefault(idx, {})[f'PC{pc+1}'] = f"{self.pca_scores[i, pc]:.3f}"
 
-        # Export cluster labels
         if self.cluster_labels is not None:
-            for i, idx in enumerate(self.valid_indices):
-                records.append({
-                    'Sample_ID': self.sample_ids[i],
-                    'Cluster': f"{self.cluster_labels[i]}",
-                    'Explorer_Timestamp': timestamp
-                })
+            for i, idx in enumerate(self.cluster_indices):
+                new.setdefault(idx, {})['Cluster'] = f"{self.cluster_labels[i]}"
 
-        if records:
-            self.app.import_data_from_plugin(records)
-            self.status_var.set(f"✅ Exported {len(records)} records")
+        if not new:
+            messagebox.showwarning("Warning", "Run PCA or clustering first")
+            return
+
+        for values in new.values():
+            values['Explorer_Timestamp'] = timestamp
+
+        hub = getattr(self.app, 'data_hub', None)
+        if hub is not None and len(hub.get_all()) == len(self.samples):
+            for idx in sorted(new):
+                hub.update_row(idx, new[idx])
+            self.app.samples = hub.get_all()
+        else:
+            self.app.import_data_from_plugin(
+                [dict(Sample_ID=self.samples[i].get('Sample_ID', f'S{i}'), **new[i])
+                 for i in sorted(new)])
+        self.status_var.set(f"✅ Exported {len(new)} records")
 
     # ============================================================================
     # UI CONSTRUCTION - COMPACT
@@ -1132,7 +1122,7 @@ class GeochemicalExplorerPlugin:
 
         tk.Label(ctrl, text="Solver:", bg="#f5f5f5", font=("Arial", 8)).pack(side=tk.LEFT, padx=(5,1))
         ttk.Combobox(ctrl, textvariable=self.lda_solver_var,
-                    values=['svd', 'lsqr', 'eigen'], width=5, state='readonly').pack(side=tk.LEFT)
+                    values=['svd', 'eigen'], width=5, state='readonly').pack(side=tk.LEFT)
 
         tk.Button(ctrl, text="▶ Run LDA", command=self._run_lda,
                  bg="#e67e22", fg="white", font=("Arial", 8), width=8).pack(side=tk.RIGHT, padx=5)

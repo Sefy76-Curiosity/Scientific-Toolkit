@@ -17,8 +17,8 @@ PLUGIN_INFO = {
     "icon": "🏺",
     "version": "2.0.0",
     "author": "Sefy Levy & Claude",
-    "description": "XRD Rietveld · EDS ZAF/Φρζ · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC",
-    "requires": ["numpy", "pandas", "scipy", "matplotlib", "pillow"],
+    "description": "XRD pattern fit · EDS Z estimate · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC",
+    "requires": ["numpy", "pandas", "scipy", "matplotlib", "pillow", "colour-science"],
     "optional": ["scikit-image", "tifffile"],
     "window_size": "1200x800"
 }
@@ -167,8 +167,8 @@ class AnalysisTab:
         if hasattr(self.app, 'data_hub'):
             self.app.data_hub.register_observer(self)
 
-        # Initial refresh
-        self.refresh_sample_list()
+        # deferred: the subclass must finish building before a row is loaded into it
+        self.frame.after_idle(self.refresh_sample_list)
 
     def _build_base_ui(self):
         """Build the base UI with import controls"""
@@ -319,51 +319,92 @@ class AnalysisTab:
 
 
 # ============================================================================
-# ENGINE 1 — XRD RIETVELD (Rietveld 1969; Young 1993)
+# ENGINE 1 — XRD reference-stick pattern fit (not a Rietveld refinement)
 # ============================================================================
 class XRDRietveld:
     """
-    Full-pattern Rietveld refinement engine.
+    Full-pattern fit of fixed reference peak lists (only the phase scales are fitted).
+    This is not a Rietveld refinement: fixed line lists (calculated from COD structures,
+    see MINERAL_DB) are scaled to the data. Microabsorption, preferred orientation and
+    peak-width change with angle are ignored, so weight fractions are semi-quantitative.
 
     Peak shape: pseudo-Voigt (Thompson, Cox & Hastings 1987)
       pV(2θ) = η·L(2θ) + (1-η)·G(2θ)
     FWHM (Caglioti): Γ² = U·tan²θ + V·tanθ + W
-    Scale factors → weight fraction: W_α = S_α·(ZMV)_α / Σ S_β·(ZMV)_β
+    Peak-height scales → weight fraction: W_α = S_α·K_α / Σ S_β·K_β
     Rwp = sqrt[ Σ wᵢ(yᵢ_obs - yᵢ_calc)² / Σ wᵢ·yᵢ_obs² ]
     """
 
-    # Mineral crystal data (simplified from ICDD)
+    # Calculated from the cited Crystallography Open Database structures
+    # (https://www.crystallography.net/cod/<id>.cif) with pymatgen XRDCalculator, Cu Kα1
+    # 1.54056 Å, 3-90° 2θ, random orientation: the strongest (up to 25) lines >= 3 %.
+    # K = Z·M·V / (calculated intensity of the strongest line), relative to quartz.
+    # Real clays and gypsum show strong preferred orientation.
     MINERAL_DB = {
-        "Quartz":     {"d_ref": [3.3435, 2.4569, 2.2817, 2.1277, 1.9177, 1.8176, 1.6720, 1.5418],
-                       "I_ref": [100, 12, 8, 6, 5, 14, 7, 4],
-                       "ZMV": 0.45, "color": "#B87333"},
-        "Calcite":    {"d_ref": [3.8577, 3.0355, 2.2850, 2.0944, 1.9120, 1.8752, 1.6022, 1.5250],
-                       "I_ref": [12, 100, 15, 18, 5, 6, 7, 9],
-                       "ZMV": 0.50, "color": "#4F7942"},
-        "Dolomite":   {"d_ref": [3.7025, 2.8872, 2.6612, 2.5430, 2.1898, 1.8050, 1.7887, 1.5232],
-                       "I_ref": [10, 100, 30, 5, 10, 12, 8, 6],
-                       "ZMV": 0.52, "color": "#3D6B9E"},
-        "Feldspar-K": {"d_ref": [6.5220, 4.2200, 3.4836, 3.2399, 2.9929, 2.8690, 2.5680, 2.1740],
-                       "I_ref": [20, 30, 25, 80, 100, 35, 15, 10],
-                       "ZMV": 0.60, "color": "#9B4F8D"},
-        "Kaolinite":  {"d_ref": [7.1700, 3.5840, 2.5640, 2.3780, 2.3370, 1.9890, 1.6690, 1.4874],
-                       "I_ref": [100, 80, 20, 25, 30, 10, 8, 12],
-                       "ZMV": 0.40, "color": "#C8922A"},
-        "Hematite":   {"d_ref": [3.6816, 2.6970, 2.5191, 2.2096, 1.8398, 1.6940, 1.4839, 1.3089],
-                       "I_ref": [25, 100, 70, 30, 40, 80, 50, 20],
-                       "ZMV": 0.80, "color": "#B85050"},
-        "Gypsum":     {"d_ref": [7.5636, 4.2696, 3.0615, 2.8721, 2.6769, 2.2228, 1.8143, 1.5248],
-                       "I_ref": [100, 35, 15, 60, 20, 15, 8, 5],
-                       "ZMV": 0.48, "color": "#5E7F7A"},
-        "Magnetite":  {"d_ref": [4.8519, 2.9670, 2.5330, 2.0994, 1.7145, 1.6151, 1.4834, 1.3289],
-                       "I_ref": [30, 20, 100, 30, 15, 25, 10, 8],
-                       "ZMV": 0.85, "color": "#7B4F2E"},
-        "Illite":     {"d_ref": [9.9800, 4.9900, 3.3200, 2.5800, 2.5620, 1.9970, 1.6760, 1.4980],
-                       "I_ref": [100, 60, 50, 15, 18, 10, 8, 6],
-                       "ZMV": 0.38, "color": "#6D8B74"},
-        "Halite":     {"d_ref": [3.2600, 2.8180, 1.9940, 1.7010, 1.6280, 1.4100, 1.2880, 1.2570],
-                       "I_ref": [20, 100, 55, 15, 25, 5, 8, 12],
-                       "ZMV": 0.43, "color": "#A0A0A0"},
+        "Quartz": {"cod": 9013321, "K": 1.000, "color": "#B87333",
+                   "d_ref": [4.2552, 3.3434, 2.4567, 2.2813, 2.2365, 2.1276, 1.9797,
+                              1.8179, 1.6717, 1.5415, 1.3821, 1.3749, 1.3719, 1.2559,
+                              1.1998, 1.184, 1.1802],
+                   "I_ref": [20, 100, 7.4, 7.4, 3.4, 5.4, 3.6, 13.5, 4.3, 10.1, 6.5, 7.8,
+                              4.9, 3.4, 3.8, 3.1, 3.5]},
+        "Calcite": {"cod": 2100992, "K": 1.321, "color": "#4F7942",
+                   "d_ref": [3.8557, 3.0361, 2.4955, 2.2852, 2.095, 1.9278, 1.9126,
+                              1.8757, 1.6263, 1.6045, 1.5256, 1.5096, 1.4408, 1.4218,
+                              1.3392, 1.2969, 1.18, 1.1541, 1.1426],
+                   "I_ref": [8.2, 100, 14.2, 20.8, 15.6, 6.7, 21.4, 22.8, 4.3, 11.5, 6.4,
+                              3.7, 8.4, 4.8, 3, 3.6, 3.6, 6.7, 3.4]},
+        "Dolomite": {"cod": 1517796, "K": 1.697, "color": "#3D6B9E",
+                   "d_ref": [3.6946, 2.8867, 2.6703, 2.5395, 2.404, 2.1922, 2.0646, 2.015,
+                              1.8473, 1.8048, 1.7866, 1.5662, 1.5443, 1.4648, 1.4433,
+                              1.4307, 1.4126, 1.388, 1.3352, 1.2697, 1.2374, 1.1096],
+                   "I_ref": [4.3, 100, 5.1, 5.7, 10.7, 29.7, 4.6, 14.8, 4.9, 18.5, 23.4,
+                              4.4, 10.2, 7.2, 3.1, 4.3, 3.1, 9.4, 4.4, 3.4, 4, 8]},
+        "Feldspar-K": {"cod": 9005303, "K": 7.333, "color": "#9B4F8D",
+                   "d_ref": [4.2205, 3.9736, 3.8183, 3.7063, 3.6427, 3.4784, 3.463,
+                              3.3607, 3.2879, 3.259, 3.2397, 3.2323, 3.0226, 2.9531,
+                              2.9005, 2.8843, 2.7526, 2.609, 2.5869, 2.5254, 2.1548,
+                              1.9257, 1.8015, 1.5092, 1.472],
+                   "I_ref": [77.6, 18.8, 46.2, 44.8, 15.5, 39.9, 32.5, 66.9, 73.9, 57.5,
+                              100, 40.9, 32.4, 41.6, 19.6, 13, 16.7, 22.1, 13.8, 28.9,
+                              33.2, 15.5, 31.3, 16.8, 13.2]},
+        "Kaolinite": {"cod": 9009230, "K": 3.892, "color": "#C8922A",
+                   "d_ref": [7.1539, 4.4704, 4.3612, 4.1809, 4.1289, 3.843, 3.7412,
+                              3.5769, 3.3737, 2.563, 2.5332, 2.4986, 2.4914, 2.346, 2.3353,
+                              2.2928, 1.9976, 1.9859, 1.6699, 1.6601, 1.6202, 1.4901,
+                              1.4899, 1.4868, 1.3411],
+                   "I_ref": [100, 17.5, 52.5, 50.4, 24.4, 35.7, 15, 62.9, 19.9, 7.6, 9.8,
+                              10.7, 10.7, 22.4, 21, 27, 9.1, 8.6, 9, 9.2, 8.6, 8.4, 8.7,
+                              8.5, 8.5]},
+        "Hematite": {"cod": 2101167, "K": 1.190, "color": "#B85050",
+                   "d_ref": [3.6823, 2.6993, 2.5177, 2.2066, 1.8411, 1.6946, 1.5987,
+                              1.4862, 1.4536, 1.3496, 1.3111, 1.2589, 1.1895, 1.1629,
+                              1.1409, 1.1033],
+                   "I_ref": [28.5, 100, 74.3, 18.3, 38.6, 47.5, 8.9, 32.9, 32, 3.3, 12.1,
+                              7.9, 4.8, 6.6, 10.2, 9.5]},
+        "Gypsum": {"cod": 5000039, "K": 2.286, "color": "#5E7F7A",
+                   "d_ref": [7.6005, 4.2824, 3.8003, 3.0648, 2.8679, 2.7835, 2.6833,
+                              2.5946, 2.4891, 2.4531, 2.2191, 2.0822, 2.072, 2.0703,
+                              2.0493, 1.8987, 1.8812, 1.8117, 1.7952, 1.7755, 1.6616,
+                              1.6233, 1.4378, 1.3646, 1.1413],
+                   "I_ref": [89.1, 100, 10, 63.5, 42.5, 8.6, 31.7, 4, 10.6, 6.3, 12.9,
+                              16.1, 7.2, 5.7, 4.8, 13.6, 12.7, 13.6, 5.4, 9.8, 6.8, 5.9,
+                              4.4, 5.4, 5.6]},
+        "Magnetite": {"cod": 9002316, "K": 0.746, "color": "#7B4F2E",
+                   "d_ref": [4.8477, 2.9686, 2.5316, 2.4239, 2.0991, 1.7139, 1.6159,
+                              1.4843, 1.3276, 1.2805, 1.2658, 1.2119, 1.122, 1.0931],
+                   "I_ref": [7.9, 27.8, 100, 8.2, 20.8, 9.8, 32.8, 45, 3.8, 9.8, 4.3, 3.1,
+                              4.5, 16.9]},
+        "Illite": {"cod": 9013718, "K": 5.019, "color": "#6D8B74",
+                   "d_ref": [10.0182, 5.0091, 4.4898, 4.3433, 4.0972, 3.6504, 3.3434,
+                              3.3394, 3.0647, 2.9234, 2.6795, 2.581, 2.5631, 2.5482,
+                              2.4402, 2.3955, 2.1506, 2.1068, 2.0036, 1.9486, 1.6668,
+                              1.6302, 1.4999, 1.4966, 1.3412],
+                   "I_ref": [38.1, 17, 49.3, 27, 21.1, 100, 31.2, 30, 83, 21.1, 31, 22.9,
+                              50.1, 22.8, 12.4, 14.1, 21.9, 11.1, 19.4, 12.9, 19.3, 11.2,
+                              27.1, 13, 13.7]},
+        "Halite": {"cod": 9003308, "K": 0.913, "color": "#A0A0A0",
+                   "d_ref": [3.2563, 2.8201, 1.9941, 1.6282, 1.41, 1.2612, 1.1513],
+                   "I_ref": [8.1, 100, 65.6, 21.2, 9.3, 24.7, 18.2]},
     }
 
     LAMBDA_CU_KA1 = 1.54056   # Å
@@ -414,7 +455,7 @@ class XRDRietveld:
     @classmethod
     def calc_pattern(cls, two_theta, phases, lam, U=0.02, V=-0.002, W=0.002, eta=0.5, bkg_a=50.0, bkg_b=0.0):
         """Calculate full Rietveld pattern"""
-        y_calc = bkg_a * np.exp(-bkg_b * two_theta / 100.0) + bkg_a * 0.1  # background
+        y_calc = bkg_a * np.exp(-bkg_b * two_theta / 100.0)  # background
 
         for ph in phases:
             if not ph.get("active", True):
@@ -457,7 +498,8 @@ class XRDRietveld:
         return float(np.sqrt((N - n_params) / den) * 100.0) if den > 0 else 0.0
 
     @classmethod
-    def refine_scales(cls, two_theta, y_obs, phases, lam, n_iter=50):
+    def refine_scales(cls, two_theta, y_obs, phases, lam, n_iter=50,
+                      U=0.02, V=-0.002, W=0.002):
         """Iterative scale-factor refinement"""
         # Build partial patterns for each phase
         partials = []
@@ -468,17 +510,7 @@ class XRDRietveld:
                 partials.append(None)
                 continue
             active_idx.append(i)
-            db = cls.MINERAL_DB.get(ph["name"], {})
-            d_refs = db.get("d_ref", [])
-            I_refs = db.get("I_ref", [])
-
-            y_part = np.zeros_like(two_theta, dtype=float)
-            for d_r, I_r in zip(d_refs, I_refs):
-                tt0 = cls.two_theta_from_d(d_r, lam)
-                if tt0 is None or tt0 < two_theta[0] or tt0 > two_theta[-1]:
-                    continue
-                fwhm = cls.caglioti_fwhm(tt0)
-                y_part += I_r * cls.pseudo_voigt(two_theta, tt0, fwhm)
+            y_part = cls.calc_pattern(two_theta, [{"name": ph["name"]}], lam, U, V, W, bkg_a=0.0)
             partials.append(y_part)
 
         if not active_idx:
@@ -503,19 +535,17 @@ class XRDRietveld:
         for k, i in enumerate(active_idx):
             phases[i]["scale"] = float(scales_opt[k])
 
-        y_calc = cls.calc_pattern(two_theta, phases, lam, bkg_a=bkg)
+        y_calc = cls.calc_pattern(two_theta, phases, lam, U, V, W, bkg_a=bkg)
         rwp = cls.compute_Rwp(y_obs, y_calc)
         rexp = cls.compute_Rexp(y_obs, len(active_idx) + 1)
         gof = rwp / rexp if rexp > 0 else 0.0
         chi2 = np.sum((y_obs - y_calc)**2 / np.maximum(y_calc, 1.0)) / max(len(y_obs) - len(active_idx), 1)
 
         # Weight fractions
-        zmv_total = sum(phases[i]["scale"] * cls.MINERAL_DB.get(phases[i]["name"], {}).get("ZMV", 1.0)
-                        for i in active_idx)
+        k = {i: cls.MINERAL_DB[phases[i]["name"]]["K"] for i in active_idx}
+        total = sum(phases[i]["scale"] * k[i] for i in active_idx)
         for i in active_idx:
-            zmv = cls.MINERAL_DB.get(phases[i]["name"], {}).get("ZMV", 1.0)
-            phases[i]["wt_pct"] = (phases[i]["scale"] * zmv / zmv_total * 100.0
-                                   if zmv_total > 0 else 0.0)
+            phases[i]["wt_pct"] = phases[i]["scale"] * k[i] / total * 100.0 if total > 0 else 0.0
 
         return phases, rwp, gof, chi2
 
@@ -632,7 +662,7 @@ class XRDAnalysisTab(AnalysisTab):
         tk.Label(left, text="⬡ XRD PHASE QUANTIFICATION",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="Rietveld 1969 · Young 1993",
+        tk.Label(left, text="Line lists from COD structures; semi-quantitative (not Rietveld)",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Radiation source
@@ -693,7 +723,7 @@ class XRDAnalysisTab(AnalysisTab):
         ttk.Entry(uvw_frame, textvariable=self.xrd_V, width=6).pack(side=tk.LEFT, padx=1)
         ttk.Entry(uvw_frame, textvariable=self.xrd_W, width=6).pack(side=tk.LEFT, padx=1)
 
-        ttk.Button(left, text="🔄 RUN RIETVELD REFINEMENT",
+        ttk.Button(left, text="🔄 FIT PATTERN (approximate)",
                   command=self._run_refinement).pack(fill=tk.X, padx=4, pady=6)
 
         # Results
@@ -786,10 +816,12 @@ class XRDAnalysisTab(AnalysisTab):
             W = self.xrd_W.get()
 
             # Run refinement
-            phases_out, rwp, gof, chi2 = self.engine.refine_scales(tt_f, I_f, phases, lam)
+            phases_out, rwp, gof, chi2 = self.engine.refine_scales(tt_f, I_f, phases, lam,
+                                                                    U=U, V=V, W=W)
 
             # Calculate full pattern for plotting
-            y_calc = self.engine.calc_pattern(tt_f, phases_out, lam, U, V, W)
+            y_calc = self.engine.calc_pattern(tt_f, phases_out, lam, U, V, W,
+                                               bkg_a=np.percentile(I_f, 8))
             diff = I_f - y_calc
 
             def update_ui():
@@ -844,15 +876,14 @@ class XRDAnalysisTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 2 — EDS ZAF / Φρζ (Pouchou & Pichoir 1991; Armstrong 1991)
+# ENGINE 2 — EDS atomic-number (Z) estimate only
 # ============================================================================
 class EDSQuantifier:
     """
-    Standardless EDS quantification with ZAF and Φρζ corrections.
-
-    Z (atomic number): Duncumb & Reed (1968), Philibert energy-loss model
-    A (absorption):    Philibert (1963) + Heinrich (1966) χ absorption factor
-    F (fluorescence):  Reed (1965) secondary fluorescence correction
+    UNVERIFIED atomic-number (Z) correction of k-ratios, normalised to 100 %.
+    Absorption and fluorescence are NOT corrected (no tabulated mass-absorption
+    data is included), and the stopping-power / backscatter expressions in
+    Z_correction have not been checked against a source. Not quantitative.
     """
 
     # X-ray emission energies and atomic data
@@ -884,13 +915,6 @@ class EDSQuantifier:
     }
 
     @classmethod
-    def mac_approx(cls, absorber_Z, emitter_E_keV):
-        """Approximate mass absorption coefficient (cm²/g)"""
-        E_eV = emitter_E_keV * 1000.0
-        mac = 4.8e8 * (absorber_Z ** 3.5) / (2 * absorber_Z * (E_eV ** 2.8))
-        return min(max(mac, 5.0), 50000.0)
-
-    @classmethod
     def Z_correction(cls, Z_el, A_el, composition, E0_keV):
         """Duncumb-Reed Z-correction"""
         J_el = 13.5 * Z_el * 1e-3
@@ -914,45 +938,14 @@ class EDSQuantifier:
         return (S_mat / max(S_el, 0.01)) * (R_el / max(R_mat, 0.01))
 
     @classmethod
-    def A_correction(cls, Z_el, A_el, E_ka_keV, composition, E0_keV, take_off_deg=40.0):
-        """Philibert-Heinrich absorption correction"""
-        psi_rad = np.radians(take_off_deg)
-        csc_psi = 1.0 / np.sin(psi_rad) if np.sin(psi_rad) > 0 else 1.5
-
-        Z_bar = sum(cls.ELEMENTS.get(s, [1])[0] * c for s, c in composition.items())
-        mac = cls.mac_approx(int(Z_bar), E_ka_keV)
-        chi = mac * csc_psi
-
-        Ec = E_ka_keV * 1.2
-        sigma = 4.5e5 / max((E0_keV ** 1.65 - Ec ** 1.65), 1.0)
-        h = 1.2 * A_el / max(Z_el ** 2, 1)
-
-        f_chi = ((1.0 + h) / max((1.0 + h * (1.0 + chi / sigma)) * (1.0 + chi / sigma), 1e-6))
-        return max(f_chi, 0.01)
-
-    @classmethod
-    def F_correction(cls, Z_el, E_ka_keV, composition):
-        """Reed (1965) secondary fluorescence correction"""
-        if E_ka_keV is None:
-            return 1.0
-
-        F_total = 0.0
-        for sym, c in composition.items():
-            dat = cls.ELEMENTS.get(sym)
-            if not dat:
-                continue
-            Zj, Aj, Eka_j = dat[0], dat[1], dat[2]
-            if Eka_j >= E_ka_keV:
-                continue
-            mac_ij = cls.mac_approx(Zj, E_ka_keV)
-            F_total += c * mac_ij * 0.0002
-
-        return max(1.0 + F_total, 1.0)
-
-    @classmethod
     def zaf_correct(cls, k_ratios, E0_keV=20.0, take_off=40.0, max_iter=15):
-        """Iterative ZAF standardless quantification"""
+        """Iterative Z-only estimate (name kept; no A or F correction)"""
         elements = list(k_ratios.keys())
+        unknown = [el for el in elements if el not in cls.ELEMENTS]
+        if unknown:
+            raise ValueError("No data for element(s): " + ", ".join(unknown))
+        if not sum(k_ratios.values()) > 0:
+            raise ValueError("All k-ratios are zero")
         C = {el: max(k_ratios[el], 1e-6) for el in elements}
         tot = sum(C.values())
         C = {el: C[el] / tot for el in elements}
@@ -960,23 +953,13 @@ class EDSQuantifier:
         for iteration in range(max_iter):
             C_new = {}
             for el in elements:
-                dat = cls.ELEMENTS.get(el)
-                if not dat:
-                    C_new[el] = C[el]
-                    continue
-
-                Zi, Ai, Eka = dat[0], dat[1], dat[2]
-
-                Z = cls.Z_correction(Zi, Ai, C, E0_keV)
-                A = cls.A_correction(Zi, Ai, Eka, C, E0_keV, take_off)
-                F = cls.F_correction(Zi, Eka, C)
-
-                C_new[el] = k_ratios[el] * Z * A * F
+                Zi, Ai = cls.ELEMENTS[el][:2]
+                C_new[el] = k_ratios[el] * cls.Z_correction(Zi, Ai, C, E0_keV)
 
             tot_new = sum(C_new.values())
-            C = {el: C_new[el] / tot_new for el in elements} if tot_new > 0 else C_new
-
-            diff = max(abs(C[el] - C_new.get(el, C[el])) for el in elements)
+            C_new = {el: v / tot_new for el, v in C_new.items()}
+            diff = max(abs(C_new[el] - C[el]) for el in elements)
+            C = C_new
             if diff < 1e-5:
                 break
 
@@ -1000,12 +983,6 @@ class EDSQuantifier:
             results[el]["at_pct"] = round(
                 (results[el]["wt_pct"] / Ai) / at_sum * 100.0 if at_sum > 0 else 0.0, 2)
 
-        return results
-
-    @classmethod
-    def prz_correction(cls, k_ratios, E0_keV=20.0, take_off=40.0):
-        """Simplified Φρζ (PAP) correction"""
-        results = cls.zaf_correct(k_ratios, E0_keV, take_off)
         return results
 
 
@@ -1057,7 +1034,8 @@ class EDSAnalysisTab(AnalysisTab):
                     pass
 
         if self.elements:
-            self.status_label.config(text=f"Loaded {len(self.elements)} elements")
+            self.status_label.config(
+                text=f"Table has {len(self.elements)} element concentrations, not k-ratios: not used")
 
     def _load_from_dataframe(self, df):
         """Load from DataFrame"""
@@ -1086,10 +1064,10 @@ class EDSAnalysisTab(AnalysisTab):
         main_pane.add(right, weight=2)
 
         # === LEFT PANEL ===
-        tk.Label(left, text="🔬 EDS ZAF/Φρζ CORRECTION",
+        tk.Label(left, text="🔬 EDS ESTIMATE (not quantitative)",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="Pouchou & Pichoir 1991 · Armstrong 1991",
+        tk.Label(left, text="Rough estimate, not quantitative (PhiRhoZ = same model)",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Beam conditions
@@ -1107,12 +1085,12 @@ class EDSAnalysisTab(AnalysisTab):
         ttk.Entry(row1, textvariable=self.eds_toa, width=8).pack(side=tk.LEFT, padx=4)
 
         # Correction method
-        self.eds_method = tk.StringVar(value="ZAF")
+        self.eds_method = tk.StringVar(value="Z-only")
         method_frame = tk.Frame(cond_frame, bg="white")
         method_frame.pack(fill=tk.X, pady=2)
-        for m in ("ZAF", "Φρζ (PAP)"):
-            tk.Radiobutton(method_frame, text=m, variable=self.eds_method,
-                          value=m.split()[0], bg="white").pack(side=tk.LEFT, padx=6)
+        for m in ("Z-only",):
+            tk.Radiobutton(method_frame, text="Z-only estimate, UNVERIFIED (no A/F)",
+                          variable=self.eds_method, value=m, bg="white").pack(side=tk.LEFT, padx=6)
 
         # Element entry
         tk.Label(left, text="Element k-ratios (Element value):",
@@ -1196,10 +1174,7 @@ class EDSAnalysisTab(AnalysisTab):
                 toa = self.eds_toa.get()
                 method = self.eds_method.get()
 
-                if method == "ZAF":
-                    results = self.engine.zaf_correct(k_ratios, E0, toa)
-                else:
-                    results = self.engine.prz_correction(k_ratios, E0, toa)
+                results = self.engine.zaf_correct(k_ratios, E0, toa)
 
                 def update_ui():
                     # Update tree
@@ -1239,7 +1214,7 @@ class EDSAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1265,67 +1240,36 @@ class CTSegmenter:
 
     @classmethod
     def otsu_threshold(cls, hist, centers):
-        """Single-threshold Otsu"""
-        total = hist.sum()
-        if total == 0:
-            return 128
-
-        best_var, best_t = -1.0, 128
-        sum_all = float(np.sum(hist * centers))
-        sum_B, wB = 0.0, 0.0
-
-        for idx in range(len(hist)):
-            wB += hist[idx]
-            if wB == 0:
-                continue
-            wF = total - wB
-            if wF == 0:
-                break
-
-            sum_B += hist[idx] * centers[idx]
-            mu_B = sum_B / wB
-            mu_F = (sum_all - sum_B) / wF
-            var_B = wB * wF * (mu_B - mu_F) ** 2
-
-            if var_B > best_var:
-                best_var = var_B
-                best_t = int(centers[idx])
-
-        return best_t
+        """Single-threshold Otsu (pixels > t are foreground)."""
+        t = cls.multi_otsu(hist, centers, n_classes=2)
+        return t[0]
 
     @classmethod
     def multi_otsu(cls, hist, centers, n_classes=3):
-        """Multi-class Otsu"""
-        thresholds = []
-        if n_classes == 2:
-            thresholds = [cls.otsu_threshold(hist, centers)]
-        elif n_classes == 3:
-            best_var, best_ts = -1.0, (128, 192)
-            for i in range(1, len(hist) - 2):
-                for j in range(i + 1, len(hist) - 1):
-                    slices = [hist[:i], hist[i:j], hist[j:]]
-                    c_slices = [centers[:i], centers[i:j], centers[j:]]
-
-                    omegas = [s.sum() / max(hist.sum(), 1) for s in slices]
-                    mus = [np.sum(s * cs) / max(s.sum(), 1e-9)
-                           for s, cs in zip(slices, c_slices)]
-
-                    mu_T = sum(o * m for o, m in zip(omegas, mus))
-                    var_B = sum(o * (m - mu_T) ** 2 for o, m in zip(omegas, mus))
-
-                    if var_B > best_var:
-                        best_var = var_B
-                        best_ts = (int(centers[i]), int(centers[j]))
-
-            thresholds = list(best_ts)
-        else:
-            thresholds = [cls.otsu_threshold(hist, centers)]
-
-        return thresholds
+        """Otsu (1979): maximise between-class variance over all splits (dynamic
+        programming). Returns n_classes-1 upper bin edges; value > t is the next class."""
+        h = np.asarray(hist, float)
+        n = len(h)
+        half = (centers[1] - centers[0]) / 2.0
+        w = np.concatenate([[0.0], np.cumsum(h)])
+        m = np.concatenate([[0.0], np.cumsum(h * centers)])
+        dw, dm = w[None, :] - w[:, None], m[None, :] - m[:, None]   # class = bins i..j-1
+        score = np.where(dw > 0, dm ** 2 / np.where(dw > 0, dw, 1.0), 0.0)
+        score[np.tril_indices(n + 1)] = -np.inf                     # need i < j
+        best, back = score[0].copy(), []
+        for _ in range(n_classes - 1):
+            total = best[:, None] + score
+            back.append(np.argmax(total, axis=0))
+            best = np.max(total, axis=0)
+        edges, j = [], n
+        for b in reversed(back):
+            j = int(b[j])
+            edges.append(float(centers[j - 1] + half))
+        return edges[::-1]
 
     @classmethod
     def watershed_segment(cls, image, thresholds):
-        """Morphological watershed segmentation"""
+        """Foreground (> first threshold) split into labelled regions (approximate watershed)"""
         binary = image > thresholds[0]
         if HAS_SCIPY:
             binary = binary_fill_holes(binary)
@@ -1414,7 +1358,7 @@ class CTAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1561,7 +1505,8 @@ class CTAnalysisTab(AnalysisTab):
 
                 # Segment
                 labeled = self.engine.watershed_segment(img_s, thresholds)
-                fractions = self.engine.phase_fractions(labeled)
+                classes = np.digitize(img_s, bins=thresholds, right=True)   # grey-level phases
+                fractions = self.engine.phase_fractions(classes)
 
                 def update_ui():
                     # Update phase tree
@@ -1582,7 +1527,7 @@ class CTAnalysisTab(AnalysisTab):
                     # Update plots
                     if HAS_MPL:
                         # Segmented
-                        seg_img = np.digitize(img_s, bins=thresholds)
+                        seg_img = classes
                         self.ct_ax_seg.clear()
                         self.ct_ax_seg.imshow(seg_img, cmap="Set1", vmin=0, vmax=4)
                         self.ct_ax_seg.set_title("Segmented", fontsize=9, fontweight="bold")
@@ -1600,7 +1545,7 @@ class CTAnalysisTab(AnalysisTab):
                         # Watershed
                         self.ct_ax_ws.clear()
                         self.ct_ax_ws.imshow(labeled, cmap="tab20", alpha=0.8)
-                        self.ct_ax_ws.set_title(f"Watershed ({len(np.unique(labeled))} regions)",
+                        self.ct_ax_ws.set_title(f"Regions ({len(np.unique(labeled[labeled > 0]))})",
                                                 fontsize=9, fontweight="bold")
                         self.ct_ax_ws.axis("off")
 
@@ -1611,7 +1556,7 @@ class CTAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1642,17 +1587,21 @@ class OSLModeler:
         z = np.log(np.maximum(De, 1e-9))
         s_z = err / np.maximum(De, 1e-9)
 
-        # Iterate for overdispersion
-        od_sq = 0.0
-        for _ in range(max_iter):
-            w = 1.0 / (s_z ** 2 + od_sq)
+        # Maximum-likelihood overdispersion (Galbraith et al. 1999): fixed-point
+        # iteration sigma <- sigma * sqrt(sum(w^2 (z - mu)^2) / sum(w)), the same
+        # update as R Luminescence calc_CentralDose(),
+        # https://rdrr.io/cran/Luminescence/src/R/calc_CentralDose.R
+        n = len(De)
+        sigma = 0.15
+        for _ in range(max(max_iter, 2000)):
+            w = 1.0 / (s_z ** 2 + sigma ** 2)
             mu_z = np.sum(w * z) / np.sum(w)
-            chi2 = np.sum(w * (z - mu_z) ** 2)
-            n = len(De)
-            od_sq_new = max((chi2 - (n - 1)) / np.sum(w), 0.0)
-            if abs(od_sq_new - od_sq) < 1e-8:
+            new = sigma * np.sqrt(np.sum(w ** 2 * (z - mu_z) ** 2) / np.sum(w))
+            done = abs(new - sigma) < 1e-10
+            sigma = new
+            if done or sigma < 1e-12:
                 break
-            od_sq = od_sq_new
+        od_sq = sigma ** 2 if sigma > 1e-6 else 0.0
 
         w = 1.0 / (s_z ** 2 + od_sq)
         mu_z = np.sum(w * z) / np.sum(w)
@@ -1661,7 +1610,9 @@ class OSLModeler:
         De_central = np.exp(mu_z)
         De_se = De_central * se_mu
         OD_pct = np.sqrt(od_sq) * 100.0 if od_sq > 0 else 0.0
-        chi2_red = np.sum(w * (z - mu_z) ** 2) / max(n - 1, 1)
+        # scatter relative to the measurement errors alone (1 = no overdispersion)
+        w0 = 1.0 / s_z ** 2
+        chi2_red = np.sum(w0 * (z - np.sum(w0 * z) / np.sum(w0)) ** 2) / max(n - 1, 1)
 
         return {
             "De_central": float(De_central),
@@ -1951,7 +1902,7 @@ class OSLAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1991,7 +1942,7 @@ class OSLAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2097,7 +2048,7 @@ class GPRAnalyzer:
         win = np.hanning(N)
         F = np.fft.rfft(trace * win)
         psd = 20.0 * np.log10(np.maximum(np.abs(F), 1e-12))
-        freq = np.fft.rfftfreq(N, d=dt_ns * 1e-3) * 1000.0
+        freq = np.fft.rfftfreq(N, d=dt_ns * 1e-3)   # d in µs -> MHz
         return freq, psd
 
     @classmethod
@@ -2298,14 +2249,14 @@ class GPRAnalysisTab(AnalysisTab):
                 # Get dominant frequency
                 tr_idx = min(self.gpr_trace.get(), n_tr - 1)
                 freq, psd = self.engine.power_spectrum(self.radargram[:, tr_idx], dt)
-                dom_freq = freq[np.argmax(psd[:len(freq)//2])]
+                dom_freq = freq[1 + np.argmax(psd[1:])]   # skip DC
 
                 # Update stats
                 vel = self.engine.VELOCITY_TABLE.get(self.gpr_vel.get(), 0.1)
                 depth = self.engine.depth_convert(len(self.radargram) * dt, vel)
 
                 stats_text = f"Dominant freq: {dom_freq:.1f} MHz\n"
-                stats_text += f"Velocity: {vel:.3f} m/ns\n"
+                stats_text += f"Velocity: {vel:.3f} m/ns (typical, unverified)\n"
                 stats_text += f"Max depth: {depth:.2f} m"
 
                 def update_ui():
@@ -2316,7 +2267,7 @@ class GPRAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2348,8 +2299,9 @@ class GPRAnalysisTab(AnalysisTab):
         # A-scan
         tr_idx = min(self.gpr_trace.get(), self.radargram.shape[1] - 1)
         self.gpr_ax_a.clear()
-        self.gpr_ax_a.plot(self.radargram[:, tr_idx], color=C_ACCENT, lw=1, label="Signal")
-        self.gpr_ax_a.plot(self.attributes["amplitude"][:, tr_idx], color=C_WARN,
+        t_ns = np.arange(self.radargram.shape[0]) * self.gpr_dt.get()
+        self.gpr_ax_a.plot(self.radargram[:, tr_idx], t_ns, color=C_ACCENT, lw=1, label="Signal")
+        self.gpr_ax_a.plot(self.attributes["amplitude"][:, tr_idx], t_ns, color=C_WARN,
                           lw=1, ls="--", label="Envelope")
         self.gpr_ax_a.invert_yaxis()
         self.gpr_ax_a.set_xlabel("Amplitude", fontsize=8)
@@ -2361,7 +2313,7 @@ class GPRAnalysisTab(AnalysisTab):
         dt = self.gpr_dt.get()
         freq, psd = self.engine.power_spectrum(self.radargram[:, tr_idx], dt)
         self.gpr_ax_psd.clear()
-        self.gpr_ax_psd.plot(freq[:len(freq)//2], psd[:len(freq)//2], color=C_HEADER, lw=1)
+        self.gpr_ax_psd.plot(freq, psd, color=C_HEADER, lw=1)
         self.gpr_ax_psd.set_xlabel("Frequency (MHz)", fontsize=8)
         self.gpr_ax_psd.set_ylabel("Power (dB)", fontsize=8)
         self.gpr_ax_psd.set_title("Power Spectrum", fontsize=9, fontweight="bold")
@@ -2391,8 +2343,20 @@ class TotalStationAdjuster:
     """
 
     @classmethod
-    def adjust(cls, stations, observations):
-        """Perform least-squares network adjustment"""
+    def adjust(cls, stations, observations, max_iter=20):
+        """Least-squares network adjustment, re-linearised until the corrections vanish
+        (Gauss-Newton). Angle values and sigmas are in gon unless unit is 'deg'."""
+        current = [dict(s) for s in stations]
+        for _ in range(max_iter):
+            result = cls._linear_step(current, observations)
+            if "error" in result or result.pop("max_shift") < 1e-6:
+                break
+            current = result["adjusted"]
+        result.pop("max_shift", None)
+        return result
+
+    @classmethod
+    def _linear_step(cls, stations, observations):
         # Build station index
         fixed_ids = [s["id"] for s in stations if s.get("fixed", False)]
         free_ids = [s["id"] for s in stations if not s.get("fixed", False)]
@@ -2422,6 +2386,8 @@ class TotalStationAdjuster:
             dx, dy = xj - xi, yj - yi
             d_app = max(np.sqrt(dx**2 + dy**2), 1e-6)
             sigma = float(obs.get("sigma", 0.005))
+            if obs["type"] in ("angle", "azimuth"):   # same unit as the value
+                sigma = np.radians(sigma * (0.9 if obs.get("unit", "grad") == "grad" else 1.0))
             P[idx] = 1.0 / sigma ** 2
 
             if obs["type"] == "distance":
@@ -2497,11 +2463,13 @@ class TotalStationAdjuster:
             unit = "mm" if obs["type"] == "distance" else "mgon"
             residuals.append({
                 "obs": f"{obs['from']}→{obs['to']} ({obs['type']})",
-                "residual": round(v[idx] * (1000 if obs["type"] == "distance" else 1), 2),
+                # mm for distances, milligon for angles
+                "residual": round(v[idx] * (1000 if obs["type"] == "distance" else 200000 / np.pi), 2),
                 "unit": unit
             })
 
         return {
+            "max_shift": float(np.max(np.abs(x_hat))) if len(x_hat) else 0.0,
             "adjusted": adjusted,
             "residuals": residuals,
             "sigma_0": round(sigma_0, 6),
@@ -2629,7 +2597,7 @@ class TSAnalysisTab(AnalysisTab):
         self.ts_station_text.pack(fill=tk.X)
         self.ts_station_text.insert(tk.END,
             "A  1000.000  1000.000  1\n"
-            "B  1000.000  1042.000  0\n"
+            "B  1000.000  1042.000  1\n"
             "C  1038.000  1075.000  0\n"
             "D   994.000  1085.000  0\n")
 
@@ -2644,10 +2612,12 @@ class TSAnalysisTab(AnalysisTab):
                                    bg="#FFFCF5")
         self.ts_obs_text.pack(fill=tk.X)
         self.ts_obs_text.insert(tk.END,
-            "A  B  distance  42.312  0.003\n"
-            "A  C  distance  62.448  0.003\n"
+            "A  B  distance  42.002  0.003\n"
+            "A  C  distance  84.079  0.003\n"
             "A  D  distance  85.219  0.003\n"
-            "B  C  distance  40.581  0.003\n")
+            "B  C  distance  50.334  0.003\n"
+            "B  D  distance  43.413  0.003\n"
+            "C  D  distance  45.123  0.003\n")
 
         ttk.Button(left, text="🔄 RUN ADJUSTMENT",
                   command=self._run_adjustment).pack(fill=tk.X, padx=4, pady=4)
@@ -2757,7 +2727,7 @@ class TSAnalysisTab(AnalysisTab):
                             "✓" if s.get("fixed") else ""
                         ))
 
-                    self.ts_stats.set(f"σ₀ = {result['sigma_0']*1000:.2f} mm  "
+                    self.ts_stats.set(f"σ₀ = {result['sigma_0']:.2f}  "
                                      f"r = {result['redundancy']}")
 
                     # Update plots
@@ -2800,12 +2770,12 @@ class TSAnalysisTab(AnalysisTab):
 
                         self.ts_canvas.draw()
 
-                    self.status_label.config(text=f"✅ Adjustment complete - σ₀={result['sigma_0']*1000:.2f} mm")
+                    self.status_label.config(text=f"✅ Adjustment complete - σ₀={result['sigma_0']:.2f}")
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2815,43 +2785,24 @@ class TSAnalysisTab(AnalysisTab):
 # ============================================================================
 class MunsellConverter:
     """
-    Bidirectional CIE Lab ↔ Munsell conversion.
-
-    Forward (Lab → Munsell):
-        Lab → XYZ → Munsell Value (Newhall 1943 polynomial)
-        Chroma from C*ab, Hue from angle
-
-    Inverse (Munsell → Lab):
-        Parse HVC, interpolate in renotation table
+    CIE Lab (D65, 2 degree) <-> Munsell, through the Munsell renotation data as
+    implemented in the colour-science package (BSD-3-Clause,
+    https://www.colour-science.org/). The renotation is defined for Illuminant C,
+    so colours are chromatically adapted between D65 and C.
     """
 
-    # Munsell hue → approximate CIECAM02 hue angle (°)
-    HUE_ANGLE = {
-        "2.5R": 12.0, "5R": 20.0, "7.5R": 27.0, "10R": 35.0,
-        "2.5YR": 40.0, "5YR": 52.0, "7.5YR": 63.0, "10YR": 72.0,
-        "2.5Y": 80.0, "5Y": 89.0, "7.5Y": 96.0, "10Y": 103.0,
-        "2.5GY": 110.0, "5GY": 127.0, "7.5GY": 143.0, "10GY": 158.0,
-        "2.5G": 166.0, "5G": 180.0, "7.5G": 193.0, "10G": 207.0,
-        "2.5BG": 222.0, "5BG": 237.0, "7.5BG": 248.0, "10BG": 258.0,
-        "2.5B": 265.0, "5B": 272.0, "7.5B": 282.0, "10B": 292.0,
-        "2.5PB": 302.0, "5PB": 314.0, "7.5PB": 324.0, "10PB": 332.0,
-        "2.5P": 340.0, "5P": 349.0, "7.5P": 357.0, "10P": 5.0,
-        "2.5RP": 14.0, "5RP": 18.0, "7.5RP": 22.0, "10RP": 26.0,
-    }
+    @staticmethod
+    def _colour():
+        try:
+            import colour
+        except ImportError:
+            raise ValueError("Munsell conversion needs the renotation data: pip install colour-science")
+        return colour
 
-    # Renotation table (simplified)
-    RENOTATION = [
-        ("5R", 5, 6, 50, 50, 25),
-        ("5YR", 6, 6, 60, 30, 40),
-        ("5Y", 7, 6, 75, 10, 60),
-        ("5GY", 6, 6, 65, -20, 45),
-        ("5G", 5, 6, 50, -40, 25),
-        ("5BG", 5, 4, 50, -20, -10),
-        ("5B", 4, 4, 40, -10, -30),
-        ("5PB", 4, 6, 40, 20, -40),
-        ("5P", 4, 6, 40, 40, -20),
-        ("5RP", 4, 6, 40, 45, 5),
-    ]
+    @staticmethod
+    def _whites(colour):
+        obs = colour.CCS_ILLUMINANTS['CIE 1931 2 Degree Standard Observer']
+        return (colour.xy_to_XYZ(obs['D65']), colour.xy_to_XYZ(obs['C']), obs['C'])
 
     @classmethod
     def lab_to_XYZ(cls, L, a, b, Xn=95.047, Yn=100.000, Zn=108.883):
@@ -2870,101 +2821,37 @@ class MunsellConverter:
         return X, Y, Z
 
     @classmethod
-    def munsell_value_from_L(cls, L):
-        """Munsell Value from CIE L* (Newhall 1943)"""
-        fy = (L + 16.0) / 116.0
-        Y = fy ** 3 * 100.0
-
-        # Newton iteration for V
-        def Y_from_V(v):
-            return (1.2219 * v - 0.23111 * v**2 + 0.23951 * v**3
-                    - 0.021009 * v**4 + 0.0008404 * v**5)
-
-        def dYdV(v):
-            return (1.2219 - 2*0.23111 * v + 3*0.23951 * v**2
-                    - 4*0.021009 * v**3 + 5*0.0008404 * v**4)
-
-        V = L / 10.0
-        for _ in range(20):
-            Y_est = Y_from_V(V)
-            dY = Y_est - Y
-            deriv = dYdV(V)
-            if abs(deriv) < 1e-12:
-                break
-            V -= dY / deriv
-            V = np.clip(V, 0, 10)
-            if abs(dY) < 1e-6:
-                break
-
-        return round(V, 1)
-
-    @classmethod
-    def hue_from_lab(cls, a, b):
-        """Hue from a*, b* -> nearest Munsell hue"""
-        h_deg = (np.degrees(np.arctan2(b, a)) + 360) % 360
-
-        best_name, best_diff = "5YR", 360.0
-        for name, angle in cls.HUE_ANGLE.items():
-            diff = abs(h_deg - angle)
-            diff = min(diff, 360 - diff)
-            if diff < best_diff:
-                best_diff = diff
-                best_name = name
-
-        return best_name
-
-    @classmethod
-    def chroma_from_lab(cls, a, b, V):
-        """Chroma from a*, b*"""
-        C_star = np.sqrt(a**2 + b**2)
-        scale = max(2.0 + 0.3 * V, 1.0)
-        C_mun = C_star / scale
-        C_even = int(round(C_mun / 2.0)) * 2
-        return max(0, min(20, C_even))
-
-    @classmethod
     def lab_to_munsell(cls, L, a, b):
-        """CIELab → Munsell HVC string"""
-        hue = cls.hue_from_lab(a, b)
-        V = cls.munsell_value_from_L(L)
-        C = cls.chroma_from_lab(a, b, V)
-
-        if C == 0:
-            return f"N {V:.1f}/"
-        return f"{hue} {V:.1f}/{C}"
+        """CIELab -> Munsell string; ValueError if outside the renotation data."""
+        colour = cls._colour()
+        d65, c, _ = cls._whites(colour)
+        XYZ = np.array(cls.lab_to_XYZ(L, a, b)) / 100.0
+        xyY = colour.XYZ_to_xyY(colour.adaptation.chromatic_adaptation(XYZ, d65, c))
+        # colour's iterative inverse can fail to converge at isolated points; a shift
+        # of 2e-5 in x, y (far below visual and measurement precision) recovers it
+        for shift in (0.0, 2e-5, -2e-5, 5e-5):
+            try:
+                return str(colour.notation.xyY_to_munsell_colour(xyY + np.array([shift, -shift, 0.0])))
+            except Exception as e:
+                error = e
+        raise ValueError(f"Colour is outside the Munsell renotation data: {error}")
 
     @classmethod
     def munsell_to_lab(cls, munsell_str):
-        """Munsell HVC string → CIELab"""
-        s = munsell_str.strip().upper()
-
-        # Neutral
-        m_neutral = re.match(r"N\s+([\d.]+)/?$", s)
-        if m_neutral:
-            V = float(m_neutral.group(1))
-            L = (V / 10.0) ** 3 * 100.0
-            return round(L, 2), 0.0, 0.0
-
-        # Parse H V/C
-        m = re.match(r"([\d.]+\s*[A-Z]+)\s+([\d.]+)\s*/\s*([\d.]+)", s)
-        if not m:
+        """Munsell string -> (L, a, b), or None if it cannot be converted."""
+        colour = cls._colour()
+        d65, c, c_xy = cls._whites(colour)
+        s = " ".join(str(munsell_str).strip().upper().split()).rstrip('/')
+        if s.startswith('N '):
+            s = 'N' + s[2:]
+        try:
+            xyY = colour.notation.munsell_colour_to_xyY(s)
+            XYZ = colour.adaptation.chromatic_adaptation(colour.xyY_to_XYZ(xyY), c, d65)
+        except Exception:
             return None
-
-        hue_str = m.group(1).strip()
-        V = float(m.group(2))
-        C_mun = float(m.group(3))
-
-        # Find matching entry
-        matches = []
-        for h, v, c, L, a, b in cls.RENOTATION:
-            if abs(v - V) < 1 and abs(c - C_mun) < 2:
-                matches.append((L, a, b))
-
-        if matches:
-            L, a, b = np.mean(matches, axis=0)
-            return round(L, 2), round(a, 2), round(b, 2)
-
-        return None
+        d65_xy = colour.CCS_ILLUMINANTS['CIE 1931 2 Degree Standard Observer']['D65']
+        L, a, b = colour.XYZ_to_Lab(XYZ, d65_xy)
+        return round(float(L), 2), round(float(a), 2), round(float(b), 2)
 
     @classmethod
     def lab_to_rgb(cls, L, a, b):
@@ -2974,9 +2861,10 @@ class MunsellConverter:
         Y /= 100.0
         Z /= 100.0
 
-        r_lin = 3.2406 * X - 1.5372 * Y - 0.4986 * Z
-        g_lin = -0.9689 * X + 1.8758 * Y + 0.0415 * Z
-        b_lin = 0.0557 * X - 0.2040 * Y + 1.0570 * Z
+        # XYZ(D65) -> linear sRGB, W3C CSS Color 4 sample code (conversions.js)
+        r_lin = 12831/3959 * X - 329/214 * Y - 1974/3959 * Z
+        g_lin = -851781/878810 * X + 1648619/878810 * Y + 36519/878810 * Z
+        b_lin = 705/12673 * X - 2585/12673 * Y + 705/667 * Z
 
         def gamma(c):
             if c > 0.0031308:
@@ -3029,14 +2917,18 @@ class MunsellAnalysisTab(AnalysisTab):
                 L = float(sample['Color_L'])
                 a = float(sample['Color_a'])
                 b = float(sample['Color_b'])
+                self._update_swatch(L, a, b)
                 munsell = self.engine.lab_to_munsell(L, a, b)
                 self.munsell_result.set(f"Munsell: {munsell}")
-                self._update_swatch(L, a, b)
-            except (ValueError, TypeError):
-                pass
+            except (ValueError, TypeError) as e:
+                self.status_label.config(text=str(e)[:120])
 
         elif 'Munsell' in sample and sample['Munsell']:
-            lab = self.engine.munsell_to_lab(sample['Munsell'])
+            try:
+                lab = self.engine.munsell_to_lab(sample['Munsell'])
+            except ValueError as e:
+                self.status_label.config(text=str(e))
+                return
             if lab:
                 L, a, b = lab
                 self.L_var.set(f"{L:.1f}")
@@ -3145,12 +3037,16 @@ class MunsellAnalysisTab(AnalysisTab):
             self.munsell_result.set(f"Munsell: {munsell}")
             self._update_swatch(L, a, b)
             self.status_label.config(text=f"✅ {munsell}")
-        except ValueError:
-            messagebox.showerror("Error", "Invalid Lab values")
+        except ValueError as e:
+            messagebox.showerror("Error", f"Cannot convert: {e}")
 
     def _munsell_to_lab(self):
         """Convert Munsell to Lab"""
-        lab = self.engine.munsell_to_lab(self.munsell_entry.get())
+        try:
+            lab = self.engine.munsell_to_lab(self.munsell_entry.get())
+        except ValueError as e:
+            messagebox.showerror("Error", str(e))
+            return
         if lab:
             L, a, b = lab
             self.L_var.set(f"{L:.1f}")
@@ -3178,7 +3074,10 @@ class MunsellAnalysisTab(AnalysisTab):
                     L = float(sample['Color_L'])
                     a = float(sample['Color_a'])
                     b = float(sample['Color_b'])
-                    munsell = self.engine.lab_to_munsell(L, a, b)
+                    try:
+                        munsell = self.engine.lab_to_munsell(L, a, b)
+                    except ValueError as e:
+                        munsell = str(e).split(':')[0]
                     rgb = self.engine.lab_to_rgb(L, a, b)
                     hex_rgb = f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
                     sample_id = sample.get('Sample_ID', '?')
@@ -3299,7 +3198,7 @@ class ArchaeometryAnalysisSuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="XRD Rietveld · EDS ZAF/Φρζ · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC",
+                text="XRD pattern fit · EDS (approx.) · CT Otsu/Watershed · OSL CAM/FMM · GPR Hilbert · TS LS · Munsell Lab↔HVC",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)

@@ -34,6 +34,7 @@ PLUGIN_INFO = {
 
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import re
 import numpy as np
 import pandas as pd
 import threading
@@ -338,7 +339,8 @@ class GrainSizeAnalyzer:
         freq = freq / freq.sum() * 100.0
         cumulative = np.cumsum(freq)
 
-        f_interp = interp1d(cumulative, phi_bins,
+        unique_cum, first = np.unique(cumulative, return_index=True)  # empty classes repeat values
+        f_interp = interp1d(unique_cum, np.asarray(phi_bins)[first],
                             kind='linear', bounds_error=False,
                             fill_value=(phi_bins[0], phi_bins[-1]))
 
@@ -430,15 +432,16 @@ class GrainSizeAnalyzer:
 
     @classmethod
     def _sediment_class(cls, mean_phi):
+        # Wentworth (1922) grade limits; see also USGS SIR 2008-5093 Table 3
         if mean_phi < -8:  return "Boulder"
         if mean_phi < -6:  return "Cobble"
         if mean_phi < -2:  return "Pebble/Gravel"
-        if mean_phi < -1:  return "Very Coarse Sand"
-        if mean_phi < 0:   return "Coarse Sand"
-        if mean_phi < 1:   return "Medium Sand"
-        if mean_phi < 2:   return "Fine Sand"
-        if mean_phi < 3:   return "Very Fine Sand"
-        if mean_phi < 4:   return "Coarse Silt"
+        if mean_phi < -1:  return "Granule"
+        if mean_phi < 0:   return "Very Coarse Sand"
+        if mean_phi < 1:   return "Coarse Sand"
+        if mean_phi < 2:   return "Medium Sand"
+        if mean_phi < 3:   return "Fine Sand"
+        if mean_phi < 4:   return "Very Fine Sand"
         if mean_phi < 8:   return "Silt"
         return "Clay"
 
@@ -452,13 +455,17 @@ class GrainSizeAnalyzer:
         freq_cols = [c for c in cols if c != size_col]
 
         sizes = df[size_col].values
-        if sizes.max() > 100:
-            sizes = sizes / 1000.0
-
-        if sizes.mean() > 0.1:
-            phi_bins = cls.mm_to_phi(sizes)
+        name = str(size_col).lower()
+        if 'phi' in name or 'φ' in name:
+            phi_bins = sizes.astype(float)
         else:
-            phi_bins = sizes
+            sizes = sizes.astype(float)
+            if 'µm' in name or 'um' in name or 'micron' in name or sizes.max() > 100:
+                sizes = sizes / 1000.0  # µm -> mm
+            phi_bins = cls.mm_to_phi(sizes)
+        order = np.argsort(phi_bins)  # percentiles need coarse -> fine
+        phi_bins = phi_bins[order]
+        df = df.iloc[order]
 
         samples = {}
         for col in freq_cols[:20]:
@@ -503,7 +510,7 @@ class GrainSizeTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(data['samples'])} sample column(s)")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -694,7 +701,7 @@ class GrainSizeTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -726,25 +733,27 @@ class FORCAnalyzer:
 
         rho = np.zeros_like(M)
         n = len(M)
-
-        for i in range(n):
-            window = sf
-            idx = np.arange(max(0, i - window), min(n, i + window + 1))
-            if len(idx) < 4:
+        # field step along a curve (Hb) and between curves (Ha)
+        d_hb = np.abs(np.diff(Hb))
+        step_b = np.median(d_hb[d_hb > 0])
+        d_ha = np.abs(np.diff(Ha))
+        d_ha = d_ha[d_ha > 0.25 * step_b]
+        step_a = np.median(d_ha) if len(d_ha) else step_b
+        from scipy.spatial import cKDTree
+        points = np.column_stack([Ha / step_a, Hb / step_b])
+        tree = cKDTree(points)
+        for i, idx in enumerate(tree.query_ball_point(points, r=sf + 0.5, p=np.inf)):
+            if len(idx) < 6:
                 continue
-            ha_loc = Ha[idx] - Ha[i]
-            hb_loc = Hb[idx] - Hb[i]
-            m_loc  = M[idx]
-
+            ha_loc = (Ha[idx] - Ha[i]) / step_a
+            hb_loc = (Hb[idx] - Hb[i]) / step_b
             A = np.column_stack([
                 np.ones(len(idx)), ha_loc, hb_loc,
                 ha_loc**2, hb_loc**2, ha_loc * hb_loc
             ])
-            try:
-                coeffs, _, _, _ = np.linalg.lstsq(A, m_loc, rcond=None)
-                rho[i] = -0.5 * coeffs[5]
-            except Exception:
-                rho[i] = 0.0
+            coeffs, _, rank, _ = np.linalg.lstsq(A, M[idx], rcond=None)
+            if rank == 6:  # otherwise the mixed derivative is undetermined
+                rho[i] = -0.5 * coeffs[5] / (step_a * step_b)
 
         return Hc, Hu, rho
 
@@ -768,7 +777,8 @@ class FORCAnalyzer:
 
         ha_col = next((c for c in cols if 'ha' in c.lower() or 'reversal' in c.lower()), cols[0])
         hb_col = next((c for c in cols if 'hb' in c.lower() or 'applied' in c.lower()), cols[1])
-        m_col  = next((c for c in cols if 'm' in c.lower() or 'moment' in c.lower() or 'mag' in c.lower()), cols[2])
+        m_col  = next((c for c in cols if c not in (ha_col, hb_col) and
+                       ('m' in re.split(r'[^a-z]+', c.lower()) or 'moment' in c.lower() or 'mag' in c.lower())), cols[2])
 
         return {
             "Ha": df[ha_col].values,
@@ -812,7 +822,7 @@ class FORCTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(self.Ha)} FORC measurements")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -985,7 +995,7 @@ class FORCTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1091,7 +1101,7 @@ class AMSTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {data['n']} specimens")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -1244,7 +1254,7 @@ class AMSTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1490,7 +1500,7 @@ class SettlingVelocityTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1544,7 +1554,7 @@ class SettlingVelocityTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1682,7 +1692,7 @@ class PSDTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(self.d_mm)} size classes")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -1855,7 +1865,7 @@ class PSDTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1960,7 +1970,7 @@ class ShapeTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {data['n']} particles")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -2109,7 +2119,7 @@ class ShapeTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2147,6 +2157,10 @@ class EndMemberAnalyzer:
         else:
             S, EM = cls._als_unmixing(D, n_em, max_iter, tol)
 
+        # move each end member's total into its score, so scores are proportions of the sample
+        S = S * EM.sum(axis=1)
+        EM = np.divide(EM, EM.sum(axis=1, keepdims=True), out=np.zeros_like(EM),
+                       where=EM.sum(axis=1, keepdims=True) > 0)
         row_sums = S.sum(axis=1, keepdims=True)
         row_sums[row_sums == 0] = 1
         S_norm = S / row_sums
@@ -2230,7 +2244,7 @@ class EndMemberTab(AnalysisTab):
                     self._plot_input()
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _load_sample_data(self, idx):
@@ -2362,7 +2376,7 @@ class EndMemberTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2424,7 +2438,7 @@ class EndMemberTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 

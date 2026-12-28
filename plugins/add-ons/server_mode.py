@@ -15,6 +15,7 @@ PLUGIN_INFO = {
 
 import asyncio
 import csv
+import gc
 import io
 import json
 import os
@@ -1633,7 +1634,22 @@ class ServerModePlugin:
         self._ui_q.put(job)
         return fut
 
+    # Python's cycle collector runs on whichever thread happens to allocate. A closed plugin window leaves Tk
+    # Variables and images (e.g. a matplotlib toolbar's) in reference cycles, and freeing those on a server thread
+    # crashes Tk. So while the server runs, automatic collection is off and the Tk thread does it (_pump).
+    def _gc_to_tk(self):
+        if self._tk_root() is not None:
+            gc.disable()
+
+    def _collect_on_tk(self):
+        if gc.isenabled() or threading.current_thread() is not threading.main_thread():
+            return
+        due = [g for g, (n, limit) in enumerate(zip(gc.get_count(), gc.get_threshold())) if n > limit]
+        if due:
+            gc.collect(due[-1])
+
     def _pump(self):
+        self._collect_on_tk()
         try:
             while True:
                 self._ui_q.get_nowait()()
@@ -2045,6 +2061,7 @@ class ServerModePlugin:
             self.stop_server()
 
     def _on_stopped(self):
+        gc.enable()
         self.running = False
         self.uvicorn_server = None
         self.stop_ngrok()
@@ -2416,7 +2433,8 @@ class ServerModePlugin:
                 results.append({"cid": cid, "status": "missing", "error": f"Row {e['sid']} is no longer in the table (deleted or renamed on the PC)"})
                 continue
             row = hub.get_all()[idx]
-            bad = [c for c in e["values"] if c in locked]
+            bad = [c for c in e["values"]
+                   if c in locked or (self._points_outside(e["values"][c]) and e["values"][c] != e["base"].get(c))]
             if bad:
                 results.append({"cid": cid, "status": "error", "error": "Not editable: " + ", ".join(bad)})
                 continue
@@ -2582,6 +2600,15 @@ class ServerModePlugin:
                 "other": fmt(other), "colors": self._colors(labels)}
 
     @staticmethod
+    def _points_outside(value):
+        """True for a picture path that leaves the Toolkit folder. A device must not type one into a cell,
+        because /api/rowimage would then send that file."""
+        v = str(value or "").strip()
+        if not re.search(r"\.(jpe?g|png|gif|webp)$", v, re.I) or re.match(r"https?://", v, re.I):
+            return False
+        return v.startswith(("/", "\\", "~")) or bool(re.match(r"[A-Za-z]:", v)) or ".." in re.split(r"[\\/]", v)
+
+    @staticmethod
     def _read_row_image(value):
         v = str(value or "").strip()
         if not re.search(r"\.(jpe?g|png|gif|webp)$", v, re.I):
@@ -2631,6 +2658,7 @@ class ServerModePlugin:
             del self.tokens[t]
 
     def _create_app(self):
+        self._gc_to_tk()
         plugin = self
         api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)       # no CORS: only the page we serve may call us
 
@@ -2979,6 +3007,9 @@ class ServerModePlugin:
                     results.append({"cid": str(cid)[:20], "status": "error", "error": "bad record id"})
                     continue
                 values = plugin._clean_values(item.get("values"))
+                if any(plugin._points_outside(v) for v in values.values()):
+                    results.append({"cid": cid, "status": "error", "error": "file paths on the computer cannot be typed from a device"})
+                    continue
                 pids = item.get("photos") or []
                 if not values and not pids and not item.get("attachments"):
                     results.append({"cid": cid, "status": "error", "error": "empty record"})
@@ -3071,6 +3102,8 @@ class ServerModePlugin:
                 raise HTTPException(400, f"Not valid CSV: {e}")
             if n_rows < 1:
                 raise HTTPException(400, "The CSV has no data rows")
+            if any(plugin._points_outside(c) for row in csv.reader(io.StringIO(text)) for c in row):
+                raise HTTPException(400, "The CSV holds picture paths outside the Toolkit folder; import it on the computer")
             safe = Path(str(data.get("filename") or "upload.csv")).name
             folder = Path(tempfile.mkdtemp(prefix="tk_web_"))
             tmp = folder / (safe if safe.lower().endswith(".csv") else safe + ".csv")

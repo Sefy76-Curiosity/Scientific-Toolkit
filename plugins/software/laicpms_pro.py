@@ -63,16 +63,14 @@ class LAICPMSProPlugin:
     • U-Pb Geochronology: Fryer et al. (1993) - Chem Geol 109:1-8
     • Elemental Quantification: Liu et al. (2008) - Chem Geol 257:34-43
     • Compositional Data: Aitchison (1982) - JRSSB 44:139-160
-    • Reference Materials: Gilbert et al. (2017) - JAAS 32:638-646
     ============================================================================
 
     FEATURES:
-    ✓ Load time-resolved signal data (CSV, Excel, LADR format)
+    ✓ Load time-resolved signal data (CSV, Excel or tab-separated text with a time column)
     ✓ Baseline correction and signal integration
-    ✓ U-Pb Concordia diagrams and age calculations
+    ✓ U-Pb concordia diagram of raw spot ratios (no ages are calculated)
     ✓ Elemental quantification with internal/external standards
     ✓ Reference material database (NIST, zircons, glasses)
-    ✓ Compositional data analysis (log-ratios)
     ✓ Publication-quality figures
     """
 
@@ -85,52 +83,66 @@ class LAICPMSProPlugin:
         "Hf", "Ta", "W", "Tl", "Pb", "Bi", "Th", "U"
     ]
 
-    # Reference materials with certified values
+    # Reference materials (values in ug/g unless the name says otherwise)
+    # NIST 610/612: GeoReM preferred values, Jochum et al. (2011) Geostand. Geoanal. Res. 35:397-429,
+    #   as distributed with latools (github.com/oscarbranson/latools,
+    #   resources/SRM_GeoRem_Preferred_170622.csv). Si, Al, Ca, Na are converted from the oxide wt%
+    #   (SiO2 69.7/72.1, Al2O3 1.95/2.03, CaO 11.4/11.9, Na2O 13.4/13.7).
+# Checked against the NIST certificates of analysis (tsapps.nist.gov/srmext/certificates/610.pdf, 612.pdf):
+#   610 Fe, Pb, Rb, Sr, Th, U (certified) and Ti, K (information); 612 Fe, Pb, Rb, Sr, Th, U (certified).
+#   The other values are GeoReM preferred values not yet checked against Jochum et al. (2011),
+#   doi:10.1111/j.1751-908X.2011.00120.x.
     REFERENCE_MATERIALS = {
         "NIST 610": {
             "type": "Glass",
-            "reference": "Pearce et al. (1997) GGR 21:115-144",
+            "reference": "Jochum et al. (2011) GGR 35:397-429 (GeoReM preferred). Fe, Pb, Rb, Sr, Th, U match the NIST certificate; other elements not re-checked",
             "values": {
-                "Si": 500000, "Ti": 437, "Al": 10772, "Fe": 458, "Ca": 81500,
-                "Na": 102000, "K": 461, "Rb": 425.7, "Sr": 515.5, "Y": 449,
-                "Zr": 451, "Nb": 418, "Ba": 434, "La": 457, "Ce": 448,
-                "Pr": 434, "Nd": 430, "Sm": 452, "Eu": 461, "Gd": 456,
-                "Tb": 443, "Dy": 437, "Ho": 442, "Er": 439, "Tm": 430,
-                "Yb": 449, "Lu": 438, "Hf": 432, "Ta": 401, "Pb": 426,
+                "Si": 325800, "Ti": 452, "Al": 10320, "Fe": 458, "Ca": 81475,
+                "Na": 99410, "K": 464, "Rb": 425.7, "Sr": 515.5, "Y": 462,
+                "Zr": 448, "Nb": 465, "Ba": 452, "La": 440, "Ce": 453,
+                "Pr": 448, "Nd": 430, "Sm": 453, "Eu": 447, "Gd": 449,
+                "Tb": 437, "Dy": 437, "Ho": 449, "Er": 455, "Tm": 435,
+                "Yb": 450, "Lu": 439, "Hf": 435, "Ta": 446, "Pb": 426,
                 "Th": 457.2, "U": 461.5
             }
         },
         "NIST 612": {
             "type": "Glass",
-            "reference": "Pearce et al. (1997) GGR 21:115-144",
+            "reference": "Jochum et al. (2011) GGR 35:397-429 (GeoReM preferred). Fe, Pb, Rb, Sr, Th, U match the NIST certificate; other elements not re-checked",
             "values": {
-                "Si": 500000, "Ti": 44.1, "Al": 11000, "Fe": 51, "Ca": 85000,
-                "Na": 104000, "K": 64, "Rb": 31.4, "Sr": 78.4, "Y": 38.3,
-                "Zr": 37.7, "Nb": 38.9, "Ba": 38.3, "La": 35.8, "Ce": 38.4,
-                "Pr": 37.9, "Nd": 35.5, "Sm": 37.7, "Eu": 35.5, "Gd": 37.3,
-                "Tb": 37.0, "Dy": 36.8, "Ho": 37.1, "Er": 37.5, "Tm": 38.0,
-                "Yb": 39.2, "Lu": 37.8, "Hf": 36.2, "Ta": 39.6, "Pb": 38.57,
+                "Si": 337000, "Ti": 44.0, "Al": 10744, "Fe": 51, "Ca": 85048,
+                "Na": 101635, "K": 62.3, "Rb": 31.4, "Sr": 78.4, "Y": 38.3,
+                "Zr": 37.9, "Nb": 38.9, "Ba": 39.3, "La": 36.0, "Ce": 38.4,
+                "Pr": 37.9, "Nd": 35.5, "Sm": 37.7, "Eu": 35.6, "Gd": 37.3,
+                "Tb": 37.6, "Dy": 35.5, "Ho": 38.3, "Er": 38.0, "Tm": 36.8,
+                "Yb": 39.2, "Lu": 37.0, "Hf": 36.7, "Ta": 37.6, "Pb": 38.57,
                 "Th": 37.79, "U": 37.38
             }
         },
+        # Ages: CA-ID-TIMS, Horstwood et al. (2016) GGR 40:311-332, Table 2.
+        # U, Th, Y, Hf, Lu: LA-ICP-MS of grain GJ-1/81, Piazolo et al. (2017) Chem. Geol. 456:10-18
+        # (not certified; GJ-1 crystals differ from one another).
         "GJ-1 (Zircon)": {
             "type": "Zircon",
-            "reference": "Jackson et al. (2004) Chem Geol 211:47-69",
+            "reference": "Ages: Horstwood et al. (2016) GGR 40:311, Table 2. Concentrations (attributed to Piazolo et al. 2017) UNVERIFIED",
             "values": {
-                "Pb206_U238_age": 600.4,  # Ma
-                "Pb207_Pb206_age": 602.2,  # Ma
-                "U": 247,  # ppm
-                "Th": 12,  # ppm
-                "Th_U": 0.048,
-                "Lu": 1.2,  # ppm
-                "Hf": 9100,  # ppm
-                "Y": 380,  # ppm
+                "Pb206_U238_age": 601.86,  # Ma
+                "Pb207_Pb206_age": 607.70,  # Ma
+                "U": 284,  # ppm
+                "Th": 9.8,  # ppm
+                "Th_U": 0.035,
+                "Lu": 11.5,  # ppm
+                "Hf": 6681,  # ppm
+                "Y": 238,  # ppm
                 "REE": "Typical igneous zircon pattern"
             }
         },
+        # Ages: Wiedenbeck et al. (1995), as quoted by Horstwood et al. (2016).
+        # Hf 0.59 wt% (Wiedenbeck 1995) as quoted by Goolaerts et al. (2004) Chem. Geol. 206:1.
+        # Concentrations not checked against the 1995 paper. No Lu: the former 11.5 ppm had no source.
         "91500 (Zircon)": {
             "type": "Zircon",
-            "reference": "Wiedenbeck et al. (1995) GGR 19:1-23",
+            "reference": "Wiedenbeck et al. (1995) GGR 19:1-23. Ages as quoted by Horstwood et al. (2016); concentrations UNVERIFIED",
             "values": {
                 "Pb206_U238_age": 1062.4,  # Ma
                 "Pb207_Pb206_age": 1065.4,  # Ma
@@ -138,8 +150,7 @@ class LAICPMSProPlugin:
                 "Th": 29,  # ppm
                 "Th_U": 0.36,
                 "Pb": 15,  # ppm
-                "Lu": 11.5,  # ppm
-                "Hf": 5800  # ppm
+                "Hf": 5900  # ppm
             }
         }
     }
@@ -162,6 +173,9 @@ class LAICPMSProPlugin:
         self.results_df = None  # Final calculated concentrations/ages
         self.current_file = None
         self.sample_info = {}
+        self.processed_runs = {}   # normalised Sample_ID -> {element: statistics of that run}
+        self.baseline_subtracted = True
+        self.synthetic_time = False
 
         # Signal processing parameters
         self.baseline_start = 0
@@ -252,7 +266,8 @@ class LAICPMSProPlugin:
             df = pd.DataFrame(main_samples)
 
             # Auto-detect time column
-            if 'Time' not in df.columns and 'time' not in df.columns:
+            self.synthetic_time = 'Time' not in df.columns and 'time' not in df.columns
+            if self.synthetic_time:
                 df['Time'] = np.linspace(0, len(df)-1, len(df))
                 self.time_col = 'Time'
             else:
@@ -532,10 +547,14 @@ class LAICPMSProPlugin:
                 # Folder - load first file as example
                 files = [f for f in os.listdir(self.current_file)
                         if f.endswith(('.csv', '.xlsx', '.txt', '.dat'))]
-                if files:
+                if not files:
+                    raise ValueError("The folder contains no .csv, .xlsx, .txt or .dat file.")
+                else:
                     first = os.path.join(self.current_file, files[0])
                     if first.endswith('.csv'):
                         self.raw_data = pd.read_csv(first)
+                    elif first.endswith('.xlsx'):
+                        self.raw_data = pd.read_excel(first)
                     else:
                         self.raw_data = pd.read_csv(first, sep='\t')
                     self._log_message(f"✅ Loaded first file: {files[0]}")
@@ -546,7 +565,11 @@ class LAICPMSProPlugin:
             if time_cols:
                 self.time_col = time_cols[0]
             else:
-                self.time_col = self.raw_data.columns[0]
+                columns = ", ".join(map(str, self.raw_data.columns[:8]))
+                self.raw_data = None
+                raise ValueError("No time column found (a column name containing 'time' is needed). "
+                                 f"Columns: {columns}")
+            self.synthetic_time = False
 
             self.status_indicator.config(text="● DATA LOADED", fg="#f39c12")
             self.status_label.config(text=f"Loaded {len(self.raw_data)} data points")
@@ -587,7 +610,8 @@ class LAICPMSProPlugin:
                 self._log_message(f"✅ Sample IDs preserved (e.g., {df['Sample_ID'].iloc[0] if len(df) > 0 else 'none'})")
 
             # Auto-detect time column (create synthetic time if none exists)
-            if 'Time' not in df.columns and 'time' not in df.columns:
+            self.synthetic_time = 'Time' not in df.columns and 'time' not in df.columns
+            if self.synthetic_time:
                 df['Time'] = np.linspace(0, len(df)-1, len(df))
                 self.time_col = 'Time'
                 self._log_message("ℹ️ Created synthetic Time column")
@@ -760,6 +784,11 @@ class LAICPMSProPlugin:
                                  for w in meta_words)
                      and pd.to_numeric(self.raw_data[c], errors='coerce').notna().any()]
         self.display_elem_combo['values'] = elem_cols
+        # keep the multi-select list in step with the loaded data (a file load used to leave it stale)
+        if list(self.element_listbox.get(0, tk.END)) != [str(c) for c in elem_cols]:
+            self.element_listbox.delete(0, tk.END)
+            for c in elem_cols:
+                self.element_listbox.insert(tk.END, c)
         if elem_cols:
             self.display_elem_var.set(elem_cols[0])
 
@@ -824,6 +853,14 @@ class LAICPMSProPlugin:
             messagebox.showwarning("No Data", "Load data first!")
             return
 
+        if self.synthetic_time:
+            messagebox.showwarning(
+                "No time axis",
+                "The imported table has no Time column, so its rows are separate samples, not a "
+                "time-resolved ablation. Signal processing would produce meaningless numbers. "
+                "Load the time-resolved file instead.", parent=self.window)
+            return
+
         try:
             self.progress.start()
             self.status_label.config(text="Processing signal...")
@@ -836,6 +873,8 @@ class LAICPMSProPlugin:
             time = self.raw_data[self.time_col].values
             results = []
             last = None          # (elem, signal_idx, signal_data, baseline_mean) of the last element done
+            sweeps = {}          # element -> unsmoothed net signal of each sweep
+            subtracted = bool(self.subtract_baseline_var.get())
 
             for elem in selected:
                 if elem not in self.raw_data.columns:
@@ -855,26 +894,32 @@ class LAICPMSProPlugin:
 
                 # Calculate baseline statistics
                 baseline_mean = np.nanmean(signal[baseline_idx])
-                baseline_std = np.nanstd(signal[baseline_idx])
+                # sample SD, divisor N-1 (NIST/SEMATECH e-Handbook 1.3.5.6)
+                baseline_std = np.nanstd(signal[baseline_idx], ddof=1)
 
                 # Extract signal
                 signal_data = signal[signal_idx]
 
-                # Apply smoothing if requested
+                # Apply smoothing if requested (for the plot only: statistics computed on
+                # smoothed data would understate the scatter)
+                plot_data = signal_data
                 if self.smooth_var.get() and len(signal_data) > 10:
                     try:
-                        signal_data = savgol_filter(signal_data, window_length=5, polyorder=2)
-                    except:
+                        plot_data = savgol_filter(signal_data, window_length=5, polyorder=2)
+                    except Exception:
                         pass
 
+                sweeps[elem] = signal_data - baseline_mean
+
                 # Subtract baseline
-                if self.subtract_baseline_var.get():
+                if subtracted:
                     signal_data = signal_data - baseline_mean
+                    plot_data = plot_data - baseline_mean
 
                 # Calculate statistics
                 signal_mean = np.mean(signal_data)
                 signal_median = np.median(signal_data)
-                signal_std = np.std(signal_data)
+                signal_std = np.std(signal_data, ddof=1)
 
                 # Calculate integrated signal
                 if self.integrate_var.get():
@@ -900,7 +945,7 @@ class LAICPMSProPlugin:
                 })
 
                 self._log_message(f"✅ Processed {elem}: {signal_mean:.1f} ± {signal_std:.1f} cps, SNR={snr:.1f}")
-                last = (elem, signal_idx, signal_data, baseline_mean)
+                last = (elem, signal_idx, plot_data, baseline_mean)
 
             if not results:
                 self.progress.stop()
@@ -918,6 +963,14 @@ class LAICPMSProPlugin:
 
             # Store results
             self.results_df = pd.DataFrame(results)
+            self._update_results_tree()
+            self.baseline_subtracted = subtracted
+            run_key = self._norm_id(results[0]['Sample_ID'])
+            self.processed_runs[run_key] = {
+                r['Element']: {'net': r['Mean_cps'] - (0 if subtracted else r['Baseline_mean']),
+                               'baseline_std': r['Baseline_std'], 'std': r['Std_cps'],
+                               'sweeps': sweeps[r['Element']]}
+                for r in results}
 
             # Show processed signal
             self.signal_ax.clear()
@@ -991,7 +1044,7 @@ class LAICPMSProPlugin:
                     values=self.COMMON_ELEMENTS, width=10).grid(row=0, column=1)
 
         tk.Label(is_frame, text="Concentration (ppm):", bg="#f5f5f5").grid(row=1, column=0, sticky=tk.W)
-        self.is_conc_var = tk.DoubleVar(value=500000)
+        self.is_conc_var = tk.DoubleVar(value=0)  # user must enter the sample's value
         tk.Entry(is_frame, textvariable=self.is_conc_var, width=12).grid(row=1, column=1)
 
         # Calculate button
@@ -1022,8 +1075,8 @@ class LAICPMSProPlugin:
     def _show_certified_values(self):
         """Show certified values for selected reference material"""
         std = self.std_var.get()
-        if std in self.REFERENCE_MATERIALS:
-            info = self.REFERENCE_MATERIALS[std]
+        if std in self.ref_materials:
+            info = self.ref_materials[std]
             values = info['values']
 
             win = tk.Toplevel(self.window)
@@ -1040,21 +1093,41 @@ class LAICPMSProPlugin:
 
             for elem, val in values.items():
                 if isinstance(val, (int, float)):
-                    text.insert(tk.END, f"{elem:10s}: {val:8.1f} ppm\n")
+                    unit = "Ma" if elem.endswith("_age") else ("" if elem == "Th_U" else "ppm")
+                    text.insert(tk.END, f"{elem:10s}: {val:.6g} {unit}\n")
                 else:
                     text.insert(tk.END, f"{elem:10s}: {val}\n")
 
             text.config(state=tk.DISABLED)
 
+    # ---- calibration ----
+    @staticmethod
+    def _norm_id(name):
+        """'NIST 610', 'nist-610', 'NIST SRM 610' -> 'nist610'; 'GJ-1 (Zircon)' -> 'gj1'."""
+        text = re.sub(r"\(.*?\)", "", str(name)).lower()
+        return re.sub(r"[^a-z0-9]", "", text).replace("srm", "")
+
+    def _element_symbol(self, name):
+        key = self._isotope_key(name)
+        return key[0] if key else str(name).strip()
+
     def _calculate_concentrations(self):
-        """Calculate elemental concentrations"""
+        """
+        Concentrations against a measured reference material.
+          external:  C = I_sam / I_std * C_std
+          internal:  C = (I_x/I_is)_sam / (I_x/I_is)_std * (C_x/C_is)_std * C_is_sam
+                     (ratio-to-internal-standard calibration, as in latools, D_obj.ratio/calibrate)
+          DL = 3 * SD(gas blank) / sensitivity
+        Conc_2SD is 2 x within-run scatter of the sample signal only (reference-value and
+        calibration uncertainties are not included).
+        """
         if self.results_df is None or self.results_df.empty:
             messagebox.showwarning("No Data", "Process signal data first!")
             return
 
         try:
             std = self.std_var.get()
-            if std not in self.REFERENCE_MATERIALS:
+            if std not in self.ref_materials:
                 messagebox.showerror("Error", f"Reference material {std} not found")
                 return
 
@@ -1062,34 +1135,81 @@ class LAICPMSProPlugin:
             for item in self.quant_tree.get_children():
                 self.quant_tree.delete(item)
 
-            # Get certified values
-            certified = self.REFERENCE_MATERIALS[std]['values']
+            mode = self.cal_type_var.get()
+            if mode == "addition":
+                messagebox.showerror("Not available", "Standard addition is not implemented. "
+                                     "Choose external or internal standard.")
+                return
 
-            # Calculate concentrations (simplified external calibration)
+            std_run = self.processed_runs.get(self._norm_id(std))
+            if not std_run:
+                messagebox.showerror(
+                    "Standard not measured",
+                    f"No processed measurement of {std} is available.\n\nLoad the run of the standard, "
+                    f"set Sample ID to '{std}', process it, then process your sample and calculate again.")
+                return
+            sample_id = self._norm_id(self.results_df['Sample_ID'].iloc[0])
+            sample_run = self.processed_runs[sample_id]
+
+            certified = {k: v for k, v in self.ref_materials[std]['values'].items()
+                         if isinstance(v, (int, float)) and v > 0}
+
+            is_elem = c_is_sam = is_sam = is_std = None
+            if mode == "internal":
+                is_symbol = self._element_symbol(self.is_elem_var.get())
+                try:
+                    c_is_sam = float(self.is_conc_var.get())
+                except (tk.TclError, ValueError):
+                    c_is_sam = 0
+                is_elem = next((e for e in sample_run
+                                if e in std_run and self._element_symbol(e) == is_symbol), None)
+                if (c_is_sam <= 0 or is_symbol not in certified or is_elem is None
+                        or sample_run[is_elem]['net'] <= 0 or std_run[is_elem]['net'] <= 0):
+                    messagebox.showerror(
+                        "Internal standard",
+                        f"Internal standardisation needs: the {is_symbol} concentration in your sample "
+                        f"(ppm, above 0), a {is_symbol} value for {std}, and {is_symbol} processed with "
+                        "signal above background in both the standard and the sample.")
+                    return
+                is_sam, is_std = sample_run[is_elem], std_run[is_elem]
+
+            done, skipped = 0, []
             for idx, row in self.results_df.iterrows():
                 elem = row['Element']
-                cps = row['Mean_cps']
-                rsd = row['RSD_%']
+                symbol = self._element_symbol(elem)
+                sam, ref = sample_run.get(elem), std_run.get(elem)
+                if symbol not in certified or ref is None or ref['net'] <= 0:
+                    skipped.append(elem)
+                    continue
+                c_std = certified[symbol]
+                sensitivity = ref['net'] / c_std                      # cps per ppm
+                if mode == "internal":
+                    c_is_std = certified[is_symbol]
+                    sensitivity *= (is_sam['net'] / c_is_sam) / (is_std['net'] / c_is_std)
+                conc = sam['net'] / sensitivity
+                dl = 3 * sam['baseline_std'] / sensitivity
 
-                if elem in certified:
-                    # Calculate sensitivity factor
-                    std_cps = 100000  # This would come from actual standard measurement
-                    std_conc = certified[elem]
+                if mode == "internal" and elem != is_elem and np.all(is_sam['sweeps'] > 0):
+                    ratio = sam['sweeps'] / is_sam['sweeps']
+                    rel = np.std(ratio, ddof=1) / abs(np.mean(ratio)) if np.mean(ratio) else np.nan
+                else:
+                    rel = sam['std'] / abs(sam['net']) if sam['net'] else np.nan
+                sd2 = 2 * abs(conc) * rel
 
-                    # Concentration = (sample_cps / std_cps) * std_conc
-                    conc = (cps / std_cps) * std_conc
-                    dl = (3 * row['Baseline_std'] / std_cps) * std_conc if std_cps > 0 else 0
+                self.quant_tree.insert('', tk.END, values=(
+                    elem,
+                    f"{sam['net']:.0f}",
+                    f"{row['RSD_%']:.1f}",
+                    f"{conc:.4g}" if conc >= dl else f"<{dl:.3g}",
+                    f"{sd2:.2g}" if conc >= dl else "-",
+                    f"{dl:.3g}"
+                ))
+                done += 1
 
-                    self.quant_tree.insert('', tk.END, values=(
-                        elem,
-                        f"{cps:.0f}",
-                        f"{rsd:.1f}",
-                        f"{conc:.1f}",
-                        f"{conc*0.1:.1f}",  # Rough 10% uncertainty
-                        f"{dl:.2f}"
-                    ))
-
-            self._log_message("✅ Concentrations calculated")
+            if skipped:
+                self._log_message("ℹ️ Not quantified (no reference value or not measured in the "
+                                  f"standard): {', '.join(map(str, skipped))}")
+            self._log_message(f"✅ Concentrations calculated for {done} element(s) using {std} ({mode})")
 
         except Exception as e:
             messagebox.showerror("Calculation Error", str(e))
@@ -1188,7 +1308,9 @@ class LAICPMSProPlugin:
             for _i, r in grp.iterrows():
                 key = self._isotope_key(r['Element'])
                 if key:
-                    val[key] = float(r['Mean_cps']) - float(r['Baseline_mean'])
+                    val[key] = float(r['Mean_cps'])
+                    if not self.baseline_subtracted:          # do not subtract the blank twice
+                        val[key] -= float(r['Baseline_mean'])
             pb206, pb207, u238 = val.get(('Pb', 206)), val.get(('Pb', 207)), val.get(('U', 238))
             if pb206 and pb207 and u238 and pb206 > 0 and pb207 > 0 and u238 > 0:
                 out.append((sid, u238 / pb206, pb207 / pb206))
@@ -1199,7 +1321,8 @@ class LAICPMSProPlugin:
         try:
             self.upb_ax.clear()
 
-            # Concordia curve (Steiger & Jaeger 1977 decay constants)
+            # Concordia curve. Decay constants of Jaffey et al. (1971) and 238U/235U = 137.818
+            # (Hiess et al. 2012): github.com/pvermees/IsoplotR inst/constants.json; Horstwood et al. 2016
             l238 = 1.55125e-10
             l235 = 9.8485e-10
             u238_u235 = 137.818
@@ -1232,6 +1355,8 @@ class LAICPMSProPlugin:
                                     "sample point can be plotted. The concordia curve is shown for reference.",
                                     parent=self.window)
 
+            self._log_message("ℹ️ Common-Pb correction, age method and discordance limit are not applied: "
+                              "no ages are calculated, only the diagram is drawn.")
             self.upb_ax.set_xlabel('238U/206Pb')
             self.upb_ax.set_ylabel('207Pb/206Pb')
             self.upb_ax.set_title('Tera-Wasserburg Concordia')
@@ -1787,16 +1912,6 @@ class LAICPMSProPlugin:
         except Exception as e:
             messagebox.showerror("Export Error", f"Failed to export: {str(e)}")
 
-    def _export_references(self):
-        """Export reference materials to CSV"""
-        filename = filedialog.asksaveasfilename(
-            title="Export Reference Materials",
-            defaultextension=".csv",
-            filetypes=[("CSV files", "*.csv")]
-        )
-        if filename:
-            messagebox.showinfo("Export", f"Would export to: {filename}")
-
     # ============ TAB 6: RESULTS ============
     def _create_results_tab(self):
         """Tab for viewing and exporting results"""
@@ -1897,7 +2012,7 @@ class LAICPMSProPlugin:
         # Determine which figure is active
         current = self.notebook.index(self.notebook.select())
 
-        if current == 1 and hasattr(self, 'signal_fig'):
+        if current in (1, 5) and hasattr(self, 'signal_fig'):    # 5 = Results tab
             fig = self.signal_fig
         elif current == 3 and hasattr(self, 'upb_fig'):
             fig = self.upb_fig
@@ -2021,8 +2136,8 @@ FEATURES
 ────────────────────────────────────────────────────────────────
 
 📂 1. LOAD DATA
-   • Load time-resolved signal data (CSV, Excel, LADR, Iolite)
-   • Batch process multiple files
+   • Load time-resolved signal data (CSV, Excel or tab-separated text with a time column)
+   • A folder selection loads its first data file only
    • 📥 Import from Main App - Pull samples directly from main table
    • Automatic element channel detection
 
@@ -2031,21 +2146,22 @@ FEATURES
    • Signal integration with user-defined regions
    • Smoothing with Savitzky-Golay filter
    • Signal-to-noise ratio calculation
-   • RSD% and uncertainty propagation
+   • RSD% of the signal
 
 🧪 3. QUANTIFICATION (Liu et al. 2008)
-   • External calibration with reference materials
+   • External calibration with a measured reference material
+     (process the standard with its name as Sample ID first)
    • Internal standard normalization
    • Detection limit calculation
    • Reference material database (NIST, zircons)
 
 ⏳ 4. U-PB GEOCHRONOLOGY (Fryer et al. 1993)
    • Concordia diagram generation
-   • Common Pb correction methods (204, 207, 208)
-   • Age calculation (206/238, 207/235, 207/206)
-   • Discordance filtering
+   • Raw (uncorrected) spot ratios on the diagram
+   • Common Pb correction, age calculation and discordance
+     filtering are NOT yet implemented
 
-📚 5. REFERENCE MATERIALS (Gilbert et al. 2017)
+📚 5. REFERENCE MATERIALS (sources are listed with each material)
    • Certified values for NIST glasses
    • Zircon standards (GJ-1, 91500)
    • Add custom reference materials
@@ -2073,7 +2189,7 @@ TIPS
 
 • Always check baseline stability before integration
 • Use reference materials for quality control
-• Apply discordance filters for U-Pb data
+• U-Pb points are raw ratios: do not report them as ages
 • Report 2-sigma uncertainties for all values
 • Cite the appropriate references in publications
 

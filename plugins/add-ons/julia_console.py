@@ -3,7 +3,10 @@ Julia Console - High-performance scientific computing
 """
 import tkinter as tk
 from tkinter import ttk
+import queue
+import re
 import subprocess
+import threading
 import tempfile
 import os
 import csv
@@ -129,11 +132,13 @@ class JuliaConsolePlugin:
             ("⚡ Version", lambda: self.execute("VERSION")),
             ("📊 Stats", lambda: self.execute("""
                 using Statistics
-                println("Mean: ", mean(samples_zr))
-                println("Std:  ", std(samples_zr))
+                zr = filter(isfinite, samples_zr)   # empty cells are NaN
+                println("Mean: ", mean(zr))
+                println("Std:  ", std(zr))
             """)),
             ("📈 Plot", lambda: self._show_plot_example()),
             ("🧮 Matrix", lambda: self.execute("""
+                using LinearAlgebra
                 A = [1 2; 3 4]
                 println("Matrix A:")
                 display(A)
@@ -203,8 +208,18 @@ class JuliaConsolePlugin:
         """Julia code that loads the exported table; nothing when the data table was empty."""
         if not self.samples_file:
             return "# (the data table was empty, so no sample data)"
-        n = self.samples_file.name
-        return f'# Load samples if available\nif isfile("{n}")\n    include("{n}")\n    println("\u2713 Loaded sample data")\nend'
+        n = self.samples_file.name          # full path: the script does not run from the temp folder
+        return f'# Load samples\ninclude(raw"{n}")'
+
+    @staticmethod
+    def _julia_number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return "NaN"
+        if value != value:
+            return "NaN"
+        if value in (float("inf"), float("-inf")):
+            return "Inf" if value > 0 else "-Inf"
+        return repr(int(value)) if isinstance(value, int) else repr(float(value))
 
     def _export_samples(self):
         """Export samples for Julia to access"""
@@ -213,50 +228,38 @@ class JuliaConsolePlugin:
         if not samples:
             return
 
+        # Numeric columns of any row, under names Julia accepts
+        numeric_cols = {}
+        for s in samples:
+            for key, value in s.items():
+                if key in ('Sample_ID', 'Notes', 'Display_Color', 'Flag_For_Review') or key in numeric_cols:
+                    continue
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    name = re.sub(r"\W", "_", str(key))
+                    while name in numeric_cols.values():
+                        name += "_"
+                    numeric_cols[key] = name
+
         # Create temporary file with samples as Julia code
         self.samples_file = tempfile.NamedTemporaryFile(
             mode='w', suffix='.jl', delete=False, encoding='utf-8'
         )
-
-        # Write samples as Julia arrays
-        with open(self.samples_file.name, 'w') as f:
+        with self.samples_file as f:
             f.write("# Sample data from Scientific Toolkit\n")
-            f.write("# Access with: samples_df, samples_zr, samples_nb, etc.\n\n")
+            f.write("# Access with: samples_df, samples_Zr_ppm (short: samples_zr), etc.\n\n")
 
-            # Get all numeric columns
-            numeric_cols = []
-            sample_dict = samples[0]
-            for key in sample_dict.keys():
-                if key not in ['Sample_ID', 'Notes', 'Display_Color', 'Flag_For_Review']:
-                    if isinstance(sample_dict[key], (int, float)):
-                        numeric_cols.append(key)
+            for col, name in numeric_cols.items():
+                values = [self._julia_number(s.get(col)) for s in samples]
+                f.write(f"samples_{name} = Float64[{', '.join(values)}]\n")
+                if name.endswith("_ppm"):
+                    f.write(f"samples_{name[:-4].lower()} = samples_{name}\n")
 
-            # Create arrays for each numeric column
-            for col in numeric_cols:
-                values = []
-                for s in samples:
-                    val = s.get(col)
-                    if val is not None and isinstance(val, (int, float)):
-                        values.append(str(val))
-                    else:
-                        values.append("NaN")
-
-                f.write(f"samples_{col} = [{', '.join(values)}]\n")
-
-            # Create a DataFrame if possible
-            f.write("""
-# Try to create a DataFrame if DataFrames is installed
-try
-    using DataFrames
-    samples_df = DataFrame()
-"""[1:])
-
-            for col in numeric_cols:
-                f.write(f"    samples_df[!, :{col}] = samples_{col}\n")
-
-            f.write("    println(\"✓ Created samples_df DataFrame\")\n")
+            # Create a DataFrame if possible ('global': try has its own scope)
+            f.write("try\n    using DataFrames\n    global samples_df = DataFrame()\n")
+            for col, name in numeric_cols.items():
+                f.write(f"    samples_df[!, :{name}] = samples_{name}\n")
             f.write("catch\n")
-            f.write("    println(\"ℹ️ Install DataFrames.jl for DataFrame support\")\n")
+            f.write("    println(\"Install DataFrames.jl for DataFrame support\")\n")
             f.write("end\n")
 
     def _print_welcome(self):
@@ -370,6 +373,10 @@ scatter(samples_zr, samples_nb,
     markersize = 5,
     alpha = 0.7,
     color = :blue)
+# a script has no plot window: save it and say where
+png = joinpath(tempdir(), "toolkit_julia_plot.png")
+savefig(png)
+println("Plot saved to ", png)
 """
         self.execute(example)
 
@@ -379,7 +386,8 @@ scatter(samples_zr, samples_nb,
 using Statistics
 
 # Calculate ratios
-zr_nb_ratio = samples_zr ./ samples_nb
+# empty cells are NaN: leave those samples out
+zr_nb_ratio = filter(isfinite, samples_zr ./ samples_nb)
 
 println("Zr/Nb Ratio Statistics:")
 println("  Mean: ", mean(zr_nb_ratio))
@@ -387,13 +395,6 @@ println("  Std:  ", std(zr_nb_ratio))
 println("  Min:  ", minimum(zr_nb_ratio))
 println("  Max:  ", maximum(zr_nb_ratio))
 
-# Quick classification (example thresholds)
-sinai_idx = findall(zr_nb_ratio .> 20)
-egypt_idx = findall(7 .< zr_nb_ratio .< 15)
-
-println("\\nPotential classifications:")
-println("  Sinai-like: ", length(sinai_idx), " samples")
-println("  Egyptian-like: ", length(egypt_idx), " samples")
 """
         self.execute(example)
 
@@ -421,51 +422,59 @@ println("  Egyptian-like: ", length(egypt_idx), " samples")
         self._print_output(f"julia> {code}\n")
         self.input.delete("1.0", tk.END)
 
-        # Create temporary Julia script
+        # The user's code goes in its own file: include() returns the value of its last expression
+        # ('ans' exists only in the REPL, not in a script)
         with tempfile.NamedTemporaryFile(mode='w', suffix='.jl',
-                                        delete=False, encoding='utf-8') as f:
-            script = f'''
+                                         delete=False, encoding='utf-8') as f:
+            f.write(code + "\n")
+            code_path = f.name
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.jl',
+                                         delete=False, encoding='utf-8') as f:
+            f.write(f'''
 {self._load_block()}
 
-# User code
-{code}
-
-# Force display of results
-if !isnothing(ans)
-    println(ans)
+# User code (softscope: loops assign to globals, as at the julia> prompt)
+import REPL
+let result = include(REPL.softscope, raw"{code_path}")
+    result === nothing || (show(stdout, "text/plain", result); println())
 end
-'''
-            f.write(script)
+''')
             script_path = f.name
 
-        try:
-            # Run Julia script
-            result = subprocess.run(
-                ['julia', '--color=no', '--banner=no', script_path],
-                capture_output=True,
-                text=True,
-                timeout=30
-            )
+        # Julia runs in a worker thread (no Tk calls there); package work can take minutes
+        limit = 600 if "Pkg." in code else 120
+        results = queue.Queue()
 
-            if result.stdout:
-                self._print_output(result.stdout)
-            if result.stderr:
-                # Filter out informational messages
-                stderr = result.stderr
-                if "Precompiling" not in stderr and "INFO" not in stderr:
-                    self._print_output(stderr, error=True)
-
-        except subprocess.TimeoutExpired:
-            self._print_output("⏱️ Julia script timed out (30s limit)\n", error=True)
-        except Exception as e:
-            self._print_output(f"❌ Error: {str(e)}\n", error=True)
-        finally:
+        def work():
             try:
-                os.unlink(script_path)
+                run = subprocess.run(['julia', '--color=no', '--banner=no', script_path],
+                                     capture_output=True, text=True, timeout=limit)
+                results.put((run.stdout, run.stderr))
+            except subprocess.TimeoutExpired:
+                results.put(("", f"Julia script timed out ({limit}s limit)\n"))
             except Exception as e:
-                pass
+                results.put(("", f"Error: {e}\n"))
+            finally:
+                for path in (script_path, code_path):
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
 
-        self._print_output("\n")
+        def poll():
+            try:
+                stdout, stderr = results.get_nowait()
+            except queue.Empty:
+                self.output.after(100, poll)
+                return
+            if stdout:
+                self._print_output(stdout)
+            if stderr:
+                self._print_output(stderr, error=True)
+            self._print_output("\n")
+
+        threading.Thread(target=work, daemon=True).start()
+        poll()
 
     def _cleanup_temp(self):
         """Clean up temporary files"""

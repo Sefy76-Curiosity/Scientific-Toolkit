@@ -535,7 +535,7 @@ class StructuralSuitePlugin:
             self.fold_axis = axis
             self.cone_angle = cone
             trend, plunge = axis
-            msg = f"Fold Axis: {trend:.0f}° → {plunge:.0f}°\nCone: {cone:.0f}°"
+            msg = f"Fold Axis: {trend:.0f}° → {plunge:.0f}°\nMean pole-to-axis angle: {cone:.0f}° (90° = perfect girdle)"
             messagebox.showinfo("Fold Analysis", msg)
             self.status_var.set(f"✅ Fold axis: {trend:.0f}°→{plunge:.0f}°")
             self._update_stereonet()

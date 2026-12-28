@@ -201,7 +201,10 @@ SEARCH:
 
         try:
             # Parse command
-            if command.startswith('list_files') or command == 'list_files()':
+            if command.startswith('help'):
+                self._show_help()
+                return
+            elif command.startswith('list_files') or command == 'list_files()':
                 result = self._list_files(command)
             elif command.startswith('file_sizes') or command == 'file_sizes()':
                 result = self._file_sizes()
@@ -416,7 +419,8 @@ SEARCH:
         zip_name, pattern = match.groups()
         zip_path = os.path.join(self.current_dir, zip_name)
 
-        files = glob.glob(os.path.join(self.current_dir, pattern))
+        files = [f for f in glob.glob(os.path.join(self.current_dir, pattern))
+                 if os.path.isfile(f) and os.path.abspath(f) != os.path.abspath(zip_path)]
 
         with zipfile.ZipFile(zip_path, 'w') as zipf:
             for f in files:

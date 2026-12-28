@@ -591,3 +591,7 @@ Citations               CITATIONS.md
 Structure guide         STRUCTURE_GUIDE.md
 
 This FAQ is updated based on real user questions. Last updated: December 2026 (v2.5)
+
+## Removed hardware support
+
+Live control of many instruments was removed (AI-fabricated commands), including all nanoindentation, thermal conductivity, microhardness and profilometry models. See [Removed hardware support](REMOVED_HARDWARE_SUPPORT.md).

@@ -13,7 +13,7 @@ TAB 2: Glass Transition        - Tg by inflection, midpoint, half-height methods
 TAB 3: Crystallization Kinetics - Avrami, Ozawa, Kissinger models (Avrami 1939; Ozawa 1970; Kissinger 1957)
 TAB 4: TGA Decomposition       - Friedman, Ozawa-Flynn-Wall, Kissinger methods (ASTM E1641; ICTAC Kinetics)
 TAB 5: DMA Master Curves       - Time-temperature superposition, WLF equation (ASTM D4065; Williams et al. 1955)
-TAB 6: LFA Thermal Diffusivity - Pulse correction, Cape-Lehman models (ASTM E1461; ISO 22007-4)
+TAB 6: LFA Thermal Diffusivity - Pulse correction, 1-D heat-loss fit (ASTM E1461; ISO 22007-4)
 TAB 7: Reaction Calorimetry    - Heat flow, conversion, adiabatic temperature rise (ASTM E2161; DIN EN 728)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -94,6 +94,14 @@ PLOT_COLORS = ["#3498DB", "#2ECC71", "#F1C40F", "#E67E22", "#E74C3C", "#9B59B6",
 
 # Thermal colormap
 THERMAL_CMAP = LinearSegmentedColormap.from_list("thermal", ["#3498DB", "#2ECC71", "#F1C40F", "#E67E22", "#E74C3C"]) if HAS_MPL else None
+
+def _col_has(name, keys):
+    """Match a column name against keywords. One/two-letter keys (t, v, i, e...) must be
+    a whole token, so that e.g. 't' does not match 'heat_flow' or 'i' match 'time'."""
+    name = str(name).lower()
+    tokens = re.split(r'[^a-z0-9]+', name)
+    return any(k in tokens if (len(k) <= 2 and k.isalnum()) else k in name for k in keys)
+
 
 # ============================================================================
 # THREAD-SAFE UI QUEUE
@@ -420,7 +428,7 @@ class DSCAnalyzer:
         if HAS_SCIPY:
             from scipy.signal import find_peaks
             peaks, _ = find_peaks(heat_flow, height=np.max(heat_flow)*0.1)
-            peaks = peaks[:n_peaks]  # Take top n_peaks
+            peaks = np.sort(peaks[np.argsort(heat_flow[peaks])[::-1][:n_peaks]])  # tallest n_peaks
         else:
             # Fallback: evenly spaced
             peaks = np.linspace(len(temperature)//4, 3*len(temperature)//4, n_peaks).astype(int)
@@ -439,7 +447,7 @@ class DSCAnalyzer:
 
             # Extract individual peaks
             peaks_decon = []
-            for i in range(n_peaks):
+            for i in range(len(popt) // 3):
                 amp = popt[i*3]
                 cen = popt[i*3 + 1]
                 wid = abs(popt[i*3 + 2])
@@ -499,25 +507,24 @@ class DSCAnalyzer:
         """
         Find peak start and end based on derivative
         """
-        # Calculate derivative
-        dHdT = np.gradient(heat_flow, temperature)
+        from scipy.signal import peak_prominences
+        # smoothed derivative, so single noisy points do not end the search
+        w = max(1, len(heat_flow) // 100)
+        smooth = np.convolve(np.pad(heat_flow, w, mode='edge'), np.ones(2*w+1) / (2*w+1), mode='valid')
+        dHdT = np.abs(np.gradient(smooth, temperature))
+        threshold = 0.02 * np.max(dHdT)
+        prom = peak_prominences(heat_flow, [peak_idx])[0][0]
+        half = heat_flow[peak_idx] - 0.5 * prom
 
-        # Find where derivative returns to baseline
-        peak_temp = temperature[peak_idx]
+        def walk(step):
+            i = peak_idx
+            while 0 < i + step < len(temperature) - 1:
+                i += step
+                if heat_flow[i] < half and dHdT[i] < threshold:
+                    break  # past the flank, back on the baseline
+            return i
 
-        # Search left
-        left_idx = peak_idx
-        for i in range(peak_idx, max(0, peak_idx - 50), -1):
-            if abs(dHdT[i]) < 0.1 * np.max(np.abs(dHdT)):
-                left_idx = i
-                break
-
-        # Search right
-        right_idx = peak_idx
-        for i in range(peak_idx, min(len(temperature), peak_idx + 50)):
-            if abs(dHdT[i]) < 0.1 * np.max(np.abs(dHdT)):
-                right_idx = i
-                break
+        left_idx, right_idx = walk(-1), walk(1)
 
         return left_idx, right_idx
 
@@ -564,7 +571,7 @@ class DSCAnalyzer:
         if infl_idx > 0 and infl_idx < len(t_peak)-1:
             # Tangent line at inflection
             slope = dHdT[infl_idx]
-            intercept = hf_peak[infl_idx] - slope * t_peak[infl_idx]
+            intercept = hf_corrected[infl_idx] - slope * t_peak[infl_idx]  # tangent meets the baseline
 
             # Intersection with baseline (y=0)
             onset_t = -intercept / slope if slope != 0 else t_peak[0]
@@ -602,47 +609,42 @@ class DSCAnalyzer:
         }
 
     @classmethod
-    def purity_analysis(cls, temperature, heat_flow, peak_props, R=8.314):
+    def purity_analysis(cls, temperature, heat_flow, peak_props, molar_mass, mass_mg,
+                        heating_rate, R=8.314):
         """
-        Van't Hoff purity analysis
+        van't Hoff purity from a melting peak: Ts = T0 - (R T0^2 x2 / dHf) (1/F)
+        (M. E. Brown, J. Chem. Educ. 1979, 56, 310), fitted for 0.1 < F < 0.4.
+        No thermal-lag or linearization correction is applied.
 
-        T_m = T_0 - (RT_0^2/ΔH_f) * ln(1 - X)
-
-        Returns mole fraction impurity
+        heat_flow in mW, mass in mg, heating_rate in K/min, molar_mass in g/mol.
         """
-        # Fraction melted (X) vs temperature
-        t_peak = temperature[peak_props['left_idx']:peak_props['right_idx']+1]
-        hf_corrected = heat_flow[peak_props['left_idx']:peak_props['right_idx']+1] - peak_props['baseline']
-
-        # Cumulative area (proportional to fraction melted)
+        if molar_mass <= 0 or mass_mg <= 0 or heating_rate <= 0:
+            raise ValueError("Molar mass, sample mass and heating rate must all be positive.")
+        left, right = peak_props['left_idx'], peak_props['right_idx']
+        t_peak = temperature[left:right+1]
+        hf_corrected = heat_flow[left:right+1] - peak_props['baseline']
         cum_area = cumtrapz(hf_corrected, t_peak, initial=0)
-        X = cum_area / peak_props['peak_area']
+        F = cum_area / cum_area[-1]
 
-        # Van't Hoff plot: T vs -ln(1-X)
-        # Should be linear for pure compound
-        mask = (X > 0.1) & (X < 0.9)  # Linear region
-        if not np.any(mask):
-            return {"impurity_mol_frac": 0, "purity_pct": 100}
+        mask = (F > 0.1) & (F < 0.4)
+        if np.sum(mask) < 3:
+            raise ValueError("Too few points with fraction melted between 0.1 and 0.4.")
 
-        T_K = t_peak[mask] + 273.15  # Convert to Kelvin
-        Y = -np.log(1 - X[mask])
-
-        slope, intercept, r2, _, _ = linregress(Y, T_K)
-
-        # T_0 (melting point of pure) = intercept
-        T_0 = intercept
-
-        # Impurity mole fraction
-        delta_H = peak_props['peak_area'] * 1000  # Convert to J/mol if area in mJ
-        impurity = (R * T_0**2) / (delta_H) * slope
+        slope, T0, r, _, _ = linregress(1.0 / F[mask], t_peak[mask] + 273.15)
+        delta_H_J_g = peak_props['peak_area'] * 60.0 / heating_rate / mass_mg
+        delta_H_mol = abs(delta_H_J_g) * molar_mass
+        x2 = -slope * delta_H_mol / (R * T0**2)
 
         return {
-            "T0_pure_K": T_0,
-            "T0_pure_C": T_0 - 273.15,
-            "impurity_mol_frac": impurity,
-            "purity_pct": (1 - impurity) * 100,
-            "delta_H_J_g": peak_props['peak_area'],  # Assuming normalized to mass
-            "r2": r2
+            "T0_pure_K": T0,
+            "T0_pure_C": T0 - 273.15,
+            "impurity_mol_frac": x2,
+            "purity_pct": (1 - x2) * 100,
+            "delta_H_J_g": delta_H_J_g,
+            "r2": r**2,
+            "inv_F": 1.0 / F[mask],
+            "Ts_K": t_peak[mask] + 273.15,
+            "slope": slope,
         }
 
     @classmethod
@@ -656,9 +658,9 @@ class DSCAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['temp', 'temperature', 't']):
+            if _col_has(col_lower, ['temp', 'temperature', 't']):
                 temp_col = col
-            if any(x in col_lower for x in ['heat', 'hf', 'dsc', 'mW']):
+            if _col_has(col_lower, ['heat', 'hf', 'dsc', 'mw']):
                 hf_col = col
 
         if temp_col is None:
@@ -792,7 +794,7 @@ class DSCAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -805,6 +807,10 @@ class DSCAnalysisTab(AnalysisTab):
                 self.temperature = np.array([float(x) for x in sample['Temperature'].split(',')])
                 self.heat_flow = np.array([float(x) for x in sample['Heat_Flow'].split(',')])
                 self.mass_mg = float(sample.get('Mass_mg', 1.0))
+                if sample.get('Mass_mg'):
+                    self.dsc_mass.set(f"{self.mass_mg:g}")
+                if sample.get('Heating_Rate_C_min'):
+                    self.dsc_rate.set(str(sample['Heating_Rate_C_min']))
                 self._plot_dsc()
                 self.status_label.config(text=f"Loaded DSC data from table")
             except Exception as e:
@@ -838,6 +844,15 @@ class DSCAnalysisTab(AnalysisTab):
                 bg="white").pack(side=tk.LEFT)
         self.dsc_mass = tk.StringVar(value="1.0")
         ttk.Entry(mass_frame, textvariable=self.dsc_mass, width=8).pack(side=tk.LEFT, padx=2)
+
+        rate_frame = tk.Frame(left, bg="white")
+        rate_frame.pack(fill=tk.X, padx=4)
+        tk.Label(rate_frame, text="Heating rate (°C/min):", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
+        self.dsc_rate = tk.StringVar(value="10.0")
+        ttk.Entry(rate_frame, textvariable=self.dsc_rate, width=6).pack(side=tk.LEFT, padx=2)
+        tk.Label(rate_frame, text="M (g/mol, purity):", font=("Arial", 8), bg="white").pack(side=tk.LEFT)
+        self.dsc_molar = tk.StringVar(value="")
+        ttk.Entry(rate_frame, textvariable=self.dsc_molar, width=7).pack(side=tk.LEFT, padx=2)
 
         # Baseline method
         tk.Label(left, text="Baseline method:", font=("Arial", 8, "bold"),
@@ -965,8 +980,11 @@ class DSCAnalysisTab(AnalysisTab):
                     baseline_method=baseline_method
                 )
 
-                # Normalize enthalpy by mass
-                delta_H = peak_props['peak_area'] / mass if mass > 0 else peak_props['peak_area']
+                # dH (J/g) = integral(heat flow [mW] dT) * 60 / rate [°C/min] / mass [mg]
+                rate = float(self.dsc_rate.get())
+                if mass <= 0 or rate <= 0:
+                    raise ValueError("Sample mass and heating rate must be positive.")
+                delta_H = peak_props['peak_area'] * 60.0 / rate / mass
 
                 self.peak_props = peak_props
 
@@ -1029,7 +1047,7 @@ class DSCAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1038,14 +1056,20 @@ class DSCAnalysisTab(AnalysisTab):
         if self.peak_props is None:
             messagebox.showwarning("No Peak", "Integrate a peak first")
             return
+        try:
+            molar = float(self.dsc_molar.get())
+            mass = float(self.dsc_mass.get())
+            rate = float(self.dsc_rate.get())
+        except ValueError:
+            messagebox.showwarning("Missing input", "Enter molar mass (g/mol), sample mass and heating rate.")
+            return
 
         self.status_label.config(text="🔄 Calculating purity...")
 
         def worker():
             try:
-                mass = float(self.dsc_mass.get())
                 purity = self.engine.purity_analysis(
-                    self.temperature, self.heat_flow, self.peak_props
+                    self.temperature, self.heat_flow, self.peak_props, molar, mass, rate
                 )
 
                 def update_ui():
@@ -1053,25 +1077,23 @@ class DSCAnalysisTab(AnalysisTab):
                     self.dsc_purity["impurity"].set(f"{purity['impurity_mol_frac']*100:.3f}")
                     self.dsc_purity["T0"].set(f"{purity['T0_pure_C']:.2f}")
 
-                    if HAS_MPL and 'delta_H_J_g' in purity:
-                        # van't Hoff plot
+                    if HAS_MPL:
+                        x = purity['inv_F']
                         self.dsc_ax_vant.clear()
-                        # Would plot actual data here
-                        self.dsc_ax_vant.text(0.5, 0.5, f"Purity: {purity['purity_pct']:.2f}%\n"
-                                             f"T0: {purity['T0_pure_C']:.2f}°C",
-                                             ha='center', va='center', transform=self.dsc_ax_vant.transAxes)
-                        self.dsc_ax_vant.set_xlabel("-ln(1-X)", fontsize=8)
+                        self.dsc_ax_vant.plot(x, purity['Ts_K'], 'o', markersize=3)
+                        self.dsc_ax_vant.plot(x, purity['T0_pure_K'] + purity['slope'] * x, '-')
+                        self.dsc_ax_vant.set_xlabel("1/F", fontsize=8)
                         self.dsc_ax_vant.set_ylabel("Temperature (K)", fontsize=8)
                         self.dsc_ax_vant.grid(True, alpha=0.3)
-
                         self.dsc_canvas.draw()
 
-                    self.status_label.config(text=f"✅ Purity: {purity['purity_pct']:.2f}%")
+                    self.status_label.config(
+                        text=f"✅ Purity: {purity['purity_pct']:.2f}% (no thermal-lag correction)")
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1156,8 +1178,9 @@ class TgAnalyzer:
 
         # Find intersection of data with midpoint line
         for i in range(len(t_trans)-1):
-            if (heat_flow[trans_region][i] <= mid_line[i] and
-                heat_flow[trans_region][i+1] >= mid_line[i+1]):
+            d0 = heat_flow[trans_region][i] - mid_line[i]
+            d1 = heat_flow[trans_region][i+1] - mid_line[i+1]
+            if d0 != d1 and d0 * d1 <= 0:
                 # Linear interpolation
                 t1, h1 = t_trans[i], heat_flow[trans_region][i]
                 t2, h2 = t_trans[i+1], heat_flow[trans_region][i+1]
@@ -1274,7 +1297,7 @@ class TgAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1453,7 +1476,7 @@ class TgAnalysisTab(AnalysisTab):
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1551,7 +1574,10 @@ class KineticsAnalyzer:
         """
         Kissinger method for activation energy
 
-        ln(φ/Tp²) = -Ea/RTp + constant
+        ln(φ/Tp²) = -Ea/RTp + ln(AR/Ea)
+
+        The intercept form with A assumes a first-order reaction; A is in the time unit of φ
+        (Vyazovkin 2020, Molecules 25:2813, doi:10.3390/molecules25122813).
         """
         x_vals = 1000 / (np.array(peak_temperatures) + 273.15)  # 1000/T in K⁻¹
         y_vals = np.log(np.array(heating_rates) / (np.array(peak_temperatures) + 273.15)**2)
@@ -1562,7 +1588,7 @@ class KineticsAnalyzer:
 
         return {
             "Ea_kJ_mol": Ea,
-            "ln_A": intercept,
+            "ln_A": intercept + np.log(Ea * 1000 / 8.314) if Ea > 0 else np.nan,  # intercept = ln(AR/Ea)
             "r2": r2**2
         }
 
@@ -1713,11 +1739,11 @@ class TGAAnalyzer:
 
         for col in df.columns:
             col_lower = col.lower()
-            if any(x in col_lower for x in ['temp', 'temperature', 't']):
+            if _col_has(col_lower, ['temp', 'temperature', 't']):
                 temp_col = col
-            if any(x in col_lower for x in ['mass', 'weight', 'tga', 'mg']):
+            if _col_has(col_lower, ['mass', 'weight', 'tga', 'mg']):
                 mass_col = col
-            if any(x in col_lower for x in ['time', 'min']):
+            if _col_has(col_lower, ['time', 'min']):
                 time_col = col
 
         if temp_col is None:
@@ -1733,7 +1759,8 @@ class TGAAnalyzer:
         if time_col is not None:
             time = df[time_col].values
             if len(time) > 1:
-                heating_rate = (temperature[-1] - temperature[0]) / (time[-1] - time[0]) * 60
+                per_min = 1.0 if 'min' in str(time_col).lower() else 60.0  # otherwise seconds
+                heating_rate = (temperature[-1] - temperature[0]) / (time[-1] - time[0]) * per_min
 
         return {
             "temperature": temperature,
@@ -1861,7 +1888,7 @@ class LFAAnalyzer:
         d = sample thickness
         t_{1/2} = time to reach half maximum
 
-    Cape-Lehman model: includes heat loss correction
+    1-D heat-loss fit (inspired by Cape and Lehman 1963; not their equations)
     Parker method: radiation pulse correction
     """
 
@@ -1900,7 +1927,7 @@ class LFAAnalyzer:
     def _rear_response(t, alpha, L, Bi, pulse_s=0.0, N=120):
         """
         Rear-face temperature rise (arbitrary scale) of a plate of thickness L after an energy pulse on the
-        front face, with convective/radiative heat loss from BOTH faces (Biot number Bi = hL/k, Cape & Lehman 1963),
+        front face, with convective/radiative heat loss from BOTH faces (Biot number Bi = hL/k),
         by finite volumes (N cells) and exact modal time integration. pulse_s > 0 gives a rectangular pulse.
         """
         from scipy.linalg import eigh_tridiagonal
@@ -1927,7 +1954,7 @@ class LFAAnalyzer:
     @classmethod
     def cape_lehman(cls, time, signal, thickness_mm, pulse_width_ms=0.0):
         """
-        Cape-Lehman heat-loss model, fitted to the measured curve.
+        1-D heat-loss model, fitted to the measured curve.
 
         The rear-face response of a plate with equal heat loss from both faces (Biot number Bi) is computed
         numerically and fitted (least squares on the peak-normalised curve) for the thermal diffusivity alpha
@@ -1969,7 +1996,7 @@ class LFAAnalyzer:
             "fit_rms": rms,
             "alpha_parker_mm2_s": parker["alpha_mm2_s"],
             "fitted_curve": model(fit.x),
-            "method": "Cape-Lehman (fitted: alpha, Bi)",
+            "method": "1-D heat-loss fit (alpha, Bi); not the Cape-Lehman equations",
         }
 
 
@@ -2117,7 +2144,7 @@ class KineticsTab(AnalysisTab):
                 # Auto-detect columns
                 time_col = next((c for c in cols if 'time' in c.lower()), None)
                 temp_col = next((c for c in cols if 'temp' in c.lower()), None)
-                conv_col = next((c for c in cols if any(x in c.lower() for x in ['conv', 'alpha', 'x'])), None)
+                conv_col = next((c for c in cols if _col_has(c.lower(), ['conv', 'alpha', 'x'])), None)
 
                 if not conv_col:
                     conv_col = cols[1] if len(cols) > 1 else cols[0]
@@ -2142,9 +2169,23 @@ class KineticsTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(self.conversion)} points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _plot_data(self):
+        """Show the loaded conversion curve (against time, else temperature)."""
+        if not HAS_MPL or self.conversion is None:
+            return
+        x, label = (self.time, "Time") if self.time is not None else (self.temperature, "Temperature (°C)")
+        if x is None:
+            x, label = np.arange(len(self.conversion)), "Point"
+        self.kin_ax_conv.clear()
+        self.kin_ax_conv.plot(x, self.conversion, 'b-', lw=2)
+        self.kin_ax_conv.set_xlabel(label, fontsize=7)
+        self.kin_ax_conv.set_ylabel("Conversion α", fontsize=7)
+        self.kin_ax_conv.grid(True, alpha=0.3)
+        self.kin_canvas.draw()
 
     def _extract_heating_rate(self, path):
         """Extract heating rate from filename or return default"""
@@ -2208,7 +2249,7 @@ class KineticsTab(AnalysisTab):
 
         # Text input for multiple rates
         self.rates_text = tk.Text(rates_frame, height=4, font=("Courier", 8), width=30)
-        self.rates_text.insert(tk.END, "# Example:\n5, 180, 0.5\n10, 190, 0.5\n20, 202, 0.5\n40, 215, 0.5")
+        self.rates_text.insert(tk.END, "# Kissinger: rate, peak temperature, one per line, e.g.\n# 5, 180\n# 10, 190\n")
         self.rates_text.pack(fill=tk.X, padx=4, pady=2)
 
         # Button to load multiple files
@@ -2252,7 +2293,7 @@ class KineticsTab(AnalysisTab):
         single_results = [
             ("Ea (kJ/mol):", "Ea_avg"),
             ("Ea std dev:", "Ea_std"),
-            ("ln A:", "ln_A"),
+            ("ln A (min⁻¹):", "ln_A"),
             ("R² avg:", "r2_avg")
         ]
 
@@ -2334,7 +2375,7 @@ class KineticsTab(AnalysisTab):
                     # Auto-detect columns
                     cols = list(df.columns)
                     temp_col = next((c for c in cols if 'temp' in c.lower()), cols[0])
-                    conv_col = next((c for c in cols if any(x in c.lower() for x in ['conv', 'alpha'])), cols[1])
+                    conv_col = next((c for c in cols if _col_has(c.lower(), ['conv', 'alpha'])), cols[1])
 
                     heating_rate = self._extract_heating_rate(file)
 
@@ -2494,21 +2535,14 @@ class KineticsTab(AnalysisTab):
                 if hasattr(self, 'multiple_rates_data') and self.multiple_rates_data:
                     datasets = self.multiple_rates_data
                 else:
-                    # Parse from text input
-                    rates_data = self._parse_rates_input()
-                    if rates_data:
-                        # Create synthetic datasets (simplified)
-                        datasets = []
-                        for item in rates_data:
-                            # Generate synthetic temperature-conversion curve
-                            if self.temperature is not None and self.conversion is not None:
-                                # Scale to match this heating rate
-                                T_scaled = self.temperature * (item['rate'] / 10.0)
-                                datasets.append({
-                                    'rate': item['rate'],
-                                    'temperature': T_scaled,
-                                    'conversion': self.conversion
-                                })
+                    datasets = []
+
+                Ea_values = []
+                Ea_avg = Ea_std = ln_A = r2_avg = np.nan
+                self.isoconversional_results = {}
+                if model.startswith("Isoconversional") and len(datasets) < 3:
+                    raise ValueError("Isoconversional analysis needs measured conversion curves at 3 or more "
+                                     "heating rates: use 'Load Multiple Files'.")
 
                 # Run isoconversional analysis
                 if model.startswith("Isoconversional") and datasets:
@@ -2517,20 +2551,12 @@ class KineticsTab(AnalysisTab):
                     # Calculate averages
                     Ea_values = [v['Mean_Ea'] for v in self.isoconversional_results.values()
                                 if not np.isnan(v['Mean_Ea'])]
-                    Ea_avg = np.mean(Ea_values) if Ea_values else 0
-                    Ea_std = np.std(Ea_values) if Ea_values else 0
+                    if not Ea_values:
+                        raise ValueError("No conversion level was covered by 3 or more heating rates.")
+                    Ea_avg = np.mean(Ea_values)
+                    Ea_std = np.std(Ea_values)
                     r2_avg = np.mean([v['Friedman_R2'] for v in self.isoconversional_results.values()
                                      if not np.isnan(v['Friedman_R2'])])
-
-                    # Kissinger analysis from peak data
-                    if hasattr(self, 'peak_temps') and self.peak_temps:
-                        kiss_result = self.engine.kissinger_analysis(
-                            [d['rate'] for d in datasets],
-                            [d.get('peak_temp', d.get('temperature', 0)) for d in datasets]
-                        )
-                        ln_A = kiss_result.get('ln_A', 0)
-                    else:
-                        ln_A = 0
 
                 # Kissinger only
                 elif model == "Kissinger (peak only)":
@@ -2541,26 +2567,25 @@ class KineticsTab(AnalysisTab):
                         kiss_result = self.engine.kissinger_analysis(rates, peaks)
                         Ea_avg = kiss_result['Ea_kJ_mol']
                         Ea_std = 0
-                        ln_A = kiss_result.get('ln_A', 0)
+                        ln_A = kiss_result['ln_A']
                         r2_avg = kiss_result['r2']
+                    else:
+                        raise ValueError("Kissinger needs 3 or more lines of: rate (K/min), peak temperature (°C).")
 
                 # Avrami (isothermal)
                 elif model == "Avrami (isothermal)" and self.time is not None:
                     avrami_result = self.engine.avrami_fit(self.time, self.conversion)
                     if avrami_result:
                         # For classification, Avrami n is the key output
-                        Ea_avg = 0  # Not applicable
-                        Ea_std = 0
-                        ln_A = 0
                         r2_avg = avrami_result['r2']
 
                         # Store Avrami-specific results
-                        self.kin_results["n"].set(f"{avrami_result['n']:.3f}")
-                        self.kin_results["k"].set(f"{avrami_result['k']:.4e}")
-                        self.kin_results["t_half"].set(f"{avrami_result['t_half']:.2f} s")
+                        self.ui_queue.schedule(lambda r=avrami_result: self.kin_results["n"].set(f"{r['n']:.3f}"))
+                        self.ui_queue.schedule(lambda r=avrami_result: self.kin_results["k"].set(f"{r['k']:.4e}"))
+                        self.ui_queue.schedule(lambda r=avrami_result: self.kin_results["t_half"].set(f"{r['t_half']:.2f} s"))
 
                 # Propagate uncertainty if requested
-                if self.propagate_uncertainty.get() and hasattr(self.app, 'uncertainty_plugin'):
+                if len(Ea_values) > 1 and self.propagate_uncertainty.get() and hasattr(self.app, 'uncertainty_plugin'):
                     # Run Monte Carlo on Ea values
                     if Ea_std == 0 and len(Ea_values) > 1:
                         # Use variation across conversions as uncertainty
@@ -2575,10 +2600,10 @@ class KineticsTab(AnalysisTab):
 
                 def update_ui():
                     # Update results display
-                    self.kin_results["Ea_avg"].set(f"{Ea_avg:.1f}")
-                    self.kin_results["Ea_std"].set(f"{Ea_std:.2f}")
-                    self.kin_results["ln_A"].set(f"{ln_A:.2f}")
-                    self.kin_results["r2_avg"].set(f"{r2_avg:.4f}")
+                    self.kin_results["Ea_avg"].set("—" if np.isnan(Ea_avg) else f"{Ea_avg:.1f}")
+                    self.kin_results["Ea_std"].set("—" if np.isnan(Ea_std) else f"{Ea_std:.2f}")
+                    self.kin_results["ln_A"].set("—" if np.isnan(ln_A) else f"{ln_A:.2f}")
+                    self.kin_results["r2_avg"].set("—" if np.isnan(r2_avg) else f"{r2_avg:.4f}")
 
                     # Update Ea vs conversion table
                     for item in self.ea_tree.get_children():
@@ -2607,12 +2632,13 @@ class KineticsTab(AnalysisTab):
                         'method': model
                     }
 
-                    self.status_label.config(text=f"✅ Analysis complete: Ea = {Ea_avg:.1f} ± {Ea_std:.2f} kJ/mol")
+                    self.status_label.config(text="✅ Analysis complete" if np.isnan(Ea_avg) else
+                                             f"✅ Analysis complete: Ea = {Ea_avg:.1f} ± {Ea_std:.2f} kJ/mol")
 
                 self.ui_queue.schedule(update_ui)
 
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
                 import traceback
                 traceback.print_exc()
 
@@ -2751,7 +2777,8 @@ class KineticsTab(AnalysisTab):
 
     def _batch_process(self):
         """Process all samples in main table"""
-        if not self.app.samples:
+        samples = self.get_samples()
+        if not samples:
             messagebox.showwarning("No Samples", "No samples in main table")
             return
 
@@ -2762,20 +2789,20 @@ class KineticsTab(AnalysisTab):
         # Confirm with user
         if not messagebox.askyesno(
             "Batch Process",
-            f"Process all {len(self.app.samples)} samples?\n"
+            f"Process all {len(samples)} samples?\n"
             "Results will be sent to classification engine."
         ):
             return
 
-        self.status_label.config(text=f"🔄 Batch processing 0/{len(self.app.samples)}...")
+        self.status_label.config(text=f"🔄 Batch processing 0/{len(samples)}...")
 
         def worker():
             results = []
-            for i, sample in enumerate(self.app.samples):
+            for i, sample in enumerate(samples):
                 # Update status
                 self.ui_queue.schedule(
                     lambda i=i: self.status_label.config(
-                        text=f"🔄 Batch processing {i+1}/{len(self.app.samples)}..."
+                        text=f"🔄 Batch processing {i+1}/{len(samples)}..."
                     )
                 )
 
@@ -2867,7 +2894,7 @@ class TGAAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded TGA data (β={self.heating_rate:.1f} K/min)")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3030,7 +3057,7 @@ class TGAAnalysisTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3083,7 +3110,7 @@ class DMAAnalysisTab(AnalysisTab):
                     self.status_label.config(text=f"Loaded {len(T)} points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3231,7 +3258,7 @@ class DMAAnalysisTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3263,17 +3290,19 @@ class LFAAnalysisTab(AnalysisTab):
                 df = pd.read_csv(path) if not path.endswith('.xlsx') else pd.read_excel(path)
                 cols = list(df.columns)
                 time_col = next((c for c in cols if 'time' in c.lower() or 'ms' in c.lower()), cols[0])
-                sig_col  = next((c for c in cols if any(x in c.lower() for x in ['signal','temp','volt','detector'])), cols[1])
+                sig_col  = next((c for c in cols if _col_has(c.lower(), ['signal','temp','volt','detector'])), cols[1])
 
                 def update():
-                    self.time = df[time_col].values
+                    self.time = df[time_col].values.astype(float)
+                    if 'ms' in re.split(r'[^a-z]+', str(time_col).lower()):
+                        self.time = self.time / 1000.0  # column is in milliseconds
                     self.signal = df[sig_col].values
                     self.manual_label.config(text=f"✓ {Path(path).name}")
                     self._plot_flash()
                     self.status_label.config(text=f"Loaded {len(self.time)} points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3319,7 +3348,7 @@ class LFAAnalysisTab(AnalysisTab):
         tk.Label(left, text="Model:", font=("Arial", 8, "bold"), bg="white").pack(anchor=tk.W, padx=4)
         self.lfa_model = tk.StringVar(value="Parker (half-time)")
         ttk.Combobox(left, textvariable=self.lfa_model,
-                     values=["Parker (half-time)", "Cape-Lehman (heat loss)"],
+                     values=["Parker (half-time)", "1-D heat-loss fit"],
                      width=22, state="readonly").pack(fill=tk.X, padx=4)
 
         ttk.Button(left, text="📊 CALCULATE α", command=self._calculate).pack(fill=tk.X, padx=4, pady=4)
@@ -3340,8 +3369,8 @@ class LFAAnalysisTab(AnalysisTab):
                     bg="white", fg=C_HEADER).pack(side=tk.LEFT, padx=2)
             self.lfa_results[key] = var
 
-        tk.Label(left, text="Cape-Lehman: α and the heat-loss Biot number are fitted to the whole\n"
-                            "curve (pulse width is used only by this model).",
+        tk.Label(left, text="Heat-loss fit: α and a face-loss Biot number (1-D, no radial loss) are fitted\n"
+                            "to the whole curve (pulse width is used only by this model).",
                 font=("Arial", 7), bg="white", fg="#555", justify=tk.LEFT).pack(anchor=tk.W, padx=4, pady=2)
 
         if HAS_MPL:
@@ -3391,7 +3420,7 @@ class LFAAnalysisTab(AnalysisTab):
                 model     = self.lfa_model.get()
 
                 pulse_ms  = float(self.lfa_pulse.get() or 0)
-                if "Cape" in model:
+                if "heat-loss" in model:
                     result = self.engine.cape_lehman(self.time, self.signal, thickness, pulse_ms)
                 else:
                     result = self.engine.half_time_method(self.time, self.signal, thickness)
@@ -3409,7 +3438,7 @@ class LFAAnalysisTab(AnalysisTab):
                     self.lfa_results["alpha_m"].set(f"{alpha_m2_s:.4e}")
                     self.lfa_results["lambda_"].set(f"{lambda_W_mK:.3f}")
                     self.lfa_results["model"].set("Parker" if "Parker" in model else
-                                                  f"Cape-Lehman (Bi={result['heat_loss_param']:.3f}, rms={result['fit_rms']:.4f})")
+                                                  f"1-D fit (Bi={result['heat_loss_param']:.3f}, rms={result['fit_rms']:.4f})")
 
                     if HAS_MPL:
                         # Find t½ and mark on normalized plot
@@ -3424,7 +3453,7 @@ class LFAAnalysisTab(AnalysisTab):
                         self.lfa_ax_norm.scatter([result['t_half_ms']], [0.5], s=80, c=C_ACCENT, zorder=5)
                         if result.get("fitted_curve") is not None:
                             tm = self.time[self.time >= 0]
-                            self.lfa_ax_norm.plot(tm * 1000, result["fitted_curve"], "r--", lw=1.2, label="Cape-Lehman fit")
+                            self.lfa_ax_norm.plot(tm * 1000, result["fitted_curve"], "r--", lw=1.2, label="Heat-loss fit")
                         self.lfa_ax_norm.set_xlabel("Time (ms)", fontsize=8)
                         self.lfa_ax_norm.set_ylabel("Normalized Signal", fontsize=8)
                         self.lfa_ax_norm.legend(fontsize=7)
@@ -3435,7 +3464,7 @@ class LFAAnalysisTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3467,17 +3496,19 @@ class CalorimetryTab(AnalysisTab):
                 df = pd.read_csv(path) if not path.endswith('.xlsx') else pd.read_excel(path)
                 cols = list(df.columns)
                 time_col = next((c for c in cols if 'time' in c.lower() or 'min' in c.lower()), cols[0])
-                hf_col   = next((c for c in cols if any(x in c.lower() for x in ['heat','hf','power','q'])), cols[1])
+                hf_col   = next((c for c in cols if _col_has(c.lower(), ['heat','hf','power','q'])), cols[1])
 
                 def update():
-                    self.time = df[time_col].values
+                    self.time = df[time_col].values.astype(float)
+                    if 'min' in str(time_col).lower():
+                        self.time = self.time * 60.0  # column is in minutes; analysis uses seconds
                     self.heat_flow = df[hf_col].values
                     self.manual_label.config(text=f"✓ {Path(path).name}")
                     self._plot_cal()
                     self.status_label.config(text=f"Loaded {len(self.time)} points")
                 self.ui_queue.schedule(update)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3630,7 +3661,7 @@ class CalorimetryTab(AnalysisTab):
 
                 self.ui_queue.schedule(update_ui)
             except Exception as e:
-                self.ui_queue.schedule(lambda: messagebox.showerror("Error", str(e)))
+                self.ui_queue.schedule(lambda e=e: messagebox.showerror("Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 

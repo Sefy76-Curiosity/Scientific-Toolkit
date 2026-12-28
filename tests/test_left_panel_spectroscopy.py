@@ -29,10 +29,10 @@ check("Horiba has no acquisition fields", "Integration_ms" not in p._boxes and "
 
 # no-acquisition driver is refused with a message, nothing raised
 p.connect_device()
-check("Horiba refused, not raised", p.driver is None and "simulated" in p.status_var.get())
+check("Horiba refused, not raised", p.driver is None and "not implemented" in p.status_var.get())
 p.category_var.set("FTIR"); p._on_category(); p.model_var.set("PerkinElmer"); p._on_model()
 p.connect_device()
-check("PerkinElmer without instrument = demo mode refused", p.driver is None and "No instrument" in p.status_var.get())
+check("PerkinElmer removed driver is refused", p.driver is None and "removed" in p.status_var.get().lower())
 
 # fake real driver: connect + read
 def fake_spec():
@@ -80,7 +80,7 @@ check("csv loaded", p._spec is not None and "Loaded raman_a.csv" in p.status_var
 p.sample_id_var.set("S2"); p.commit()
 check("import row has Source + data", hub.rows[1].get("Source") == "raman_a.csv" and "Intensity" in hub.rows[1] or "raman_a_col1" in hub.rows[1])
 g = os.path.join(d, "x.spa"); open(g, "wb").write(b"x"); p.file_path = g; p.load_file()
-check("spa refused (placeholder parser)", "not read here" in p.status_var.get())
+check("unreadable spa gives a message, no data", "Import failed" in p.status_var.get() or "No spectrum" in p.status_var.get())
 
 p.full_btn.invoke()
 check("Open Full Suite calls the suite", opened == [1])

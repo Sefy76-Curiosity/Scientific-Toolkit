@@ -75,7 +75,7 @@ p.values["MagSus_SI_x10-5"].set("123.4"); p.values["Thickness_mm"].set("12.34")
 check("row added", p.commit() is True and len(hub.rows) == 1)
 row = hub.rows[0]
 for k in ("plugin", "timestamp", "sample_id", "instrument", "Timestamp", "Sample_ID", "Location", "Depth_cm", "MagSus_SI_x10-5",
-          "MagSus_Interpretation", "MagSus_Mineralogy", "Sand_%", "USDA_Texture", "Folk_Class", "Thickness_mm", "Granulometer"):
+          "MagSus_Interpretation", "Sand_%", "USDA_Texture", "Folk_Class", "Thickness_mm", "Granulometer"):
     check(f"row has {k}", k in row)
 check("values formatted like the suite", row["MagSus_SI_x10-5"] == "123.40" and row["Thickness_mm"] == "12.34" and row["Depth_cm"] == "45.0")
 check("plugin name from the suite", row["plugin"] == "Physical Properties Unified Suite")

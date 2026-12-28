@@ -160,7 +160,7 @@ class GrokAIPlugin:
         temp_lbl = ttk.Label(main, text=f"{temp_var.get():.1f}")
         temp_lbl.pack(anchor="w")
         def update_lbl(*_): temp_lbl.config(text=f"{temp_var.get():.1f}")
-        temp_var.trace("w", update_lbl)
+        temp_var.trace_add("write", update_lbl)
 
         # Max tokens
         ttk.Label(main, text="Max Tokens", font=("Arial", 10, "bold")).pack(anchor="w", pady=(12, 2))

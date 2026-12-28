@@ -264,7 +264,7 @@ class Panel(SuitePanelBase):
         m = s.ThermalMeasurement(
             timestamp=datetime.now(), sample_id=str(v.get("Sample_ID", "")), technique=tech,
             manufacturer=str(v.get("Manufacturer", "")), model=str(v.get("Model", "")),
-            method_name=str(v.get("Method", "")), atmosphere=str(v.get("Atmosphere", "")) or "N2",
+            method_name=str(v.get("Method", "")), atmosphere=str(v.get("Atmosphere", "")),
             quality_flag=str(v.get("Quality", "")) or "good")
         extra = {}
         for k, x in v.items():

@@ -290,8 +290,8 @@ _PLUGIN_RECOMMENDATIONS = {
          "AFC, fractional crystallisation, zone refining, mixing, and partial "
          "melting models for complete magma evolution"),
         ("literature_comparison", "📚 Literature Comparison",
-         "Compare your basalt samples to 9 published reference suites with 45+ "
-         "samples — colour-coded provenance matching"),
+         "Compare your basalt samples with reference data you load from CSV "
+         "— colour-coded matching"),
         ("advanced_normalization", "📐 Advanced Normalization",
          "Lucas-Tooth & Compton normalization for pXRF/ICP with inter-lab "
          "comparison tables"),
@@ -496,7 +496,7 @@ _PLUGIN_DEPENDENCIES = {
     # Archaeology / Archaeometry
     "museum_import":                    ["requests", "bs4"],
     "lithic_morphometrics":             ["opencv-python", "scikit-image", "numpy", "scipy", "matplotlib"],
-    "archaeometry_analysis_suite_ultimate": ["numpy", "pandas", "scipy", "matplotlib", "pillow"],
+    "archaeometry_analysis_suite_ultimate": ["numpy", "pandas", "scipy", "matplotlib", "pillow", "colour-science"],
     "report_generator":                 ["python-docx"],
     "photo_manager":                    ["pillow"],
     "barcode_scanner_suite":            ["pillow"],
@@ -1210,29 +1210,8 @@ class ActionExecutor:
         if not self.app.data_hub.get_all():
             return "⚠️ No data loaded. Import a file first."
 
-        # Show progress window
-        progress_win = tk.Toplevel(self.app.root)
-        progress_win.title("Running Classification")
-        progress_win.geometry("300x100")
-        progress_win.transient(self.app.root)
-        progress_win.grab_set()
-
-        ttk.Label(progress_win, text=f"Running classification...").pack(pady=10)
-        progress = ttk.Progressbar(progress_win, mode='indeterminate')
-        progress.pack(fill=tk.X, padx=20, pady=10)
-        progress.start(10)
-
-        def run():
-            try:
-                result = self.run_classification(scheme_display)
-                progress_win.after(0, progress_win.destroy)
-                self.ui_callback(f"🧠 {result}\n", "assistant")
-            except Exception as e:
-                progress_win.after(0, progress_win.destroy)
-                self.ui_callback(f"⚠️ Error: {e}\n", "warn")
-
-        threading.Thread(target=run, daemon=True).start()
-        return "⏳ Starting classification (check progress window)..."
+        # On the Tk thread: it asks for confirmation and updates widgets (the panel shows its own progress)
+        return self.run_classification(scheme_display)
 
     def switch_field_panel(self, field_id):
         """Switch the right panel to a field-specific panel."""
@@ -1949,6 +1928,8 @@ class PluginRecommender:
         progress.pack(fill=tk.X, padx=20, pady=10)
         progress.start(10)
 
+        events = queue.Queue()          # the worker never calls Tk
+
         def download():
             try:
                 with urllib.request.urlopen(download_url, timeout=30) as resp:
@@ -1967,43 +1948,45 @@ class PluginRecommender:
 
                             if total_size:
                                 pct = int(100 * downloaded / total_size)
-                                progress_win.after(0, lambda p=pct:
-                                    status_var.set(f"Downloaded {p}%"))
+                                events.put(("status", f"Downloaded {pct}%"))
 
                         tmp_path = tmp.name
 
+                compile(Path(tmp_path).read_bytes(), str(target_file), "exec")   # not a web page or half a file
                 os.replace(tmp_path, target_file)
 
                 # Check dependencies
-                requires = plugin_info.get("requires", [])
-                if requires:
-                    progress_win.after(0, lambda: status_var.set("Checking dependencies..."))
-                    missing = self._check_dependencies(requires)
-                    if missing:
-                        def ask_install_deps():
-                            if messagebox.askyesno(
-                                "Missing Dependencies",
-                                f"Plugin requires: {', '.join(missing)}\nInstall now?",
-                                parent=progress_win):
-                                self._install_dependencies(missing, progress_win)
-
-                        progress_win.after(0, ask_install_deps)
-
-                progress_win.after(0, progress_win.destroy)
+                missing = self._check_dependencies(plugin_info.get("requires", []))
 
                 # Auto-enable the plugin
                 self._enable_plugin(pid)
-
-                if callback:
-                    self.app.root.after(0, callback)
-
-                return f"✅ Successfully installed {plugin_info.get('name', pid)}"
+                events.put(("done", missing))
 
             except Exception as e:
-                progress_win.after(0, progress_win.destroy)
-                return f"❌ Installation failed: {e}"
+                events.put(("failed", e))
+
+        def poll():
+            while not events.empty():
+                kind, value = events.get()
+                if kind == "status":
+                    status_var.set(value)
+                    continue
+                progress_win.destroy()
+                name = plugin_info.get('name', pid)
+                if kind == "failed":
+                    messagebox.showerror("Installation failed", f"{name}: {value}", parent=self.app.root)
+                    return
+                if value and messagebox.askyesno(
+                        "Missing Dependencies",
+                        f"Plugin requires: {', '.join(value)}\nInstall now?", parent=self.app.root):
+                    self._install_dependencies(value, self.app.root)
+                if callback:
+                    callback()
+                return
+            self.app.root.after(100, poll)
 
         threading.Thread(target=download, daemon=True).start()
+        poll()
         return f"⏳ Installing {plugin_info.get('name', pid)}..."
 
     def _check_dependencies(self, requires: List[str]) -> List[str]:
@@ -2043,26 +2026,43 @@ class PluginRecommender:
         text.pack(side=LEFT, fill=BOTH, expand=True, padx=5, pady=5)
         scroll.pack(side=RIGHT, fill=Y)
 
-        def run_pip():
-            text.insert(tk.END, f"$ pip install {' '.join(packages)}\n\n")
-            proc = subprocess.Popen(
-                [sys.executable, "-m", "pip", "install"] + packages,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1
-            )
-            for line in proc.stdout:
-                text.insert(tk.END, line)
-                text.see(tk.END)
-            proc.wait()
+        events = queue.Queue()          # the worker never calls Tk
 
-            if proc.returncode == 0:
-                text.insert(tk.END, "\n✅ Dependencies installed successfully!\n")
-                text.insert(tk.END, "Closing in 2 seconds...\n")
-                dep_win.after(2000, dep_win.destroy)
-            else:
-                text.insert(tk.END, f"\n❌ Installation failed (code {proc.returncode})\n")
+        def run_pip():
+            events.put(f"$ pip install {' '.join(packages)}\n\n")
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "pip", "install"] + packages,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1
+                )
+                for line in proc.stdout:
+                    events.put(line)
+                events.put(proc.wait())
+            except OSError as e:
+                events.put(f"{e}\n")
+                events.put(1)
+
+        def poll():
+            if not dep_win.winfo_exists():
+                return
+            while not events.empty():
+                item = events.get()
+                if isinstance(item, str):
+                    text.insert(tk.END, item)
+                    text.see(tk.END)
+                    continue
+                if item == 0:
+                    text.insert(tk.END, "\n✅ Dependencies installed successfully!\n")
+                    text.insert(tk.END, "Closing in 2 seconds...\n")
+                    dep_win.after(2000, dep_win.destroy)
+                else:
+                    text.insert(tk.END, f"\n❌ Installation failed (code {item})\n")
+                return
+            dep_win.after(100, poll)
 
         threading.Thread(target=run_pip, daemon=True).start()
+        poll()
 
     def _enable_plugin(self, plugin_id: str):
         """Enable a plugin in the enabled_plugins.json."""
@@ -2626,15 +2626,16 @@ class ToolkitAIPlugin:
         self._append("🧠 Thinking...\n", "system")
         self.chat_output.update()
 
-        # Process in thread to keep UI responsive
+        # Answers can open dialogs and change panels, so they are worked out on the Tk thread
+        # (after a short delay, so that "Thinking..." is drawn first)
         def _run():
             try:
                 response = self.query(question)
             except Exception as e:
                 response = f"⚠️ Error: {e}"
-            self.chat_output.after(0, self._finish_response, response, question)
+            self._finish_response(response, question)
 
-        threading.Thread(target=_run, daemon=True).start()
+        self.chat_output.after(50, _run)
 
     def _finish_response(self, response, question):
         # Remove "Thinking..." line

@@ -1,8 +1,8 @@
 """
 SPECTROSCOPY UNIFIED SUITE v5.5 - COMPLETE PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-✓ FTIR: Thermo · PerkinElmer · Bruker · Agilent · Shimadzu — REAL drivers
-✓ RAMAN: B&W Tek · Ocean · Horiba · Renishaw · Metrohm — Full protocols
+✓ FTIR: Thermo · Bruker drivers; PerkinElmer and Agilent live control removed
+✓ RAMAN: B&W Tek (vendor SDK) · Ocean; Metrohm live control removed
 ✓ UV-VIS-NIR: Ocean · Avantes · Thorlabs · StellarNet — seabreeze/serial
 ✓ PORTABLE NIR: Viavi MicroNIR · TI DLP NIRscan — BLE/HTTP
 ✓ 52+ MODELS · 20+ FILE FORMATS · PEAK MATCHING · SPECTRAL LIBRARY
@@ -28,7 +28,9 @@ PLUGIN_INFO = {
         "requests",
         "bleak",
         "hidapi",
-        "openpyxl"
+        "openpyxl",
+        "spectrochempy",
+        "brukeropus"
     ],
     "compact": True,
     "window_size": "1000x650"
@@ -39,10 +41,13 @@ PLUGIN_INFO = {
 # ============================================================================
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import ctypes
+import asyncio
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 import time
+import tempfile
 import re
 import json
 import threading
@@ -478,6 +483,10 @@ class Spectrum:
         return self.identifications
 
 
+# Plain message for every instrument that has no verified way to read a spectrum.
+NOT_IMPLEMENTED = "live reading is not implemented yet - no verified protocol"
+
+
 # ============================================================================
 # 1. FTIR DRIVERS
 # ============================================================================
@@ -488,6 +497,9 @@ class Spectrum:
 class ThermoFTIRDriver:
     """Thermo Fisher Nicolet FTIR driver - REST API"""
 
+    manufacturer = "Thermo Fisher"
+    last_error = ""
+
     def __init__(self, ip: str = None):
         self.ip = ip
         self.connected = False
@@ -497,31 +509,24 @@ class ThermoFTIRDriver:
         self.firmware = ""
 
     def connect(self) -> Tuple[bool, str]:
+        if not self.ip:
+            return False, f"Thermo FTIR: {NOT_IMPLEMENTED}"
         if not DEPS.get('requests', False):
             return False, "requests not installed"
 
         try:
             self.session = requests.Session()
-
-            # Try to connect to instrument
-            if self.ip:
-                url = f"http://{self.ip}:8080/api/v1/info"
-                response = self.session.get(url, timeout=5)
-
-                if response.status_code == 200:
-                    data = response.json()
-                    self.model = data.get('model', 'Nicolet FTIR')
-                    self.serial = data.get('serial', '')
-                    self.firmware = data.get('firmware', '')
-                    self.connected = True
-                    return True, f"Connected to {self.model}"
-                else:
-                    return False, f"API error: {response.status_code}"
-
-            # Demo/simulated mode
-            self.model = "Nicolet iS50 (Demo)"
+            response = self.session.get(f"http://{self.ip}:8080/api/v1/info", timeout=5)
+            if response.status_code != 200:
+                return False, f"API error: {response.status_code}"
+            data = response.json()
+            if not data.get('model'):
+                return False, "Thermo FTIR: the reply did not identify an instrument"
+            self.model = data['model']
+            self.serial = data.get('serial', '')
+            self.firmware = data.get('firmware', '')
             self.connected = True
-            return True, "Connected to Thermo FTIR (Demo Mode)"
+            return True, f"{self.model} replied. Thermo FTIR: {NOT_IMPLEMENTED}"
 
         except Exception as e:
             return False, str(e)
@@ -530,311 +535,135 @@ class ThermoFTIRDriver:
         self.connected = False
 
     def acquire_spectrum(self, scans: int = 32, resolution: float = 4.0) -> Optional[Spectrum]:
-        """Acquire FTIR spectrum"""
-        if not self.connected:
-            return None
-
-        # Simulated data for development
-        x = np.linspace(400, 4000, 1800)
-
-        # Synthetic spectrum with common peaks
-        y = (0.8 * np.exp(-((x - 1084)**2)/2000) +
-             0.6 * np.exp(-((x - 798)**2)/1500) +
-             0.5 * np.exp(-((x - 1420)**2)/2500) +
-             0.4 * np.exp(-((x - 2920)**2)/3000) +
-             0.3 * np.exp(-((x - 3400)**2)/4000) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        spec = Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"FTIR_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Thermo Nicolet",
-            technique=InstrumentType.FTIR,
-            manufacturer="Thermo Fisher",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Wavenumber (cm⁻¹)",
-            y_label="Absorbance",
-            scans_to_average=scans,
-            resolution_cm1=resolution
-        )
-        return spec
+        """No verified acquisition protocol: never returns data."""
+        self.last_error = f"Thermo FTIR: {NOT_IMPLEMENTED}"
+        return None
 
 
 # ----------------------------------------------------------------------------
 # 1B. PERKINELMER FTIR (Spectrum Two/Frontier) via Serial
 # ----------------------------------------------------------------------------
-class PerkinElmerFTIRDriver:
-    """PerkinElmer Spectrum FTIR driver - Serial"""
+# Live control for these instruments was AI-fabricated (invented commands) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md. File import is unaffected.
+REMOVED_SUPPORT = ("PerkinElmer", "Agilent Handheld", "Metrohm Mira")
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
 
-    PROTOCOL = {
-        'baudrate': 9600,
-        'bytesize': 8,
-        'parity': 'N',
-        'stopbits': 1,
-        'timeout': 5,
-        'cmd_id': '*IDN?\r\n',
-        'cmd_acquire': 'ACQ\r\n',
-        'cmd_data': 'DATA?\r\n',
-        'cmd_resolution': 'RES?\r\n'
-    }
+
+class _RemovedSpectrometer:
+    """An instrument without a verified live protocol: connecting is refused and nothing is opened or sent."""
+    manufacturer = ""
+    model = ""
+    last_error = ""
+    removed = True
 
     def __init__(self, port: str = None):
         self.port = port
         self.serial = None
         self.connected = False
-        self.model = ""
 
-    def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('pyserial', False):
-            return False, "pyserial not installed"
-
-        try:
-            import serial
-
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'perkin' in p.description.lower() or 'spectrum' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                # Demo mode
-                self.model = "Spectrum Two (Demo)"
-                self.connected = True
-                return True, "Connected to PerkinElmer FTIR (Demo Mode)"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                bytesize=self.PROTOCOL['bytesize'],
-                parity=self.PROTOCOL['parity'],
-                stopbits=self.PROTOCOL['stopbits'],
-                timeout=self.PROTOCOL['timeout']
-            )
-
-            # Get ID
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            response = self.serial.readline().decode().strip()
-            self.model = response[:30]
-
-            self.connected = True
-            return True, f"Connected to {self.model}"
-
-        except Exception as e:
-            return False, str(e)
+    def connect(self, address: str = None) -> Tuple[bool, str]:
+        return False, f"{self.manufacturer}: {NOT_IMPLEMENTED}. {REMOVED_MESSAGE}"
 
     def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
         self.connected = False
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire spectrum"""
-        if not self.connected:
-            return None
+        self.last_error = f"{self.manufacturer}: {NOT_IMPLEMENTED}. {REMOVED_MESSAGE}"
+        return None
 
-        if not self.serial:
-            # Demo mode
-            x = np.linspace(400, 4000, 1800)
-            y = (0.7 * np.exp(-((x - 1084)**2)/2000) +
-                 0.5 * np.exp(-((x - 798)**2)/1500) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
-            return Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"PE_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="PerkinElmer",
-                technique=InstrumentType.FTIR,
-                manufacturer="PerkinElmer",
-                model=self.model,
-                x_data=x,
-                y_data=y,
-                x_label="Wavenumber (cm⁻¹)",
-                y_label="%T"
-            )
 
-        try:
-            # Trigger acquisition
-            self.serial.write(self.PROTOCOL['cmd_acquire'].encode())
-            time.sleep(10)  # Wait for acquisition
-
-            # Request data
-            self.serial.write(self.PROTOCOL['cmd_data'].encode())
-            data = self.serial.read(10000).decode().strip()
-
-            # Parse data (simplified)
-            x_data = []
-            y_data = []
-            lines = data.split('\n')
-            for line in lines:
-                parts = line.split(',')
-                if len(parts) >= 2:
-                    try:
-                        x_data.append(float(parts[0]))
-                        y_data.append(float(parts[1]))
-                    except:
-                        pass
-
-            spec = Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"PE_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="PerkinElmer",
-                technique=InstrumentType.FTIR,
-                manufacturer="PerkinElmer",
-                model=self.model,
-                x_data=np.array(x_data),
-                y_data=np.array(y_data),
-                x_label="Wavenumber (cm⁻¹)",
-                y_label="%T"
-            )
-            return spec
-
-        except Exception as e:
-            print(f"PE acquire error: {e}")
-            return None
+class PerkinElmerFTIRDriver(_RemovedSpectrometer):
+    """PerkinElmer Spectrum FTIR: no manufacturer command set was found."""
+    manufacturer = "PerkinElmer"
 
 
 # ----------------------------------------------------------------------------
 # 1C. BRUKER FTIR (ALPHA II/TANGO/VERTEX/LUMOS) via REST API
 # ----------------------------------------------------------------------------
 class BrukerFTIRDriver:
-    """Bruker FTIR driver - REST API"""
+    """Bruker FTIR through the running OPUS software (DDE, Windows).
+
+    Library: brukeropus (MIT), brukeropus.control.Opus: get_version(), measure_sample(), read_opus().
+    https://github.com/joshduran/brukeropus  -  "Controlling OPUS Software"
+    OPUS must be open and logged in on this PC, with a background already measured; the current OPUS
+    experiment settings are used.
+    """
+
+    manufacturer = "Bruker"
+    last_error = ""
 
     def __init__(self, ip: str = None):
-        self.ip = ip
+        self.ip = ip              # not used: OPUS is reached locally
         self.connected = False
-        self.session = None
         self.model = ""
 
-    def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('requests', False):
-            return False, "requests not installed"
-
+    @staticmethod
+    def _opus():
         try:
-            self.session = requests.Session()
+            from brukeropus import Opus          # absent when not on Windows
+        except ImportError:
+            raise RuntimeError("needs brukeropus on Windows with OPUS running (pip install brukeropus)")
+        return Opus()                            # one DDE link per thread
 
-            if self.ip:
-                url = f"http://{self.ip}:8090/api/v1/system"
-                response = self.session.get(url, timeout=5)
-
-                if response.status_code == 200:
-                    data = response.json()
-                    self.model = data.get('instrument', 'Bruker FTIR')
-                    self.connected = True
-                    return True, f"Connected to {self.model}"
-                else:
-                    return False, f"API error: {response.status_code}"
-
-            # Demo mode
-            self.model = "ALPHA II (Demo)"
-            self.connected = True
-            return True, "Connected to Bruker FTIR (Demo Mode)"
-
+    def connect(self) -> Tuple[bool, str]:
+        try:
+            opus = self._opus()
+            try:
+                version = str(opus.get_version())
+            finally:
+                opus.disconnect()
         except Exception as e:
-            return False, str(e)
+            return False, f"Bruker FTIR: {e}"
+        self.model = "OPUS"
+        self.connected = True
+        return True, f"Connected to OPUS ({version[:60]})"
+
+    def disconnect(self):
+        self.connected = False
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire spectrum"""
+        """MeasureSample in OPUS, then read the file OPUS wrote."""
+        self.last_error = ""
         if not self.connected:
             return None
-
-        # Simulated data
-        x = np.linspace(400, 4000, 1800)
-        y = (0.6 * np.exp(-((x - 1084)**2)/2000) +
-             0.4 * np.exp(-((x - 798)**2)/1500) +
-             0.3 * np.exp(-((x - 1420)**2)/2500) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"Bruker_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Bruker",
-            technique=InstrumentType.FTIR,
-            manufacturer="Bruker",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Wavenumber (cm⁻¹)",
-            y_label="Absorbance"
-        )
+        try:
+            from brukeropus import read_opus
+            opus = self._opus()
+            try:
+                path = opus.measure_sample(unload=True)
+            finally:
+                opus.disconnect()
+            data = read_opus(path)
+            labels = {"a": "Absorbance", "t": "Transmittance", "r": "Reflectance", "sm": "Single channel"}
+            key = next((k for k in labels if k in data.data_keys), None)
+            if key is None:
+                raise RuntimeError(f"no spectrum block in {path}")
+            block = getattr(data, key)
+            return Spectrum(
+                timestamp=datetime.now(),
+                sample_id=f"Bruker_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                instrument="Bruker",
+                technique=InstrumentType.FTIR,
+                manufacturer="Bruker",
+                model=self.model,
+                x_data=np.array(block.x),
+                y_data=np.array(block.y),
+                x_label="Wavenumber (cm⁻¹)",
+                y_label=labels[key],
+                file_source=str(path))
+        except Exception as e:
+            self.last_error = f"Bruker FTIR: {e}"
+            print(self.last_error)
+            return None
 
 
 # ----------------------------------------------------------------------------
 # 1D. AGILENT HANDHELD FTIR (4300/5500/Cary) via Serial
 # ----------------------------------------------------------------------------
-class AgilentFTIRDriver:
-    """Agilent handheld FTIR driver - Serial"""
-
-    def __init__(self, port: str = None):
-        self.port = port
-        self.serial = None
-        self.connected = False
-        self.model = ""
-
-    def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('pyserial', False):
-            return False, "pyserial not installed"
-
-        try:
-            import serial
-
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'agilent' in p.description.lower() or '4300' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                self.model = "4300 Handheld FTIR (Demo)"
-                self.connected = True
-                return True, "Connected to Agilent FTIR (Demo Mode)"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=115200,
-                timeout=2
-            )
-
-            self.serial.write(b'*IDN?\r\n')
-            response = self.serial.readline().decode().strip()
-            self.model = response[:30]
-
-            self.connected = True
-            return True, f"Connected to {self.model}"
-
-        except Exception as e:
-            return False, str(e)
-
-    def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire spectrum"""
-        if not self.connected:
-            return None
-
-        # Simulated data
-        x = np.linspace(4000, 650, 1750)  # Reverse for Agilent
-        y = (0.5 * np.exp(-((x - 2920)**2)/3000) +
-             0.4 * np.exp(-((x - 2850)**2)/3000) +
-             0.3 * np.exp(-((x - 1650)**2)/2000) +
-             0.2 * np.exp(-((x - 1450)**2)/1500) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"Agilent_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Agilent Handheld",
-            technique=InstrumentType.FTIR,
-            manufacturer="Agilent",
-            model=self.model or "4300",
-            x_data=x,
-            y_data=y,
-            x_label="Wavenumber (cm⁻¹)",
-            y_label="Absorbance"
-        )
+class AgilentFTIRDriver(_RemovedSpectrometer):
+    """Agilent handheld FTIR: run by MicroLab software; no programming interface document was found."""
+    manufacturer = "Agilent"
 
 
 # ============================================================================
@@ -842,107 +671,139 @@ class AgilentFTIRDriver:
 # ============================================================================
 
 # ----------------------------------------------------------------------------
-# 2A. B&W TEK RAMAN (i-Raman/NanoRam) via Serial
+# 2A. B&W TEK RAMAN via the vendor SDK library
 # ----------------------------------------------------------------------------
 class BWTekRamanDriver:
-    """B&W Tek i-Raman/NanoRam driver - Serial"""
+    """B&W Tek USB spectrometers through the vendor's SDK library bwtekusb.dll (Windows).
 
-    PROTOCOL = {
-        'baudrate': 115200,
-        'cmd_id': 'I\r\n',
-        'cmd_acquire': 'M\r\n',
-        'cmd_data': 'D\r\n',
-        'cmd_laser_on': 'L1\r\n',
-        'cmd_laser_off': 'L0\r\n',
-        'cmd_integration': 'T{time}\r\n'
+    Source: B&W Tek "SDK-S User Manual", 290020026-K-21-A (2013-05-06), copy at
+    https://mmrc.caltech.edu/BWTec%20Examplar/Manuals/290020026-K-21-A%20SDK-S%20User%20Manual%20(2013-05-06).pdf
+    Calls: InitDevices, bwtekSetupChannel, bwtekReadEEPROMUSB, bwtekTestUSB, bwtekSetTimeUSB,
+    bwtekDataReadUSB, bwtekCloseUSB, CloseDevices. Timing mode, pixel number, input mode and time unit
+    come from Appendix F; only the models without an integration time offset are accepted. The wavelength
+    polynomial coefs_a0..a3 and xaxis_data_reverse come from the EEPROM file.
+    The port field (or BWTEK_SPECTROMETER) is MODEL@laser-wavelength-in-nm, e.g. BTC111E@785.0.
+    BWTEK_DLL may give the full path of the library. The laser is not switched from here.
+    Handhelds (NanoRam) are not covered by this SDK manual. Not tested on a spectrometer.
+    """
+
+    manufacturer = "B&W Tek"
+    last_error = ""
+
+    # model: (nTimingMode, nPixelNo, nInputMode, integration time unit in microseconds)   (Appendix F)
+    MODELS = {
+        **{m: (1, 2048, 1, 1000) for m in ("BRC111A", "BRC112P", "BRC112E", "BTC111E", "BTC112E", "BTC162E")},
+        **{m: (1, 2048, 1, 1) for m in ("BRC115E", "BRC115U", "BRC115V")},
+        "BRC711E-512": (3, 512, 2, 1000), "BRC711E-1024": (3, 1024, 2, 1000),
+        "BRC741E-512": (3, 512, 2, 1000), "BRC741E-1024": (3, 1024, 2, 1000),
+        "BTC261E-256": (3, 256, 14, 1000), "BTC261E-512": (3, 512, 13, 1000), "BTC261E-1024": (3, 1024, 13, 1000),
+        "BTC262E-256": (3, 256, 14, 1000), "BTC262E-512": (3, 512, 13, 1000),
+        "BTC261P-512": (1, 512, 2, 1), "BTC262P-512": (1, 512, 2, 1), "BTC264P-256": (1, 256, 2, 1),
+        "BTC264P-512": (1, 512, 2, 1), "BTC264P-1024": (1, 1024, 2, 1),
     }
 
     def __init__(self, port: str = None):
         self.port = port
-        self.serial = None
+        self.dll = None
+        self.channel = None
         self.connected = False
         self.model = ""
-        self.laser_power = 50  # mW
         self.integration_time = 1000  # ms
+        self.laser_nm = None
+        self.coefs = None
+        self.reverse = False
+
+    @staticmethod
+    def _load_library():
+        return ctypes.CDLL(os.environ.get("BWTEK_DLL") or "bwtekusb.dll")
+
+    @staticmethod
+    def _eeprom(path):
+        """coefs_a0..a3 and xaxis_data_reverse from the file written by bwtekReadEEPROMUSB."""
+        values = {}
+        with open(path, encoding="latin-1") as fh:
+            for line in fh:
+                key, sep, value = line.partition("=")
+                if sep:
+                    values[key.strip().lower()] = value.strip()
+        coefs = [float(values[f"coefs_a{i}"]) for i in range(4)]
+        return coefs, values.get("xaxis_data_reverse") == "1"
 
     def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('pyserial', False):
-            return False, "pyserial not installed"
-
+        spec = (self.port or os.environ.get("BWTEK_SPECTROMETER") or "").strip()
+        model, _, laser = spec.partition("@")
+        model = model.strip().upper()
         try:
-            import serial
-
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'b&w' in p.description.lower() or 'bwtek' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                self.model = "i-Raman Prime (Demo)"
-                self.connected = True
-                return True, "Connected to B&W Tek Raman (Demo Mode)"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=self.PROTOCOL['baudrate'],
-                timeout=2
-            )
-
-            self.serial.write(self.PROTOCOL['cmd_id'].encode())
-            response = self.serial.readline().decode().strip()
-            self.model = response[:30]
-
-            self.connected = True
-            return True, f"Connected to {self.model}"
-
+            laser_nm = float(laser)
+        except ValueError:
+            laser_nm = 0.0
+        if model not in self.MODELS or laser_nm <= 0:
+            return False, ("No instrument opened: give the SDK model and laser wavelength, e.g. BTC111E@785.0 "
+                           "(port field or BWTEK_SPECTROMETER)")
+        try:
+            dll = self._load_library()
+        except OSError as e:
+            hint = ""
+            if sys.maxsize > 2**32:     # BWID manual 290020113-J names the x86 Visual C++ 2008 runtime for this DLL
+                hint = " If your DLL is 32-bit (the BWID software asks for x86 runtimes), a 64-bit Python cannot load it."
+            return False, ("B&W Tek library bwtekusb.dll (comes with the vendor software, Windows) not loaded: "
+                           f"{e}.{hint} If it reports a missing module, install Microsoft Visual C++ 2008 (x86).")
+        try:
+            if not dll.InitDevices():
+                return False, "B&W Tek: InitDevices failed"
+            self.dll = dll
+            channels = ctypes.create_string_buffer(32)
+            if dll.bwtekSetupChannel(-1, channels) <= 0:
+                raise RuntimeError("bwtekSetupChannel found nothing")
+            active = [c for c in channels.raw if c < 32]
+            if not active:
+                raise RuntimeError("no B&W Tek spectrometer on USB")
+            self.channel = active[0]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "para.ini")
+                if dll.bwtekReadEEPROMUSB(path.encode("mbcs" if os.name == "nt" else "utf-8"), self.channel) < 0:
+                    raise RuntimeError("the EEPROM could not be read")
+                self.coefs, self.reverse = self._eeprom(path)
+            timing, pixels, mode, _unit = self.MODELS[model]
+            if dll.bwtekTestUSB(timing, pixels, mode, self.channel, None) < 0:
+                raise RuntimeError("bwtekTestUSB failed (check the model name)")
+            self.model, self.laser_nm, self.connected = model, laser_nm, True
+            return True, f"Connected to B&W Tek {model}, channel {self.channel}"
         except Exception as e:
-            return False, str(e)
+            self.disconnect()
+            return False, f"B&W Tek: {e}"
+
+    def disconnect(self):
+        if self.dll is not None:
+            if self.channel is not None:
+                self.dll.bwtekCloseUSB(self.channel)
+            self.dll.CloseDevices()
+        self.dll = None
+        self.channel = None
+        self.connected = False
 
     def set_integration_time(self, ms: int):
-        """Set integration time in milliseconds"""
-        if self.connected:
-            self.integration_time = ms
-            if self.serial:
-                cmd = self.PROTOCOL['cmd_integration'].format(time=ms)
-                self.serial.write(cmd.encode())
-
-    def laser_on(self) -> bool:
-        """Turn laser on"""
-        if not self.connected:
-            return False
-        try:
-            if self.serial:
-                self.serial.write(self.PROTOCOL['cmd_laser_on'].encode())
-            return True
-        except:
-            return False
-
-    def laser_off(self) -> bool:
-        """Turn laser off"""
-        if not self.connected:
-            return False
-        try:
-            if self.serial:
-                self.serial.write(self.PROTOCOL['cmd_laser_off'].encode())
-            return True
-        except:
-            return False
+        """Kept here and sent with each acquisition."""
+        self.integration_time = ms
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire Raman spectrum"""
-        if not self.connected:
+        """One free-running scan; x is the Raman shift computed from the EEPROM coefficients."""
+        self.last_error = ""
+        if not self.connected or self.dll is None:
             return None
-
-        if not self.serial:
-            # Demo mode
-            x = np.linspace(100, 2000, 1024)
-            y = (0.8 * np.exp(-((x - 464)**2)/200) +
-                 0.4 * np.exp(-((x - 1086)**2)/300) +
-                 0.3 * np.exp(-((x - 670)**2)/250) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
+        try:
+            _timing, pixels, _mode, unit_us = self.MODELS[self.model]
+            ticks = int(self.integration_time * 1000 / unit_us)
+            if self.dll.bwtekSetTimeUSB(ctypes.c_long(ticks), self.channel) < 0:
+                raise RuntimeError("the integration time was refused")
+            data = (ctypes.c_ushort * pixels)()
+            if self.dll.bwtekDataReadUSB(0, data, self.channel) < 0:
+                raise RuntimeError("the readout failed")
+            counts = np.array(data[:], dtype=float)
+            if self.reverse:
+                counts = counts[::-1]
+            wavelength = np.polyval(self.coefs[::-1], np.arange(pixels))
+            shift = 1e7 / self.laser_nm - 1e7 / wavelength
             return Spectrum(
                 timestamp=datetime.now(),
                 sample_id=f"Raman_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
@@ -950,54 +811,15 @@ class BWTekRamanDriver:
                 technique=InstrumentType.RAMAN,
                 manufacturer="B&W Tek",
                 model=self.model,
-                x_data=x,
-                y_data=y,
+                x_data=shift,
+                y_data=counts,
                 x_label="Raman Shift (cm⁻¹)",
                 y_label="Intensity",
-                laser_power_mW=self.laser_power,
                 integration_time_ms=self.integration_time
             )
-
-        try:
-            # Trigger acquisition
-            self.serial.write(self.PROTOCOL['cmd_acquire'].encode())
-            time.sleep(self.integration_time / 1000 + 0.5)
-
-            # Get data
-            self.serial.write(self.PROTOCOL['cmd_data'].encode())
-            data = self.serial.read(10000).decode().strip()
-
-            # Parse (simplified)
-            lines = data.split('\n')
-            x_data = []
-            y_data = []
-            for line in lines:
-                parts = line.split()
-                if len(parts) >= 2:
-                    try:
-                        x_data.append(float(parts[0]))
-                        y_data.append(float(parts[1]))
-                    except:
-                        pass
-
-            spec = Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"Raman_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="B&W Tek",
-                technique=InstrumentType.RAMAN,
-                manufacturer="B&W Tek",
-                model=self.model,
-                x_data=np.array(x_data),
-                y_data=np.array(y_data),
-                x_label="Raman Shift (cm⁻¹)",
-                y_label="Intensity",
-                laser_power_mW=self.laser_power,
-                integration_time_ms=self.integration_time
-            )
-            return spec
-
         except Exception as e:
-            print(f"Raman acquire error: {e}")
+            self.last_error = f"B&W Tek Raman: {e}"
+            print(self.last_error)
             return None
 
 
@@ -1006,6 +828,14 @@ class BWTekRamanDriver:
 # ----------------------------------------------------------------------------
 class OceanRamanDriver:
     """Ocean Insight Raman driver using seabreeze"""
+
+    manufacturer = "Ocean Insight"
+    last_error = ""
+    # python-seabreeze, "Quickstart" and "API" pages:
+    # https://python-seabreeze.readthedocs.io/en/latest/quickstart.html
+    # https://python-seabreeze.readthedocs.io/en/latest/api.html
+    # integration_time_micros(us) is a setter only, so the value set here is remembered.
+    integration_set_ms = 0
 
     def __init__(self, device_index: int = 0):
         self.device_index = device_index
@@ -1021,10 +851,7 @@ class OceanRamanDriver:
         try:
             devices = sb.list_devices()
             if not devices:
-                # Demo mode
-                self.model = "QE Pro Raman (Demo)"
-                self.connected = True
-                return True, "Connected to Ocean Raman (Demo Mode)"
+                return False, "Ocean Insight Raman: no spectrometer found"
 
             if self.device_index < len(devices):
                 self.device = sb.Spectrometer(devices[self.device_index])
@@ -1047,13 +874,18 @@ class OceanRamanDriver:
         """Set integration time in microseconds"""
         if self.device:
             self.device.integration_time_micros(ms * 1000)
+            self.integration_set_ms = ms
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
         """Acquire spectrum"""
         if not self.connected:
             return None
 
-        if self.device:
+        self.last_error = ""
+        if not self.device:
+            return None
+
+        try:
             wavelengths = self.device.wavelengths()
             spectrum = self.device.intensities()
 
@@ -1068,27 +900,13 @@ class OceanRamanDriver:
                 y_data=spectrum,
                 x_label="Wavelength (nm)",
                 y_label="Intensity",
-                integration_time_ms=self.device.integration_time_micros() / 1000
+                integration_time_ms=self.integration_set_ms
             )
             return spec
-        else:
-            # Demo mode
-            x = np.linspace(200, 2000, 1024)
-            y = (0.7 * np.exp(-((x - 464)**2)/200) +
-                 0.3 * np.exp(-((x - 1086)**2)/300) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
-            return Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"Ocean_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="Ocean Insight",
-                technique=InstrumentType.RAMAN,
-                manufacturer="Ocean Insight",
-                model=self.model or "QE Pro",
-                x_data=x,
-                y_data=y,
-                x_label="Wavelength (nm)",
-                y_label="Intensity"
-            )
+        except Exception as e:
+            self.last_error = f"Ocean Insight Raman: {e}"
+            print(self.last_error)
+            return None
 
 
 # ----------------------------------------------------------------------------
@@ -1096,6 +914,9 @@ class OceanRamanDriver:
 # ----------------------------------------------------------------------------
 class HoribaRamanDriver:
     """Horiba Raman driver - VISA"""
+
+    manufacturer = "Horiba"
+    last_error = ""
 
     def __init__(self, resource: str = None):
         self.resource = resource
@@ -1120,122 +941,35 @@ class HoribaRamanDriver:
                         self.instr = rm.open_resource(res)
                         break
 
-            if self.instr:
-                self.instr.timeout = 10000
-                self.instr.write('*IDN?')
-                response = self.instr.read().strip()
-                self.model = response[:30]
-                self.connected = True
-                return True, f"Connected to {self.model}"
-            else:
-                # Demo mode
-                self.model = "LabRAM HR (Demo)"
-                self.connected = True
-                return True, "Connected to Horiba Raman (Demo Mode)"
+            if not self.instr:
+                return False, f"Horiba Raman: {NOT_IMPLEMENTED}"
+
+            self.instr.timeout = 10000
+            self.instr.write('*IDN?')
+            response = self.instr.read().strip()
+            if not response:
+                self.instr.close()
+                self.instr = None
+                return False, "Horiba Raman: no reply, not connected"
+            self.model = response[:30]
+            self.connected = True
+            return True, f"{self.model} replied. Horiba Raman: {NOT_IMPLEMENTED}"
 
         except Exception as e:
             return False, str(e)
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire spectrum"""
-        if not self.connected:
-            return None
-
-        # Demo mode
-        x = np.linspace(100, 2000, 1024)
-        y = (0.6 * np.exp(-((x - 464)**2)/200) +
-             0.5 * np.exp(-((x - 1086)**2)/300) +
-             0.4 * np.exp(-((x - 670)**2)/250) +
-             0.2 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"Horiba_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Horiba",
-            technique=InstrumentType.RAMAN,
-            manufacturer="Horiba",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Raman Shift (cm⁻¹)",
-            y_label="Intensity"
-        )
+        """No verified acquisition protocol: never returns data."""
+        self.last_error = f"Horiba Raman: {NOT_IMPLEMENTED}"
+        return None
 
 
 # ----------------------------------------------------------------------------
 # 2D. METROHM MIRA RAMAN (Bluetooth)
 # ----------------------------------------------------------------------------
-class MetrohmMiraDriver:
-    """Metrohm Mira Raman driver - Bluetooth LE"""
-
-    def __init__(self):
-        self.client = None
-        self.connected = False
-        self.model = "Mira DS"
-        self.address = None
-
-    async def scan_async(self, timeout: int = 5) -> List[Dict]:
-        """Scan for Mira devices"""
-        if not HAS_BLEAK:
-            return []
-
-        devices = []
-        scanner = BleakScanner()
-        found = await scanner.discover(timeout=timeout)
-
-        for d in found:
-            if d.name and ('MIRA' in d.name.upper() or 'METROHM' in d.name.upper()):
-                devices.append({
-                    'name': d.name,
-                    'address': d.address,
-                    'rssi': d.rssi
-                })
-        return devices
-
-    async def connect_async(self, address: str) -> Tuple[bool, str]:
-        """Async connect to device"""
-        try:
-            self.client = BleakClient(address)
-            await self.client.connect()
-            self.connected = True
-            self.address = address
-            return True, f"Connected to {self.model}"
-        except Exception as e:
-            return False, str(e)
-
-    def connect(self, address: str = None) -> Tuple[bool, str]:
-        """Synchronous connect"""
-        if not HAS_BLEAK:
-            return False, "bleak not installed"
-
-        import asyncio
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(self.connect_async(address))
-        loop.close()
-        return result
-
-    def acquire_spectrum(self) -> Optional[Spectrum]:
-        """Acquire spectrum"""
-        if not self.connected:
-            # Demo mode
-            x = np.linspace(400, 2000, 1024)
-            y = (0.5 * np.exp(-((x - 464)**2)/200) +
-                 0.4 * np.exp(-((x - 1086)**2)/300) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
-            return Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"Mira_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="Metrohm Mira",
-                technique=InstrumentType.RAMAN,
-                manufacturer="Metrohm",
-                model=self.model,
-                x_data=x,
-                y_data=y,
-                x_label="Raman Shift (cm⁻¹)",
-                y_label="Intensity"
-            )
-        return None
+class MetrohmMiraDriver(_RemovedSpectrometer):
+    """Metrohm Mira: the manuals describe no programming interface."""
+    manufacturer = "Metrohm"
 
 
 # ============================================================================
@@ -1247,6 +981,14 @@ class MetrohmMiraDriver:
 # ----------------------------------------------------------------------------
 class OceanUVVisDriver:
     """Ocean Insight UV-Vis spectrometer driver using seabreeze"""
+
+    manufacturer = "Ocean Insight"
+    last_error = ""
+    # python-seabreeze, "Quickstart" and "API" pages:
+    # https://python-seabreeze.readthedocs.io/en/latest/quickstart.html
+    # https://python-seabreeze.readthedocs.io/en/latest/api.html
+    # integration_time_micros(us) is a setter only, so the value set here is remembered.
+    integration_set_ms = 0
 
     def __init__(self, device_index: int = 0):
         self.device_index = device_index
@@ -1262,9 +1004,7 @@ class OceanUVVisDriver:
         try:
             devices = sb.list_devices()
             if not devices:
-                self.model = "Flame (Demo)"
-                self.connected = True
-                return True, "Connected to Ocean UV-Vis (Demo Mode)"
+                return False, "Ocean Insight UV-Vis: no spectrometer found"
 
             if self.device_index < len(devices):
                 self.device = sb.Spectrometer(devices[self.device_index])
@@ -1278,15 +1018,26 @@ class OceanUVVisDriver:
         except Exception as e:
             return False, str(e)
 
+    def disconnect(self):
+        if self.device:
+            self.device.close()
+            self.device = None
+        self.connected = False
+
     def set_integration_time(self, ms: int):
         if self.device:
             self.device.integration_time_micros(ms * 1000)
+            self.integration_set_ms = ms
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
         if not self.connected:
             return None
 
-        if self.device:
+        self.last_error = ""
+        if not self.device:
+            return None
+
+        try:
             wavelengths = self.device.wavelengths()
             spectrum = self.device.intensities()
 
@@ -1301,168 +1052,275 @@ class OceanUVVisDriver:
                 y_data=spectrum,
                 x_label="Wavelength (nm)",
                 y_label="Counts",
-                integration_time_ms=self.device.integration_time_micros() / 1000
+                integration_time_ms=self.integration_set_ms
             )
             return spec
-        else:
-            # Demo mode
-            x = np.linspace(200, 850, 2048)
-            y = (0.8 * np.exp(-((x - 430)**2)/500) +
-                 0.6 * np.exp(-((x - 662)**2)/500) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
-            return Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"OceanUV_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="Ocean Insight",
-                technique=InstrumentType.UVVIS,
-                manufacturer="Ocean Insight",
-                model="Flame",
-                x_data=x,
-                y_data=y,
-                x_label="Wavelength (nm)",
-                y_label="Absorbance"
-            )
+        except Exception as e:
+            self.last_error = f"Ocean Insight UV-Vis: {e}"
+            print(self.last_error)
+            return None
 
 
 # ----------------------------------------------------------------------------
 # 3B. AVANTES UV-VIS-NIR (AvaSpec) via serial
 # ----------------------------------------------------------------------------
+class _AvsIdentity(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [('SerialNumber', ctypes.c_char * 10), ('UserFriendlyName', ctypes.c_char * 64),
+                ('Status', ctypes.c_ubyte)]
+
+
+class _AvsMeasConfig(ctypes.Structure):
+    """MeasConfigType; the nested DarkCorrection, Smoothing, Trigger and Control structures are written out."""
+    _pack_ = 1
+    _fields_ = [('m_StartPixel', ctypes.c_uint16), ('m_StopPixel', ctypes.c_uint16),
+                ('m_IntegrationTime', ctypes.c_float), ('m_IntegrationDelay', ctypes.c_uint32),
+                ('m_NrAverages', ctypes.c_uint32),
+                ('m_Dark_Enable', ctypes.c_ubyte), ('m_Dark_ForgetPercentage', ctypes.c_ubyte),
+                ('m_SmoothPix', ctypes.c_uint16), ('m_SmoothModel', ctypes.c_ubyte),
+                ('m_SaturationDetection', ctypes.c_ubyte),
+                ('m_Trigger_Mode', ctypes.c_ubyte), ('m_Trigger_Source', ctypes.c_ubyte),
+                ('m_Trigger_SourceType', ctypes.c_ubyte),
+                ('m_StrobeControl', ctypes.c_uint16), ('m_LaserDelay', ctypes.c_uint32),
+                ('m_LaserWidth', ctypes.c_uint32), ('m_LaserWaveLength', ctypes.c_float),
+                ('m_StoreToRam', ctypes.c_uint16)]
+
+
 class AvantesDriver:
-    """Avantes AvaSpec spectrometer driver - Serial"""
+    """Avantes AvaSpec through the AvaSpec library (avaspecx64.dll on Windows) installed with the Avantes SDK.
+
+    Calls, argument types and structures follow the Avantes wrapper of MSL-Equipment (MIT, Measurement
+    Standards Laboratory of New Zealand), msl/equipment/resources/avantes/avaspec.py, v0.2.0:
+    https://github.com/MSLNZ/msl-equipment/tree/v0.2.0
+    Set AVASPEC_DLL to the library file if it is not found by name.
+    """
+
+    manufacturer = "Avantes"
+    last_error = ""
 
     def __init__(self, port: str = None):
-        self.port = port
-        self.serial = None
+        self.port = port          # not used: the library finds USB spectrometers itself
+        self.lib = None
+        self.handle = None
+        self.pixels = 0
         self.connected = False
         self.model = ""
+        self.integration_time = 100  # ms
+
+    @staticmethod
+    def _load():
+        path = os.environ.get("AVASPEC_DLL") or ("avaspecx64.dll" if os.name == "nt" else None)
+        if not path:
+            raise OSError("set AVASPEC_DLL to the AvaSpec shared library")
+        return ctypes.WinDLL(path) if os.name == "nt" else ctypes.CDLL(path)
+
+    @staticmethod
+    def _check(code, call):
+        if code < 0:
+            raise RuntimeError(f"{call} returned error {code}")
+        return code
 
     def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('pyserial', False):
-            return False, "pyserial not installed"
-
         try:
-            import serial
-
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'avantes' in p.description.lower() or 'avaspec' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                self.model = "AvaSpec-ULS2048 (Demo)"
-                self.connected = True
-                return True, "Connected to Avantes (Demo Mode)"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=115200,
-                timeout=2
-            )
-
-            self.serial.write(b'*IDN?\r\n')
-            response = self.serial.readline().decode().strip()
-            self.model = response[:30]
-
+            self.lib = self._load()
+        except OSError as e:
+            return False, f"Avantes: AvaSpec library not found, install the Avantes SDK and set AVASPEC_DLL ({e})"
+        try:
+            if self._check(self.lib.AVS_Init(ctypes.c_int16(0)), "AVS_Init") == 0:      # 0 = USB
+                self.lib.AVS_Done()
+                return False, "Avantes: no spectrometer found"
+            devices = (_AvsIdentity * 16)()
+            required = ctypes.c_uint32()
+            n = self._check(self.lib.AVS_GetList(ctypes.c_uint32(ctypes.sizeof(devices)),
+                                                 ctypes.byref(required), devices), "AVS_GetList")
+            if n == 0:
+                self.lib.AVS_Done()
+                return False, "Avantes: no spectrometer found"
+            handle = self._check(self.lib.AVS_Activate(ctypes.byref(devices[0])), "AVS_Activate")
+            if handle == 1000:      # INVALID_AVS_HANDLE_VALUE
+                raise RuntimeError("AVS_Activate returned an invalid handle")
+            self.handle = ctypes.c_int32(handle)
+            pixels = ctypes.c_uint16()
+            self._check(self.lib.AVS_GetNumPixels(self.handle, ctypes.byref(pixels)), "AVS_GetNumPixels")
+            self.pixels = pixels.value
+            serial_number = devices[0].SerialNumber.decode(errors='ignore')
+            self.model = f"AvaSpec {serial_number}"
             self.connected = True
-            return True, f"Connected to {self.model}"
-
+            return True, f"Connected to {self.model} ({self.pixels} pixels)"
         except Exception as e:
-            return False, str(e)
+            self.disconnect()
+            return False, f"Avantes: {e}"
+
+    def disconnect(self):
+        if self.lib is not None:
+            if self.handle is not None:
+                self.lib.AVS_Deactivate(self.handle)
+                self.handle = None
+            self.lib.AVS_Done()
+            self.lib = None
+        self.connected = False
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
+        self.last_error = ""
         if not self.connected:
             return None
-
-        # Demo mode
-        x = np.linspace(200, 1100, 2048)
-        y = (0.5 * np.exp(-((x - 450)**2)/500) +
-             0.4 * np.exp(-((x - 550)**2)/500) +
-             0.3 * np.exp(-((x - 650)**2)/500) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"Avantes_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Avantes",
-            technique=InstrumentType.UVVIS_NIR,
-            manufacturer="Avantes",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Wavelength (nm)",
-            y_label="Intensity"
-        )
+        try:
+            cfg = _AvsMeasConfig()                  # all zero = software trigger, no corrections
+            cfg.m_StopPixel = self.pixels - 1
+            cfg.m_IntegrationTime = float(self.integration_time)
+            cfg.m_NrAverages = 1
+            self._check(self.lib.AVS_PrepareMeasure(self.handle, ctypes.byref(cfg)), "AVS_PrepareMeasure")
+            self._check(self.lib.AVS_Measure(self.handle, None, ctypes.c_int16(1)), "AVS_Measure")
+            deadline = time.monotonic() + self.integration_time / 1000 + 10
+            while self._check(self.lib.AVS_PollScan(self.handle), "AVS_PollScan") == 0:
+                if time.monotonic() > deadline:
+                    self.lib.AVS_StopMeasure(self.handle)
+                    raise RuntimeError("no scan within the time limit")
+                time.sleep(0.01)
+            ticks = ctypes.c_uint32()
+            counts, wavelengths = (ctypes.c_double * 4096)(), (ctypes.c_double * 4096)()
+            self._check(self.lib.AVS_GetScopeData(self.handle, ctypes.byref(ticks), counts), "AVS_GetScopeData")
+            self._check(self.lib.AVS_GetLambda(self.handle, wavelengths), "AVS_GetLambda")
+            return Spectrum(
+                timestamp=datetime.now(),
+                sample_id=f"Avantes_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                instrument="Avantes",
+                technique=InstrumentType.UVVIS,
+                manufacturer="Avantes",
+                model=self.model,
+                x_data=np.array(wavelengths[:self.pixels]),
+                y_data=np.array(counts[:self.pixels]),
+                x_label="Wavelength (nm)",
+                y_label="Counts",
+                integration_time_ms=self.integration_time)
+        except Exception as e:
+            self.last_error = f"Avantes: {e}"
+            print(self.last_error)
+            return None
 
 
 # ----------------------------------------------------------------------------
 # 3C. THORLABS UV-VIS (CCS Series) via VISA
 # ----------------------------------------------------------------------------
 class ThorlabsCCSDriver:
-    """Thorlabs CCS spectrometer driver - VISA"""
+    """Thorlabs CCS100/125/150/175/200 through the Thorlabs TLCCS instrument driver (installed by ThorSpectra).
+
+    Thorlabs' own example "CCS using ctypes - Python 3.py" (MIT), Light_Analysis_Examples:
+    https://github.com/Thorlabs/Light_Analysis_Examples/tree/main/Python/Thorlabs%20CCS%20Spectrometers
+    USB vendor/product IDs: Instrumental-lib (GPL-3), drivers/spectrometers/thorlabs_ccs.py
+    https://github.com/mabuchilab/Instrumental
+    Overrides: THORLABS_CCS_RESOURCE (VISA resource), THORLABS_TLCCS_DLL (driver file).
+    """
+
+    manufacturer = "Thorlabs"
+    last_error = ""
+    PIXELS = 3648
+    PIDS = {0x8081: "CCS100", 0x8083: "CCS125", 0x8085: "CCS150", 0x8087: "CCS175", 0x8089: "CCS200"}
+    SCAN_READY = 0x0010
+    DLLS = (r"C:\Program Files\IVI Foundation\VISA\Win64\Bin\TLCCS_64.dll",
+            r"C:\Program Files (x86)\IVI Foundation\VISA\WinNT\Bin\TLCCS_32.dll")
 
     def __init__(self, resource: str = None):
         self.resource = resource
-        self.instr = None
+        self.lib = None
+        self.handle = None
         self.connected = False
         self.model = ""
+        self.integration_time = 10  # ms
+
+    @classmethod
+    def _model_of(cls, resource: str) -> str:
+        parts = resource.split('::')
+        try:
+            if int(parts[1], 0) != 0x1313:
+                return ""
+            return cls.PIDS.get(int(parts[2], 0), "")
+        except (IndexError, ValueError):
+            return ""
+
+    def _find(self) -> str:
+        resource = self.resource or os.environ.get("THORLABS_CCS_RESOURCE")
+        if resource:
+            return resource
+        if not HAS_VISA:
+            return ""
+        return next((r for r in pyvisa.ResourceManager().list_resources('?*') if self._model_of(r)), "")
+
+    @classmethod
+    def _load(cls):
+        path = os.environ.get("THORLABS_TLCCS_DLL") or next((d for d in cls.DLLS if os.path.exists(d)), None)
+        if not path:
+            raise OSError("TLCCS driver not found: install Thorlabs ThorSpectra (Windows)")
+        if hasattr(os, "add_dll_directory") and os.path.isdir(os.path.dirname(path)):
+            os.add_dll_directory(os.path.dirname(path))
+        return ctypes.cdll.LoadLibrary(path)
+
+    def _check(self, code: int):
+        if code < 0:
+            buf = ctypes.create_string_buffer(512)
+            self.lib.tlccs_error_message(self.handle or ctypes.c_int(0), ctypes.c_int(code), buf)
+            raise RuntimeError(buf.value.decode(errors='ignore') or f"driver error {code}")
 
     def connect(self) -> Tuple[bool, str]:
-        if not HAS_VISA:
-            return False, "pyvisa not installed"
-
+        if not HAS_VISA and not (self.resource or os.environ.get("THORLABS_CCS_RESOURCE")):
+            return False, "pyvisa not installed (or set THORLABS_CCS_RESOURCE)"
         try:
-            rm = pyvisa.ResourceManager()
-
-            if self.resource:
-                self.instr = rm.open_resource(self.resource)
-            else:
-                resources = rm.list_resources()
-                for res in resources:
-                    if 'ccs' in res.lower() or 'thorlabs' in res.lower():
-                        self.instr = rm.open_resource(res)
-                        break
-
-            if self.instr:
-                self.instr.timeout = 5000
-                self.instr.write('*IDN?')
-                response = self.instr.read().strip()
-                self.model = response[:30]
-                self.connected = True
-                return True, f"Connected to {self.model}"
-            else:
-                self.model = "CCS200 (Demo)"
-                self.connected = True
-                return True, "Connected to Thorlabs CCS (Demo Mode)"
-
+            resource = self._find()
+            if not resource:
+                return False, "Thorlabs CCS: no spectrometer found"
+            self.lib = self._load()
+            handle = ctypes.c_int(0)
+            self._check(self.lib.tlccs_init(resource.encode(), 1, 1, ctypes.byref(handle)))
+            self.handle = handle
+            self.model = self._model_of(resource) or "CCS"
+            self.connected = True
+            return True, f"Connected to Thorlabs {self.model}"
         except Exception as e:
-            return False, str(e)
+            self.disconnect()
+            return False, f"Thorlabs CCS: {e}"
+
+    def disconnect(self):
+        if self.lib is not None and self.handle is not None:
+            self.lib.tlccs_close(self.handle)
+        self.handle = None
+        self.connected = False
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
+        self.last_error = ""
         if not self.connected:
             return None
-
-        # Demo mode
-        x = np.linspace(200, 1000, 2048)
-        y = (0.6 * np.exp(-((x - 450)**2)/500) +
-             0.4 * np.exp(-((x - 550)**2)/500) +
-             0.2 * np.exp(-((x - 650)**2)/500) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"Thorlabs_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Thorlabs",
-            technique=InstrumentType.UVVIS_NIR,
-            manufacturer="Thorlabs",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Wavelength (nm)",
-            y_label="Intensity"
-        )
+        try:
+            seconds = min(max(self.integration_time / 1000.0, 1e-5), 60.0)
+            self._check(self.lib.tlccs_setIntegrationTime(self.handle, ctypes.c_double(seconds)))
+            wavelengths = (ctypes.c_double * self.PIXELS)()
+            self._check(self.lib.tlccs_getWavelengthData(self.handle, 0, ctypes.byref(wavelengths),
+                                                         ctypes.c_void_p(None), ctypes.c_void_p(None)))
+            self._check(self.lib.tlccs_startScan(self.handle))
+            status = ctypes.c_int(0)
+            deadline = time.monotonic() + seconds + 10
+            while not status.value & self.SCAN_READY:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("no scan within the time limit")
+                self._check(self.lib.tlccs_getDeviceStatus(self.handle, ctypes.byref(status)))
+                time.sleep(0.005)
+            data = (ctypes.c_double * self.PIXELS)()
+            self._check(self.lib.tlccs_getScanData(self.handle, ctypes.byref(data)))
+            return Spectrum(
+                timestamp=datetime.now(),
+                sample_id=f"CCS_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                instrument="Thorlabs",
+                technique=InstrumentType.UVVIS,
+                manufacturer="Thorlabs",
+                model=self.model,
+                x_data=np.array(wavelengths),
+                y_data=np.array(data),
+                x_label="Wavelength (nm)",
+                y_label="Intensity (a.u.)",
+                integration_time_ms=self.integration_time)
+        except Exception as e:
+            self.last_error = f"Thorlabs CCS: {e}"
+            print(self.last_error)
+            return None
 
 
 # ============================================================================
@@ -1475,6 +1333,9 @@ class ThorlabsCCSDriver:
 class ViaviMicroNIRDriver:
     """Viavi MicroNIR spectrometer driver - HTTP API"""
 
+    manufacturer = "Viavi"
+    last_error = ""
+
     def __init__(self, ip: str = None):
         self.ip = ip
         self.session = None
@@ -1482,98 +1343,157 @@ class ViaviMicroNIRDriver:
         self.model = ""
 
     def connect(self) -> Tuple[bool, str]:
+        if not self.ip:
+            return False, f"Viavi MicroNIR: {NOT_IMPLEMENTED}"
         if not DEPS.get('requests', False):
             return False, "requests not installed"
 
         try:
             self.session = requests.Session()
-
-            if self.ip:
-                url = f"http://{self.ip}:80/api/v1/info"
-                response = self.session.get(url, timeout=5)
-
-                if response.status_code == 200:
-                    data = response.json()
-                    self.model = data.get('model', 'MicroNIR')
-                    self.connected = True
-                    return True, f"Connected to {self.model}"
-                else:
-                    return False, f"API error: {response.status_code}"
-
-            # Demo mode
-            self.model = "MicroNIR Pro (Demo)"
+            response = self.session.get(f"http://{self.ip}:80/api/v1/info", timeout=5)
+            if response.status_code != 200:
+                return False, f"API error: {response.status_code}"
+            data = response.json()
+            if not data.get('model'):
+                return False, "Viavi MicroNIR: the reply did not identify an instrument"
+            self.model = data['model']
             self.connected = True
-            return True, "Connected to Viavi MicroNIR (Demo Mode)"
+            return True, f"{self.model} replied. Viavi MicroNIR: {NOT_IMPLEMENTED}"
 
         except Exception as e:
             return False, str(e)
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
-        if not self.connected:
-            return None
-
-        # Demo mode - NIR spectrum
-        x = np.linspace(900, 1700, 125)
-        y = (0.8 * np.exp(-((x - 1450)**2)/500) +
-             0.6 * np.exp(-((x - 1940)**2)/500) +
-             0.4 * np.exp(-((x - 1200)**2)/300) +
-             0.1 * np.random.normal(0, 0.02, len(x)))
-
-        return Spectrum(
-            timestamp=datetime.now(),
-            sample_id=f"MicroNIR_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-            instrument="Viavi MicroNIR",
-            technique=InstrumentType.NIR,
-            manufacturer="Viavi",
-            model=self.model,
-            x_data=x,
-            y_data=y,
-            x_label="Wavelength (nm)",
-            y_label="Absorbance"
-        )
+        """No verified acquisition protocol: never returns data."""
+        self.last_error = f"Viavi MicroNIR: {NOT_IMPLEMENTED}"
+        return None
 
 
 # ----------------------------------------------------------------------------
 # 4B. TEXAS INSTRUMENTS DLP NIRscan Nano via Bluetooth
 # ----------------------------------------------------------------------------
 class TIDLPNIRDriver:
-    """Texas Instruments DLP NIRscan Nano driver - Bluetooth"""
+    """DLP NIRscan Nano over Bluetooth LE.
 
-    def __init__(self):
+    TI DLP NIRscan Nano EVM User's Guide (DLPU030), Appendix J: GATT Device Information Service, Scan Data
+    Information Service (Tables J-7, J-9). https://ti.com/lit/dlpu030
+    A scan is started and the serialized scan data is downloaded from the instrument. Turning it into
+    wavelength/intensity needs TI's DLP Spectrum Library (the guide gives no byte layout), which is not
+    bundled: the raw bytes are saved to a file and no spectrum is made up from them.
+    """
+
+    manufacturer = "Texas Instruments"
+    last_error = ""
+    MODEL_UUID = "00002a24-0000-1000-8000-00805f9b34fb"
+    SERIAL_UUID = "00002a25-0000-1000-8000-00805f9b34fb"
+    START_SCAN = "4348411d-444c-5020-4e49-52204e616e6f"
+    REQUEST_DATA = "43484127-444c-5020-4e49-52204e616e6f"
+    RETURN_DATA = "43484128-444c-5020-4e49-52204e616e6f"
+
+    def __init__(self, address: str = None):
+        self.address = address
         self.client = None
+        self.loop = None
         self.connected = False
         self.model = "DLP NIRscan Nano"
+        self.serial = ""
+        self.raw_file = ""
+
+    def _run(self, coro, timeout: float = 30.0):
+        """bleak needs one event loop for the whole connection: it runs in its own thread."""
+        if self.loop is None:
+            self.loop = asyncio.new_event_loop()
+            threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
 
     async def scan_async(self) -> List[Dict]:
         if not HAS_BLEAK:
             return []
-        devices = []
-        scanner = BleakScanner()
-        found = await scanner.discover(timeout=5)
-        for d in found:
-            if d.name and ('DLP' in d.name or 'NIRscan' in d.name):
-                devices.append({'name': d.name, 'address': d.address, 'rssi': d.rssi})
-        return devices
+        found = await BleakScanner.discover(timeout=5)
+        return [{'name': d.name, 'address': d.address} for d in found
+                if d.name and ('dlp' in d.name.lower() or 'nirscan' in d.name.lower())]
+
+    async def _open(self, address):
+        self.client = BleakClient(address)
+        await self.client.connect()
+        model = bytes(await self.client.read_gatt_char(self.MODEL_UUID)).decode(errors='ignore').strip('\0 ')
+        serial_number = bytes(await self.client.read_gatt_char(self.SERIAL_UUID)).decode(errors='ignore').strip('\0 ')
+        return model, serial_number
+
+    def connect(self) -> Tuple[bool, str]:
+        if not HAS_BLEAK:
+            return False, "bleak not installed (pip install bleak)"
+        try:
+            address = self.address
+            if not address:
+                found = self._run(self.scan_async())
+                if not found:
+                    return False, "TI DLP NIRscan: no device found over Bluetooth"
+                address = found[0]['address']
+            model, self.serial = self._run(self._open(address))
+            if not model:
+                raise RuntimeError("the device did not report a model")
+            self.model, self.address, self.connected = model, address, True
+            return True, f"Connected to {model} (SN: {self.serial}). Scans are saved as raw files."
+        except Exception as e:
+            self.disconnect()
+            return False, f"TI DLP NIRscan: {e}"
+
+    def disconnect(self):
+        if self.client is not None and self.loop is not None:
+            try:
+                self._run(self.client.disconnect())
+            except Exception as e:
+                print(f"TI DLP disconnect: {e}")
+        self.client = None
+        self.connected = False
+
+    async def _scan(self) -> bytes:
+        done = asyncio.get_running_loop().create_future()
+
+        def started(_, value):
+            # notification: 0xFF (scan completed) + 4-byte scan index
+            if len(value) >= 5 and value[0] == 0xFF and not done.done():
+                done.set_result(bytes(value[1:5]))
+
+        await self.client.start_notify(self.START_SCAN, started)
+        await self.client.write_gatt_char(self.START_SCAN, b'\x00', response=True)    # 0 = do not store on SD
+        index = await asyncio.wait_for(done, 60)
+        await self.client.stop_notify(self.START_SCAN)
+
+        complete = asyncio.get_running_loop().create_future()
+        size, parts = [None], []
+
+        def packet(_, value):
+            # multiple-packet: packet 0 = index + uint32 size, then index + data
+            if value[0] == 0:
+                size[0] = int.from_bytes(value[1:5], 'little')
+            else:
+                parts.append(bytes(value[1:]))
+            if size[0] is not None and sum(map(len, parts)) >= size[0] and not complete.done():
+                complete.set_result(b''.join(parts)[:size[0]])
+
+        await self.client.start_notify(self.RETURN_DATA, packet)
+        await self.client.write_gatt_char(self.REQUEST_DATA, index, response=True)
+        data = await asyncio.wait_for(complete, 60)
+        await self.client.stop_notify(self.RETURN_DATA)
+        return data
 
     def acquire_spectrum(self) -> Optional[Spectrum]:
+        """Runs a real scan and saves the serialized data; returns None because it is not interpreted here."""
+        self.last_error = ""
         if not self.connected:
-            # Demo mode
-            x = np.linspace(900, 1700, 228)
-            y = (0.7 * np.exp(-((x - 1450)**2)/500) +
-                 0.5 * np.exp(-((x - 1940)**2)/500) +
-                 0.1 * np.random.normal(0, 0.02, len(x)))
-            return Spectrum(
-                timestamp=datetime.now(),
-                sample_id=f"NIRscan_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                instrument="TI DLP",
-                technique=InstrumentType.NIR,
-                manufacturer="Texas Instruments",
-                model=self.model,
-                x_data=x,
-                y_data=y,
-                x_label="Wavelength (nm)",
-                y_label="Reflectance"
-            )
+            return None
+        try:
+            data = self._run(self._scan(), timeout=150)
+            self.raw_file = os.path.join(os.path.expanduser("~"),
+                                         f"nirscan_{datetime.now().strftime('%Y%m%d_%H%M%S')}.dlpscan")
+            with open(self.raw_file, 'wb') as f:
+                f.write(data)
+            self.last_error = (f"TI DLP NIRscan: scan saved ({len(data)} bytes) to {self.raw_file}; "
+                               "interpret it with TI's DLP Spectrum Library")
+        except Exception as e:
+            self.last_error = f"TI DLP NIRscan: {e}"
         return None
 
 
@@ -1583,12 +1503,15 @@ class TIDLPNIRDriver:
 class UniversalFileParser:
     """Parse any spectral file format"""
 
+    last_error = ""     # why the last parse() returned None
+
     @staticmethod
     def can_parse(filepath: str) -> bool:
         return True  # Universal parser - tries everything
 
     @staticmethod
     def parse(filepath: str) -> Optional[Spectrum]:
+        UniversalFileParser.last_error = ""
         try:
             # Try different formats
             ext = Path(filepath).suffix.lower()
@@ -1626,6 +1549,7 @@ class UniversalFileParser:
                 return UniversalFileParser._parse_fallback(filepath)
 
         except Exception as e:
+            UniversalFileParser.last_error = str(e)
             print(f"Parse error: {e}")
             return None
 
@@ -1760,29 +1684,53 @@ class UniversalFileParser:
 
     @staticmethod
     def _parse_spa(filepath: str) -> Optional[Spectrum]:
-        """Parse Thermo .spa file (simplified)"""
+        """Read a Thermo Nicolet OMNIC .spa file with SpectroChemPy (licence CeCILL-B)."""
+        # SpectroChemPy API reference, read_omnic:
+        # https://www.spectrochempy.fr/latest/reference/generated/spectrochempy.read_omnic.html
         try:
-            with open(filepath, 'rb') as f:
-                data = f.read()
+            from spectrochempy import read_omnic
+        except ImportError:
+            raise RuntimeError("Reading .spa needs the SpectroChemPy library, which is not installed "
+                               "(pip install spectrochempy)")
 
-            # Look for data block (simplified)
-            # In production, you'd use proper spa parsing
+        dataset = read_omnic(filepath)
+        if dataset is None:
+            raise RuntimeError("SpectroChemPy could not read this .spa file")
 
-            x = np.linspace(400, 4000, 1800)
-            y = np.random.normal(0, 1, 1800)
+        x = np.asarray(dataset.x.data, dtype=float)
+        y = np.asarray(dataset.data, dtype=float).squeeze()
+        if y.ndim != 1 or y.shape != x.shape or not y.size:
+            raise RuntimeError("SpectroChemPy did not return a single spectrum for this .spa file")
 
-            return Spectrum(
-                timestamp=datetime.fromtimestamp(os.path.getmtime(filepath)),
-                sample_id=Path(filepath).stem,
-                instrument="Thermo File",
-                technique=InstrumentType.FTIR,
-                x_data=x,
-                y_data=y,
-                file_source=filepath,
-                metadata={'format': 'spa'}
-            )
-        except:
-            return None
+        def label(title, units):
+            return f"{title} ({units})" if units is not None else str(title)
+
+        x_title = str(dataset.x.title).lower()
+        if 'raman' in x_title:
+            technique = InstrumentType.RAMAN
+        elif 'wavenumber' in x_title:
+            technique = InstrumentType.FTIR
+        else:
+            technique = InstrumentType.UNKNOWN
+
+        # NDDataset.acquisition_date is an ISO 8601 string, or None if the file holds no date
+        if dataset.acquisition_date:
+            acquired = datetime.fromisoformat(dataset.acquisition_date)
+        else:
+            acquired = datetime.fromtimestamp(os.path.getmtime(filepath))
+
+        return Spectrum(
+            timestamp=acquired,
+            sample_id=Path(filepath).stem,
+            instrument="Thermo File",
+            technique=technique,
+            x_data=x,
+            y_data=y,
+            x_label=label(dataset.x.title, dataset.x.units),
+            y_label=label(dataset.title, dataset.units),
+            file_source=filepath,
+            metadata={'format': 'spa'}
+        )
 
     @staticmethod
     def _parse_fallback(filepath: str) -> Optional[Spectrum]:
@@ -2539,7 +2487,6 @@ class LiveAcquisitionTab:
         self.instr_combo = ttk.Combobox(left, state="readonly", width=30)
         self.instr_combo.pack(fill=tk.X, pady=2)
         self.instr_combo.bind('<<ComboboxSelected>>', self._on_instrument_selected)
-        self._refresh_instrument_list()
 
         # Parameter frame (will be populated dynamically)
         self.param_frame = tk.LabelFrame(left, text="Acquisition Parameters",
@@ -2589,7 +2536,7 @@ class LiveAcquisitionTab:
         devices = []
         for d in self.plugin.connected_devices:
             if hasattr(d, 'model'):
-                devices.append(f"{d.manufacturer} {d.model}")
+                devices.append(f"{d.manufacturer} {d.model}".strip())
             else:
                 devices.append("Unknown device")
         self.instr_combo['values'] = devices
@@ -2609,7 +2556,7 @@ class LiveAcquisitionTab:
             return
         self.driver = self.plugin.connected_devices[idx]
         # Clear old parameter widgets
-        for w in self.param_widgets.values():
+        for w in self.param_frame.winfo_children():
             w.destroy()
         self.param_widgets.clear()
         # Create new controls based on driver capabilities
@@ -2687,7 +2634,17 @@ class LiveAcquisitionTab:
             # Update driver parameters from UI (thread-safe via queue)
             self.plugin.ui_queue.schedule(self._update_driver_params)
             # Acquire spectrum
-            spec = self.driver.acquire_spectrum()
+            driver = self.driver
+            try:
+                spec = driver.acquire_spectrum()
+            except Exception as e:
+                spec = None
+                driver.last_error = str(e)
+            if spec is None:
+                # Say why and stop, instead of polling silently
+                reason = driver.last_error or f"{driver.model}: no spectrum received"
+                self.plugin.ui_queue.schedule(self._acquisition_failed, reason)
+                break
             if spec is not None:
                 self.current_spectrum = spec
                 self.history.append(spec)
@@ -2700,6 +2657,11 @@ class LiveAcquisitionTab:
                 )
             # Wait according to integration time
             time.sleep(max(0.1, getattr(self.driver, 'integration_time', 100) / 1000))
+
+    def _acquisition_failed(self, reason):
+        self._stop()
+        self.plugin._update_status(f"❌ {reason}", "#e74c3c")
+        self.plugin._add_to_log(f"❌ {reason}")
 
     def _update_plot(self):
         """Redraw plot with current spectrum."""
@@ -3151,7 +3113,7 @@ class SpectroscopyUnifiedSuitePlugin:
 
                 elif "TI" in selection:
                     driver = TIDLPNIRDriver()
-                    success, msg = driver.connect() if hasattr(driver, 'connect') else (True, "TI DLP (Demo)")
+                    success, msg = driver.connect()
                     self.ti = driver
 
                 else:
@@ -3217,8 +3179,9 @@ class SpectroscopyUnifiedSuitePlugin:
             def update_ui():
                 self.import_btn.config(state='normal')
                 if result is None:
-                    self._add_to_log(f"❌ Failed to parse: {Path(path).name}")
-                    self._update_status("❌ Parse failed", "#e74c3c")
+                    reason = UniversalFileParser.last_error
+                    self._add_to_log(f"❌ Failed to parse: {Path(path).name}" + (f" - {reason}" if reason else ""))
+                    self._update_status(f"❌ {reason}" if reason else "❌ Parse failed", "#e74c3c")
                     return
 
                 # Handle both single spectrum and list of spectra
@@ -3269,10 +3232,13 @@ class SpectroscopyUnifiedSuitePlugin:
 
         def batch_thread():
             count = 0
+            reasons = set()     # why files were skipped (e.g. a missing library)
             for ext in ['*.csv', '*.txt', '*.spa', '*.wdf', '*.jdx', '*.dx', '*.dpt', '*.ngs']:
                 for filepath in Path(folder).glob(ext):
                     res = SpectroscopyParserFactory.parse_file(str(filepath))
                     if res is None:
+                        if UniversalFileParser.last_error:
+                            reasons.add(f"{ext}: {UniversalFileParser.last_error}")
                         continue
                     if isinstance(res, list):
                         for spec in res:
@@ -3291,6 +3257,8 @@ class SpectroscopyUnifiedSuitePlugin:
                 self.file_count_var.set(f"{len(self.spectra)} files")
                 self.count_label.config(text=f"📊 {len(self.spectra)} spectra")
                 self._add_to_log(f"📁 Batch imported: {count} spectra from {Path(folder).name}")
+                for reason in sorted(reasons):
+                    self._add_to_log(f"❌ Skipped {reason}")
                 self._update_status(f"✅ Imported {count} spectra", "#27ae60")
                 self.import_btn.config(state='normal')
                 self.batch_btn.config(state='normal')

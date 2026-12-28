@@ -4,9 +4,9 @@ Left panel of the Physical Properties hardware suite (plugins/hardware/physical_
 Uses the suite's own drivers, GranulometerParser, MagSusInterpreter, SoilTextureClassifier, PhysicalMeasurement and
 collect_data(), so a row made here has the columns that "Send to table" in the full suite makes.
 
-  Magnetic Susceptibility   AGICO / Bartington / ZH / Terraplus / Generic serial; reading 'k' -> MagSus_SI_x10-5 (+ instrument,
+  Magnetic Susceptibility   Bartington / ZH SM-30 (others: live control removed); reading 'k' -> MagSus_SI_x10-5 (+ instrument,
                             frequency, field, temperature when the driver gives them); interpretation is added to the row
-  Digital Calipers          Mitutoyo Digimatic (USB HID), Generic USB HID, Bluetooth; reading value_mm -> the dimension
+  Digital Calipers          Mitutoyo (serial, MITUTOYO_PORT), Sylvac Bluetooth; reading value_mm -> the dimension
                             you pick (Thickness_mm by default, like the full suite)
   Granulometer              no live driver in the suite: file import only (CSV / Excel / TXT, via GranulometerParser);
                             USDA texture and Folk class are computed into the row
@@ -58,7 +58,7 @@ class Panel(SuitePanelBase):
     def connection(self, category, model):
         if category == MAGSUS:
             return {"kind": "serial", "label": "Serial port"}
-        # HID calipers are found by vendor id, the Bluetooth caliper scans by name: neither takes a port
+        # the Mitutoyo port comes from MITUTOYO_PORT and the Bluetooth caliper scans by name: no port box
         return {"kind": "none", "label": ""}
 
     def open_device(self, category, model, param):

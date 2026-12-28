@@ -110,7 +110,7 @@ class ScriptingConsolePlugin:
 
         # ========== LEFT PANEL ==========
         # Notebook for Console/Editor
-        notebook = ttk.Notebook(left)
+        notebook = self.notebook = ttk.Notebook(left)
         notebook.pack(fill=tk.BOTH, expand=True)
 
         # Tab 1: Interactive Console
@@ -826,15 +826,15 @@ if processed:
                 if self.save_output_var.get():
                     # Save results
                     result_file = Path(file).with_suffix('.processed.csv')
-                    if 'result' in namespace:
+                    rows = namespace.get('result')
+                    if isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows):
                         import csv
+                        fields = list(dict.fromkeys(k for r in rows for k in r))
                         with open(result_file, 'w', newline='') as f:
-                            if isinstance(namespace['result'], list):
-                                if namespace['result'] and isinstance(namespace['result'][0], dict):
-                                    writer = csv.DictWriter(f, fieldnames=namespace['result'][0].keys())
-                                    writer.writeheader()
-                                    writer.writerows(namespace['result'])
-                    results.append(str(result_file))
+                            writer = csv.DictWriter(f, fieldnames=fields)
+                            writer.writeheader()
+                            writer.writerows(rows)
+                        results.append(str(result_file))
 
             except Exception as e:
                 errors.append(f"{Path(file).name}: {str(e)}")
@@ -847,7 +847,8 @@ if processed:
         else:
             messagebox.showinfo("Batch Complete",
                               f"Processed {len(files)} files\n"
-                              f"Results saved to: {', '.join(results)}")
+                              + (f"Results saved to: {', '.join(results)}" if results else
+                                 "No result files written (set 'result' to a list of dicts to save one)"))
 
         self.batch_status.set("Ready")
         self.batch_progress['value'] = 0

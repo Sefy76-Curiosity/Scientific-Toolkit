@@ -342,28 +342,26 @@ class PythonConsolePlugin:
         stdout = io.StringIO()
         stderr = io.StringIO()
 
-        try:
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                # Check if it's a help command that returns string
-                if code.startswith('help(') or code.startswith('commands(') or \
-                   code.startswith('stats(') or code.startswith('describe(') or \
-                   code.startswith('find('):
-                    result = eval(code, globals(), self.locals)
-                    if result:
-                        self._print_output(str(result) + "\n")
+        error = None
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                try:
+                    compiled = compile(code, "<console>", "eval")     # an expression: show its value
+                except SyntaxError:
+                    exec(compile(code, "<console>", "exec"), self.locals)
                 else:
-                    exec(code, globals(), self.locals)
+                    result = eval(compiled, self.locals)
+                    if result is not None:
+                        print(result if isinstance(result, str) else repr(result))
+            except (Exception, SystemExit) as e:
+                error = f"Error: {type(e).__name__}: {e}\n"
 
-                    output = stdout.getvalue()
-                    if output:
-                        self._print_output(output)
-
-                    error = stderr.getvalue()
-                    if error:
-                        self._print_output(error, error=True)
-
-        except Exception as e:
-            self._print_output(f"Error: {str(e)}\n", error=True)
+        if stdout.getvalue():
+            self._print_output(stdout.getvalue())
+        if stderr.getvalue():
+            self._print_output(stderr.getvalue(), error=True)
+        if error:
+            self._print_output(error, error=True)
 
         self._print_output("\n")
 

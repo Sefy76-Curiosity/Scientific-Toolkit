@@ -5,7 +5,7 @@ Uses the suite's own driver classes, result dataclasses (to_dict) and file parse
 of the matching record in the full suite's "Send to table" (BloodGasResult / ClinicalChemistryResult /
 PulseOximetryReading / UrinalysisStrip / SpectrumReading .to_dict()).
 
-  Blood Gas          Radiometer Blood Gas Analyzer (serial)             Read -> pH, pCO2, pO2, HCO3, BE, sO2, lactate
+  Blood Gas          Radiometer Blood Gas Analyzer (serial)             live control removed: Connect refuses (fields for manual entry)
   Clinical Chemistry HemoCue (serial), Contour Next (USB), FreeStyle Libre (USB HID)   Read -> Test, Result, Flag
   Pulse Oximetry     Contec CMS50E, ChoiceMMed (serial)                 Read / Stream -> SpO2, HR
   Urinalysis         Clinitek Status, Dirui H500 (serial)               Read -> the strip parameters
@@ -35,6 +35,8 @@ DEVICES = {
     "Clinical Chemistry": [
         {"model": "HemoCue", "cls": "HemoCueDriver", "conn": "serial", "read": "read_hb", "kind": "chem",
          "instrument": "HemoCue"},
+        {"model": "HemoCue HbA1c 501", "cls": "HemoCueHbA1cDriver", "conn": "serial", "read": "read_all",
+         "kind": "hba1c", "instrument": "HemoCue HbA1c 501"},
         {"model": "Contour Next", "cls": "ContourNextGlucometer", "conn": "none", "read": "read_glucose",
          "kind": "chem", "instrument": "Contour Next"},
         {"model": "FreeStyle Libre", "cls": "FreestyleLibreReader", "conn": "none", "read": "read_sensor",
@@ -199,6 +201,8 @@ class Panel(SuitePanelBase):
                      if f.name not in ("timestamp", "sample_id", "instrument", "flags")]
             return [Field(n, *BLOOD_GAS_LABELS.get(n, (n, "")), type="number", group="Blood gas" if i == 0 else "")
                     for i, n in enumerate(names)]
+        if kind == "hba1c":
+            return [Field("Test", group="Result"), Field("Result", "Latest result")]
         if kind == "chem":
             return [Field("Test", group="Result"),
                     Field("Result", "Result (value and unit)"),
@@ -227,6 +231,19 @@ class Panel(SuitePanelBase):
             bits = [f"{lab} {getattr(r, n):.2f}" for n, (lab, _) in BLOOD_GAS_LABELS.items()
                     if getattr(r, n, None) is not None][:3]
             return vals, "  ".join(bits) or "no values"
+        if kind == "hba1c":
+            rows = []
+            for r in data["result"]:
+                rows.append({"Sample_ID": r["patient"] or f"HbA1c_{r['number']}",
+                             "Instrument": "HemoCue HbA1c 501", "Test": "HbA1c",
+                             "HbA1c_percent": r["percent"], "HbA1c_mmol_mol": r["mmol_mol"],
+                             "Measured": f"{r['date']} {r['time']}".strip(), "Operator": r["operator"]})
+            self._pending = rows                        # Add Row puts every downloaded record into the table
+            self.sample_id_var.set(rows[0]["Sample_ID"])
+            last = rows[-1]
+            text = f"{last['HbA1c_percent']} % / {last['HbA1c_mmol_mol']} mmol/mol"
+            return ({"Test": "HbA1c", "Result": text, "Instrument": "HemoCue HbA1c 501"},
+                    f"{len(rows)} record(s) downloaded; Add Row adds all")
         if kind == "chem":
             r = data["result"]
             if isinstance(r, list):                                 # FreeStyle Libre: newest of the sensor readings

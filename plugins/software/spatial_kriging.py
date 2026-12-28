@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext, filedialog
 import pandas as pd
 import numpy as np
-import threading
+import re
 import time
 from datetime import datetime
 import matplotlib.pyplot as plt
@@ -701,15 +701,11 @@ class SpatialKrigingPlugin:
             if col.lower() == col_name.lower():
                 return self.df[col].values, col
 
-        # Try partial match
+        # element symbol followed by a non-letter suffix (e.g. "Zr" -> "Zr_ppm")
+        name = col_name.lower()
         for col in self.df.columns:
-            if col_name.lower() in col.lower():
-                return self.df[col].values, col
-
-        # Try without common suffixes
-        base_name = col_name.rstrip('_0123456789()% ')
-        for col in self.df.columns:
-            if base_name.lower() in col.lower():
+            low = str(col).lower()
+            if name and low.startswith(name) and not low[len(name):][:1].isalpha():
                 return self.df[col].values, col
 
         return None, col_name
@@ -751,8 +747,8 @@ class SpatialKrigingPlugin:
         self.progress['value'] = 0
         self.status_label.config(text="Starting interpolation...", fg="orange")
 
-        thread = threading.Thread(target=self._run_interpolation, daemon=True)
-        thread.start()
+        # Tk is not thread-safe: run here; _update_progress keeps the window responsive
+        self._run_interpolation()
 
     def _start_density(self):
         """Start density contour generation (from interactive_contouring)"""
@@ -770,8 +766,7 @@ class SpatialKrigingPlugin:
         self.progress['value'] = 0
         self.status_label.config(text="Generating density contours...", fg="orange")
 
-        thread = threading.Thread(target=self._run_density, daemon=True)
-        thread.start()
+        self._run_density()
 
     def _run_interpolation(self):
         """Run interpolation in thread"""
@@ -810,14 +805,21 @@ class SpatialKrigingPlugin:
                 return
 
             # Update UI
-            self.window.after(0, lambda: self._update_interpolation_results(result))
+            if np.all(np.isnan(result['Z'])):
+                raise ValueError("No grid node has enough neighbours. Increase the search radius "
+                                 "(IDW) or range, or lower 'min neighbors'. The radius is in the "
+                                 "units of the X/Y columns.")
+            self._update_interpolation_results(result)
 
         except Exception as e:
             if not self.cancelled:
                 _msg = str(e)
-                self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Failed: {m}"))
+                messagebox.showerror("Error", f"Failed: {_msg}")
         finally:
-            self.window.after(0, self._reset_processing_ui)
+            try:
+                self._reset_processing_ui()
+            except tk.TclError:
+                pass  # window was closed while computing
 
     def _run_density(self):
         """Run density contour generation (from interactive_contouring)"""
@@ -849,14 +851,17 @@ class SpatialKrigingPlugin:
                 return
 
             # Update UI
-            self.window.after(0, lambda: self._update_density_results(result))
+            self._update_density_results(result)
 
         except Exception as e:
             if not self.cancelled:
                 _msg = str(e)
-                self.window.after(0, lambda m=_msg: messagebox.showerror("Error", f"Density failed: {m}"))
+                messagebox.showerror("Error", f"Density failed: {_msg}")
         finally:
-            self.window.after(0, self._reset_processing_ui)
+            try:
+                self._reset_processing_ui()
+            except tk.TclError:
+                pass  # window was closed while computing
 
     def _generate_kde(self, x_data, y_data, x_label, y_label):
         """Generate Gaussian KDE contours (from interactive_contouring)"""
@@ -922,7 +927,8 @@ class SpatialKrigingPlugin:
         H_smooth = gaussian_filter(H.T, sigma=1.0)
 
         # Create grid
-        X, Y = np.meshgrid(x_edges[:-1], y_edges[:-1])
+        X, Y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2,
+                           (y_edges[:-1] + y_edges[1:]) / 2)  # bin centres
         Z = H_smooth
 
         return {
@@ -1062,7 +1068,9 @@ class SpatialKrigingPlugin:
 
         # Create grid with aspect ratio preservation
         grid_x = self.grid_size_var.get()
-        if self.preserve_aspect_var.get() and hasattr(self, 'aspect_ratio') and self.aspect_ratio > 0:
+        if np.ptp(x) > 0 and np.ptp(y) > 0:
+            self.aspect_ratio = float(np.ptp(x) / np.ptp(y))
+        if self.preserve_aspect_var.get() and self.aspect_ratio > 0:
             grid_y = int(grid_x / self.aspect_ratio)
             if grid_y < 20:  # Minimum grid size
                 grid_y = 20
@@ -1196,8 +1204,12 @@ class SpatialKrigingPlugin:
     def _update_progress(self, value, message):
         """Update progress bar and label"""
         if not self.cancelled:
-            self.window.after(0, lambda: self.progress.configure(value=value))
-            self.window.after(0, lambda: self.status_label.config(text=message, fg="orange"))
+            try:
+                self.progress.configure(value=value)
+                self.status_label.config(text=message, fg="orange")
+                self.window.update()  # lets the user close/cancel while computing
+            except tk.TclError:
+                self.cancelled = True
 
     def _update_interpolation_results(self, result):
         """Update UI with interpolation results"""
@@ -1240,7 +1252,8 @@ class SpatialKrigingPlugin:
 
     def _update_map(self, result):
         """Update the interpolation map"""
-        self.ax.clear()
+        self.figure.clear()  # also removes the previous colour bar
+        self.ax = self.figure.add_subplot(111)
 
         X = result['X']
         Y = result['Y']
@@ -1259,8 +1272,8 @@ class SpatialKrigingPlugin:
                            origin='lower', cmap=cmap, alpha=0.8, aspect='auto')
 
         if self.show_samples_var.get():
-            scatter = self.ax.scatter(x_samples, y_samples, c=z_samples,
-                           cmap=cmap, edgecolor='black', s=30, alpha=0.8)
+            self.ax.scatter(x_samples, y_samples, c=z_samples,
+                           cmap=cmap, norm=im.norm, edgecolor='black', s=30, alpha=0.8)
 
         self.figure.colorbar(im, ax=self.ax, label=z_label)
 
@@ -1274,7 +1287,8 @@ class SpatialKrigingPlugin:
 
     def _update_density_plot(self, result):
         """Update the density contour plot (from interactive_contouring)"""
-        self.density_ax.clear()
+        self.density_figure.clear()
+        self.density_ax = self.density_figure.add_subplot(111)
 
         X = result['X']
         Y = result['Y']
@@ -1432,19 +1446,22 @@ class SpatialKrigingPlugin:
             if len(numeric_cols) > 1 and not self.density_y_var.get():
                 self.density_y_var.set(numeric_cols[1])
 
-            # Auto-detect coordinate columns for interpolation
+            # Auto-detect coordinate columns for interpolation (whole words, so that
+            # e.g. "Yb" or "Tx" are not taken for coordinates)
             for col in numeric_cols:
-                col_lower = col.lower()
-                if any(term in col_lower for term in ['lon', 'long', 'x', 'easting']):
+                words = set(re.split(r'[^a-z]+', str(col).lower()))
+                if words & {'lon', 'long', 'longitude', 'x', 'easting', 'east'}:
                     if not self.lon_var.get():
                         self.lon_var.set(col)
-                if any(term in col_lower for term in ['lat', 'y', 'northing']):
+                if words & {'lat', 'latitude', 'y', 'northing', 'north'}:
                     if not self.lat_var.get():
                         self.lat_var.set(col)
 
-            # Auto-select first numeric column for value if not set
-            if numeric_cols and not self.value_var.get():
-                self.value_var.set(numeric_cols[0])
+            # Auto-select first non-coordinate numeric column for value if not set
+            others = [c for c in numeric_cols
+                      if c not in (self.lon_var.get(), self.lat_var.get())]
+            if others and not self.value_var.get():
+                self.value_var.set(others[0])
 
             # Calculate aspect ratio if both coordinates are selected
             if self.lon_var.get() and self.lat_var.get():
@@ -1506,6 +1523,9 @@ class SpatialKrigingPlugin:
                     self.vario_figure.savefig(filename, dpi=300, bbox_inches='tight')
                 elif current_tab == 3:  # Density tab
                     self.density_figure.savefig(filename, dpi=300, bbox_inches='tight')
+                else:
+                    messagebox.showinfo("Export", "Select the Map, Variogram or Density tab first.")
+                    return
 
                 messagebox.showinfo("Success", f"Exported to:\n{filename}")
                 self._log(f"[{datetime.now().strftime('%H:%M:%S')}] Exported: {filename}")

@@ -3,12 +3,12 @@ CHROMATOGRAPHY & ANALYTICAL CHEMISTRY UNIFIED SUITE v1.5 - PRODUCTION RELEASE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ✓ GC/HPLC/IC: Agilent · Waters · Shimadzu · Thermo/Dionex — NetCDF/CSV parsers
 ✓ GC-MS/LC-MS/ICP-MS: Agilent · Thermo · Waters · Sciex · Bruker — mzML/mzXML
-✓ Benchtop NMR: Magritek Spinsolve — Official Python API (REAL hardware control)
+✓ Benchtop NMR: Magritek Spinsolve — remote-control XML over TCP (not tested on hardware)
 ✓ Plate Readers: Tecan · BioTek · Molecular Devices — CSV/Excel/REST
 ✓ Flow Cytometry: BD · Beckman · Sony — FCS file parsing
-✓ Titrators: Metrohm · Mettler · Hanna — Serial control (REAL hardware)
+✓ Titrators: Metrohm Titrino — RS232 remote control (not tested on hardware)
 ✓ Capillary Electrophoresis: Agilent · Beckman — Electropherogram parsing
-✓ Waters Empower: Full control via Opti-HPLC-Handler (Web API) – polished
+✓ Waters Empower: run sample set methods, read peak results (Opti-HPLC-Handler, Web API)
 ✓ NEW: MoNA Spectral Library Search - REAL online database (200,000+ spectra)
 ✓ NEW: MS/MS Tools - Neutral loss finding, spectrum cleaning, similarity matching
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -33,7 +33,7 @@ PLUGIN_INFO = {
         "pytecan",
         "fcsparser",
         "flowio",
-        "magritek-spinsolve",
+        "nmrglue",
         "h5py",
         "opti-hplc-handler",
         "matchms"
@@ -66,6 +66,8 @@ from typing import Dict, List, Optional, Tuple, Any, Callable, Union
 import warnings
 import urllib.request
 import urllib.parse
+import socket
+import xml.etree.ElementTree as ET
 import json
 import ssl
 warnings.filterwarnings('ignore')
@@ -113,7 +115,8 @@ except ImportError:
     HAS_FCS = False
 
 try:
-    from optihplchandler import EmpowerHandler as EmpowerAPI
+    # package "opti-hplc-handler", import name OptiHPLCHandler
+    from OptiHPLCHandler import EmpowerHandler as EmpowerAPI
     HAS_OPTIHPLC = True
 except ImportError:
     HAS_OPTIHPLC = False
@@ -190,7 +193,7 @@ def check_dependencies():
     deps = {
         'numpy': False, 'pandas': False, 'scipy': False, 'matplotlib': False,
         'pyserial': False, 'netCDF4': False, 'pymzml': False, 'fcsparser': False,
-        'magritek': False, 'optihplc': False, 'matchms': False
+        'nmrglue': False, 'optihplc': False, 'matchms': False
     }
 
     try: import numpy; deps['numpy'] = True
@@ -209,9 +212,9 @@ def check_dependencies():
     except: pass
     try: import fcsparser; deps['fcsparser'] = True
     except: pass
-    try: import magritek; deps['magritek'] = True
+    try: import nmrglue; deps['nmrglue'] = True
     except: pass
-    try: from optihplchandler import EmpowerHandler; deps['optihplc'] = True
+    try: from OptiHPLCHandler import EmpowerHandler; deps['optihplc'] = True
     except: pass
     try: import matchms; deps['matchms'] = True
     except: pass
@@ -1061,159 +1064,239 @@ class NetCDFMSParser:
 # ============================================================================
 
 class MagritekSpinsolveDriver:
-    """Magritek Spinsolve benchtop NMR - Official Python API"""
+    """Magritek Spinsolve benchtop NMR - remote-control XML protocol over TCP.
+
+    Source: flowchem (MIT), src/flowchem/devices/magritek/{spinsolve,_msg_maker,_parser}.py,
+    https://github.com/automatedchemistry/flowchem
+    Result files: nmrglue (BSD), nmrglue/fileio/spinsolve.py, module documentation,
+    https://github.com/jjhelmus/nmrglue
+    "Remote control" must be enabled in the Spinsolve software.
+    """
+
+    END = b"</Message>"
 
     def __init__(self, ip: str = "localhost", port: int = 13000):
         self.ip = ip
         self.port = port
         self.connected = False
-        self.connection = None
+        self.connection = None          # TCP socket
         self.model = ""
         self.serial = ""
         self.firmware = ""
         self.magnet_temp_c = 0
         self.shim_values = []
+        self.protocols = {}             # name -> {option: [allowed values]}
+        self.last_error = ""
+        self.last_protocol = ""
+        self.last_folder = ""
+        self.reply_timeout = 10.0
+        self.idle_timeout = 600.0       # longest silence accepted while a protocol runs
+        self.completed_wait = 120.0     # processing/saving after acquisition
+        self._buffer = b""
+        self._lock = threading.Lock()
 
+    # -- transport ---------------------------------------------------------
+    def _send(self, child: ET.Element):
+        root = ET.Element("Message")
+        root.append(child)
+        self.connection.sendall(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+    def _read_message(self, timeout: float) -> ET.Element:
+        self.connection.settimeout(timeout)
+        while self.END not in self._buffer:
+            chunk = self.connection.recv(65536)
+            if not chunk:
+                raise ConnectionError("Spinsolve closed the connection")
+            self._buffer += chunk
+        raw, self._buffer = self._buffer.split(self.END, 1)
+        return ET.fromstring((raw + self.END).strip())
+
+    def _wait_for(self, tag: str) -> ET.Element:
+        """Return the next reply of the given type, skipping status notifications."""
+        deadline = time.monotonic() + self.reply_timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"no {tag} from Spinsolve")
+            msg = self._read_message(left)
+            if len(msg) and msg[0].tag == tag:
+                return msg[0]
+
+    # -- connection --------------------------------------------------------
     def connect(self) -> Tuple[bool, str]:
-        """Connect to Spinsolve NMR via socket"""
-        if not DEPS.get('magritek', False):
-            return False, "Magritek Spinsolve API not installed - contact Magritek for SDK"
-
+        """Connect and confirm that a spectrometer answers."""
         try:
-            import magritek
-            self.connection = magritek.Spinsolve(self.ip, self.port)
-            self.connection.connect()
-
-            # Get instrument info
-            info = self.connection.get_info()
-            self.model = info.get('model', 'Spinsolve')
-            self.serial = info.get('serial', '')
-            self.firmware = info.get('firmware', '')
-
-            # Get status
-            status = self.connection.get_status()
-            self.magnet_temp_c = status.get('magnet_temperature', 0)
-            self.shim_values = status.get('shims', [])
-
+            self.connection = socket.create_connection((self.ip, self.port), timeout=self.reply_timeout)
+            self._buffer = b""
+            self._send(ET.Element("HardwareRequest"))
+            info = self._wait_for("HardwareResponse")
+            if (info.findtext(".//ConnectedToHardware") or "").strip() != "true":
+                self.disconnect()
+                return False, "Spinsolve software answered, but no spectrometer is connected to it"
+            self.model = (info.findtext(".//SpinsolveType") or "Spinsolve").strip()
+            self.firmware = (info.findtext(".//SpinsolveSoftware") or "").strip()
+            self._load_protocols()
             self.connected = True
-            return True, f"Magritek {self.model} connected (SN: {self.serial})"
-
+            return True, (f"Magritek {self.model} connected (software {self.firmware}, "
+                          f"{len(self.protocols)} protocols)")
         except Exception as e:
-            return False, str(e)
+            self.disconnect()
+            return False, f"{e} (is remote control enabled in the Spinsolve software?)"
+
+    def _load_protocols(self):
+        self._send(ET.Element("AvailableProtocolOptionsRequest"))
+        reply = self._wait_for("AvailableProtocolOptionsResponse")
+        self.protocols = {
+            p.get("protocol"): {o.get("name"): [v.text for v in o.findall("Value")]
+                                for o in p.findall("Option")}
+            for p in reply.iter("Protocol") if p.get("protocol")
+        }
 
     def disconnect(self):
         if self.connection:
             try:
-                self.connection.disconnect()
-            except:
+                self.connection.close()
+            except OSError:
                 pass
+        self.connection = None
         self.connected = False
 
     def get_status(self) -> Dict:
-        """Get instrument status"""
+        """Hardware information as reported now."""
         if not self.connected:
             return {}
         try:
-            return self.connection.get_status()
-        except:
+            with self._lock:
+                self._send(ET.Element("HardwareRequest"))
+                info = self._wait_for("HardwareResponse")
+            return {el.tag: (el.text or "").strip() for el in info.iter() if el is not info and len(el) == 0}
+        except Exception as e:
+            self.last_error = str(e)
             return {}
 
-    def run_experiment_1d_proton(self, ns: int = 16, sw_hz: float = 5000,
-                                  time_s: float = 2.0) -> Optional[MassSpectrum]:
-        """Run 1D proton experiment"""
+    # -- protocols ---------------------------------------------------------
+    def _find_protocol(self, preferred: str, keyword: str) -> Optional[str]:
+        """Pick a protocol from the list the instrument reported."""
+        for name in self.protocols:
+            if name.upper() == preferred:
+                return name
+        matches = sorted(n for n in self.protocols if keyword in n.upper())
+        return matches[0] if matches else None
+
+    def run_protocol(self, name: str, options: Dict = None) -> str:
+        """Start a protocol, wait for it to finish, return its data folder on the Spinsolve PC."""
+        with self._lock:
+            start = ET.Element("Start", {"protocol": name})
+            for key, value in (options or {}).items():
+                ET.SubElement(start, "Option", {"name": str(key), "value": str(value)})
+            self._buffer = b""
+            self.last_protocol = name
+            self._send(start)
+            folder, finished = "", False
+            while True:
+                try:
+                    msg = self._read_message(self.completed_wait if finished else self.idle_timeout)
+                except socket.timeout:
+                    if finished:
+                        return folder
+                    raise TimeoutError(f"no status from Spinsolve for {self.idle_timeout:.0f} s")
+                if not len(msg) or msg[0].tag != "StatusNotification" or not len(msg[0]):
+                    continue
+                note = msg[0][0]
+                folder = note.get("dataFolder") or folder
+                if note.tag == "Error":
+                    self._send(ET.Element("Abort"))
+                    detail = note.get("error") or (note.text or "").strip()
+                    raise RuntimeError(f"Spinsolve reported an error running {name} {detail}".strip())
+                if note.tag == "State" and note.get("status") == "Stopping":
+                    raise RuntimeError(f"{name} was stopped on the instrument")
+                if note.tag == "State" and note.get("status") == "Ready":
+                    finished = True         # acquisition over, processing still running
+                if note.tag == "Completed":
+                    return folder
+
+    @staticmethod
+    def _read_spectrum(folder: str) -> Tuple[np.ndarray, np.ndarray]:
+        """Read ppm axis and intensity from a Spinsolve result folder."""
+        for name in ("spectrum_processed.csv", "spectrum.csv"):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                data = np.loadtxt(path, delimiter=";", ndmin=2)
+                return data[:, 0], data[:, 1]
+        for name in ("spectrum_processed.1d", "spectrum.1d"):
+            if os.path.isfile(os.path.join(folder, name)):
+                try:
+                    from nmrglue.fileio import spinsolve
+                except ImportError:
+                    raise RuntimeError(f"install nmrglue to read {name} in {folder}")
+                dic, data = spinsolve.read(folder, specfile=name)
+                return np.asarray(dic["spectrum"]["xaxis"], float), np.real(data).astype(float)
+        raise RuntimeError(f"the data are on the Spinsolve PC in '{folder}', which holds no readable "
+                           "spectrum from this computer (run here or share the folder under the same path)")
+
+    def _acquire(self, preferred: str, keyword: str, label: str, ns: int) -> Optional[MassSpectrum]:
         if not self.connected:
+            self.last_error = "not connected"
             return None
-
         try:
-            # Configure experiment
-            params = {
-                'experiment': '1d_proton',
-                'ns': ns,
-                'sw_hz': sw_hz,
-                'acquisition_time_s': time_s
-            }
-
-            # Run
-            result = self.connection.run_experiment(params)
-
-            # Get FID and spectrum
-            fid = result.get('fid', [])
-            spectrum = result.get('spectrum', [])
-            ppm = result.get('ppm_axis', [])
-
-            # Create MS object (NMR is like MS with ppm instead of m/z)
+            name = self._find_protocol(preferred, keyword)
+            if not name:
+                raise RuntimeError(f"the instrument reports no {keyword} protocol")
+            # "Number" (scans) is only sent if the instrument lists this value as allowed
+            options = {}
+            if str(ns) in self.protocols[name].get("Number", []):
+                options["Number"] = ns
+            folder = self.last_folder = self.run_protocol(name, options)
+            ppm, intensity = self._read_spectrum(folder)
             nmr = MassSpectrum(
                 timestamp=datetime.now(),
-                sample_id=f"NMR_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                sample_id=f"{label}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
                 technique="NMR",
                 instrument=f"Magritek {self.model}",
                 ionization="N/A",
                 mz=ppm,  # Using mz field for ppm
-                intensity=np.array(spectrum),
-                metadata={'fid': fid, 'params': params}
+                intensity=intensity,
+                metadata={'protocol': name, 'options': options, 'data_folder': folder}
             )
-
-            # Find peaks
-            if HAS_SCIPY and len(spectrum) > 10:
+            if HAS_SCIPY and len(intensity) > 10:
                 from scipy.signal import find_peaks
-                peaks, _ = find_peaks(spectrum, height=0.05*np.max(spectrum))
-                nmr.peaks = [{'mz': float(ppm[p]), 'intensity': float(spectrum[p])} for p in peaks]
-
+                peaks, _ = find_peaks(intensity, height=0.05 * np.max(intensity))
+                nmr.peaks = [{'mz': float(ppm[p]), 'intensity': float(intensity[p])} for p in peaks]
             return nmr
-
         except Exception as e:
-            print(f"Spinsolve experiment error: {e}")
+            self.last_error = str(e)
+            print(f"Spinsolve {label} error: {e}")
             return None
+
+    def run_experiment_1d_proton(self, ns: int = 16, sw_hz: float = 5000,
+                                  time_s: float = 2.0) -> Optional[MassSpectrum]:
+        """Run the instrument's 1D proton protocol (sw/time are the instrument's settings)."""
+        return self._acquire("1D PROTON", "PROTON", "NMR", ns)
 
     def run_experiment_13c(self, ns: int = 256, sw_hz: float = 20000,
                             time_s: float = 1.0) -> Optional[MassSpectrum]:
-        """Run 13C experiment"""
-        if not self.connected:
-            return None
-
-        try:
-            params = {
-                'experiment': '13c',
-                'ns': ns,
-                'sw_hz': sw_hz,
-                'acquisition_time_s': time_s
-            }
-
-            result = self.connection.run_experiment(params)
-            spectrum = result.get('spectrum', [])
-            ppm = result.get('ppm_axis', [])
-
-            nmr = MassSpectrum(
-                timestamp=datetime.now(),
-                sample_id=f"NMR_13C_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                technique="NMR",
-                instrument=f"Magritek {self.model}",
-                ionization="N/A",
-                mz=ppm,
-                intensity=np.array(spectrum),
-                metadata={'params': params}
-            )
-            return nmr
-
-        except Exception as e:
-            print(f"Spinsolve 13C error: {e}")
-            return None
+        """Run the instrument's carbon protocol."""
+        return self._acquire("1D CARBON", "CARBON", "NMR_13C", ns)
 
     def shim(self, auto: bool = True) -> bool:
-        """Run shim routine"""
+        """Shimming is a protocol on Spinsolve; run the one the instrument lists."""
         if not self.connected:
+            self.last_error = "not connected"
             return False
         try:
-            if auto:
-                self.connection.auto_shim()
-            else:
-                self.connection.start_shim()
+            names = sorted((n for n in self.protocols if "SHIM" in n.upper()),
+                           key=lambda n: ("CHECK" in n.upper(), ("QUICK" in n.upper()) != auto))
+            if not names:
+                raise RuntimeError("the instrument reports no shim protocol")
+            self.run_protocol(names[0])
             return True
-        except:
+        except Exception as e:
+            self.last_error = str(e)
             return False
 
     def lock(self, solvent: str = "D2O") -> bool:
         """Lock on solvent"""
+        # No lock command found in the sources above; left as it was (returns False).
         if not self.connected:
             return False
         try:
@@ -1442,7 +1525,19 @@ class FCSParser:
 # ============================================================================
 
 class MetrohmTitratorDriver:
-    """Metrohm Titrino/Titrando serial driver"""
+    """Metrohm Titrino RS232 remote control.
+
+    Source: Metrohm Instructions for Use, section 3 "Operation via RS232" (3.1 General
+    rules, 3.2.2 object tree: UserMeth.Recall, Config.Aux.Prog, Info.TitrResults,
+    Info.ActualInfo.Titrator):
+      719 S Titrino https://www.metrohm.com/content/dam/metrohm/shared/documents/manuals/87/87191103.pdf
+      784 KFP Titrino https://www.metrohm.com/content/dam/metrohm/shared/documents/manuals/87/87841003.pdf
+      758 KFD Titrino https://www.metrohm.com/content/dam/metrohm/shared/documents/manuals/87/87581203.pdf
+    Instrument defaults: 9600 baud, 8 data bits, no parity, 1 stop bit, hardware handshake HWs.
+    Titrando / OMNIS instruments are not covered by these documents.
+    """
+
+    PROMPT_END = b"\n"
 
     def __init__(self, port: str = None, baudrate: int = 9600):
         self.port = port
@@ -1452,7 +1547,37 @@ class MetrohmTitratorDriver:
         self.model = ""
         self.serial_num = ""
         self.firmware = ""
+        self.last_error = ""
+        self.poll_interval = 0.5
+        self.points = []                # (volume_ml, measured value) read from the instrument
+        self._lock = threading.Lock()
+        self._recording = threading.Event()
+        self._recorder = None
 
+    # -- transport ---------------------------------------------------------
+    def _write(self, command: str):
+        self.serial.write((command + "\r\n").encode("ascii"))
+
+    def _query(self, command: str) -> str:
+        """Send a command and return the reply line without quotes ('' if none)."""
+        with self._lock:
+            self.serial.reset_input_buffer()
+            self._write(command)
+            # data blocks end with 2 x CR and LF
+            reply = self.serial.read_until(self.PROMPT_END)
+        return reply.decode("ascii", errors="replace").strip().strip('"').strip()
+
+    def _number(self, command: str) -> Optional[float]:
+        try:
+            return float(self._query(command))
+        except (ValueError, OSError):
+            return None                 # no reply, "NV" or "OV"
+
+    def status(self) -> str:
+        """Detailed status, e.g. $G.Mode.KFT.Inac or $R.Mode... ($D trigger)."""
+        return self._query("$D").replace(" ", "")
+
+    # -- connection --------------------------------------------------------
     def connect(self) -> Tuple[bool, str]:
         if not DEPS.get('pyserial', False):
             return False, "pyserial not installed"
@@ -1469,7 +1594,7 @@ class MetrohmTitratorDriver:
                         break
 
             if not self.port:
-                return False, "No Metrohm titrator found"
+                return False, "No Metrohm titrator found - enter its serial port"
 
             self.serial = serial.Serial(
                 port=self.port,
@@ -1480,191 +1605,167 @@ class MetrohmTitratorDriver:
                 timeout=2
             )
 
-            # Get ID
-            self.serial.write(b"ID\r\n")
-            response = self.serial.readline().decode().strip()
-            if response:
-                self.model = response
+            # Program version, e.g. "719.0021" (device type and version)
+            reply = self._query("&Config.Aux.Prog $Q")
+            found = re.search(r"(\d{3})\.(\d{4})", reply)
+            if not found:
+                self.disconnect()
+                return False, f"No Titrino reply on {self.port} (received {reply!r})"
+            self.model = f"Titrino {found.group(1)}"
+            self.firmware = found.group(0)
 
             self.connected = True
-            return True, f"Metrohm {self.model} connected on {self.port}"
+            return True, f"Metrohm {self.model} (program {self.firmware}) connected on {self.port}"
 
         except Exception as e:
+            self.disconnect()
             return False, str(e)
 
     def disconnect(self):
+        self._stop_recorder()
         if self.serial and self.serial.is_open:
             self.serial.close()
         self.connected = False
 
-    def start_titration(self, method: str = "1") -> bool:
-        """Start titration"""
+    # -- titration ---------------------------------------------------------
+    def start_titration(self, method: str = None) -> bool:
+        """Start the titration. A method name (max 8 characters) is loaded first if given;
+        otherwise the method active on the instrument runs."""
         if not self.connected:
             return False
         try:
-            self.serial.write(f"START {method}\r\n".encode())
+            self._stop_recorder()
+            if method:
+                with self._lock:
+                    self._write(f'&UserMeth.Recall.Name "{method[:8]}"')
+                    self._write("&UserMeth.Recall $G")
+                state = self.status()
+                if not state or ";E" in state:
+                    self.last_error = f"loading method {method!r} failed (status {state!r})"
+                    return False
+            with self._lock:
+                self._write("&Mode $G")
+            state = self.status()
+            if not state.startswith("$G"):
+                self.last_error = f"titrator did not start (status {state!r})"
+                return False
+            self.points = []
+            self._recording.set()
+            self._recorder = threading.Thread(target=self._record, daemon=True)
+            self._recorder.start()
             return True
-        except:
+        except Exception as e:
+            self.last_error = str(e)
             return False
+
+    def _record(self):
+        """Collect volume and measured value while the titration runs."""
+        try:
+            while self._recording.is_set():
+                volume = self._number("&Info.ActualInfo.Titrator.V $Q")
+                signal = self._number("&Info.ActualInfo.Titrator.Meas $Q")
+                if volume is not None and signal is not None:
+                    point = (volume, signal)
+                    if not self.points or point != self.points[-1]:
+                        self.points.append(point)
+                if self.status().startswith(("$R", "$S")):
+                    break
+                time.sleep(self.poll_interval)
+        except Exception as e:
+            self.last_error = str(e)
+        self._recording.clear()
+
+    def _stop_recorder(self):
+        self._recording.clear()
+        if self._recorder and self._recorder is not threading.current_thread():
+            self._recorder.join(timeout=10)
+        self._recorder = None
 
     def stop_titration(self) -> bool:
         """Stop titration"""
         if not self.connected:
             return False
         try:
-            self.serial.write(b"STOP\r\n")
-            return True
-        except:
+            with self._lock:
+                self._write("&Mode $S")
+            state = self.status()
+            self._stop_recorder()
+            return bool(state) and not state.startswith("$G")
+        except Exception as e:
+            self.last_error = str(e)
             return False
 
     def read_curve(self) -> Optional[TitrationCurve]:
-        """Read titration curve"""
+        """Curve recorded since start_titration(), with the instrument's endpoint."""
         if not self.connected:
             return None
 
         try:
-            self.serial.write(b"DATA:CURVE?\r\n")
-            data = []
-            while True:
-                line = self.serial.readline().decode().strip()
-                if not line or line.startswith('END'):
-                    break
-                if ',' in line:
-                    parts = line.split(',')
-                    try:
-                        vol = float(parts[0])
-                        sig = float(parts[1])
-                        data.append([vol, sig])
-                    except:
-                        pass
+            points = list(self.points)
+            if not points:
+                self.last_error = "no points recorded - start the titration from here first"
+                return None
+            volume = np.array([p[0] for p in points])
+            signal = np.array([p[1] for p in points])
+            curve = TitrationCurve(
+                timestamp=datetime.now(),
+                sample_id=f"Titration_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                instrument=f"Metrohm {self.model}",
+                volume_ml=volume,
+                signal_mv=signal
+            )
+            rising = np.concatenate(([True], np.diff(volume) > 0))
+            if rising.all() and len(volume) > 5:
+                curve.d_signal_dv = np.gradient(signal, volume)
 
-            if data:
-                df = pd.DataFrame(data, columns=['volume_ml', 'signal_mv'])
-                curve = TitrationCurve(
-                    timestamp=datetime.now(),
-                    sample_id=f"Titration_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                    instrument=f"Metrohm {self.model}",
-                    titrant="Unknown",
-                    volume_ml=df['volume_ml'].values,
-                    signal_mv=df['signal_mv'].values
-                )
-
-                # Calculate derivative
-                if HAS_SCIPY and len(df) > 5:
-                    dv = np.gradient(df['volume_ml'].values)
-                    ds = np.gradient(df['signal_mv'].values)
-                    curve.d_signal_dv = ds / dv
-
-                    # Find equivalence point (max of derivative)
-                    if curve.d_signal_dv is not None:
-                        max_idx = np.argmax(np.abs(curve.d_signal_dv))
-                        curve.endpoint_volume_ml = float(df['volume_ml'].values[max_idx])
-                        curve.equivalence_points = [curve.endpoint_volume_ml]
-
-                return curve
+            endpoint = self._number("&Info.TitrResults.EP.1.V $Q")
+            if endpoint is not None:
+                curve.metadata['endpoint_source'] = "instrument"
+            elif curve.d_signal_dv is not None:
+                endpoint = float(volume[np.argmax(np.abs(curve.d_signal_dv))])
+                curve.metadata['endpoint_source'] = "maximum of first derivative"
+            if endpoint is not None:
+                curve.endpoint_volume_ml = endpoint
+                curve.equivalence_points = [endpoint]
+            curve.result_value = self.get_result()
+            return curve
 
         except Exception as e:
+            self.last_error = str(e)
             print(f"Read curve error: {e}")
 
         return None
 
     def get_result(self) -> Optional[float]:
-        """Get result (concentration, % water)"""
+        """First calculated result (concentration, % water)"""
         if not self.connected:
             return None
-        try:
-            self.serial.write(b"RESULT?\r\n")
-            response = self.serial.readline().decode().strip()
-            return float(response)
-        except:
-            return None
+        return self._number("&Info.TitrResults.RS.1.Value $Q")
+
+
+# Live control for Mettler Toledo titrators was AI-fabricated (invented commands) and has been removed.
+# See documentation/REMOVED_HARDWARE_SUPPORT.md. File import is unaffected.
+REMOVED_SUPPORT = ("Mettler Toledo Titrator",)
+REMOVED_MESSAGE = ("Live control removed: the earlier commands were AI-fabricated. "
+                   "See documentation/REMOVED_HARDWARE_SUPPORT.md.")
 
 
 class MettlerTitratorDriver:
-    """Mettler Toledo T70/T90 serial driver"""
+    """Mettler Toledo T70/T90: no manufacturer remote command set was available."""
 
     def __init__(self, port: str = None):
         self.port = port
         self.serial = None
         self.connected = False
-        self.model = ""
+        self.model = "Mettler Toledo Titrator"
 
     def connect(self) -> Tuple[bool, str]:
-        if not DEPS.get('pyserial', False):
-            return False, "pyserial not installed"
-
-        try:
-            import serial
-
-            if not self.port:
-                import serial.tools.list_ports
-                ports = serial.tools.list_ports.comports()
-                for p in ports:
-                    if 'mettler' in p.description.lower() or 't70' in p.description.lower():
-                        self.port = p.device
-                        break
-
-            if not self.port:
-                return False, "No Mettler titrator found"
-
-            self.serial = serial.Serial(
-                port=self.port,
-                baudrate=9600,
-                bytesize=7,
-                parity='E',
-                stopbits=1,
-                timeout=2
-            )
-
-            self.model = "Mettler Toledo Titrator"
-            self.connected = True
-            return True, f"Mettler connected on {self.port}"
-
-        except Exception as e:
-            return False, str(e)
+        return False, f"Mettler Toledo titrator: {REMOVED_MESSAGE}"
 
     def disconnect(self):
-        if self.serial and self.serial.is_open:
-            self.serial.close()
         self.connected = False
 
     def read_continuous(self, duration_s: float = 60, interval_s: float = 1) -> Optional[TitrationCurve]:
-        """Read continuous titration data"""
-        if not self.connected:
-            return None
-
-        try:
-            volumes = []
-            signals = []
-            start_time = time.time()
-
-            while time.time() - start_time < duration_s:
-                self.serial.write(b"MEAS?\r\n")
-                response = self.serial.readline().decode().strip()
-                if response and ',' in response:
-                    parts = response.split(',')
-                    try:
-                        vol = float(parts[0])
-                        sig = float(parts[1])
-                        volumes.append(vol)
-                        signals.append(sig)
-                    except:
-                        pass
-                time.sleep(interval_s)
-
-            if volumes:
-                curve = TitrationCurve(
-                    timestamp=datetime.now(),
-                    sample_id=f"Mettler_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                    instrument=self.model,
-                    volume_ml=np.array(volumes),
-                    signal_mv=np.array(signals)
-                )
-                return curve
-
-        except Exception as e:
-            print(f"Mettler read error: {e}")
-
         return None
 
 
@@ -1672,7 +1773,15 @@ class MettlerTitratorDriver:
 # NEW: WATERS EMPOWER DRIVER (using Opti-HPLC-Handler, polished)
 # ============================================================================
 class WatersEmpowerDriver:
-    """Waters Empower Web API control via Opti-HPLC-Handler"""
+    """Waters Empower Web API via Opti-HPLC-Handler.
+
+    Source: Novo Nordisk OptiHPLCHandler (BSD-3), OptiHPLCHandler/empower_handler.py,
+    https://github.com/novonordisk-research/OptiHPLCHandler
+    Instruments are listed as "node / system". A "method" is an Empower sample set
+    method and a "sequence" is a sample set.
+    """
+
+    SEP = " / "
 
     def __init__(self, api_url: str, project: str, username: str = ""):
         self.api_url = api_url
@@ -1683,33 +1792,41 @@ class WatersEmpowerDriver:
         self.instruments = []
         self.methods = []
         self.sequences = []
+        self.last_error = ""
 
     def connect(self, password: str) -> Tuple[bool, str]:
         """Connect to Empower server"""
         if not HAS_OPTIHPLC:
-            return False, "Opti-HPLC-Handler not installed"
+            return False, "opti-hplc-handler not installed"
+        if not password:
+            # without a password the library would prompt on the console and block
+            return False, "enter the Empower password"
 
         try:
-            # Create API client
             self.client = EmpowerAPI(
-                base_url=self.api_url,
+                address=self.api_url,
                 project=self.project,
                 username=self.username,
-                password=password
+                allow_login_without_context_manager=True,
+                auto_login=False
             )
-            # Test connection by fetching instruments
-            self.instruments = self.client.get_instruments()
+            self.client.login(password=password)
+            self.instruments = [f"{node}{self.SEP}{system}"
+                                for node in self.client.GetNodeNames()
+                                for system in self.client.GetSystemNames(node)]
             self.connected = True
-            return True, f"Connected to Empower project '{self.project}'"
+            return True, (f"Connected to Empower project '{self.project}' "
+                          f"({len(self.instruments)} chromatographic systems)")
         except Exception as e:
+            self.disconnect()
             return False, str(e)
 
     def disconnect(self):
         if self.client:
             try:
                 self.client.logout()
-            except:
-                pass
+            except Exception as e:
+                print(f"Empower logout error: {e}")
         self.connected = False
         self.client = None
 
@@ -1718,73 +1835,95 @@ class WatersEmpowerDriver:
         if not self.connected:
             return {}
         try:
-            return {inst: self.client.get_instrument_status(inst) for inst in self.instruments}
-        except:
+            return {inst: self.client.GetStatus(*inst.split(self.SEP, 1)) for inst in self.instruments}
+        except Exception as e:
+            self.last_error = str(e)
             return {}
 
     def list_methods(self) -> List[str]:
-        """Retrieve available methods"""
+        """Sample set methods in the project"""
         if not self.connected:
             return []
         try:
-            self.methods = self.client.get_methods()
+            self.methods = list(self.client.GetSampleSetMethodList())
             return self.methods
-        except:
+        except Exception as e:
+            self.last_error = str(e)
             return []
 
-    def start_sequence(self, instrument: str, method: str, sample_list: List[Dict]) -> bool:
+    def start_sequence(self, instrument: str, method: str, sample_list: List[Dict] = None) -> bool:
         """
-        Start a sequence (sample set) on the specified instrument.
-        sample_list: list of dicts with keys 'sample_name', 'vial', 'inj_volume', etc.
+        Run an existing sample set method (with the sample lines stored in it) on a system.
+        A separate sample_list is not supported here and is refused.
         """
         if not self.connected:
             return False
+        if sample_list:
+            self.last_error = "custom sample lists are not supported; save them in the sample set method"
+            return False
         try:
-            self.client.start_sequence(instrument, method, sample_list)
+            node, system = instrument.split(self.SEP, 1)
+            self.client.RunExperiment(method, node, system)
             return True
         except Exception as e:
+            self.last_error = str(e)
             print(f"Start sequence error: {e}")
             return False
 
     def list_sequences(self) -> List[str]:
-        """Retrieve sequences that have run (for result download)"""
+        """Sample sets in the project (for result download)"""
         if not self.connected:
             return []
         try:
-            self.sequences = self.client.get_sequences()
+            sets = self.client.GetSampleSets("SampleSetName", "EQ", "*")
+            self.sequences = list(dict.fromkeys(
+                r["SampleSetName"] for r in sets if r.get("SampleSetName")))
             return self.sequences
-        except:
+        except Exception as e:
+            self.last_error = str(e)
             return []
 
     def get_results(self, sequence_name: str) -> Optional[List[Chromatogram]]:
         """
-        Download chromatograms from a completed sequence and convert to Chromatogram objects.
-        Returns a list of Chromatogram objects.
+        Peak results of a sample set. The library offers no raw trace download, so the
+        Chromatogram objects carry peaks but no time/intensity arrays.
         """
         if not self.connected:
             return None
         try:
-            # Fetch result data (assuming the SDK returns a list of dicts with time and intensity)
-            raw_data = self.client.get_sequence_results(sequence_name)
+            records, page = [], 1
+            while True:
+                batch = self.client.GetResults("SampleSetName", "EQ", sequence_name,
+                                               page_number=page, page_size=50)
+                records.extend(batch)
+                if len(batch) < 50:
+                    break
+                page += 1
+
             chromatograms = []
-            for item in raw_data:
-                # Expected format: each item has sample_id, time_array, intensity_array
+            for item in records:
                 chrom = Chromatogram(
                     timestamp=datetime.now(),
-                    sample_id=item.get('sample_name', 'Unknown'),
+                    sample_id=str(item.get('SampleName') or 'Unknown'),
                     technique="HPLC",
                     instrument="Waters Empower",
-                    detector="UV",
-                    time_min=np.array(item['time']),
-                    intensity=np.array(item['intensity']),
-                    metadata={'sequence': sequence_name}
+                    detector=str(item.get('ChannelName') or ''),
+                    metadata={'sequence': sequence_name, 'result_id': item['id'],
+                              'acquired': item.get('DateAcquired')}
                 )
-                # Optionally run peak finding
-                if HAS_SCIPY:
-                    chrom.find_peaks()
+                for peak in self.client.GetPeaks([item['id']]):
+                    rt, area = peak.get('RetentionTime'), peak.get('Area')
+                    if rt is None or area is None:
+                        continue
+                    height = peak.get('Height')
+                    chrom.peaks.append({
+                        'time_min': float(rt), 'area': float(area),
+                        'intensity': float(height) if height is not None else float('nan'),
+                        'name': peak.get('Name') or ''})
                 chromatograms.append(chrom)
             return chromatograms
         except Exception as e:
+            self.last_error = str(e)
             print(f"Get results error: {e}")
             return None
 
@@ -1887,82 +2026,98 @@ class BeckmanCEParser:
 # NEW: MoNA SPECTRAL LIBRARY SEARCH - FULLY WORKING
 # ============================================================================
 class MoNASpectralLibrary:
-    """Real MoNA API spectral library search"""
+    """MoNA (MassBank of North America) similarity search.
+
+    Source: MoNA server, SimilarityController.scala, SimilaritySearchService.scala and
+    MessageTypes.scala, https://github.com/metabolomics-us/MoNA
+    POST /rest/similarity/search?size=N, spectrum as "mz:intensity ...", score 0-1.
+    """
 
     def __init__(self):
         self.base_url = "https://mona.fiehnlab.ucdavis.edu/rest"
         self.cache = {}
+        self.last_error = ""
+
+    @staticmethod
+    def _peaks_from_string(text: str) -> List[Dict]:
+        peaks = []
+        for pair in (text or "").split():
+            mz, _, intensity = pair.partition(":")
+            peaks.append({'mz': float(mz), 'intensity': float(intensity)})
+        return peaks
+
+    @staticmethod
+    def _describe(record: Dict) -> Dict:
+        """Flatten a MoNA spectrum record to the fields the interface shows."""
+        compound = (record.get('compound') or [{}])[0]
+        meta = {m.get('name', '').lower(): m.get('value') for m in compound.get('metaData') or []}
+        spec_meta = {m.get('name', '').lower(): m.get('value') for m in record.get('metaData') or []}
+        names = compound.get('names') or []
+        return {
+            'name': names[0].get('name', 'Unknown') if names else 'Unknown',
+            'formula': str(meta.get('molecular formula') or ''),
+            'inchikey': compound.get('inchiKey') or str(meta.get('inchikey') or ''),
+            'smiles': str(meta.get('smiles') or ''),
+            'instrument': str(spec_meta.get('instrument') or ''),
+            'collision_energy': str(spec_meta.get('collision energy') or ''),
+            'id': str(record.get('id') or ''),
+        }
+
+    def _request(self, path: str, body: Dict = None):
+        req = urllib.request.Request(
+            self.base_url + path,
+            data=json.dumps(body).encode('utf-8') if body is not None else None,
+            headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+            method='POST' if body is not None else 'GET')
+        # default TLS verification
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return json.loads(response.read().decode())
 
     def search_by_peaks(self, peaks: List[Tuple[float, float]], precursor_mz: float = None,
-                        tolerance: float = 0.5, top_n: int = 20) -> List[Dict]:
+                        tolerance: float = 0.5, top_n: int = 20) -> Optional[List[Dict]]:
         """
-        Search MoNA using peak list
-        peaks: list of (mz, intensity) tuples
+        Search MoNA using a peak list of (mz, intensity) tuples.
+        Returns [] for no match and None if the search failed (see last_error).
         """
+        self.last_error = ""
         try:
-            # Format peaks for MoNA API
-            peak_list = [{"mz": float(mz), "intensity": float(intensity)}
-                        for mz, intensity in peaks[:50]]  # Limit to top 50 peaks
-
-            # Build query
+            strongest = sorted(((float(m), float(i)) for m, i in peaks if float(i) > 0),
+                               key=lambda p: p[1], reverse=True)[:100]
+            if not strongest:
+                raise ValueError("the spectrum has no positive peaks")
             query = {
-                "peaks": peak_list,
-                "tolerance": tolerance,
-                "instrumentType": "ESI-QTOF"  # Default
+                "spectrum": " ".join(f"{m:.6f}:{i:.6g}" for m, i in sorted(strongest)),
+                "minSimilarity": 0.5,
+                "precursorToleranceDa": tolerance,
             }
-
             if precursor_mz:
-                query["precursorMz"] = precursor_mz
+                query["precursorMZ"] = float(precursor_mz)
 
-            # Make API request
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
+            results = self._request(f"/similarity/search?size={max(1, min(top_n, 50))}", query)
 
-            data = json.dumps(query).encode('utf-8')
-            req = urllib.request.Request(
-                f"{self.base_url}/spectra/search",
-                data=data,
-                headers={'Content-Type': 'application/json'},
-                method='POST'
-            )
-
-            with urllib.request.urlopen(req, context=ctx, timeout=10) as response:
-                results = json.loads(response.read().decode())
-
-            # Format results
             formatted = []
-            for hit in results[:top_n]:
-                formatted.append({
-                    'name': hit.get('name', 'Unknown'),
-                    'score': hit.get('score', 0),
-                    'formula': hit.get('formula', ''),
-                    'inchikey': hit.get('inchikey', ''),
-                    'smiles': hit.get('smiles', ''),
-                    'instrument': hit.get('instrument', ''),
-                    'collision_energy': hit.get('collisionEnergy', ''),
-                    'id': hit.get('id', '')
-                })
-
+            for result in results[:top_n]:
+                entry = self._describe(result.get('hit') or {})
+                entry['score'] = float(result.get('score', 0))
+                formatted.append(entry)
             return formatted
 
         except Exception as e:
+            self.last_error = str(e)
             print(f"MoNA search error: {e}")
-            return []
-
-    def get_spectrum_by_id(self, spectrum_id: str) -> Optional[Dict]:
-        """Fetch full spectrum by ID"""
-        try:
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-
-            req = urllib.request.Request(f"{self.base_url}/spectra/{spectrum_id}")
-            with urllib.request.urlopen(req, context=ctx, timeout=10) as response:
-                return json.loads(response.read().decode())
-        except:
             return None
 
+    def get_spectrum_by_id(self, spectrum_id: str) -> Optional[Dict]:
+        """Fetch a full spectrum: description fields plus 'peaks'."""
+        try:
+            record = self._request(f"/spectra/{urllib.parse.quote(str(spectrum_id), safe='')}")
+            entry = self._describe(record)
+            entry['peaks'] = self._peaks_from_string(record.get('spectrum'))
+            return entry if entry['peaks'] else None
+        except Exception as e:
+            self.last_error = str(e)
+            print(f"MoNA fetch error: {e}")
+            return None
 
 # ============================================================================
 # NEW: ADVANCED MS/MS TOOLS - FULLY WORKING
@@ -2629,7 +2784,7 @@ class ChromatographyAnalyticalSuitePlugin:
 
         row_e7 = tk.Frame(empower_frame, bg="white")
         row_e7.pack(fill=tk.X, pady=2)
-        self.empower_start_btn = ttk.Button(row_e7, text="▶ Start Sequence (demo)",
+        self.empower_start_btn = ttk.Button(row_e7, text="▶ Start Sequence",
                                              command=self._empower_start_sequence, width=20,
                                              state='disabled')
         self.empower_start_btn.pack(side=tk.LEFT, padx=2)
@@ -3058,12 +3213,15 @@ class ChromatographyAnalyticalSuitePlugin:
             )
 
             def update_ui():
-                self.search_results = results
+                self.search_results = results or []
 
-                if results:
+                if results is None:
+                    self.search_status.config(text="Search failed")
+                    self._add_to_log(f"❌ MoNA search failed: {self.mona_library.last_error}")
+                elif results:
                     for hit in results:
                         self.result_tree.insert('', 'end', values=(
-                            f"{hit['score']:.0f}",
+                            f"{hit['score']:.3f}",
                             hit['name'][:40],
                             hit['formula'],
                             hit['instrument'][:20],
@@ -3091,7 +3249,7 @@ class ChromatographyAnalyticalSuitePlugin:
 
         # Find match in results
         for hit in self.search_results:
-            if hit['id'] in values[4] or hit['name'] == values[1]:
+            if hit['id'][:15] == str(values[4]) or hit['name'] == values[1]:
                 self.selected_match = hit
 
                 # Show details
@@ -3153,6 +3311,9 @@ class ChromatographyAnalyticalSuitePlugin:
                         self._add_to_log(f"📊 Overlaid library spectrum: {match_spec.sample_id}")
 
                 self.ui_queue.schedule(update_ui)
+            else:
+                self.ui_queue.schedule(self._add_to_log,
+                                       f"❌ Could not fetch library spectrum: {self.mona_library.last_error}")
 
         threading.Thread(target=fetch_thread, daemon=True).start()
 
@@ -3204,7 +3365,7 @@ class ChromatographyAnalyticalSuitePlugin:
                         self.notebook.select(1)
                     self._add_to_log("✅ 1H NMR experiment complete")
                 else:
-                    self._add_to_log("❌ NMR experiment failed")
+                    self._add_to_log(f"❌ NMR experiment failed: {self.spinsolve.last_error}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3226,6 +3387,8 @@ class ChromatographyAnalyticalSuitePlugin:
                         self.plot_embedder.plot_spectrum(nmr)
                         self.notebook.select(1)
                     self._add_to_log("✅ 13C NMR experiment complete")
+                else:
+                    self._add_to_log(f"❌ 13C experiment failed: {self.spinsolve.last_error}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3240,9 +3403,9 @@ class ChromatographyAnalyticalSuitePlugin:
 
             def update_ui():
                 if success:
-                    self._add_to_log("✅ Shim complete")
+                    self._add_to_log(f"✅ Shim complete ({self.spinsolve.last_protocol})")
                 else:
-                    self._add_to_log("❌ Shim failed")
+                    self._add_to_log(f"❌ Shim failed: {self.spinsolve.last_error}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3279,7 +3442,7 @@ class ChromatographyAnalyticalSuitePlugin:
                 if success:
                     self._add_to_log("✅ Titration started")
                 else:
-                    self._add_to_log("❌ Failed to start titration")
+                    self._add_to_log(f"❌ Failed to start titration: {self.metrohm.last_error}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3298,9 +3461,11 @@ class ChromatographyAnalyticalSuitePlugin:
                     if self.plot_embedder:
                         self.plot_embedder.plot_titration(curve)
                         self.notebook.select(1)
-                    self._add_to_log(f"✅ Titration curve read: {curve.endpoint_volume_ml:.3f} mL EP")
+                    ep = curve.endpoint_volume_ml
+                    ep_text = f"{ep:.3f} mL EP" if ep is not None else "no endpoint yet"
+                    self._add_to_log(f"✅ Titration curve read: {len(curve.volume_ml)} points, {ep_text}")
                 else:
-                    self._add_to_log("❌ Failed to read curve")
+                    self._add_to_log(f"❌ Failed to read curve: {self.metrohm.last_error}")
 
             self.ui_queue.schedule(update_ui)
 
@@ -3410,30 +3575,31 @@ class ChromatographyAnalyticalSuitePlugin:
         threading.Thread(target=list_thread, daemon=True).start()
 
     def _empower_start_sequence(self):
-        """Start a sequence (demo – uses a hardcoded sample list)"""
+        """Run the selected sample set method on the selected system, after confirmation."""
         if not self.empower or not self.empower.connected:
             return
         instrument = self.empower_instrument_var.get()
         method = self.empower_method_var.get()
         if not instrument or not method:
-            messagebox.showwarning("Missing selection", "Select instrument and method")
+            messagebox.showwarning("Missing selection", "Select an instrument and a sample set method")
+            return
+        if messagebox.askyesno(
+                "Start Empower sample set",
+                f"Run sample set method '{method}' on {instrument}?\n\n"
+                "The instrument will inject using the sample lines stored in that method.") is not True:
             return
 
-        samples = [
-            {"sample_name": "Standard1", "vial": "1:A,1", "inj_volume": 10},
-            {"sample_name": "Sample1", "vial": "1:B,1", "inj_volume": 10},
-        ]
+        def start_thread():
+            success = self.empower.start_sequence(instrument, method)
 
-        def run_thread():
-            success = self.empower.start_sequence(instrument, method, samples)
             def update_ui():
                 if success:
-                    self._add_to_log(f"✅ Sequence started on {instrument} with method {method}")
+                    self._add_to_log(f"✅ Empower accepted the run request: {method} on {instrument}")
                 else:
-                    self._add_to_log(f"❌ Failed to start sequence")
+                    self._add_to_log(f"❌ Empower did not start the run: {self.empower.last_error}")
             self.ui_queue.schedule(update_ui)
 
-        threading.Thread(target=run_thread, daemon=True).start()
+        threading.Thread(target=start_thread, daemon=True).start()
 
     def _empower_get_results(self):
         """Download results from a completed sequence and add to chromatograms"""
@@ -3452,12 +3618,14 @@ class ChromatographyAnalyticalSuitePlugin:
                         self.chromatograms.append(c)
                     self.current_chrom = chroms[0]
                     self._update_tree()
-                    if self.plot_embedder:
+                    if self.plot_embedder and chroms[0].time_min is not None:
                         self.plot_embedder.plot_chromatogram(chroms[0])
                         self.notebook.select(1)
-                    self._add_to_log(f"📥 Downloaded {len(chroms)} chromatograms from sequence {seq}")
+                    total = sum(len(c.peaks) for c in chroms)
+                    self._add_to_log(f"📥 Downloaded {len(chroms)} results ({total} peaks, no raw traces) "
+                                     f"from sample set {seq}")
                 else:
-                    self._add_to_log(f"❌ Failed to download results from {seq}")
+                    self._add_to_log(f"❌ No results from {seq} {self.empower.last_error}")
             self.ui_queue.schedule(update_ui)
 
         threading.Thread(target=download_thread, daemon=True).start()

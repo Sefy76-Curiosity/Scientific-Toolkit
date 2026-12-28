@@ -5,12 +5,11 @@ The suite has no device table: its instrument list is built inside the window (a
 driver choice is an if/elif chain in _connect_instrument (line ~3076). DEVICES below is a copy of those two, nothing else.
 
 What can really be driven (read the driver code before trusting a spectrum):
-  PerkinElmer FTIR (serial)      acquire_spectrum() talks to the instrument, only when a COM port is given/found
-  B&W Tek Raman (serial)         same
+  B&W Tek Raman (vendor DLL)     acquire_spectrum() reads the instrument, port box = SDK model@laser nm
+  (PerkinElmer: live control removed, see REMOVED_SUPPORT in the suite)
   Ocean Insight Raman / UV-Vis   seabreeze, only when seabreeze finds a spectrometer
-Every other driver (Thermo, Bruker, Agilent, Horiba, Metrohm, Avantes, Thorlabs, Viavi, TI DLP) has an acquire_spectrum()
-that returns a SYNTHETIC spectrum (or None) whatever the connection says, and a driver in its "Demo Mode" (no port / no
-device found) does the same. The panel refuses those: no simulated spectrum is ever put into the data table from here.
+Every other driver (Thermo, Bruker, Agilent, Horiba, Metrohm, Avantes, Thorlabs, Viavi, TI DLP) has no verified code
+that reads the instrument. The panel refuses those rather than connect to something it cannot read.
 
   reading     -> a Spectrum of the suite; peaks are found and compounds identified with the suite's own methods
                  (as Find Peaks + Identify Compounds do), and the columns of 'Send to table' fill the boxes
@@ -32,7 +31,7 @@ DEVICES = {
         ("Agilent Handheld", "AgilentFTIRDriver", "serial", "Port"),
     ],
     "Raman": [
-        ("B&W Tek", "BWTekRamanDriver", "serial", "Port"),
+        ("B&W Tek", "BWTekRamanDriver", "sdk", "SDK model@laser nm, e.g. BTC111E@785.0"),
         ("Ocean Insight", "OceanRamanDriver", "usb", "Spectrometer index (0 = first)"),
         ("Horiba", "HoribaRamanDriver", "visa", "VISA resource"),
         ("Metrohm Mira", "MetrohmMiraDriver", "ble", "Bluetooth address"),
@@ -55,12 +54,12 @@ NO_ACQUISITION = {
     "TIDLPNIRDriver": 1558,
 }
 # drivers that read an instrument only when this attribute is set (otherwise they are in Demo Mode)
-NEEDS_ATTR = {"PerkinElmerFTIRDriver": "serial", "BWTekRamanDriver": "serial", "OceanRamanDriver": "device",
+NEEDS_ATTR = {"PerkinElmerFTIRDriver": "serial", "BWTekRamanDriver": "dll", "OceanRamanDriver": "device",
               "OceanUVVisDriver": "device"}
 
 # identification / result columns, as written by send_to_table (suite lines ~3548-3640)
 RESULT_COLS = ("Peaks", "Peak_Positions", "Compound", "Group", "Formula", "Confidence", "Peaks_Hit")
-CSV_EXT = (".csv", ".txt", ".asc", ".dat")
+CSV_EXT = (".csv", ".txt", ".asc", ".dat", ".spa")     # .spa needs SpectroChemPy
 
 
 class Panel(SuitePanelBase):
@@ -118,16 +117,16 @@ class Panel(SuitePanelBase):
         if d is None:
             raise RuntimeError(f"Unknown device {model}")
         cls_name, kind = d[1], d[2]
+        if getattr(getattr(self.suite, cls_name, None), "removed", False):
+            raise RuntimeError(f"{model}: {self.suite.REMOVED_MESSAGE} Import a spectrum file.")
         if cls_name in NO_ACQUISITION:
             raise RuntimeError(
-                f"The suite's {cls_name} has no code that reads the instrument: its acquire_spectrum() returns a "
-                f"simulated spectrum (spectroscopy_unified_suite.py line {NO_ACQUISITION[cls_name]}). Nothing was "
-                "connected, so no simulated data can reach the table. Import a spectrum file, or use Open Full Suite.")
+                f"{model}: live reading is not implemented yet - no verified protocol. Import a spectrum file.")
         cls = getattr(self.suite, cls_name, None)
         if cls is None:
             raise RuntimeError(f"{cls_name} is missing from the suite")
         param = (param or "").strip()
-        if kind == "serial":
+        if kind in ("serial", "sdk"):
             driver = cls(port=param or None)
         elif kind == "usb":
             try:
@@ -145,8 +144,7 @@ class Panel(SuitePanelBase):
             except Exception:
                 pass
             raise RuntimeError(
-                f"No instrument was found ({msg}). The suite would continue in Demo Mode with a simulated spectrum; "
-                "that is not used here. Give the port / index of a connected instrument.")
+                f"No instrument was found ({msg}). Give the port / index of a connected instrument.")
         return driver, msg
 
     def read_device(self, driver, category, model):
@@ -245,7 +243,7 @@ class Panel(SuitePanelBase):
 
     # ------------------------------------------------------------ file import
     def import_formats(self):
-        return [("CSV / ASCII spectrum", "*.csv *.txt *.asc *.dat")]
+        return [("CSV / ASCII spectrum", "*.csv *.txt *.asc *.dat"), ("Thermo SPA (needs SpectroChemPy)", "*.spa")]
 
     def import_file(self, path):
         ext = Path(path).suffix.lower()

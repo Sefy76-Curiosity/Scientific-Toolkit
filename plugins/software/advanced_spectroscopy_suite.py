@@ -227,6 +227,13 @@ C_WARN     = "#DC3545"
 
 # ============================================================================
 # THREAD‑SAFE UI QUEUE
+def _arr(value):
+    """Spectrum cell -> float array (the data table stores comma-separated text)."""
+    if isinstance(value, str):
+        value = value.strip().strip("[]").split(",")
+    return np.asarray(value, dtype=float)
+
+
 # ============================================================================
 class ThreadSafeUI:
     def __init__(self, root):
@@ -453,6 +460,7 @@ class AdvancedSpectroscopySuite:
 
         self.tabs['batch'] = BatchTab(notebook, self.app, self.ui_queue, self.method_manager)
         notebook.add(self.tabs['batch'].frame, text=" Batch ")
+        self.tabs['wizard'].on_close = self.tabs['apply']._refresh_lists
 
         self.tabs['kinetics'] = KineticsTab(notebook, self.app, self.ui_queue)
         notebook.add(self.tabs['kinetics'].frame, text=" Kinetics ")
@@ -540,9 +548,11 @@ class HyperspectralTab(AdvancedTab):
                     self.r_band.config(to=bands-1)
                     self.g_band.config(to=bands-1)
                     self.b_band.config(to=bands-1)
-                    self.r_band.delete(0, tk.END); self.r_band.insert(0, "0")
-                    self.g_band.delete(0, tk.END); self.g_band.insert(0, str(bands//3))
-                    self.b_band.delete(0, tk.END); self.b_band.insert(0, str(2*bands//3))
+                    for box, band in ((self.r_band, 0), (self.g_band, bands//3), (self.b_band, 2*bands//3)):
+                        box.config(state='normal')
+                        box.delete(0, tk.END)
+                        box.insert(0, str(band))
+                        box.config(state='readonly')
                     self._show_rgb()
                 else:
                     messagebox.showerror("Error", "Failed to load ENVI cube")
@@ -577,24 +587,24 @@ class HyperspectralTab(AdvancedTab):
         self.roi_btn.config(relief=tk.SUNKEN if self.roi_active else tk.RAISED)
 
     def _roi_callback(self, eclick, erelease):
-        x1, y1 = int(eclick.xdata), int(eclick.ydata)
-        x2, y2 = int(erelease.xdata), int(erelease.ydata)
+        x1, y1 = int(round(eclick.xdata)), int(round(eclick.ydata))
+        x2, y2 = int(round(erelease.xdata)), int(round(erelease.ydata))
         x1, x2 = sorted([x1, x2])
         y1, y2 = sorted([y1, y2])
-        self.roi_coords = (slice(y1, y2), slice(x1, x2))
+        self.roi_coords = (slice(y1, y2 + 1), slice(x1, x2 + 1))
         if self.hs_data.data is not None:
             spectrum = self.hs_data.get_roi_spectrum(self.roi_coords[0], self.roi_coords[1])
             self.ax_spec.clear()
             self.ax_spec.plot(self.hs_data.wavelengths, spectrum, lw=1)
             self.ax_spec.set_xlabel("Wavelength", fontsize=7)
             self.ax_spec.set_ylabel("Intensity", fontsize=7)
-            self.ax_spec.set_title(f"ROI ({x2-x1}x{y2-y1})", fontsize=7)
+            self.ax_spec.set_title(f"ROI ({x2-x1+1}x{y2-y1+1})", fontsize=7)
             self.canvas_right.draw()
 
     def _on_click(self, event):
         if event.inaxes != self.ax_img or self.roi_active or self.hs_data.data is None:
             return
-        x, y = int(event.xdata), int(event.ydata)
+        x, y = int(round(event.xdata)), int(round(event.ydata))
         if x < 0 or y < 0 or x >= self.hs_data.data.shape[1] or y >= self.hs_data.data.shape[0]:
             return
         spectrum = self.hs_data.get_spectrum(y, x)
@@ -613,6 +623,7 @@ class WizardLauncherTab(AdvancedTab):
     def __init__(self, parent, app, ui_queue, method_manager):
         super().__init__(parent, app, ui_queue, "Wizard")
         self.method_manager = method_manager
+        self.on_close = lambda: None
         self._build_ui()
 
     def _build_ui(self):
@@ -630,6 +641,7 @@ class WizardLauncherTab(AdvancedTab):
         parent_window = self.parent.winfo_toplevel()
         wizard = MethodWizard(parent_window, self.app, self.method_manager)
         parent_window.wait_window(wizard)
+        self.on_close()
 
 # ============================================================================
 # METHOD WIZARD DIALOG (with diagnostics)
@@ -755,16 +767,16 @@ class MethodWizard(tk.Toplevel):
         for idx in selected_indices:
             s = samples[idx]
             if 'Wavelength' in s and 'Intensity' in s:
-                wl = s['Wavelength']
+                wl = _arr(s['Wavelength'])
                 if wavelengths is None:
-                    wavelengths = np.array(wl)
+                    wavelengths = wl
                 else:
                     if not np.array_equal(wavelengths, wl):
                         messagebox.showerror("Error", "Wavelengths differ between samples")
                         return
-                X_list.append(s['Intensity'])
+                X_list.append(_arr(s['Intensity']))
                 if conc_col in s:
-                    y_list.append(s[conc_col])
+                    y_list.append(float(s[conc_col]))
                 else:
                     messagebox.showerror("Error", f"Column '{conc_col}' not found in sample {idx}")
                     return
@@ -781,10 +793,14 @@ class MethodWizard(tk.Toplevel):
 
         n_comp = self.n_comp.get()
         cv = self.cv_folds.get()
-        if self.model_type.get() == "PLS":
-            result = CalibrationEngine.pls(X, y, n_comp, cv)
-        else:
-            result = CalibrationEngine.pcr(X, y, n_comp, cv)
+        fit = CalibrationEngine.pls if self.data.get('model_type', 'PLS') == "PLS" else CalibrationEngine.pcr
+        try:
+            result = fit(X, y, n_comp, cv)
+            if 'error' in result:
+                raise ValueError(result['error'])
+        except ValueError as e:
+            messagebox.showerror("Validation failed", str(e))
+            return
 
         self.model_result = result
         self.data['model_result'] = result
@@ -800,6 +816,9 @@ class MethodWizard(tk.Toplevel):
         self.diag_btn.config(state=tk.NORMAL)
 
     def _next(self):
+        if self.current_step < 4:  # settings may change: the model must be refitted
+            self.data.pop('model_result', None)
+            self.model_result = None
         # Save data from current step before moving
         if self.current_step == 0:
             self.data['selected_indices'] = self.sample_listbox.curselection()
@@ -874,7 +893,9 @@ class MethodWizard(tk.Toplevel):
         if 'x_scores' in self.model_result and self.model_result['x_scores'] is not None:
             scores = self.model_result['x_scores']
             t2 = np.sum(scores**2 / np.var(scores, axis=0), axis=1)
-            X_res = self.data['X'] - scores @ self.model_result['x_loadings'].T
+            model = self.model_result['model']
+            Xs = self.model_result['scaler_X'].transform(self.data['X'])
+            X_res = Xs - model.inverse_transform(model.transform(Xs))
             q = np.sum(X_res**2, axis=1)
             ax2.scatter(t2, q)
             ax2.set_xlabel("Hotelling T²")
@@ -897,15 +918,18 @@ class MethodWizard(tk.Toplevel):
         if not result:
             messagebox.showerror("Error", "No model result to save")
             return
-        model = result['model']
+        model = result.get('model')
+        if model is None:  # PCR: fitted PCA followed by the fitted regression
+            from sklearn.pipeline import Pipeline
+            model = Pipeline([('pca', result['pca']), ('lr', result['lr'])])
         scaler_X = result.get('scaler_X')
         scaler_y = result.get('scaler_y')
         metadata = {
             'description': self.method_desc.get("1.0", tk.END).strip(),
             'type': self.data['model_type'],
             'n_components': self.data['n_comp'],
-            'cv': self.data['cv'],
-            'preprocessing': self.data['preproc'],
+            'cv': self.data.get('cv'),
+            'preprocessing': {k: bool(self.data.get(k)) for k in ('snv', 'savgol', 'derivative')},
             'wavelengths': self.data['wavelengths'].tolist() if self.data['wavelengths'] is not None else None,
             'rmsec': result['rmsec'],
             'rmsecv': result['rmsecv'],
@@ -937,12 +961,13 @@ class ApplyMethodTab(AdvancedTab):
         self.method_listbox = tk.Listbox(left, height=6)
         self.method_listbox.pack(fill=tk.BOTH, expand=True, padx=2)
         self.method_listbox.bind('<<ListboxSelect>>', self._on_method_select)
-        tk.Button(left, text="Refresh", command=self._refresh_methods, width=8).pack(pady=2)
+        tk.Button(left, text="Refresh", command=self._refresh_lists, width=8).pack(pady=2)
 
         tk.Label(left, text="Sample", font=("Arial", 8, "bold"), bg="white").pack()
-        self.sample_combo = ttk.Combobox(left, state="readonly", width=15)
+        self.sample_combo = ttk.Combobox(left, state="readonly", width=15,
+                                         postcommand=self._refresh_samples)
         self.sample_combo.pack(fill=tk.X, padx=2)
-        self._refresh_samples()
+        self._refresh_lists()
 
         tk.Button(left, text="Predict", command=self._predict, width=8).pack(pady=5)
 
@@ -956,6 +981,10 @@ class ApplyMethodTab(AdvancedTab):
             self.canvas = FigureCanvasTkAgg(self.fig, right)
             self.canvas.draw()
             self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
+    def _refresh_lists(self):
+        self._refresh_methods()
+        self._refresh_samples()
 
     def _refresh_methods(self):
         self.method_listbox.delete(0, tk.END)
@@ -987,8 +1016,8 @@ class ApplyMethodTab(AdvancedTab):
         if 'Wavelength' not in sample or 'Intensity' not in sample:
             messagebox.showerror("Error", "Sample does not contain spectral data")
             return
-        wl = np.array(sample['Wavelength'])
-        inten = np.array(sample['Intensity'])
+        wl = _arr(sample['Wavelength'])
+        inten = _arr(sample['Intensity'])
         method_wl = np.array(self.current_method['metadata']['wavelengths'])
         if not np.allclose(wl, method_wl, rtol=1e-3):
             messagebox.showerror("Error", "Wavelengths do not match method's calibration wavelengths")
@@ -1043,7 +1072,9 @@ class BatchTab(AdvancedTab):
 
         # Method selection
         tk.Label(ctrl, text="Method:", bg="white", font=("Arial", 8)).grid(row=1, column=0, sticky=tk.W, padx=5)
-        self.method_combo = ttk.Combobox(ctrl, values=self.method_manager.list_methods(), state="readonly", width=20)
+        self.method_combo = ttk.Combobox(
+            ctrl, values=self.method_manager.list_methods(), state="readonly", width=20,
+            postcommand=lambda: self.method_combo.config(values=self.method_manager.list_methods()))
         self.method_combo.grid(row=1, column=1, columnspan=2, sticky=tk.W, padx=5, pady=2)
 
         # Reference sample selection
@@ -1129,8 +1160,8 @@ class BatchTab(AdvancedTab):
             if 'Wavelength' not in ref_sample or 'Intensity' not in ref_sample:
                 messagebox.showerror("Error", "Reference sample lacks spectral data")
                 return
-            self.reference_wl = np.array(ref_sample['Wavelength'])
-            self.reference_spectrum = np.array(ref_sample['Intensity'])
+            self.reference_wl = _arr(ref_sample['Wavelength'])
+            self.reference_spectrum = _arr(ref_sample['Intensity'])
             threshold = float(self.threshold_var.get())
 
         # Process each selected sample
@@ -1142,8 +1173,8 @@ class BatchTab(AdvancedTab):
             sample = samples[idx]
             if 'Wavelength' not in sample or 'Intensity' not in sample:
                 continue
-            wl = np.array(sample['Wavelength'])
-            inten = np.array(sample['Intensity'])
+            wl = _arr(sample['Wavelength'])
+            inten = _arr(sample['Intensity'])
 
             if mode == "method":
                 # Apply saved method
@@ -1249,7 +1280,8 @@ class KineticsTab(AdvancedTab):
                 except Exception as e:
                     print(f"Error loading {f}: {e}")
             if spectra:
-                self.time_series = (np.array(times), wl, np.array(spectra))
+                order = np.argsort(times, kind="stable")  # file-name order is not time order
+                self.time_series = (np.array(times)[order], wl, np.array(spectra)[order])
                 def update():
                     self._plot()
                     self.status_label.config(text=f"Loaded {len(times)} spectra")
@@ -1278,11 +1310,11 @@ class KineticsTab(AdvancedTab):
         self.canvas_3d.draw()
 
         peak_idx = np.argmax(np.mean(spectra, axis=0))
-        peak_areas = spectra[:, peak_idx-5:peak_idx+5].sum(axis=1)
+        peak_areas = spectra[:, max(peak_idx-5, 0):peak_idx+5].sum(axis=1)  # summed intensity, 10 points
         self.ax_peak.clear()
         self.ax_peak.plot(times, peak_areas, 'o-', markersize=3)
         self.ax_peak.set_xlabel("Time", fontsize=7)
-        self.ax_peak.set_ylabel("Peak Area", fontsize=7)
+        self.ax_peak.set_ylabel("Summed intensity", fontsize=7)
         self.ax_peak.grid(True)
         self.canvas_peak.draw()
 
