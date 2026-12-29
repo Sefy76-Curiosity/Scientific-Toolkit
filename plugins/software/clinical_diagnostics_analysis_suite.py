@@ -3559,7 +3559,9 @@ class ReferenceRangeAnalyzer:
     def partition_test(cls, data1, data2, test="harris-boyd"):
         """
         Harris-Boyd z test (Clin Chem 1990;36:265):
-        z = |m1 - m2| / sqrt(s1^2/n1 + s2^2/n2), partition if z >= z* = 3 sqrt((n1 + n2)/240).
+        z = |m1 - m2| / sqrt(s1^2/n1 + s2^2/n2), partition if z >= z* = 3 sqrt((n1 + n2)/240),
+        or if the larger SD is more than 1.5 times the smaller (both criteria as summarised by
+        Haeckel et al. 2021, J Lab Med, doi:10.1515/labmed-2020-0131).
         """
         data1, data2 = np.asarray(data1, float), np.asarray(data2, float)
         n1, n2 = len(data1), len(data2)
@@ -3567,7 +3569,7 @@ class ReferenceRangeAnalyzer:
         sd_ratio = max(sd1, sd2) / min(sd1, sd2)
         z = abs(np.mean(data1) - np.mean(data2)) / np.sqrt(sd1**2 / n1 + sd2**2 / n2)
         z_crit = 3 * np.sqrt((n1 + n2) / 240)
-        needs_partition = bool(z >= z_crit)
+        needs_partition = bool(z >= z_crit or sd_ratio > 1.5)
 
         return {
             "needs_partition": needs_partition,

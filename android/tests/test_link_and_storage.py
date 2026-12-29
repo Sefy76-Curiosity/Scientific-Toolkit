@@ -183,6 +183,14 @@ try:
     p.add("record-0009", {"Sample_ID": "S7", "Notes": "another find"})
     r = go()
     check("an ID removed and used again does not overwrite, and is reported", counts(r) == (0, 0, 0, 1) and notes(d) == [("S7", "old find")], r)
+
+    p, d, go = pair("swapped", 17736)
+    p.add("record-0001", {"Sample_ID": "S7", "Notes": "old find"})
+    go()
+    p("api/import_file?name=swap.csv&cid=import-000001", b"Sample_ID,Zr_ppm,Nb_ppm,Ba_ppm,Notes\nS7,1,2,3,another find\n")
+    check("an import can replace the open table", notes(p) == [("S7", "another find")], p.rows())
+    r = go()
+    check("after that the same ID does not overwrite the desktop's record", counts(r)[1] == 0 and notes(d) == [("S7", "old find")], [r, notes(d)])
 finally:
     for p in procs:
         p.kill()

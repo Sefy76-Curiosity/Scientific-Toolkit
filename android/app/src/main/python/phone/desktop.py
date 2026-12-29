@@ -71,9 +71,22 @@ def ids_of(rows):
     return Counter(str(r.get("Sample_ID", "")) for r in rows)
 
 
-def note_removed(base, before, after):
-    """Remember the IDs that lost a row (delete, empty, undo, open a project). before and after are ids_of() results."""
-    gone = set(before - after)
+def snapshot(rows):
+    """The rows of the table as they are now, to compare after a job: each row object with a copy of its values."""
+    return [(r, dict(r)) for r in rows]
+
+
+def _content(row):
+    return tuple(sorted((str(k), str(v)) for k, v in row.items()))
+
+
+def note_removed(base, before, rows):
+    """Remember the IDs that lost a row (delete, empty, undo, open a project, an import that replaces the table).
+    before is a snapshot() taken before the job, rows the table after it. A row is lost when it is no longer there
+    and no row holds the same values, even when another row now carries its Sample_ID."""
+    alive, contents = {id(r) for r in rows}, {_content(r) for r in rows}
+    gone = set(ids_of(old for _, old in before) - ids_of(rows))
+    gone |= {str(old.get("Sample_ID", "")) for r, old in before if id(r) not in alive and _content(old) not in contents}
     if gone:
         st = _load_state(base)
         st["removed"] = sorted(set(st["removed"]) | gone)
@@ -258,6 +271,7 @@ class Link:
             shutil.rmtree(folder, ignore_errors=True)
         if r["error"]:
             raise DesktopError(r["error"])
+        st["removed"] = _load_state(self.base)["removed"]       # the import may have replaced rows
         self._remember(st, raw.decode("utf-8"), before)
         return {"label": r["label"], "photos": self._get_photos()}
 

@@ -48,6 +48,7 @@ import java.util.concurrent.SynchronousQueue;
 public class MainActivity extends Activity {
     private static final String TAG = "Toolkit";
     private static final int PICK = 1, SAVE = 2, LOCATION = 3;
+    private AlertDialog question;                    // the question from Python that is on screen
     private static MainActivity current;             // the screen that dialogs from Python belong to
     private static PyObject server;                  // lives as long as the process
 
@@ -297,6 +298,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        if (question != null) question.dismiss();    // answers "cancel", so the Toolkit's thread is not left waiting
         if (web != null) web.destroy();
         super.onDestroy();
     }
@@ -321,6 +323,10 @@ public class MainActivity extends Activity {
     }
 
     private void showQuestion(String title, String text, JSONArray labels, int cancel, SynchronousQueue<Integer> answer) {
+        if (isFinishing() || isDestroyed()) {
+            new Thread(() -> { try { answer.put(cancel); } catch (InterruptedException ignored) { } }).start();
+            return;
+        }
         float dp = getResources().getDisplayMetrics().density;
         android.widget.LinearLayout box = new android.widget.LinearLayout(this);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -343,7 +349,11 @@ public class MainActivity extends Activity {
             box.addView(b);
         }
         d.setCanceledOnTouchOutside(false);
-        d.setOnDismissListener(x -> new Thread(() -> { try { answer.put(chosen[0]); } catch (InterruptedException ignored) { } }).start());
+        d.setOnDismissListener(x -> {
+            if (question == d) question = null;
+            new Thread(() -> { try { answer.put(chosen[0]); } catch (InterruptedException ignored) { } }).start();
+        });
+        question = d;
         d.show();
     }
 }

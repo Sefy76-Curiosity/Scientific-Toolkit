@@ -156,6 +156,18 @@ def make_server(app, toolkit_dir):
             self.tokens[self.local_token] = float("inf")
             self.local_actor = self._actor_id(self.local_token)
 
+        def call_on_tk(self, fn):
+            """Every table job, imports that replace the table included, notes which Sample_IDs lost a row,
+            so the desktop link never sends another record's values as an edit of the old one."""
+            def job(*args):
+                hub = self.app.data_hub
+                before = desktop.snapshot(hub.get_all())
+                try:
+                    return fn(*args)
+                finally:
+                    desktop.note_removed(self.app.base_dir, before, list(hub.get_all()))
+            return super().call_on_tk(job)
+
         def on_data_changed(self, event=None, *args):
             super().on_data_changed(event, *args)
             self.changes[-1]["by"] = self.local_actor
@@ -190,14 +202,6 @@ def add_phone_routes(api, plugin, app, sm):
                 old.unlink()
         return out_dir / sm.safe_filename(name)
 
-    async def removing(fn):
-        """Run a job on the table and remember which Sample_IDs lost a row, for the desktop link."""
-        def job():
-            before = desktop.ids_of(hub.get_all())
-            out = fn()
-            desktop.note_removed(app.base_dir, before, desktop.ids_of(hub.get_all()))
-            return out
-        return await on_table(job)
 
     def state():
         return {"rows": hub.row_count(), "can_undo": bool(hub.can_undo()), "undo": hub.undo_label() if hub.can_undo() else "",
@@ -235,7 +239,7 @@ def add_phone_routes(api, plugin, app, sm):
                 return {"rows": app.set_project(json.loads(body.decode("utf-8-sig")))}
             except (ValueError, UnicodeDecodeError) as e:
                 return {"error": f"Could not open it: {e}"}
-        r = await removing(job)
+        r = await on_table(job)
         if "error" in r:
             raise HTTPException(422, r["error"])
         return r
@@ -243,13 +247,13 @@ def add_phone_routes(api, plugin, app, sm):
     @api.post("/phone/clear")
     async def phone_clear(authorization: str = Header(None)):
         authed(authorization)
-        await removing(hub.clear_all)
+        await on_table(hub.clear_all)
         return state()
 
     @api.post("/phone/undo")
     async def phone_undo(authorization: str = Header(None)):
         authed(authorization)
-        await removing(hub.undo)
+        await on_table(hub.undo)
         return state()
 
     @api.post("/phone/delete")
@@ -265,7 +269,7 @@ def add_phone_routes(api, plugin, app, sm):
                 return {"error": "The table changed meanwhile. Tick the rows again."}
             hub.delete_rows(idx)
             return {"deleted": len(idx)}
-        r = await removing(job)
+        r = await on_table(job)
         if "error" in r:
             raise HTTPException(409, r["error"])
         return r

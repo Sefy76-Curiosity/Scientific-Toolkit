@@ -17,7 +17,10 @@ First release with the Android app (`android/`) and the Windows starter (`window
 - **Fixed:** NIST WebBook search and matching found nothing with nistchempy 2, which returns only compound IDs until each compound is loaded.
 - **Citations corrected:** ASTM E386 removed (it is not about peak fitting or baselines); Thompson, Cox and Hastings removed where their method is not used; Gans and Gill (1988) removed (not found); spectral contrast angle now cites Wan et al. 2002; asymmetric least squares cites Eilers 2004; ICH Q2(R1) updated to Q2(R2).
 - **Warnings:** kriging with a Gaussian model and no nugget, or estimates far outside the data; LDA on nearly collinear variables.
-- **Marked unverified:** three TDF tissue rows and two thermobarometry equilibrium limits. Two TDF citations corrected.
+- **TDF database:** the 13 summary rows labelled Stephens 2023 matched neither the study data nor the model estimates and are replaced by 102 rows from the authors' model estimates (Zenodo 10.5281/zenodo.8122263), split by taxon, tissue, trophic level and diet (C3, C4, marine, mixed). The mixing plugin now reads this file instead of its own placeholder table. The Caut 2009 heart and faeces rows are switched off (kept in the file, not used): the paper does not report those tissues. Two TDF citations corrected.
+- Thermobarometry: the cpx-opx and plagioclase-liquid equilibrium limits are now sourced (Putirka 2008 as reported by Wieser et al. 2022; Mollo et al. 2011).
+- Clinical reference intervals: partitioning is also recommended when the SD ratio exceeds 1.5 (Haeckel et al. 2021), as well as on the z test.
+- Android: "Replace the open table" on import now counts the replaced records as removed, so a reused sample ID cannot overwrite the computer's record; the import question no longer leaks when the app closes.
 - Classification no longer labels a row that has none of the fields a scheme reads; stratigraphic columns are worked out when a scheme needs them.
 
 Version numbers: the application is **2.5.0** (December 2026). Individual files carry their own plugin versions (for example Server Mode 2.1.0). This log covers the large batch of changes made since the documentation was last published. Items are described from the code's own documentation; for exact details see the commit history.

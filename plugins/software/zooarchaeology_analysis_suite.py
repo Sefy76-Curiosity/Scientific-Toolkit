@@ -363,6 +363,8 @@ class TDFDatabase:
 
         matches = []
         for entry in self.entries:
+            if entry.get('disabled'):
+                continue
             # Skip entries that have neither mean value (explicit None check — 0.0 is valid)
             if entry.get('Δ15N_mean') is None and entry.get('Δ13C_mean') is None:
                 continue

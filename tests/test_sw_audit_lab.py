@@ -155,6 +155,8 @@ check("melt curve: Tm without half-step shift", near(tm, 80, 0.05))
 a, b = np.arange(100.0), np.arange(100.0) + 3
 p = cl.ReferenceRangeAnalyzer.partition_test(a, b)
 check("Harris-Boyd z and z*", near(p["z_critical"], 3 * np.sqrt(200 / 240), 1e-9) and not p["needs_partition"])
+wide = cl.ReferenceRangeAnalyzer.partition_test([9, 10, 11] * 20, [8, 10, 12] * 20)
+check("partition on SD ratio > 1.5 alone", wide["needs_partition"] and wide["z"] < wide["z_critical"])
 check("ddPCR LOD returns a value", cl.ddPCRAnalyzer.limit_of_detection(15000) > 0)
 
 # ---------------------------------------------------------------- spectroscopy

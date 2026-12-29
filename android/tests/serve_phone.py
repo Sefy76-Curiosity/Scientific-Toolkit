@@ -17,7 +17,9 @@ class Person:
     """Answers the app's questions: a different kind of table is added below, everything else is cancelled."""
     def ask(self, title, text, options, cancel):
         print("asked:", title, options, flush=True)
-        return 0 if "different kind of table" in title else cancel
+        if "different kind of table" not in title:
+            return cancel
+        return json.loads(options).index("Replace the open table") if "swap" in text else 0
 
     def notify(self, text):
         print("told:", text, flush=True)

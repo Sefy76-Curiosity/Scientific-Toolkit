@@ -437,7 +437,8 @@ def kd_cpx_liq(cpx, melt):
 
 
 def kd_cpx_opx(cpx, opx):
-    """(Kd, in_equilibrium) for Fe-Mg cpx-opx, 1.09±0.14."""
+    """(Kd, in_equilibrium) for Fe-Mg cpx-opx, 1.09±0.14 (Putirka 2008, as applied by
+    Wieser et al. 2022, Volcanica, doi:10.30909/vol.05.02.349384)."""
     c = _px_cats(cpx); o = _px_cats(opx)
     if min(c['Mg'], c['Fet'], o['Mg'], o['Fet']) <= 0:
         return None, None
@@ -447,7 +448,8 @@ def kd_cpx_opx(cpx, opx):
 
 def kd_plag_liq(plag, melt, T_C):
     """(Kd, in_equilibrium) for An-Ab plagioclase-liquid:
-    0.10±0.05 below 1050 °C, 0.27±0.11 at and above 1050 °C."""
+    0.10±0.05 below 1050 °C, 0.27±0.11 at and above 1050 °C (Putirka 2008, as used by
+    Mollo et al. 2011, Lithos 125:221)."""
     pn = _norm_feldspar(plag); x = _cat_frac(melt)
     if pn['An'] <= 0 or pn['Ab'] <= 0 or min(x['Si'], x['Al'], x['Ca'], x['Na']) <= 0:
         return None, None
@@ -456,13 +458,12 @@ def kd_plag_liq(plag, melt, T_C):
     return kd, abs(kd - mid) <= tol
 
 
-def _flag_kd(result, kd_test, unverified=False):
+def _flag_kd(result, kd_test):
     """Put the Kd verdict in front of the method name (the table cuts the end)."""
     kd, ok = kd_test
     if kd is not None:
         result['Kd'] = kd
-        limit = ", limit unverified" if unverified else ""
-        result['method'] = f"[Kd {kd:.2f} {'ok' if ok else 'OUT'}{limit}] {result['method']}"
+        result['method'] = f"[Kd {kd:.2f} {'ok' if ok else 'OUT'}] {result['method']}"
 
 
 def therm_bkn_two_px(cpx, opx, P_kbar=10.0):
@@ -1245,7 +1246,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
-                            _flag_kd(r, kd_cpx_opx(cpx, opx), unverified=True)
+                            _flag_kd(r, kd_cpx_opx(cpx, opx))
                             results.append(r)
 
             elif therm == "two_px_p2003":
@@ -1255,7 +1256,7 @@ class ThermobarometrySuitePlugin:
                         if T:
                             r = {'sample_id': sid, 'mineral': 'cpx+opx',
                                  'T_C': T, 'T_err': Te, 'method': lbl}
-                            _flag_kd(r, kd_cpx_opx(cpx, opx), unverified=True)
+                            _flag_kd(r, kd_cpx_opx(cpx, opx))
                             results.append(r)
 
             elif therm == "cpx_liq":
@@ -1302,7 +1303,7 @@ class ThermobarometrySuitePlugin:
                                 H, He, hl = hygro_waters_lange_2015(plag, melt, T)
                                 if H is not None:
                                     r['H2O_wt'] = H; r['H2O_err'] = He
-                            _flag_kd(r, kd_plag_liq(plag, melt, T), unverified=T >= 1050)
+                            _flag_kd(r, kd_plag_liq(plag, melt, T))
                             results.append(r)
 
         elif therm == "two_fsp":

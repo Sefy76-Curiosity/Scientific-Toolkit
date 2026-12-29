@@ -381,6 +381,8 @@ class IsotopeUncertaintyPro:
 
         for entry in entries:
             score = 0
+            if entry.get('disabled'):
+                continue
             # Skip entries without numeric data
             if entry.get('Δ13C_mean') is None or entry.get('Δ15N_mean') is None:
                 continue
@@ -926,8 +928,8 @@ class IsotopeUncertaintyPro:
         text_widget.insert(tk.END, "📚 TROPHIC DISCRIMINATION FACTOR DATABASE\n")
         text_widget.insert(tk.END, "═" * 70 + "\n\n")
 
-        text_widget.insert(tk.END, "⚠️ UNVERIFIED: the values and citations in this database file have not been\n"
-                                  "checked against the publications. Check them before relying on a TDF.\n\n")
+        text_widget.insert(tk.END, "Stephens et al. (2023) model estimates are copied from the authors' data file.\n"
+                                  "⚠️ UNVERIFIED: the other rows have not been checked against their publications.\n\n")
 
         # Metadata
         meta = self.tdf_db.get('metadata', {})

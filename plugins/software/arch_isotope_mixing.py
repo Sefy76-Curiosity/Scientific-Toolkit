@@ -162,62 +162,19 @@ TEST_DATASET = {
 # TDF DATABASE (mostly UNVERIFIED placeholders, see entries)
 # ============================================================================
 def create_default_tdf_database():
-    """Return the complete TDF database as a dictionary."""
-    return {
-        "metadata": {
-            "name": "Comprehensive Trophic Discrimination Factor Database",
-            "version": "1.0",
-            "sources": [
-                "McCutchan, J.H. et al. (2003). Oikos, 102, 378-390. doi:10.1034/j.1600-0706.2003.12098.x",
-                "Not used for any value here yet: Stephens, R.B., Shipley, O.N., & Moll, R.J. (2023). Functional Ecology, 37, 2535-2548. doi:10.1111/1365-2435.14403",
-                "Not used for any value here yet: Caut, S., Angulo, E., & Courchamp, F. (2009). Journal of Applied Ecology, 46, 443-453. doi:10.1111/j.1365-2664.2009.01620.x"
-            ]
-        },
-        "tdf_entries": [
-            # Entries marked UNVERIFIED have not been traced to a publication.
-            {"id": 1, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
-             "trophic_level": "herbivore", "diet_type": "C3",
-             "Δ13C_mean": 2.5, "Δ13C_sd": 0.8, "Δ15N_mean": 3.2, "Δ15N_sd": 0.7},
-            {"id": 2, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
-             "trophic_level": "herbivore", "diet_type": "C4",
-             "Δ13C_mean": 2.8, "Δ13C_sd": 0.9, "Δ15N_mean": 3.4, "Δ15N_sd": 0.8},
-            {"id": 3, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
-             "trophic_level": "carnivore", "diet_type": "animal",
-             "Δ13C_mean": 1.5, "Δ13C_sd": 0.6, "Δ15N_mean": 3.5, "Δ15N_sd": 0.9},
-            {"id": 4, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
-             "trophic_level": "omnivore", "diet_type": "mixed",
-             "Δ13C_mean": 2.0, "Δ13C_sd": 0.7, "Δ15N_mean": 2.8, "Δ15N_sd": 0.8},
-            {"id": 5, "source": "UNVERIFIED placeholder", "taxon": "bird", "tissue": "muscle",
-             "trophic_level": "herbivore", "diet_type": "C3",
-             "Δ13C_mean": 2.3, "Δ13C_sd": 0.7, "Δ15N_mean": 3.0, "Δ15N_sd": 0.8},
-            {"id": 6, "source": "UNVERIFIED placeholder", "taxon": "bird", "tissue": "muscle",
-             "trophic_level": "carnivore", "diet_type": "animal",
-             "Δ13C_mean": 1.3, "Δ13C_sd": 0.5, "Δ15N_mean": 3.3, "Δ15N_sd": 0.9},
-            {"id": 7, "source": "UNVERIFIED placeholder", "taxon": "fish", "tissue": "muscle",
-             "trophic_level": "herbivore", "diet_type": "aquatic_plants",
-             "Δ13C_mean": 2.1, "Δ13C_sd": 0.8, "Δ15N_mean": 2.8, "Δ15N_sd": 0.9},
-            {"id": 8, "source": "UNVERIFIED placeholder", "taxon": "fish", "tissue": "muscle",
-             "trophic_level": "carnivore", "diet_type": "fish",
-             "Δ13C_mean": 1.8, "Δ13C_sd": 0.7, "Δ15N_mean": 3.1, "Δ15N_sd": 0.8},
-            {"id": 9, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "muscle",
-             "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 1.48, "Δ13C_sd": 0.14, "Δ15N_mean": 3.02, "Δ15N_sd": 0.12},
-            {"id": 10, "source": "UNVERIFIED placeholder", "taxon": "mammal", "tissue": "fur",
-             "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 2.31, "Δ13C_sd": 0.20, "Δ15N_mean": 4.86, "Δ15N_sd": 0.94},
-            # McCutchan et al. (2003) abstract, doi:10.1034/j.1600-0706.2003.12098.x: consumers analysed whole
-            # +0.3 ± 0.14 (SE) and as muscle +1.3 ± 0.30 (SE) for Δ13C. The Δ15N values are UNVERIFIED.
-            {"id": 11, "source": "McCutchan2003 (Δ13C checked; Δ15N UNVERIFIED)", "taxon": "all", "tissue": "whole",
-             "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 0.3, "Δ13C_se": 0.14, "Δ15N_mean": 2.1, "Δ15N_sd": 1.6},
-            {"id": 12, "source": "McCutchan2003 (Δ13C checked; Δ15N UNVERIFIED)", "taxon": "all", "tissue": "muscle",
-             "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 1.3, "Δ13C_se": 0.30, "Δ15N_mean": 2.9, "Δ15N_sd": 1.2},
-            {"id": 13, "source": "UNVERIFIED placeholder", "taxon": "all", "tissue": "mixed",
-             "trophic_level": "mixed", "diet_type": "mixed",
-             "Δ13C_mean": 0.39, "Δ13C_sd": 1.3, "Δ15N_mean": 3.4, "Δ15N_sd": 0.98}
-        ]
-    }
+    """TDF summary rows from config/tdf_database.json (the same file the other suites read).
+
+    Raw per-study rows and rows marked disabled are left out. Without the file the
+    list is empty and _get_tdf falls back to Post (2002)."""
+    path = Path(__file__).resolve().parents[2] / "config" / "tdf_database.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"metadata": {}, "tdf_entries": []}
+    data["tdf_entries"] = [e for e in data.get("tdf_entries", [])
+                           if not e.get("disabled") and not str(e.get("source", "")).startswith("Stephens2023_Raw_")
+                           and e.get("taxon") in ("mammal", "bird", "fish", "herptile", "all")]
+    return data
 
 
 # ============================================================================
@@ -590,7 +547,7 @@ class ArchIsotopeProfessional:
         # ===== GET TDF INFO FOR DIET MODELS =====
         if model_type == 'diet' or (taxon and tissue):
             # Try to get TDF from database
-            tdf_info = self._get_tdf(taxon, tissue)
+            tdf_info = self._get_tdf(taxon, tissue, self.diet_type_var.get(), self.trophic_var.get())
             if tdf_info:
                 # Store in context
                 context_tdf = {
@@ -1250,7 +1207,7 @@ class ArchIsotopeProfessional:
         self.diet_type_var = tk.StringVar(value="C3")
         self.trophic_var = tk.StringVar(value="herbivore")
         diet_combo = ttk.Combobox(detail_frame, textvariable=self.diet_type_var,
-                                values=["C3", "C4", "mixed", "animal", "fish"],
+                                values=["C3", "C4", "marine", "mixed"],
                                 width=8, state='readonly')
         diet_combo.pack(side=tk.LEFT, padx=2)
 
@@ -1957,7 +1914,7 @@ class ArchIsotopeProfessional:
 
         try:
             # Get TDF values
-            tdf_13C, tdf_15N, tdf_source = self._get_tdf(taxon, tissue)
+            tdf_13C, tdf_15N, tdf_source = self._get_tdf(taxon, tissue, self.diet_type_var.get(), self.trophic_var.get())
             self._log(f"   Using TDF from {tdf_source}")
             self._log(f"   Δ¹³C = {tdf_13C:.2f}‰, Δ¹⁵N = {tdf_15N:.2f}‰")
 
@@ -2645,20 +2602,23 @@ class ArchIsotopeProfessional:
         conc_key = f'{system}_conc'
         return em.get(conc_key, 100)
 
-    def _get_tdf(self, taxon, tissue):
+    def _get_tdf(self, taxon, tissue, diet_type=None, trophic_level=None):
         """Look up TDF from database; return (Δ13C, Δ15N, source)."""
-        entries = self.tdf_db.get('tdf_entries', [])
-        matches = [e for e in entries if e.get('taxon') == taxon and e.get('tissue') == tissue]
+        matches = [e for e in self.tdf_db.get('tdf_entries', [])
+                   if e.get('taxon') == taxon and e.get('tissue') == tissue]
+        # narrow by diet and trophic level where the database has that combination
+        for key, want in (('diet_type', diet_type), ('trophic_level', trophic_level)):
+            narrowed = [e for e in matches if want and e.get(key) == want]
+            matches = narrowed or matches
 
+        values = []
+        for key, default in (('Δ13C_mean', 0.39), ('Δ15N_mean', 3.4)):
+            found = [e[key] for e in matches if e.get(key) is not None]
+            values.append(float(np.mean(found)) if found else default)
         if not matches:
-            # Fallback to Post (2002)
-            return 0.39, 3.4, "Post (2002) fallback, UNVERIFIED"
-
-        d13 = np.mean([m.get('Δ13C_mean', 0.39) for m in matches])
-        d15 = np.mean([m.get('Δ15N_mean', 3.4) for m in matches])
-        sources = list(set(m.get('source', 'Unknown') for m in matches))
-        source_str = ', '.join(sources)
-        return d13, d15, source_str
+            return values[0], values[1], "Post (2002) fallback"
+        sources = sorted(set(e.get('source', 'Unknown') for e in matches))
+        return values[0], values[1], ', '.join(sources)
 
     def _suggest_geoplot_template(self, analysis_type):
         """Suggest appropriate GeoPlot Pro template based on analysis."""
