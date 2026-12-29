@@ -22,7 +22,7 @@ disciplines.
 | You use | Get | Notes |
 |---|---|---|
 | Windows 10/11 (64-bit) | `ScientificToolkit.exe` from [Releases](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases) | No Python needed. Core interface; add plugins from the Plugin Manager. Not code-signed. ([details](windows/README.md)) |
-| Android 7.0+ (64-bit) | `ScientificToolkit-3.0.0.apk` from [Releases](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases) | Runs on the phone without a desktop or a connection. Tested on an Android emulator, not yet measured on a real phone. ([details](android/README.md)) |
+| Android 7.0+ (64-bit) | `ScientificToolkit-3.0.0.apk` from [Releases](https://github.com/Sefy76-Curiosity/Scientific-Toolkit/releases) | Runs on the phone without a desktop or a connection. Tested on a real phone. ([details](android/README.md)) |
 | Linux, macOS, or Windows with Python | The source ([Installation](#installation)) | Everything, including all plugins |
 
 ---
