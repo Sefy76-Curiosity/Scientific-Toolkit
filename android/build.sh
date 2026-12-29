@@ -11,4 +11,8 @@ kind=release
 [ "${1:-}" = debug ] && { kind=debug; shift; }
 case $kind in release) task=:app:assembleRelease ;; debug) task=:app:assembleDebug ;; esac
 sh ./gradlew "$task" "$@"
-ls -l "app/build/outputs/apk/$kind/"*.apk
+version=$(sed -n 's/.*versionName[ =]*"\([^"]*\)".*/\1/p' app/build.gradle* | head -n 1)
+suffix=""; [ "$kind" = debug ] && suffix="-debug"
+out="ScientificToolkit-$version$suffix.apk"
+cp "app/build/outputs/apk/$kind/"*.apk "$out"
+ls -l "$PWD/$out"

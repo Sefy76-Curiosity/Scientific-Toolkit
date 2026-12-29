@@ -12,6 +12,10 @@ First release with the Android app (`android/`) and the Windows starter (`window
   - JCAMP-DX import: XFACTOR is no longer applied to FIRSTX/LASTX (JCAMP-DX 4.24 §6.2.3); micrometres become cm⁻¹ and transmittance becomes absorbance.
   - Spectroscopy: PLS and PCR cross-validation now scales inside each fold; MLR reports cross-validated R² and refuses too few samples; the Euclidean match score runs from 0 (no overlap) to 100; derivatives use the real x spacing; "Voigt" fits a true Voigt profile.
   - Spectral peak checks take the nearest peak and the ten most prominent reference peaks.
+  - Spectral library search, NIST matching, reference comparison, mixture subtraction and multi-spectrum statistics no longer count a spectrum as zero outside its measured range. They use the shared range; a library entry covering less than half of the query is skipped (the half is this program's choice).
+  - ELISA weighting: the noise floor now comes from replicate standards (two-component error model, Rocke and Lorenzato 1995). Without replicates it is an assumed 1 % of the top response, and the status line says so.
+- **Fixed:** NIST WebBook search and matching found nothing with nistchempy 2, which returns only compound IDs until each compound is loaded.
+- **Citations corrected:** ASTM E386 removed (it is not about peak fitting or baselines); Thompson, Cox and Hastings removed where their method is not used; Gans and Gill (1988) removed (not found); spectral contrast angle now cites Wan et al. 2002; asymmetric least squares cites Eilers 2004; ICH Q2(R1) updated to Q2(R2).
 - **Warnings:** kriging with a Gaussian model and no nugget, or estimates far outside the data; LDA on nearly collinear variables.
 - **Marked unverified:** three TDF tissue rows and two thermobarometry equilibrium limits. Two TDF citations corrected.
 - Classification no longer labels a row that has none of the fields a scheme reads; stratigraphic columns are worked out when a scheme needs them.

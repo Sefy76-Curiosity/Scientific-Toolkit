@@ -1400,7 +1400,7 @@ class DeltaDeltaCtTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 3 — 4PL/5PL ELISA FITTING (Findlay & Dillard 2007; ICH Q2(R1))
+# ENGINE 3 — 4PL/5PL ELISA FITTING (Findlay & Dillard 2007; ICH Q2(R2))
 # ============================================================================
 class ELISAAnalyzer:
     """
@@ -1415,7 +1415,7 @@ class ELISAAnalyzer:
     5PL: y = A + (B - A) / (1 + (x/C)^D)^E
         E = asymmetry factor
 
-    Validation parameters (ICH Q2(R1)):
+    Validation parameters (ICH Q2(R2)):
         - Accuracy (% recovery)
         - Precision (%CV)
         - Linearity (R²)
@@ -1438,10 +1438,28 @@ class ELISAAnalyzer:
         return A + (B - A) / (1 + (x / C) ** D) ** E
 
     @staticmethod
-    def weight_sigma(response):
-        """sigma for 1/y² weighting; floored at 1 % of the top response so a near-zero blank cannot take over the fit."""
-        a = np.abs(np.asarray(response, float))
-        return np.maximum(a, 0.01 * a.max() + 1e-12)
+    def noise_floor(concentration, response):
+        """(floor, source): response level below which the noise stops shrinking.
+
+        Two-component error model (Rocke & Lorenzato 1995): variance = additive² + (cv·y)², so floor =
+        additive SD / cv. Both are taken from replicate standards. Without replicates the floor is an
+        assumption of this program, 1 % of the top response.
+        """
+        c = np.asarray(concentration, float)
+        y = np.asarray(response, float)
+        groups = [y[c == level] for level in np.unique(c)]
+        if len(groups[0]) > 1:
+            additive = np.std(groups[0], ddof=1)
+            cvs = [np.std(g, ddof=1) / abs(np.mean(g)) for g in groups[1:] if len(g) > 1 and np.mean(g) != 0]
+            if additive > 0 and cvs and np.median(cvs) > 0:
+                return additive / np.median(cvs), "replicates"
+        return 0.01 * np.abs(y).max() + 1e-12, "assumed"
+
+    @classmethod
+    def weight_sigma(cls, concentration, response):
+        """Relative SD of each point: sqrt(y² + floor²). Far above the floor this is ordinary 1/y² weighting."""
+        floor, _ = cls.noise_floor(concentration, response)
+        return np.hypot(np.asarray(response, float), floor)
 
     @classmethod
     def fit_4pl(cls, concentration, response, p0=None):
@@ -1466,7 +1484,7 @@ class ELISAAnalyzer:
 
         try:
             # 1/y² weighting (inverse variance): curve_fit weights by 1/sigma², so sigma is |y|
-            sigma = cls.weight_sigma(response)
+            sigma = cls.weight_sigma(concentration, response)
 
             popt, pcov = curve_fit(cls.four_pl, concentration, response,
                                 p0=p0, sigma=sigma, absolute_sigma=False, maxfev=5000)
@@ -1514,7 +1532,7 @@ class ELISAAnalyzer:
 
         try:
             # 1/y² weighting (inverse variance): curve_fit weights by 1/sigma², so sigma is |y|
-            sigma = cls.weight_sigma(response)
+            sigma = cls.weight_sigma(concentration, response)
 
             popt, pcov = curve_fit(cls.five_pl, concentration, response,
                                 p0=p0, sigma=sigma, absolute_sigma=False, maxfev=5000)
@@ -1574,7 +1592,7 @@ class ELISAAnalyzer:
     @classmethod
     def validation_metrics(cls, known_conc, measured_conc):
         """
-        Calculate validation metrics per ICH Q2(R1)
+        Calculate validation metrics per ICH Q2(R2)
 
         - Accuracy: % recovery = (measured/known) * 100
         - Precision: %CV = (SD/mean) * 100
@@ -1715,7 +1733,7 @@ class ELISAAnalysisTab(AnalysisTab):
         tk.Label(left, text="🧪 ELISA 4PL/5PL FITTING",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
 
-        tk.Label(left, text="Findlay & Dillard 2007 · ICH Q2(R1)",
+        tk.Label(left, text="Findlay & Dillard 2007 · ICH Q2(R2)",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         # Model selection
@@ -1861,6 +1879,10 @@ class ELISAAnalysisTab(AnalysisTab):
                     if 'E' in fit:
                         self.elisa_results["E"].set(f"{fit['E']:.3f} ± {fit.get('E_se', 0):.3f}")
                     self.elisa_results["r2"].set(f"{fit['r2']:.4f}")
+                    floor, source = self.engine.noise_floor(conc, resp)
+                    self.status_label.config(
+                        text=f"Weighting noise floor {floor:.3g} "
+                             + ("(from replicates)" if source == "replicates" else "(assumed 1 %: no replicates)"))
 
                     self.elisa_val["recovery"].set(
                         f"{np.mean(pred_conc[ok] / conc[ok]) * 100:.1f}% (mean of {ok.sum()}/{len(conc)})"
@@ -2430,10 +2452,13 @@ class ddPCRAnalyzer:
     References:
         Hindson, B.J. et al. (2011) "High-throughput droplet digital PCR
             system for absolute quantitation of DNA copy number" Analytical Chemistry
-        Bio-Rad QX200 Droplet Digital PCR System User Guide
+        Kosir, A.B. et al. (2017) "Droplet volume variability ..." Anal Bioanal Chem 409:6689
     """
 
-    DROPLET_VOLUME_UL = 0.00085  # QX200 droplet volume (μL)
+    # 0.85 nL is what QuantaSoft 1.6.6.0320 and later uses (Kosir et al. 2017, Anal Bioanal Chem 409:6689).
+    # The same study measured 0.715-0.739 nL with one supermix, which would raise concentrations by
+    # 15-19 %. Enter your own measured volume where you have one.
+    DROPLET_VOLUME_UL = 0.00085  # μL
 
     @classmethod
     def poisson_lambda(cls, positive_droplets, total_droplets):
@@ -3433,6 +3458,8 @@ class ReferenceRangeAnalyzer:
     References:
         CLSI EP28-A3c (2010) "Defining, Establishing, and Verifying
             Reference Intervals in the Clinical Laboratory"
+        Theodorsson, E. (2015) Biochemia Medica 25:311 (the p(n+1) rank rule, as
+            recommended by IFCC and CLSI)
         Horn, P.S. & Pesce, A.J. (2003) "Reference intervals: an update"
             Clinica Chimica Acta
     """
@@ -3483,7 +3510,7 @@ class ReferenceRangeAnalyzer:
         p_lower = 2.5
         p_upper = 97.5
 
-        # rank numbers p(n+1) (CLSI EP28-A3c rule), interpolated between order statistics
+        # rank numbers p(n+1) (IFCC/CLSI rule, see Theodorsson 2015), interpolated between order statistics
         lower, upper = np.interp([p_lower / 100 * (n + 1), p_upper / 100 * (n + 1)],
                                  np.arange(1, n + 1), data_sorted)
 
@@ -4670,8 +4697,8 @@ class EnhancedELISAAnalysisTab(ELISAAnalysisTab, EnhancedAnalysisTab):
                                                fit_5pl['C'], fit_5pl['D'], fit_5pl['E'])
 
         # the same 1/y² weighting as the fits, otherwise the two AIC values do not compare the fitted objective
-        rss_4pl = np.sum((resid_4pl / self.engine.weight_sigma(resp))**2)
-        rss_5pl = np.sum((resid_5pl / self.engine.weight_sigma(resp))**2)
+        rss_4pl = np.sum((resid_4pl / self.engine.weight_sigma(conc, resp))**2)
+        rss_5pl = np.sum((resid_5pl / self.engine.weight_sigma(conc, resp))**2)
 
         # AIC = n * ln(RSS/n) + 2k
         aic_4pl = n * np.log(rss_4pl/n) + 2*4

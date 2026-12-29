@@ -1588,7 +1588,7 @@ TOOLS += [
 ]
 
 # ---- Spectroscopy Analysis Suite: baseline, smoothing/derivative, peak fitting, Beer-Lambert, normalisation
-# Baseline: asymmetric least squares, Eilers and Boelens (2005): S = sum w (y - z)^2 + lambda sum (second difference of z)^2,
+# Baseline: asymmetric least squares, Eilers (2004): S = sum w (y - z)^2 + lambda sum (second difference of z)^2,
 #   (W + lambda D'D) z = W y, w = p where y > z and 1 - p otherwise, iterated.
 # Smoothing: Savitzky-Golay by scipy.signal.savgol_filter (exact for polynomials up to the chosen order, derivatives scaled by the x spacing).
 # Peaks: Gaussian, Lorentzian and pseudo-Voigt with one shared FWHM; FWHM = 2 sqrt(2 ln 2) sigma for a Gaussian, 2 gamma for a Lorentzian.
@@ -1665,7 +1665,7 @@ def _sp_baseline(rows, p):
            ["Share of points below the baseline, %", _sg(100.0 * float(np.mean(cor < 0)), 3)]]
     step = max(1, len(x) // MAX_TABLE_ROWS + (1 if len(x) % MAX_TABLE_ROWS else 0))
     tab = [[_sg(x[k], 7), _sg(y[k], 6), _sg(z[k], 6), _sg(cor[k], 6)] for k in range(0, len(x), step)]
-    notes = ["Asymmetric least squares baseline (Eilers and Boelens 2005): the smooth curve z that minimises the sum of w (y - z)^2 plus lambda times the sum of squared second differences of z, with weight p on points above z and 1 - p on points below, repeated. The paper suggests 0.001 to 0.1 for p and 100 to 1e9 for lambda, with peaks pointing up. Lambda counts points, not x units, so it changes with the number of points. Peaks pointing down (transmittance dips) need the spectrum flipped first.",
+    notes = ["Asymmetric least squares baseline (Eilers 2004, Anal. Chem. 76:404): the smooth curve z that minimises the sum of w (y - z)^2 plus lambda times the sum of squared second differences of z, with weight p on points above z and 1 - p on points below, repeated. Usual starting values are 0.001 to 0.1 for p and 100 to 1e9 for lambda, with peaks pointing up. Lambda counts points, not x units, so it changes with the number of points. Peaks pointing down (transmittance dips) need the spectrum flipped first.",
              "Checked: an exact straight baseline under Gaussian peaks is recovered to a fraction of a percent of the peak height, and a straight line is reproduced exactly by lambda alone (the smoother, p = 0.5). Not checked on measured spectra; the right lambda and p depend on the spectrum."]
     if step > 1:
         notes.append("Showing every %d-th point." % step)
@@ -1818,7 +1818,7 @@ _SP_PLUG = "Spectroscopy Analysis Suite"
 _SP_FIELD = "Spectroscopy"
 TOOLS += [
     {"id": "spec_baseline", "plugin_file": _SP_FILE, "plugin": _SP_PLUG, "field": _SP_FIELD,
-     "name": "Spectrum baseline (asymmetric least squares)", "about": "Baseline of a spectrum with upward peaks by asymmetric least squares (Eilers and Boelens), and the corrected spectrum.",
+     "name": "Spectrum baseline (asymmetric least squares)", "about": "Baseline of a spectrum with upward peaks by asymmetric least squares (Eilers), and the corrected spectrum.",
      "applies": lambda rows: _sp_applies(rows, 20, "Needs a column of at least 20 intensity values (a spectrum)."),
      "params": [_sp_ycol(), _sp_xcol(),
                 {"name": "lam", "label": "Smoothness lambda (larger = stiffer baseline)", "choices": ["100", "1000", "10000", "100000", "1000000", "10000000", "100000000"], "default": "100000"},

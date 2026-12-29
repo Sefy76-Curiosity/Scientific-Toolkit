@@ -328,7 +328,7 @@ class XRDRietveld:
     see MINERAL_DB) are scaled to the data. Microabsorption, preferred orientation and
     peak-width change with angle are ignored, so weight fractions are semi-quantitative.
 
-    Peak shape: pseudo-Voigt (Thompson, Cox & Hastings 1987)
+    Peak shape: pseudo-Voigt with a fixed mixing factor (η = 0.5)
       pV(2θ) = η·L(2θ) + (1-η)·G(2θ)
     FWHM (Caglioti): Γ² = U·tan²θ + V·tanθ + W
     Peak-height scales → weight fraction: W_α = S_α·K_α / Σ S_β·K_β

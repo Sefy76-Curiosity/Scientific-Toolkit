@@ -11,7 +11,7 @@ TAB 1: Peak Integration        - Gaussian/Lorentzian fitting, area/height, USP t
 TAB 2: Retention Indices       - Kovats, Van den Dool, Lee indices (Kovats 1958; Van den Dool & Kratz 1963)
 TAB 3: Mass Spectrum Deconvolution - AMDIS algorithm, component detection, library matching (Stein 1999; AMDIS; matchms)
 TAB 4: NMR FID Processing      - Fourier transform, phase correction, baseline, 2D contour plots (Ernst et al. 1987; VNMRJ; nmrglue)
-TAB 5: Standard Curves         - Linear/quadratic fits, LOD/LOQ, ICH validation (ICH Q2(R1); CLSI EP17-A2)
+TAB 5: Standard Curves         - Linear/quadratic fits, LOD/LOQ, ICH validation (ICH Q2(R2); CLSI EP17-A2)
 TAB 6: Resolution Calculations - USP resolution, plate count, tailing factor (USP <621>; Ph.Eur. 2.2.46)
 TAB 7: Peak Purity Analysis    - Spectral comparison, absorbance ratios (ISO 13808; HPLC method validation)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1711,7 +1711,7 @@ class NMRTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 5 — STANDARD CURVES (ICH Q2(R1); CLSI EP17-A2)
+# ENGINE 5 — STANDARD CURVES (ICH Q2(R2); CLSI EP17-A2)
 # ============================================================================
 class StandardCurveAnalyzer:
     @classmethod
@@ -2437,7 +2437,7 @@ class ChromatographySuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="Foley & Dorsey 1984 · Kovats 1958 · Stein 1999 · Ernst et al. 1987 · ICH Q2(R1) · USP <621> · ISO 13808 · matchms · nmrglue",
+                text="Foley & Dorsey 1984 · Kovats 1958 · Stein 1999 · Ernst et al. 1987 · ICH Q2(R2) · USP <621> · ISO 13808 · matchms · nmrglue",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)

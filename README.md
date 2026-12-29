@@ -680,7 +680,7 @@ Every researcher whose method is implemented deserves full credit — the list b
 
 **Chromatography & Analytical Chemistry**
 - Foley, J.P., & Dorsey, J.G. (1984). Equations for calculation of chromatographic figures of merit. *Analytical Chemistry*, 56(14), 2462–2470.
-- International Conference on Harmonisation (1994). Validation of Analytical Procedures. ICH Q2(R1).
+- International Conference on Harmonisation (2023). Validation of Analytical Procedures. ICH Q2(R2).
 
 **Electrochemistry**
 - Bard, A.J., & Faulkner, L.R. (2001). *Electrochemical Methods: Fundamentals and Applications* (2nd ed.). Wiley.

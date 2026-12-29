@@ -10,10 +10,10 @@ SPECTROSCOPY ANALYSIS SUITE v1.0 - COMPLETE PRODUCTION RELEASE
                 Interactive Annotations, Statistics, Hyphenated Support
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-TAB 1: Spectral Library Search  - Dot product, Euclidean, Mahalanobis (Stein & Scott 1994; NIST 17)
+TAB 1: Spectral Library Search  - Dot product, Euclidean, Mahalanobis (Stein & Scott 1994)
 TAB 2: Quantitative Calibration  - PLS, PCR, MLR with validation (ASTM E1655; Martens & Næs 1989)
-TAB 3: Baseline Correction       - Asymmetric least squares, rubberband (Eilers & Boelens 2005)
-TAB 4: Peak Fitting              - Voigt, Pseudo-Voigt, Thompson-Cox-Hastings (ASTM E386; TCH 1987)
+TAB 3: Baseline Correction       - Asymmetric least squares, rubberband (Eilers 2003, 2004)
+TAB 4: Peak Fitting              - Voigt, Pseudo-Voigt, Pearson VII
 TAB 5: Mixture Analysis (MCR-ALS) - Alternating least squares, constraints (Tauler 1995; MCR-ALS)
 TAB 6: Spectral Preprocessing    - SNV, MSC, derivatives, Savitzky-Golay (Barnes 1989; SavGol 1964)
 TAB 8: QC Pass/Fail              - Compare against reference, pass/fail decision (NEW)
@@ -535,7 +535,7 @@ class MultiSelectAnalysisTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 1 — SPECTRAL LIBRARY SEARCH (Stein & Scott 1994; NIST 17)
+# ENGINE 1 — SPECTRAL LIBRARY SEARCH (Stein & Scott 1994; Wan et al. 2002)
 # ============================================================================
 class LibrarySearchEngine:
     """
@@ -543,10 +543,10 @@ class LibrarySearchEngine:
 
     Similarity metrics (all cited):
     - Dot product (cosine similarity): Stein & Scott (1994)
-    - Euclidean distance: NIST Mass Spectral Library guidelines
+    - Euclidean distance: Stein & Scott (1994)
     - Mahalanobis distance: accounts for spectral covariance
     - Pearson correlation: scale-invariant matching
-    - Spectral contrast angle: Stein (1994) JASMS
+    - Spectral contrast angle: Wan, Vidavsky & Gross (2002) J. Am. Soc. Mass Spectrom. 13:85
     """
 
     @classmethod
@@ -565,10 +565,29 @@ class LibrarySearchEngine:
 
     @classmethod
     def align_wavelengths(cls, ref_wl, ref_int, target_wl, method='linear'):
-        """Interpolate target spectrum to reference wavelength grid"""
+        """Interpolate target spectrum to reference wavelength grid (NaN where it has no data)"""
         f = interp1d(target_wl, ref_int, kind=method,
-                     bounds_error=False, fill_value=0)
+                     bounds_error=False, fill_value=np.nan)
         return f(ref_wl)
+
+    MIN_OVERLAP = 0.5  # share of the query points a reference must cover to be compared (program's choice)
+
+    @classmethod
+    def common_region(cls, query_int, aligned):
+        """Mask of the points both spectra have, or None if they share too little to compare."""
+        mask = np.isfinite(np.asarray(aligned, float)) & np.isfinite(np.asarray(query_int, float))
+        if mask.sum() < 2 or mask.sum() < cls.MIN_OVERLAP * mask.size:
+            return None
+        return mask
+
+    @classmethod
+    def overlap_cosine(cls, query_wl, query_int, lib_wl, lib_int):
+        """Cosine similarity over the shared range only; None if the overlap is too small."""
+        aligned = cls.align_wavelengths(query_wl, lib_int, lib_wl)
+        mask = cls.common_region(query_int, aligned)
+        if mask is None:
+            return None
+        return cls.dot_product(np.asarray(query_int, float)[mask], aligned[mask])
 
     @classmethod
     def dot_product(cls, ref, target, normalize=True):
@@ -614,7 +633,7 @@ class LibrarySearchEngine:
 
     @classmethod
     def spectral_contrast_angle(cls, ref, target):
-        """Spectral contrast angle (Stein 1994)"""
+        """Spectral contrast angle (Wan et al. 2002)"""
         ref_norm = cls.normalize_spectrum(ref, 'vector')
         target_norm = cls.normalize_spectrum(target, 'vector')
         dot = np.dot(ref_norm, target_norm)
@@ -632,23 +651,30 @@ class LibrarySearchEngine:
                 query_wl, entry['int'], entry['wl']
             )
 
+            mask = cls.common_region(query_int, lib_int_aligned)
+            if mask is None:
+                continue
+            full_query = query_int
+            query_part = np.asarray(query_int, float)[mask]
+            lib_int_aligned = lib_int_aligned[mask]
+
             if metric == 'dot_product':
-                score = cls.dot_product(query_int, lib_int_aligned)
+                score = cls.dot_product(query_part, lib_int_aligned)
                 similarity = max(0, score) * 100
             elif metric == 'euclidean':
-                similarity = cls.euclidean_similarity(query_int, lib_int_aligned)
+                similarity = cls.euclidean_similarity(query_part, lib_int_aligned)
             elif metric == 'mahalanobis':
-                cov = entry.get('covariance', np.eye(len(query_int)))
-                dist = cls.mahalanobis(query_int, lib_int_aligned, cov)
+                cov = np.asarray(entry.get('covariance', np.eye(len(full_query))))[np.ix_(mask, mask)]
+                dist = cls.mahalanobis(query_part, lib_int_aligned, cov)
                 similarity = max(0, 100 - dist * 5)
             elif metric == 'pearson':
-                corr = cls.pearson_correlation(query_int, lib_int_aligned)
+                corr = cls.pearson_correlation(query_part, lib_int_aligned)
                 similarity = (corr + 1) * 50
             elif metric == 'contrast_angle':
-                angle = cls.spectral_contrast_angle(query_int, lib_int_aligned)
+                angle = cls.spectral_contrast_angle(query_part, lib_int_aligned)
                 similarity = max(0, 100 - angle)
             else:
-                similarity = cls.dot_product(query_int, lib_int_aligned) * 100
+                similarity = cls.dot_product(query_part, lib_int_aligned) * 100
 
             results.append({
                 'index': index,
@@ -921,6 +947,13 @@ class NISTWebbookEngine:
             print(f"Error downloading IR spectrum: {e}")
             return None, None
 
+    @staticmethod
+    def _found_compounds(search, limit):
+        """Load up to `limit` hits. nistchempy 2 returns IDs only; .compounds stays empty until they are loaded."""
+        import nistchempy
+        ids = getattr(search, 'compound_ids', None) or []
+        return [c for c in (nistchempy.get_compound(i) for i in ids[:limit]) if c is not None]
+
     @classmethod
     def search_compound(cls, query, library_type='ir', use_cache=True):
         """Search for a compound in NIST Webbook."""
@@ -943,13 +976,7 @@ class NISTWebbookEngine:
             import nistchempy
             result = nistchempy.run_search(query, search_type='name')
 
-            compounds = []
-            if hasattr(result, 'compounds'):
-                compounds = result.compounds
-            elif hasattr(result, 'results'):
-                compounds = result.results
-            else:
-                compounds = [result] if result else []
+            compounds = cls._found_compounds(result, 10)
 
             if use_cache:
                 with open(cache_file, 'w') as f:
@@ -988,10 +1015,10 @@ class NISTWebbookEngine:
 
             result = nistchempy.run_search(compound_name, search_type='name')
 
-            if hasattr(result, 'compounds') and result.compounds:
-                compound = result.compounds[0]
-            else:
+            found = cls._found_compounds(result, 1)
+            if not found:
                 return None
+            compound = found[0]
 
             if library_type == 'ir':
                 compound.get_ir_spectra()
@@ -1054,15 +1081,9 @@ class NISTWebbookEngine:
 
         for i, entry in enumerate(cached):
             try:
-                f = interp1d(entry["wl"], entry["int"],
-                             kind="linear",
-                             bounds_error=False,
-                             fill_value=0)
+                similarity = LibrarySearchEngine.overlap_cosine(query_wl, query_int, entry["wl"], entry["int"])
 
-                lib_aligned = f(query_wl)
-                similarity = 1 - cosine(query_int, lib_aligned)
-
-                if similarity > 0.1:
+                if similarity is not None and similarity > 0.1:
                     results.append({
                         "name": entry["name"],
                         "similarity": similarity * 100,
@@ -1094,12 +1115,10 @@ class NISTWebbookEngine:
 
                     search_result = nistchempy.run_search(name, search_type="name")
 
-                    if hasattr(search_result, "compounds") and search_result.compounds:
-                        compound = search_result.compounds[0]
-                    elif isinstance(search_result, list) and search_result:
-                        compound = search_result[0]
-                    else:
+                    found = cls._found_compounds(search_result, 1)
+                    if not found:
                         continue
+                    compound = found[0]
 
                     wl, intensity = cls._download_ir_spectrum(compound)
 
@@ -1108,15 +1127,9 @@ class NISTWebbookEngine:
 
                     cls._cache_spectrum(name, wl, intensity)
 
-                    f = interp1d(wl, intensity,
-                                 kind="linear",
-                                 bounds_error=False,
-                                 fill_value=0)
+                    similarity = LibrarySearchEngine.overlap_cosine(query_wl, query_int, wl, intensity)
 
-                    lib_aligned = f(query_wl)
-                    similarity = 1 - cosine(query_int, lib_aligned)
-
-                    if similarity > 0.1:
+                    if similarity is not None and similarity > 0.1:
                         results.append({
                             "name": name,
                             "similarity": similarity * 100,
@@ -1225,13 +1238,10 @@ class NISTWebbookEngine:
                         from scipy.interpolate import interp1d
                         from scipy.spatial.distance import cosine
 
-                        f = interp1d(spec_data['wavelength'], spec_data['intensity'],
-                                   kind='linear', bounds_error=False, fill_value=0)
-                        lib_int = f(spec.x_data)
+                        similarity = LibrarySearchEngine.overlap_cosine(
+                            spec.x_data, spec.y_data, spec_data['wavelength'], spec_data['intensity'])
 
-                        similarity = 1 - cosine(spec.y_data, lib_int)
-
-                        if similarity > best_score:
+                        if similarity is not None and similarity > best_score:
                             best_score = similarity
                             best_match = {
                                 'name': spec_data['name'],
@@ -1283,13 +1293,10 @@ class NISTWebbookEngine:
                     from scipy.interpolate import interp1d
                     from scipy.spatial.distance import cosine
 
-                    f = interp1d(spec_data['wavelength'], spec_data['intensity'],
-                            kind='linear', bounds_error=False, fill_value=0)
-                    nist_int = f(spec.x_data)
+                    similarity = LibrarySearchEngine.overlap_cosine(
+                        spec.x_data, spec.y_data, spec_data['wavelength'], spec_data['intensity'])
 
-                    similarity = 1 - cosine(spec.y_data, nist_int)
-
-                    if similarity > best_score:
+                    if similarity is not None and similarity > best_score:
                         best_score = similarity
                         best_nist_match = {
                             'name': spec_data['name'],
@@ -1330,19 +1337,18 @@ class NISTWebbookEngine:
                 from scipy.interpolate import interp1d
                 from scipy.spatial.distance import cosine
 
-                f = interp1d(compound_data['wavelength'], compound_data['intensity'],
-                           kind='linear', bounds_error=False, fill_value=0)
-                lib_int_aligned = f(query_wl)
-                similarity = 1 - cosine(query_int, lib_int_aligned)
+                similarity = LibrarySearchEngine.overlap_cosine(
+                    query_wl, query_int, compound_data['wavelength'], compound_data['intensity'])
 
-                results.append({
-                    'name': compound_data['name'],
-                    'similarity': similarity * 100,
-                    'formula': compound_data.get('formula', ''),
-                    'cas': compound_data.get('cas', ''),
-                    'source': 'NIST',
-                    'metadata': compound_data
-                })
+                if similarity is not None:
+                    results.append({
+                        'name': compound_data['name'],
+                        'similarity': similarity * 100,
+                        'formula': compound_data.get('formula', ''),
+                        'cas': compound_data.get('cas', ''),
+                        'source': 'NIST',
+                        'metadata': compound_data
+                    })
 
         results.sort(key=lambda x: x['similarity'], reverse=True)
         return results[:top_n]
@@ -1356,16 +1362,16 @@ class NISTWebbookEngine:
         try:
             cls._rate_limit()
             import nistchempy
-            results = nistchempy.run_search(name)
-            if results:
-                compound = results[0]
+            found = cls._found_compounds(nistchempy.run_search(name, search_type='name'), 1)
+            if found:
+                compound = found[0]
                 return {
                     'name': compound.name,
                     'formula': compound.formula if hasattr(compound, 'formula') else '',
-                    'mw': compound.molecular_weight if hasattr(compound, 'molecular_weight') else 0,
-                    'cas': compound.cas if hasattr(compound, 'cas') else '',
+                    'mw': getattr(compound, 'mol_weight', 0),
+                    'cas': getattr(compound, 'cas_rn', ''),
                     'inchi': compound.inchi if hasattr(compound, 'inchi') else '',
-                    'inchikey': compound.inchikey if hasattr(compound, 'inchikey') else '',
+                    'inchikey': getattr(compound, 'inchi_key', ''),
                     'smiles': compound.smiles if hasattr(compound, 'smiles') else ''
                 }
             return {}
@@ -2063,7 +2069,7 @@ class LibrarySearchTab(AnalysisTab):
             f = interp1d(match['wl'], match['int'],
                         kind='linear',
                         bounds_error=False,
-                        fill_value=0)
+                        fill_value=np.nan)
 
             lib_aligned = f(self.query_wl)
 
@@ -2529,24 +2535,24 @@ class CalibrationTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 3 — BASELINE CORRECTION (Eilers & Boelens 2005)
+# ENGINE 3 — BASELINE CORRECTION (Eilers 2003, 2004)
 # ============================================================================
 class BaselineEngine:
     """
     Baseline correction algorithms.
 
     Methods (all cited):
-    - Asymmetric Least Squares (ALS): Eilers & Boelens (2005)
-    - Rubberband/convex hull: Gans & Gill (1988)
-    - Polynomial fitting: ASTM E386
+    - Asymmetric Least Squares (ALS): Eilers (2004) Anal. Chem. 76:404
+    - Rubberband: lower convex hull of the spectrum (plain geometry)
+    - Polynomial fitting: ordinary least squares
     - Iterative polynomial: Lieber & Mahadevan-Jansen (2003)
-    - Whittaker smoother: Eilers (2003)
+    - Whittaker smoother: Eilers (2003) Anal. Chem. 75:3631
     """
 
     @classmethod
     def als_baseline(cls, y, lam=1e5, p=0.01, niter=10):
         """
-        Asymmetric Least Squares baseline (Eilers & Boelens 2005)
+        Asymmetric Least Squares baseline (Eilers 2004)
         """
         # Check if sparse functions are available
         try:
@@ -2575,7 +2581,7 @@ class BaselineEngine:
                 # Fallback to dense solver
                 z = np.linalg.solve(Z.toarray(), w * y)
 
-            # Eilers & Boelens 2005: w = p where y > z, 1 - p otherwise
+            # Eilers: w = p where y > z, 1 - p otherwise
             w = p * (y > z) + (1 - p) * (y <= z)
 
         return z
@@ -2761,7 +2767,7 @@ class BaselineTab(AnalysisTab):
 
         tk.Label(left, text="📉 BASELINE CORRECTION",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="Eilers & Boelens 2005 · ASTM E386",
+        tk.Label(left, text="Eilers 2003, 2004 · Lieber & Mahadevan-Jansen 2003",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         param_frame = tk.LabelFrame(left, text="Parameters", bg="white",
@@ -2913,7 +2919,7 @@ class BaselineTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 4 — PEAK FITTING (ASTM E386; Thompson-Cox-Hastings 1987)
+# ENGINE 4 — PEAK FITTING
 # ============================================================================
 _FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))   # Gaussian FWHM = 2 sqrt(2 ln 2) sigma = 2.3548 sigma
 _MIN_W = 1e-9   # smallest peak width as a fraction of the x range (keeps sigma/gamma off zero)
@@ -2923,16 +2929,12 @@ class PeakFittingEngine:
     """
     Peak fitting with various profile functions.
 
-    Peak shapes (all cited):
+    Peak shapes (standard analytic line shapes):
     - Gaussian: I(λ) = A * exp(-(λ - μ)²/(2σ²))
     - Lorentzian: I(λ) = A / (1 + ((λ - μ)/γ)²)
     - Voigt: convolution of Gaussian and Lorentzian
-    - Pseudo-Voigt: linear combination (ASTM E386)
+    - Pseudo-Voigt: linear combination with a fitted mixing factor
     - Pearson VII: flexible shape parameter
-
-    References:
-        ASTM E386 (Standard Practice for X-ray Diffraction)
-        Thompson, Cox & Hastings (1987) J. Appl. Cryst. 20:79-83
     """
 
     @classmethod
@@ -3211,7 +3213,7 @@ class PeakFittingTab(AnalysisTab):
 
         tk.Label(left, text="📈 PEAK FITTING",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="ASTM E386 · Thompson-Cox-Hastings 1987",
+        tk.Label(left, text="Gaussian · Lorentzian · Voigt · Pseudo-Voigt · Pearson VII",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         param_frame = tk.LabelFrame(left, text="Parameters", bg="white",
@@ -4301,8 +4303,13 @@ class QCPassFailTab(AnalysisTab):
 
         # Align reference to sample wavelengths
         from scipy.interpolate import interp1d
-        f = interp1d(self.ref_wl, self.ref_int, kind='linear', bounds_error=False, fill_value=0)
+        f = interp1d(self.ref_wl, self.ref_int, kind='linear', bounds_error=False, fill_value=np.nan)
         ref_aligned = f(self.sample_wl)
+        mask = self.engine.common_region(self.sample_int, ref_aligned)
+        if mask is None:
+            messagebox.showerror("Too little overlap", "The reference covers less than half of the sample's range.")
+            return
+        sample_part, ref_aligned = np.asarray(self.sample_int, float)[mask], ref_aligned[mask]
 
         # Compute similarity
         metric_map = {
@@ -4314,14 +4321,14 @@ class QCPassFailTab(AnalysisTab):
         metric = metric_map.get(self.metric_var.get(), "dot_product")
 
         if metric == "dot_product":
-            sim = self.engine.dot_product(self.sample_int, ref_aligned) * 100
+            sim = self.engine.dot_product(sample_part, ref_aligned) * 100
         elif metric == "euclidean":
-            sim = self.engine.euclidean_similarity(self.sample_int, ref_aligned)
+            sim = self.engine.euclidean_similarity(sample_part, ref_aligned)
         elif metric == "pearson":
-            corr = self.engine.pearson_correlation(self.sample_int, ref_aligned)
+            corr = self.engine.pearson_correlation(sample_part, ref_aligned)
             sim = (corr + 1) * 50
         elif metric == "contrast_angle":
-            angle = self.engine.spectral_contrast_angle(self.sample_int, ref_aligned)
+            angle = self.engine.spectral_contrast_angle(sample_part, ref_aligned)
             sim = max(0, 100 - angle)
         else:
             sim = 0
@@ -4334,7 +4341,7 @@ class QCPassFailTab(AnalysisTab):
         if HAS_MPL:
             self.qc_ax.clear()
             self.qc_ax.plot(self.ref_wl, self.ref_int, 'g--', lw=1.5, label="Reference", alpha=0.7)
-            self.qc_ax.plot(self.sample_wl, self.sample_int, 'b-', lw=1.5, label="Sample")
+            self.qc_ax.plot(self.sample_wl, sample_part, 'b-', lw=1.5, label="Sample")
             self.qc_ax.set_xlabel("Wavelength (nm)", fontsize=8)
             self.qc_ax.set_ylabel("Intensity", fontsize=8)
             self.qc_ax.set_title(f"QC Result: {'PASS' if passed else 'FAIL'} ({sim:.1f}%)",
@@ -4783,13 +4790,17 @@ class ContaminantIDTab(AnalysisTab):
                 lib_int_aligned = self.engine.align_wavelengths(self.sample_wl, lib_entry['int'], lib_entry['wl'])
                 # Estimate contribution (scale factor)
                 # Simple: scale to minimize residual
-                scale = np.dot(residual, lib_int_aligned) / np.dot(lib_int_aligned, lib_int_aligned)
+                seen = np.isfinite(lib_int_aligned)
+                norm = np.dot(lib_int_aligned[seen], lib_int_aligned[seen])
+                if norm <= 0:
+                    break
+                scale = np.dot(residual[seen], lib_int_aligned[seen]) / norm
                 if scale <= 0:
                     # Negative contribution doesn't make sense; skip
                     # But maybe component is not present; break?
                     break
                 # Subtract
-                residual = residual - scale * lib_int_aligned
+                residual = residual - scale * np.where(seen, lib_int_aligned, 0.0)  # nothing to subtract outside its range
                 residual = np.maximum(residual, 0)  # non-negative constraint
                 components.append({
                     'name': best['name'],
@@ -4997,13 +5008,18 @@ class StatisticsTab(MultiSelectAnalysisTab):
             if not np.array_equal(data['wavelength'], ref_wl):
                 from scipy.interpolate import interp1d
                 f = interp1d(data['wavelength'], data['intensity'], kind='linear',
-                             bounds_error=False, fill_value=0)
+                             bounds_error=False, fill_value=np.nan)
                 int_aligned = f(ref_wl)
             else:
                 int_aligned = data['intensity']
             intensities.append(int_aligned)
 
-        arr = np.array(intensities)
+        arr = np.array(intensities, float)
+        shared = np.all(np.isfinite(arr), axis=0)  # only points that every spectrum measured
+        if shared.sum() < 2:
+            messagebox.showerror("No common range", "The selected spectra do not overlap.")
+            return
+        arr, ref_wl = arr[:, shared], np.asarray(ref_wl)[shared]
         self.mean = np.mean(arr, axis=0)
         self.std = np.std(arr, axis=0, ddof=1)
         self.variance = np.var(arr, axis=0, ddof=1)
@@ -5141,7 +5157,7 @@ class SpectroscopyAnalysisSuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="Stein & Scott 1994 · ASTM E1655 · Eilers & Boelens 2005 · ASTM E386 · Tauler 1995 · Savitzky & Golay 1964 · QC · Validation · Contaminant ID · Statistics",
+                text="Stein & Scott 1994 · ASTM E1655 · Eilers 2004 · Tauler 1995 · Savitzky & Golay 1964 · QC · Validation · Contaminant ID · Statistics",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)

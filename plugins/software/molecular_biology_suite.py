@@ -13,7 +13,7 @@ TAB 2: Colony Counter         - CFU/mL, plate counting, automated detection (Cla
 TAB 3: Fluorescence Quantitation - Standard curves, RFU to concentration, plate reader data (Waters 2009; NIST P-CAMP)
 TAB 4: Liquid Handling Optimization - Pipette calibration, gravimetric analysis, precision/accuracy (ISO 8655; Hamilton)
 TAB 5: Time-lapse Analysis    - Cell tracking, migration, doubling time (Meijering 2012; Danuser 2011)
-TAB 6: Plate Layout Designer  - Experimental design, randomization, replicate mapping (ICH Q2(R1); FDA Guidance)
+TAB 6: Plate Layout Designer  - Experimental design, randomization, replicate mapping (ICH Q2(R2); FDA Guidance)
 TAB 7: Assay Variability      - Z-factor, signal-to-noise, CV%, HTS quality metrics (NIST P-CAMP DoE; Zhang et al. 1999)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -2011,7 +2011,7 @@ class TimeLapseTab(AnalysisTab):
 
 
 # ============================================================================
-# ENGINE 6 — PLATE LAYOUT DESIGNER (ICH Q2(R1); FDA Guidance)
+# ENGINE 6 — PLATE LAYOUT DESIGNER (ICH Q2(R2); FDA Guidance)
 # ============================================================================
 class PlateLayoutEngine:
     """
@@ -2024,7 +2024,7 @@ class PlateLayoutEngine:
     - Plate maps for documentation
 
     References:
-        ICH Q2(R1) Validation of Analytical Procedures
+        ICH Q2(R2) Validation of Analytical Procedures
         FDA Guidance for High-Throughput Screening
     """
 
@@ -2198,7 +2198,7 @@ class PlateLayoutTab(AnalysisTab):
 
         tk.Label(left, text="🧪 PLATE LAYOUT DESIGNER",
                 font=("Arial", 10, "bold"), bg=C_LIGHT, fg=C_HEADER).pack(fill=tk.X, pady=2)
-        tk.Label(left, text="ICH Q2(R1) · FDA Guidance",
+        tk.Label(left, text="ICH Q2(R2) · FDA Guidance",
                 font=("Arial", 7), bg="white", fg="#888").pack(anchor=tk.W, padx=4)
 
         param_frame = tk.LabelFrame(left, text="Parameters", bg="white",
@@ -2736,7 +2736,7 @@ class MolecularBiologySuite:
         footer.pack_propagate(False)
 
         tk.Label(footer,
-                text="Beucher & Meyer 1993 · Clarke et al. 2010 · Waters 2009 · ISO 8655 · Meijering 2012 · ICH Q2(R1) · Zhang et al. 1999",
+                text="Beucher & Meyer 1993 · Clarke et al. 2010 · Waters 2009 · ISO 8655 · Meijering 2012 · ICH Q2(R2) · Zhang et al. 1999",
                 font=("Arial", 8), bg=C_LIGHT, fg=C_HEADER).pack(side=tk.LEFT, padx=10)
 
         self.progress_bar = ttk.Progressbar(footer, mode='determinate', length=150)
