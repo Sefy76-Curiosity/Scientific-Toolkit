@@ -35,4 +35,11 @@ db.load_from_file(os.path.join(os.path.dirname(__file__), '..', 'config', 'tdf_d
 check("zooarchaeology skips disabled rows", db.entries and not any(e.get("disabled") for e in db.find()))
 best = db.get_best_match("mammal", "muscle", "herbivore")
 check("zooarchaeology uses the Stephens estimate", (best.get("Δ15N_mean"), best.get("verified")) == (3.9, True))
+from types import SimpleNamespace
+def source(taxon, tissue, diet=None, level=None):
+    host = SimpleNamespace(tdf_db=arch.create_default_tdf_database())
+    cls = next(c for c in vars(arch).values() if isinstance(c, type) and "_get_tdf" in vars(c))
+    return cls._get_tdf(host, taxon, tissue, diet, level)[2]
+check("mixing results name unchecked TDF rows as unverified", source("mammal", "kidney").endswith(", unverified"))
+check("mixing results do not mark the Stephens rows", source("mammal", "muscle", "C3", "herbivore") == "Stephens2023")
 sys.exit(1 if failed else 0)

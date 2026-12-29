@@ -2610,6 +2610,8 @@ class ArchIsotopeProfessional:
         for key, want in (('diet_type', diet_type), ('trophic_level', trophic_level)):
             narrowed = [e for e in matches if want and e.get(key) == want]
             matches = narrowed or matches
+        # never average a checked row with unchecked ones
+        matches = [e for e in matches if e.get('verified')] or matches
 
         values = []
         for key, default in (('Δ13C_mean', 0.39), ('Δ15N_mean', 3.4)):
@@ -2618,7 +2620,8 @@ class ArchIsotopeProfessional:
         if not matches:
             return values[0], values[1], "Post (2002) fallback"
         sources = sorted(set(e.get('source', 'Unknown') for e in matches))
-        return values[0], values[1], ', '.join(sources)
+        checked = all(e.get('verified') for e in matches)
+        return values[0], values[1], ', '.join(sources) + ('' if checked else ', unverified')
 
     def _suggest_geoplot_template(self, analysis_type):
         """Suggest appropriate GeoPlot Pro template based on analysis."""
