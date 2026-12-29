@@ -24,7 +24,7 @@ First release with the Android app (`android/`) and the Windows starter (`window
 - Android: "Replace the open table" on import now counts the replaced records as removed, so a reused sample ID cannot overwrite the computer's record; the import question no longer leaks when the app closes.
 - Classification no longer labels a row that has none of the fields a scheme reads; stratigraphic columns are worked out when a scheme needs them.
 
-Version numbers: the application is **2.5.0** (December 2026). Individual files carry their own plugin versions (for example Server Mode 2.1.0). This log covers the large batch of changes made since the documentation was last published. Items are described from the code's own documentation; for exact details see the commit history.
+Version numbers: the application is **3.0.0** (December 2026). Individual files carry their own plugin versions (for example Server Mode 2.1.0). This log covers the large batch of changes made since the documentation was last published. Items are described from the code's own documentation; for exact details see the commit history.
 
 ## Second review pass
 
